@@ -872,7 +872,6 @@ function runRow(r){
   Object.keys(r.loops).forEach(function(k){loops+=Number(r.loops[k])||0;});
   if(q)acts.push(answerToggle(r.n));
   else if(info&&info[2]&&(r.state!=='running'||(t&&has(t,'can-resume'))))acts.push(openLink(info[1]+' --resume '+r.n,'Reprendre',true));
-  acts.push(ghLink({n:r.n},'Voir sur GitHub'));
   acts.push(wfButton('r'+r.n,r.wf));
   return h('div',{class:'row'+(waiting?' flag':'')},
     h('div',{class:'main'},
@@ -925,9 +924,9 @@ function flagChips(t){
 }
 function actButtons(t,a,full){
   var acts=[];
-  if(runQ(t.n)){acts.push(answerToggle(t.n),ghLink(t,'Voir sur GitHub'));}
+  if(runQ(t.n)){acts.push(answerToggle(t.n));}
   else if(a.kind==='run'){acts.push(openLink(a.cmd,a.label,full)); if(full)acts.push(h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(a.cmd,e.target);}},'Copier'));}
-  else acts.push(ghLink(t,'Voir sur GitHub'));
+  else if(full)acts.push(ghLink(t,'Voir sur GitHub'));
   if(t.r)acts.push(h('a',{class:'btn ghost',href:'https://github.com/'+S.repo+'/pull/'+t.r,target:'_blank',rel:'noopener'},'PR #'+t.r));
   return acts;
 }
@@ -945,7 +944,7 @@ function cardAction(t){
   var a=actionFor(t);
   if(runQ(t.n))return h('button',{class:'btn primary',type:'button',onclick:function(){(S.ans[t.n]=S.ans[t.n]||{open:false,text:''}).open=true;location.hash='#file/'+t.n;}},'Répondre');
   if(a.kind==='run')return openLink(a.cmd,a.label,false);
-  return a.kind==='human'?ghLink(t,'Voir sur GitHub'):null;
+  return null;
 }
 function boardCard(r,child){
   var t=r.t, flag=has(t,'needs-human'), epic=has(t,'level:epic'), on=S.epic===t.n, par=parentsOf(t)[0], d=t.k&&t.k[1]?Math.round(100*t.k[0]/t.k[1]):0, act;
@@ -1325,7 +1324,6 @@ function protoRow(e){
   if(e.group==='encours'){
     if(runQ(n))acts.push(answerToggle(n));
     else acts.push(openLink('/pilot-proto --resume '+n,'Reprendre',true));
-    acts.push(ghLink({n:n},'Voir sur GitHub'));
     acts.push(openLink('/pilot-proto '+n+' --reject','Rejeter'));
   }else if(e.result!=='rejected')acts.push(openLink('/pilot-need --proto '+n,'Lancer le besoin',true));
   if(hasHtml)acts.push(h('button',{class:'btn ghost',type:'button',onclick:function(){location.hash='#proto/'+n;}},'Plein écran'));
