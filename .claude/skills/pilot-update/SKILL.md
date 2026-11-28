@@ -67,6 +67,8 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old
    `status:` and `type:` labels map to the new ones and lists what it cannot map; `--apply` writes. Run the dry run,
    include its output in the report, run `--apply` only if the human agrees, and leave the unmapped tickets to them.
+   Its `attention` list names what no workflow picks up as it is, each with the command: a `merged` ticket still assigned is unassigned by `--apply` (the Recette pool takes unassigned tickets only); a v5 ticket
+   `in-dev` or `in-spec` has no run record (`run resume` says `no-run`): restart it with the `pilot.py set <n> --status ready|to-plan --unassign` it gives; a `changes-requested` one is reclaimed by no workflow. Report them, never decide for the human.
    Also remind them of the CI advice of `/pilot-init` (docs-only paths excluded, no e2e in CI), and to compare their
    `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md`.
 

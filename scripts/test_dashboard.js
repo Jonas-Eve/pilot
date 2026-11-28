@@ -201,7 +201,7 @@ const STUB = (opts) => `
       run({ n: 16, workflow: 'build', step: 'implement', state: 'running', loops: { check: 1, judge: 1 } }),
       run({ n: 13, workflow: 'plan', step: 'ask', state: 'waiting-human', at: iso(3), action: 'advance:blocked', question: 'Découper par parcours ou par écran ?', branch: 'pilot-run/13' }),
       run({ n: 40, workflow: 'need', step: 'check', state: 'waiting-human', at: iso(2), action: 'advance:fail', escalated: { from: 'check', failures: 3 } }),
-      run({ n: 41, workflow: 'accept', step: 'gate', state: 'failed', at: iso(1) }),
+      run({ n: 41, workflow: 'accept', step: 'gate', state: 'waiting-human', at: iso(1), escalated: { from: 'judge-2', failures: 3 } }),
       run({ n: 42, workflow: 'plan', step: 'end', state: 'done', at: iso(1) }),
       run({ n: 31, workflow: 'technical-frame', step: 'gate', state: 'waiting-human', at: iso(1) }),
       run({ n: 43, workflow: 'design-system', step: 'gate', state: 'waiting-human', at: iso(1) }),
@@ -213,10 +213,10 @@ const STUB = (opts) => `
     const rc = async (n) => (await rr(n).locator('a.btn').evaluateAll((as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || a.href).split('&repo=')[0]) + '|' + a.textContent.trim())));
     const s = await sec();
     check('runs: only the ticket workflows, the ones not done; no admin workflow (proto, technical-frame, design-system)', /Runs en cours · 4/.test(s) && !/#42 /.test(s) && !/#30 |#31 |#43 /.test(s) && !/Prototype|Cadre technique|Design system/.test(s), s.slice(0, 300));
-    check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /échoué/.test(await rr(41).textContent()));
+    check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /attend un humain/.test(await rr(41).textContent()));
     check('runs: the title is the ticket\'s, else the workflow\'s', /Tâche en cours/.test(await rr(16).textContent()) && /Besoin/.test(await rr(40).textContent()));
     check('runs: a run in progress is not resumed (it may be alive), unless its ticket can-resume', !(await rc(16)).some((c) => /--resume/.test(c)));
-    check('runs: an escalated or failed run is resumed with --resume; a run with a question is answered, not resumed', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|')) && !(await rc(13)).some((c) => /--resume/.test(c)) && (await rr(13).locator('button:has-text("Répondre")').count()) === 1 && !(await rc(13)).some((c) => /Voir sur GitHub$/.test(c)), JSON.stringify([await rc(40), await rc(41)]));
+    check('runs: an escalated run is resumed with --resume; a run with a question is answered, not resumed', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|')) && !(await rc(13)).some((c) => /--resume/.test(c)) && (await rr(13).locator('button:has-text("Répondre")').count()) === 1 && !(await rc(13)).some((c) => /Voir sur GitHub$/.test(c)), JSON.stringify([await rc(40), await rc(41)]));
     check('runs: the question is on the run row, with the draft branch; an escalation says so instead', /Question : Découper par parcours ou par écran \?/.test(await rr(13).textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).textContent()) && /escalade/.test(await rr(40).textContent()) && /après 3 échecs à l’étape check/.test(await rr(40).textContent()) && !/Question :/.test(await rr(40).textContent()) && !/brouillon/.test(await rr(40).textContent()));
     check('runs: the answer panel is closed until "Répondre"', (await rr(13).locator('textarea').count()) === 0);
     await rr(13).locator('button:has-text("Répondre")').click(); await pg.waitForTimeout(150);
@@ -249,7 +249,7 @@ const STUB = (opts) => `
     await rr(13).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     check('timeline: a run with a question shows it at the ask step ("Attendu : …") with the draft branch', /Attendu : Découper par parcours ou par écran \?/.test(await rr(13).locator('li.cur').textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).locator('li.cur').textContent()) && /ask/.test(await rr(13).locator('li.cur').textContent() + 'ask'));
     await rr(41).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
-    check('timeline: a failed run says it failed at the current step', /échoué/.test(await rr(41).locator('li.cur').textContent()));
+    check('timeline: an escalated run at a gate says it waits for a human', /attend un humain/.test(await rr(41).locator('li.cur').textContent()), await rr(41).locator('li.cur').textContent());
     check('timeline: a step titled from the workflow data', (await tw.locator('li').first().textContent()).includes('1. ' + WFSTEPS.need[0].title));
     { const nw = await open({ preload: [Object.assign({}, V6, { workflowSteps: undefined })], events: RUNS }); await tab(nw, 'Travail');
       check('runs: the Workflow button is hidden when the snapshot has no workflowSteps', (await nw.locator('#view button:has-text("Workflow")').count()) === 0);
@@ -939,7 +939,7 @@ const STUB = (opts) => `
       run({ n: 32, workflow: 'design-system', step: 'build', state: 'running', loops: { check: 1 } }),
       run({ n: 33, workflow: 'persona', step: 'gate', state: 'waiting-human' }),
       run({ n: 37, workflow: 'user-flow', step: 'write', state: 'running' }),
-      run({ n: 34, workflow: 'functional-frame', step: 'gate', state: 'failed' }),
+      run({ n: 34, workflow: 'functional-frame', step: 'gate', state: 'waiting-human', escalated: { from: 'check', failures: 3 } }),
       run({ n: 35, workflow: 'proto', step: 'build', state: 'running' }),
       run({ n: 36, workflow: 'technical-frame', step: 'end', state: 'done' }),
       run({ n: 16, workflow: 'build', step: 'implement', state: 'running' }),
@@ -970,7 +970,7 @@ const STUB = (opts) => `
     // Wiki: functional-frame, persona and user-flow runs
     await tab(pg, 'Wiki');
     const wt = await text(pg, `#view ${ARUNS}`);
-    check('Wiki: the persona run (waiting for a human at a gate), the user-flow run and the failed functional-frame run, at the top', (await pg.locator(`#view ${ARUNS} .row`).count()) === 3 && /#33 /.test(wt) && /#34 /.test(wt) && /#37 /.test(wt) && /Persona/.test(wt) && /Parcours utilisateur/.test(wt) && /Cadre fonctionnel/.test(wt) && /attend un humain/.test(await rowsOf(33).textContent()) && /échoué/.test(await rowsOf(34).textContent()) && !/Voir sur GitHub/.test((await cmdsOf(33)).join()) && !/Répondre/.test((await cmdsOf(33)).join()));
+    check('Wiki: the persona run (waiting for a human at a gate), the user-flow run and the escalated functional-frame run, at the top', (await pg.locator(`#view ${ARUNS} .row`).count()) === 3 && /#33 /.test(wt) && /#34 /.test(wt) && /#37 /.test(wt) && /Persona/.test(wt) && /Parcours utilisateur/.test(wt) && /Cadre fonctionnel/.test(wt) && /attend un humain/.test(await rowsOf(33).textContent()) && /attend un humain/.test(await rowsOf(34).textContent()) && !/Voir sur GitHub/.test((await cmdsOf(33)).join()) && !/Répondre/.test((await cmdsOf(33)).join()));
     await rowsOf(33).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     check('Wiki: the waiting run says what it awaits at its gate', /Attendu : décision humaine à ce gate/.test(await rowsOf(33).locator('li.cur').textContent()));
     const wikiCmds = (await pg.$$eval('#view a.btn', (as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || '').split('&repo=')[0])))).filter(Boolean);

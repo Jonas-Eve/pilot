@@ -59,26 +59,32 @@ def workflow_edges(steps):
     def opened_by_blocked(i):
         return i < len(steps) and steps[i]["kind"] == "human-optional" and steps[i].get("open_if") == "blocked"
 
+    def landing(step_id, executant):  # a jump back to the AI alternative lands on the human one when the human is the executant
+        j = ids.index(step_id) + 1 if step_id in ids else len(steps)
+        return steps[j]["id"] if executant == "human" and j < len(steps) and steps[j].get("alt_of") == step_id else step_id
+
     for i, s in enumerate(steps):
         for executant in ("ai", "human"):
+            if s.get("loop_to"):
+                add(s, "loop", landing(s["loop_to"], executant))
+            rule = s.get("on_fail")
+            if rule:
+                add(s, "fail", landing(rule["to"], executant))
+            for r in s.get("on_reject", []):
+                add(s, "reject:" + r["label"], landing(r["to"], executant))
             target = following(i, executant)
             while opened_by_blocked(target):
                 target = following(target, executant)
             for result in () if opened_by_blocked(i) else ("ok", "skip"):
                 add(s, result, DONE if s["kind"] == "end" or target >= len(steps) else ids[target])
-        if s.get("loop_to"):
-            add(s, "loop", s["loop_to"])
         if s.get("ask"):
             add(s, "blocked", s["ask"])
         if s["kind"] == "human-optional" and s.get("open_if") == "blocked" and s.get("loop_to"):
             add(s, "answer", s["loop_to"])
         rule = s.get("on_fail")
         if rule:
-            add(s, "fail", rule["to"])
             gate = next((x["id"] for x in steps[i + 1:] if x["kind"] == "human-gate"), None)
             add(s, "fail", (gate or WAIT) if rule.get("then") == "gate" else WAIT)
-        for r in s.get("on_reject", []):
-            add(s, "reject:" + r["label"], r["to"])
     return edges
 
 
@@ -282,8 +288,17 @@ class Linter:
                     for value in RESULT_RE.findall(tail):
                         if value not in ("ok", "skip", "loop", "fail", "blocked", "reject:<label>") and not value.startswith("reject:"):
                             self.add("error", "run-call", p, f"`run advance --result {value}` is not a result of the engine")
+        self.check_claude_run_list(subs)
         for sub in sorted(set(subs) - cited):
             self.add("error", "run-call", "assets/docs", f"`pilot.py run {sub}` exists but no skill or doc tells to run it")
+
+    def check_claude_run_list(self, subs):
+        """CLAUDE.md's `run (…)` list of the `pilot.py` paragraph names exactly the subcommands of `pilot.py run`."""
+        text = (self.root / "CLAUDE.md").read_text() if (self.root / "CLAUDE.md").exists() else ""
+        m = re.search(r"`run` \(([a-z, ]+)[:)]", text)
+        listed = set(re.split(r",\s*", m.group(1).strip())) if m else None
+        if listed is not None and listed != set(subs):
+            self.add("error", "run-call", "CLAUDE.md", f"lists the run commands {sorted(listed)} but `pilot.py run` has {sorted(subs)}")
 
     def check_labels(self, files):
         mod = load_pilot(self.root)

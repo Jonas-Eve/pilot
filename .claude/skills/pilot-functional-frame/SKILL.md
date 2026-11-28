@@ -1,7 +1,7 @@
 ---
 name: pilot-functional-frame
 description: "Creates or changes an entry of the project's functional frame: what the product does in shared terms (vision, vocabulary, the rules several behaviors have in common), kept in wiki/. \"<description>\" creates a new entry or changes one; --edit <id> \"<change>\" changes entry <id>; --remove <id> deletes an entry nothing cites. Runs the `functional-frame` workflow (PM leads the discussion, validator, code checks, judge, a gate, one PR); --remove is one PR with no run. Works no ticket. Behaviors are written by /pilot-need, personas by /pilot-persona, user flows by /pilot-user-flow; questions about the wiki are /pilot-wiki."
-argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id>"
+argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue>"
 disable-model-invocation: true
 ---
 
@@ -14,7 +14,7 @@ Run `python3 .pilot/pilot.py doctor --no-wiki` instead of the runner's first ste
 
 ## `"<description>"` and `--edit <id> "<change>"`
 
-Runs the **`functional-frame`** workflow: `python3 .pilot/pilot.py run start functional-frame` (no `--issue`: no ticket is worked), then the runner's loop.
+Runs the **`functional-frame`** workflow: `python3 .pilot/pilot.py run start functional-frame` (no `--issue`: no ticket is worked); `--resume <run issue>` is `run resume <issue>` instead, then the runner's loop.
 
 - **Intention.** The `start` step takes the human's text from the argument, else asks. First read what exists (`wiki show vision`, `wiki index --depth 1`, `wiki search` on the description): an entry that already covers it → say so and ask whether to change it instead.
 - **`--edit <id>`.** `wiki show <id>` first; the entry's text is part of the intention, the change is the description, and the run updates that id, never adds one. A `Behavior` entry is written by `/pilot-need`, a `Persona` by `/pilot-persona`, a `UserFlow` by `/pilot-user-flow`: point there and stop.

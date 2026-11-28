@@ -441,7 +441,6 @@ var EN={
 "Sans action":"No action",
 "Runs en cours":"Runs under way",
 "ouvert":"open",
-"échoué":"failed",
 " boucle":" loop",
 " avec la commande déjà écrite : appuyez sur Entrée pour l’envoyer. Vous pouvez aussi la copier dans une session déjà ouverte.":" with the command already written: press Enter to send it. You can also copy it into a session that is already open.",
 "Besoin produit":"Product need",
@@ -478,7 +477,6 @@ var EN={
 "réponse humaine à la question posée":"human answer to the question asked",
 "direction donnée par l’humain":"direction given by the human",
 "un humain doit lever la condition d’attente":"a human must lift the waiting condition",
-"run échoué à cette étape":"run failed at this step",
 "humain (gate)":"human (gate)",
 "humain (si besoin)":"human (if needed)",
 "validateur":"validator",
@@ -834,19 +832,18 @@ function wfTimeline(wid,run,t){
   var steps=wfStepsOf(wid); if(!steps)return null;
   var cur=-1, done=!!run&&run.state==='done', loops=(run&&run.loops)||{};
   if(run&&run.step)steps.forEach(function(x,i){if(x.id===run.step)cur=i;});
-  var failed=!!run&&run.state==='failed', waiting=!!run&&run.state==='waiting-human', q=run&&run.question?String(run.question):'';
+  var waiting=!!run&&run.state==='waiting-human', q=run&&run.question?String(run.question):'';
   var items=steps.map(function(x,i){
-    var st=done||(cur>-1&&i<cur)?'done':i===cur?'cur':'next', lp=Number(loops[x.id])||0, wait=st==='cur'&&waiting&&!failed;
+    var st=done||(cur>-1&&i<cur)?'done':i===cur?'cur':'next', lp=Number(loops[x.id])||0, wait=st==='cur'&&waiting;
     var sub=[h('span',{class:'chip'},KIND_LABEL[x.kind]||String(x.kind))].concat((Array.isArray(x.agents)?x.agents:[]).map(function(a){return h('span',{class:'chip acc'},personaName(a));}));
     if(lp)sub.push(h('span',{class:'chip warn'},lp+' boucle'+(lp>1?'s':'')));
-    if(st==='cur'&&failed)sub.push(h('span',{class:'note'},'run échoué à cette étape'));
     else if(wait&&q)sub.push(h('span',{class:'note'},'Attendu : '+q));
     else if(wait&&AWAITED[x.kind])sub.push(h('span',{class:'note'},'Attendu : '+AWAITED[x.kind]));
     else if(wait)sub.push(escNote(run.escalated));
     if(st==='cur'&&run&&run.branch&&!done)sub.push(branchNote(run.branch));
     return h('li',{class:st+(wait?' wait':''),'aria-current':st==='cur'?'step':null},
       h('span',{class:'mk','aria-hidden':'true'},st==='done'?'✓':st==='cur'?'●':'○'),
-      h('div',{},h('span',{class:'ti'},(i+1)+'. '+str(x.title,60)),' ',h('span',{class:'note'},st==='done'?'fait':st==='cur'?(failed?'échoué':wait?'attend un humain':'en cours'):'à venir')),
+      h('div',{},h('span',{class:'ti'},(i+1)+'. '+str(x.title,60)),' ',h('span',{class:'note'},st==='done'?'fait':st==='cur'?(wait?'attend un humain':'en cours'):'à venir')),
       h('div',{class:'sub'},sub));
   });
   var info=wfInfo(wid);
@@ -865,7 +862,7 @@ function moduleRuns(wids){
   var rs=runList().filter(function(r){return wids.indexOf(r.wf)>-1&&r.state!=='done';});
   return rs.length?h('section',{class:'list','aria-label':'Runs de ce module'},rs.map(runRow)):null;
 }
-var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'failed':['crit','échoué'],'open':['','ouvert']};
+var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'open':['','ouvert']};
 function runRow(r){
   var t=issueBy(r.n), info=wfInfo(r.wf), st=RUN_STATE[r.state]||['',r.state], loops=0, acts=[];
   var title=t?t.title.replace(/^run:\S+\s*/,''):'', waiting=r.state==='waiting-human', q=waiting&&r.question?String(r.question):'';

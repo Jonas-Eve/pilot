@@ -1279,7 +1279,7 @@ class Machine:
         """What a runner needs to run one step: no prose, only the fields that decide what to do."""
         keep = ("id", "n", "kind", "title", "actor", "agents", "task", "ask", "check", "judge", "questions", "open_if", "loop_to",
                 "alt_of", "on_fail", "on_reject", "in", "out")
-        return {k: step[k] for k in keep if k in step}
+        return {**{k: step[k] for k in keep if k in step}, **({"may_ask": True} if step.get("ask") else {})}
 
     @classmethod
     def step_out(cls, record, step):
@@ -1714,7 +1714,7 @@ class Machine:
     def migrate_labels(self, apply=False):
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
         status to `planned`. A prototype ticket, or any label with no equivalent, is only reported. Dry run unless `apply`."""
-        changes, unmapped = [], []
+        changes, unmapped, attention = [], [], []
         for raw in self.gh.open_issues():
             labels = set(normalize(raw)["labels"])
             add, remove, stuck = set(), set(), []
@@ -1740,11 +1740,25 @@ class Machine:
                 unmapped.append({"issue": raw["number"], "labels": stuck})
             if add or remove:
                 changes.append({"issue": raw["number"], "remove": sorted(remove), "add": sorted(add - labels)})
+                assigned = normalize(raw)["assignees"]
+                old_status = next((l[len("status:"):] for l in remove if l.startswith("status:")), None)
+                if "status:merged" in add and assigned:  # accept's pool takes unassigned tickets only: the assignee is cleared on apply
+                    attention.append({"issue": raw["number"], "code": "merged-assigned", "unassign": True,
+                                      "do": "its assignee is removed by --apply: the Recette pool only takes unassigned tickets"})
+                elif old_status in ("in-dev", "in-spec") and assigned:  # v5 work in progress has no run record
+                    attention.append({"issue": raw["number"], "code": "no-run",
+                                      "do": "no run record: `run resume` would say no-run; restart it with "
+                                            f"`pilot.py set {raw['number']} --status {'ready' if old_status == 'in-dev' else 'to-plan'} --unassign`"})
+                elif old_status == "changes-requested":
+                    attention.append({"issue": raw["number"], "code": "no-reclaim",
+                                      "do": "`reviewing` is reclaimed by no workflow: rebuild it with "
+                                            f"`pilot.py set {raw['number']} --status ready --unassign`, or leave it until its PR merges"})
         if apply:
+            unassign = {a["issue"] for a in attention if a.get("unassign")}
             for change in changes:
                 current = set(normalize(self.gh.get_issue(change["issue"]))["labels"])
-                self._write(change["issue"], current - set(change["remove"]) | set(change["add"]))
-        return {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped}
+                self._write(change["issue"], current - set(change["remove"]) | set(change["add"]), [] if change["issue"] in unassign else None)
+        return {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped, "attention": attention}
 
     def sync_labels(self):
         """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists."""

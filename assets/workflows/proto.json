@@ -221,7 +221,7 @@
    "id": "wait-design-system",
    "kind": "wait",
    "title": "Waiting for the design system",
-   "actor": "A script evaluates the condition at entry and at each resume request. Human F says \"it's good\" when the Design system workflow is finished",
+   "actor": "The runner evaluates the condition at entry and at each resume request. Human F says \"it's good\" when the Design system workflow is finished",
    "in": [
     [
      "VALIDATION",
@@ -296,7 +296,7 @@
    ],
    [
     "Where the design system blocks",
-    "The code check only establishes the list of elements outside the design system: it refuses nothing. The block comes from the waiting step: a script checks at entry that the \"to integrate\" elements exist in the design system, otherwise the run pauses, and the same check returns at each resume request. The proto is accepted, and thus readable by Need, only once these elements are integrated."
+    "The code check only establishes the list of elements outside the design system: it refuses nothing. The block comes from the waiting step: the runner checks at entry that the \"to integrate\" elements exist in the design system, otherwise the run pauses, and the same check returns at each resume request. The proto is accepted, and thus readable by Need, only once these elements are integrated."
    ],
    [
     "The designer proceeds, the human decides at the gate",

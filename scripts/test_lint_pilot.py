@@ -159,6 +159,10 @@ class LintTests(unittest.TestCase):
             self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
             self.assertFalse(self.errors("run-call"), text)
 
+    def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
+        self.edit("CLAUDE.md", lambda t: t.replace("advance, answer, park, restore, resume", "advance, resume", 1))
+        self.assertTrue(self.errors("run-call"))
+
     def test_the_repo_has_no_warning_either(self):
         self.assertEqual(lint.Linter(REPO).run(), [])  # sizes of the LLM-read files, orphans, unlisted skills
 

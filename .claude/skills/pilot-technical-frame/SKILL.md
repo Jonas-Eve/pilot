@@ -1,7 +1,7 @@
 ---
 name: pilot-technical-frame
 description: "Creates, changes, accepts or removes an entry of the project's technical frame: how the code is built (stack, structure, guidelines AIs and developers must respect), kept in architecture/. \"<rule>\" or --guideline \"<rule>\" creates a guideline; --edit <id> \"<change>\" changes entry <id>; --accept <id> puts a proposed entry in force; --remove <id> deletes an entry nothing cites. Runs the `technical-frame` workflow (architect leads the discussion, validator, code checks, judge, a first gate on the rule, then its implementation, a second gate, one PR); --remove is one PR with no run. Works no ticket; ADRs are written by /pilot-plan; questions about the architecture are /pilot-architecture."
-argument-hint: "\"<rule>\" | --guideline \"<rule>\" | --edit <id> \"<change>\" | --accept <id> | --remove <id>"
+argument-hint: "\"<rule>\" | --guideline \"<rule>\" | --edit <id> \"<change>\" | --accept <id> | --remove <id> | --resume <run issue>"
 disable-model-invocation: true
 ---
 
@@ -14,7 +14,7 @@ Run `python3 .pilot/pilot.py doctor --no-wiki` instead of the runner's first ste
 
 ## `"<rule>"`, `--guideline "<rule>"`, `--edit <id> "<change>"`, `--accept <id>`
 
-Runs the **`technical-frame`** workflow: `python3 .pilot/pilot.py run start technical-frame` (no `--issue`: no ticket is worked), then the runner's loop.
+Runs the **`technical-frame`** workflow: `python3 .pilot/pilot.py run start technical-frame` (no `--issue`: no ticket is worked); `--resume <run issue>` is `run resume <issue>` instead, then the runner's loop.
 
 - **Intention.** The human's text: the rule, or the change to entry `<id>` (`arch show <id>` first; a `superseded` entry is history, say so and stop), or, for `--accept`, the wish to put the `proposed` entry `<id>` in force. A free text with no flag is the same run; ask for the intention when none was given. An ADR is not written here: point at `/pilot-plan`.
 - Specific to it: the run ends by one PR, merged only after its second gate; the gates replace any separate acceptance.

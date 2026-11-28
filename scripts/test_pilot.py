@@ -2345,7 +2345,8 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                                 first = self.outcome(m.run_advance(again, "fail"))
                                 spent = self.land(m, wid, s["id"], data, loops={s["id"]: rule.get("max", 2)})
                                 last = self.outcome(m.run_advance(spent, "fail"))
-                                self.assertEqual(first, rule["to"])
+                                alt = next((x["id"] for x in steps if x.get("alt_of") == rule["to"]), None)
+                                self.assertEqual(first, alt if executant == "human" and alt else rule["to"])
                                 got = {first, last}
                             else:
                                 n = self.land(m, wid, s["id"], data)
@@ -2692,6 +2693,9 @@ class CrossSessionResumeTests(unittest.TestCase):
         out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
         self.assertEqual((out["state"], out["park"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
         self.assertNotIn("question", out)
+        self.assertTrue(out["signal"])  # no gate: the stop is signalled like a question, naming the way back
+        self.assertIn("needs-human", self.labels())
+        self.assertTrue(any(f"run resume {n}" in text for _n, text in self.gh.posted if "pilot:run" not in text))
         self.assertEqual(s1.ok("park", n)["parked"], True)  # the runner parks whenever `waiting-human` comes back
         before = s1.ok("show", n)
         self.end(s1)
@@ -2704,6 +2708,10 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2.ok("restore", n)
         self.assertEqual(s2.read("a.txt"), "one\ndraft line\n")
         self.assertEqual(resumed["assumptions"], before["assumptions"])
+        self.assertNotIn("needs-human", self.labels())  # `run resume` lifts the run's own flag
+        self.assertNotIn("escalated", resumed["data"])  # cleared, and kept in the history
+        self.assertEqual(resumed["history"][-1]["escalated"], {"from": "check", "failures": 3})
+        before["data"] = {k: v for k, v in before["data"].items() if k != "escalated"}
         self.kept(before, resumed)
         again = s2.ok("advance", n, "--result", "fail")  # counters are kept: no extra loops are granted
         self.assertEqual((again["state"], again["waiting"]["kind"]), ("waiting-human", "escalation"))
@@ -2911,6 +2919,89 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertTrue(s2.exists("wiki/frame.md"))
 
 
+class RunLifecycleTests(unittest.TestCase):
+    def test_a_step_that_may_ask_says_so_in_one_field_and_a_step_that_may_not_does_not(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        self.assertTrue(m.run_advance(n, "ok")["step"]["may_ask"])  # implement
+        self.assertNotIn("may_ask", m.run_advance(n, "ok")["step"])  # validate
+        self.assertTrue(pilot.run_workflow(types.SimpleNamespace(action="show", id="build", step="implement"))["step"]["may_ask"])
+        for wf in pilot.load_workflows().values():
+            for s in wf["steps"]:
+                self.assertEqual(pilot.Machine.step_view(s).get("may_ask", False), bool(s.get("ask")))
+
+    def accept(self, executant):
+        m, gh = machine([ticket(1, status="merged")])
+        n = m.run_start("accept", 1, data={"executant": executant})["run"]
+        for _ in range(4):
+            m.run_advance(n, "ok")  # eligibility, plan-cases, check, judge
+        return m, gh, n
+
+    def test_a_jump_back_to_the_ai_alternative_lands_on_the_human_one_when_the_human_executes(self):
+        for executant, executes in (("human", "run-human"), ("ai", "run-ai")):
+            m, gh, n = self.accept(executant)
+            self.assertEqual(m.run_show(n)["step"], executes)  # the forward path
+            self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "dossier")
+            self.assertEqual(m.run_advance(n, "fail")["step"]["id"], executes)  # on_fail of dossier
+            m.run_advance(n, "ok")
+            m.run_advance(n, "ok")  # judge-2
+            self.assertEqual(m.run_advance(n, "fail")["step"]["id"], executes)  # on_fail of judge-2
+            for _ in range(3):
+                m.run_advance(n, "ok")
+            self.assertEqual(m.run_show(n)["step"], "gate")
+            self.assertEqual(m.run_advance(n, "reject:execution")["step"]["id"], executes)  # on_reject of the gate
+            self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "dossier")  # and the forward path still skips the other
+
+    def test_a_finished_run_neither_ends_resumes_nor_answers_and_an_open_question_is_not_ended(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        m.run_advance(n, "blocked", question="Which one?")
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_end(n, "ok")
+        self.assertEqual(caught.exception.payload["reason"], "question-open")
+        self.assertEqual(m.run_show(n)["state"], "waiting-human")
+        m.run_answer(n, "that one")
+        m.run_end(n, "ok")
+        for call in (lambda: m.run_answer(n, "again"), lambda: m.run_resume(n)):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "run-done")
+        cid, record = m._run_comment(n)  # even a finished record that still carries a question reads as done first
+        record["question"] = {"step": "implement", "text": "?", "at": "x"}
+        m._run_write(n, cid, record)
+        for call in (lambda: m.run_answer(n, "again"), lambda: m.run_resume(n)):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "run-done")
+
+    def test_an_escalation_without_a_gate_is_signalled_and_resume_lifts_it(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        for _ in range(2):
+            m.run_advance(n, "ok")
+            m.run_advance(n, "fail")
+        m.run_advance(n, "ok")
+        out = m.run_advance(n, "fail")
+        self.assertEqual((out["state"], out["waiting"]["kind"], out["signal"]), ("waiting-human", "escalation", True))
+        self.assertIn("needs-human", names(gh.store[1]))
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_answer(n, "x")
+        self.assertEqual(caught.exception.payload["reason"], "no-question")
+        resumed = m.run_resume(n)
+        self.assertEqual((resumed["state"], "escalated" in resumed["data"]), ("running", False))
+        self.assertNotIn("needs-human", names(gh.store[1]))
+        m.flag(1, "paused by a human")  # a human's own flag still stops a resume
+        with self.assertRaises(pilot.Refused):
+            m.run_resume(n)
+
+    def test_the_failure_rule_names_gate_or_wait_only(self):
+        wfs = pilot.load_workflows()
+        wfs["build"]["steps"][3]["on_fail"]["then"] = "ask"
+        self.assertIn("bad-on-fail-then", {p["code"] for p in pilot.workflow_problems(wfs)})
+
+
 class TicketTests(unittest.TestCase):
     def test_a_ticket_is_created_at_a_status_its_level_has_and_linked_under_its_parent(self):
         m, gh = machine([issue(1, ["level:epic", "status:forming"])])
@@ -3008,6 +3099,19 @@ class LabelMigrationTests(unittest.TestCase):
         self.assertIn("status:dev-ready", names(gh.store[1]))  # a dry run writes nothing
         m.migrate_labels(apply=True)
         self.assertEqual(names(gh.store[1]), ["level:story", "status:ready", "type:feature"])
+
+    def test_what_a_migration_cannot_make_resumable_is_listed_and_a_merged_ticket_is_unassigned_on_apply(self):
+        m, gh = machine([issue(1, ["status:in-qa", "type:feature", "level:story"], assignees=["bot"]),
+                         issue(2, ["status:in-dev", "type:feature", "level:story"], assignees=["bot"]),
+                         issue(3, ["status:changes-requested", "type:feature", "level:task"], assignees=["bot"]),
+                         issue(4, ["status:in-dev", "type:feature", "level:story"])])  # unassigned: the pool takes it as it is
+        dry = m.migrate_labels()
+        got = {a["issue"]: a["code"] for a in dry["attention"]}
+        self.assertEqual(got, {1: "merged-assigned", 2: "no-run", 3: "no-reclaim"})
+        self.assertIn("set 2 --status ready --unassign", next(a["do"] for a in dry["attention"] if a["issue"] == 2))
+        self.assertEqual(gh.store[1]["assignees"], [{"login": "bot"}])  # a dry run writes nothing
+        m.migrate_labels(apply=True)
+        self.assertEqual((gh.store[1]["assignees"], gh.store[2]["assignees"]), ([], [{"login": "bot"}]))  # only the merged one is cleared
 
 
 class LabelsTests(unittest.TestCase):

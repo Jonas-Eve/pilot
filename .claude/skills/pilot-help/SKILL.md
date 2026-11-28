@@ -34,7 +34,7 @@ Then the optional modules: run `python3 .pilot/pilot.py module list` and give ea
 - resume behavior specific to it, if any;
 - two or three example invocations built from its `argument-hint`.
 
-**An agent name → agent mode.** Normalize the same way and match the installed `.claude/agents/pilot-*.md`. `dev` and `qa` also name commands: a bare match means the command; a leading `agent` token (`agent dev`) means the persona, and is accepted on any persona. On a match read the file and answer with:
+**An agent name → agent mode.** Normalize the same way and match the installed `.claude/agents/pilot-*.md`. A leading `agent` token (`agent dev`) is accepted on any persona. On a match read the file and answer with:
 - its stable identity: the judgment it brings;
 - its duties, one line each: for every task doc in its trailing list, the duty and which workflow step injects it (grep `.pilot/workflows/*.json` and the skills, never guess), and whether the persona is lead, validator or reviewer there;
 - a pointer to `/pilot-help <command>` for how a duty runs.
