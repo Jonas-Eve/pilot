@@ -276,6 +276,10 @@ def workflow_problems(wfs):
                     bad("unknown-ask", step, target=step["ask"])
                 elif asked["kind"] != "human-optional" or asked.get("open_if") != "blocked":
                     bad("ask-not-blocked-step", step, target=step["ask"])
+            if step.get("condition") and step["kind"] != "wait":
+                bad("condition-on-non-wait", step, kind=step["kind"])
+            if step.get("condition") and step["condition"] not in CONDITIONS:
+                bad("unknown-condition", step, condition=step["condition"])
             if step["kind"] == "check" and not step.get("check"):
                 bad("check-without-id", step)
             if step["kind"] == "judge" and not step.get("questions"):
@@ -347,6 +351,7 @@ def required_labels(wfs=None):
 
 
 CHECKS = pilot_checks.CHECKS  # check id -> function(Ctx) -> problems: one per `check` step of the workflows
+CONDITIONS = pilot_checks.CONDITIONS  # condition id -> function(Ctx) -> problems: what a `wait` step's `condition` waits for
 
 
 # What a v5 label becomes (`labels migrate`); a label with no entry has no equivalent and is reported.
@@ -449,7 +454,7 @@ LANG_WORDS = {
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
               "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant", "sessionStaleMinutes")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
@@ -472,6 +477,13 @@ def config_set(key, value, path=STATE_PATH):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
     if head == "executant" and value not in ("ai", "human"):
         raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
+    if head == "sessionStaleMinutes":
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            value = 0
+        if value < 1:
+            raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": "a whole number of minutes, 1 or more"})
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -756,6 +768,35 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def minutes_since(stamp):
+    """Whole minutes since an ISO stamp written by `now_iso`; None when it cannot be read."""
+    try:
+        then = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return max(0, int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds() // 60))
+
+
+DEFAULT_STALE_MINUTES = 30  # a run whose session was last seen longer ago is probably abandoned (`sessionStaleMinutes` overrides)
+
+
+def session_info(environ=None):
+    """Who is running this call, from the environment alone: {kind: ci|session|unknown, id, url, who}. `who` is only known in CI
+    (the actor); the caller completes it with the GitHub login. Never reads an email, an account or an organization."""
+    env = os.environ if environ is None else environ
+    if env.get("GITHUB_ACTIONS") == "true":
+        rid, repo = env.get("GITHUB_RUN_ID") or None, env.get("GITHUB_REPOSITORY")
+        server = (env.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+        return {"kind": "ci", "id": rid, "url": f"{server}/{repo}/actions/runs/{rid}" if rid and repo else None,
+                "who": env.get("GITHUB_ACTOR") or None}
+    remote = env.get("CLAUDE_CODE_REMOTE_SESSION_ID") or ""
+    if remote.startswith("cse_") and len(remote) > 4:
+        return {"kind": "session", "id": remote, "url": "https://claude.ai/code/session_" + remote[4:], "who": None}
+    if env.get("CLAUDE_CODE_SESSION_ID"):
+        return {"kind": "session", "id": env["CLAUDE_CODE_SESSION_ID"], "url": None, "who": None}  # a local CLI session has no web URL
+    return {"kind": "unknown", "id": None, "url": None, "who": None}
+
+
 SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
 
 
@@ -786,10 +827,30 @@ def git_identity():
     return {"GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
 
 
+SESSION_STATES = {"waiting-human": "waiting", "waiting": "waiting", "done": "ended"}  # run state -> session state (else `active`)
+
+
+def step_following(record, steps, i):
+    """The index of the step after `i` (an alternative the executant does not take is skipped; a human-optional step that only a
+    `blocked` result opens is skipped too)."""
+    def following(i):
+        j = i + 1
+        if j + 1 < len(steps) and steps[j + 1].get("alt_of") == steps[j]["id"]:  # entering alternatives: one runs
+            return j + 1 if record["data"].get("executant") == "human" else j
+        if j < len(steps) and steps[j].get("alt_of") == steps[i]["id"]:  # leaving the first alternative: skip the other
+            return j + 1
+        return j
+    target = following(i)
+    while target < len(steps) and steps[target]["kind"] == "human-optional" and steps[target].get("open_if") == "blocked":
+        target = following(target)
+    return target
+
+
 class Machine:
-    def __init__(self, gh, workflows=None, state_path=STATE_PATH):
+    def __init__(self, gh, workflows=None, state_path=STATE_PATH, environ=None):
         self.gh = gh
         self.state_path = state_path
+        self.environ = environ  # None: the process environment (`session_info`)
         self.wfs = workflows if workflows is not None else load_workflows()
         self._open = {}
         self._parent_bodies = {}
@@ -1069,6 +1130,7 @@ class Machine:
         doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
         doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
         doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
+        doc["sessionStaleMinutes"] = self.stale_minutes()  # after which a run's session is shown as probably gone
         while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
             del rows[max(1, len(rows) * 9 // 10):]
             doc["truncated"] = True
@@ -1272,13 +1334,91 @@ class Machine:
             event["escalated"] = record["data"]["escalated"]  # a check, judge or validator out of loops: the run waits for a human
         if record.get("result"):
             event["result"] = record["result"]  # a finished run's outcome (a prototype's accepted or rejected), shown by the dashboard
+        if record.get("wait"):
+            event["reason"] = record["wait"]["reason"]  # a coded wait condition not met yet
+        session = record.get("session")
+        if session:  # who is on the run, for the cockpit: never more than these fields
+            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "last_seen", "state")}
+            if session.get("answered_by"):
+                event["session"]["answered_by"] = session["answered_by"].get("who")
         return event
+
+    # ---- the session on a run, and the work saved after each step ------------------------------------------------
+    def stale_minutes(self):
+        """After this many minutes without a sign of life a session is probably gone (`sessionStaleMinutes`, default 30)."""
+        value = config_value("sessionStaleMinutes", self.state_path)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else DEFAULT_STALE_MINUTES
+
+    def _new_session(self, session_id=None, session_url=None):
+        info = session_info(self.environ)
+        try:
+            login = self.gh.me()
+        except (GhError, ValueError):
+            login = None
+        if session_id or session_url:
+            info["kind"] = "session" if info["kind"] == "unknown" else info["kind"]
+        info["id"], info["url"] = session_id or info["id"], session_url or info["url"]
+        now = now_iso()
+        return {"kind": info["kind"], "who": info["who"] or login, "id": info["id"], "url": info["url"],
+                "started": now, "last_seen": now, "state": "active"}
+
+    def _touch(self, record, fresh=None):
+        """The session block follows the run: a sign of life (`last_seen`) and the state its run implies. `fresh` replaces the
+        block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
+        session = record.get("session")
+        if fresh is not None or not session:
+            session = record["session"] = fresh or self._new_session()
+        if record["state"] != "answered":  # an answer does not own the run: its session stays as it was until someone resumes
+            session["state"] = SESSION_STATES.get(record["state"], "active")
+        session["last_seen"] = now_iso()
+
+    def _wait_condition(self, step):
+        """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
+        fn = pilot_checks.CONDITIONS.get(step.get("condition"))
+        if fn is None:
+            return []
+        return [p for p in fn(pilot_checks.Ctx(root=".", machine=self)) if not p.get("info")]
+
+    def _pass_waits(self, record, steps, target):
+        """From `target`, pass every wait step whose coded condition is met (recorded in the history); stop at one that is not met.
+        Returns (target, problems): problems is [] when the run goes on."""
+        while target is not None and target < len(steps) and steps[target]["kind"] == "wait" and steps[target].get("condition"):
+            problems = self._wait_condition(steps[target])
+            if problems:
+                return target, problems
+            record["history"].append({"step": steps[target]["id"], "result": "ok", "at": now_iso(), "auto": steps[target]["condition"]})
+            target = step_following(record, steps, target)
+        return target, []
+
+    def _hold(self, record, step, problems):
+        """The run waits for a coded condition: its state, the reason (the first problem's code) and since when."""
+        reason = problems[0]["code"]
+        since = (record.get("wait") or {}).get("since") if (record.get("wait") or {}).get("condition") == step["condition"] else None
+        record["state"] = "waiting"
+        record["wait"] = {"condition": step["condition"], "reason": reason, "since": since or now_iso(), "checked": now_iso()}
+        return {"kind": "condition", "step": step["id"], "condition": step["condition"], "reason": reason}
+
+    def checkpoint(self, number, record, step):
+        """The work saved after a step: `_save_work` on `pilot-run/<n>`, never failing the call. `nothing-to-park` when there is
+        no repository or nothing to save; else {ok, pushed, commit} (ok false with a reason when git refused)."""
+        try:
+            saved = self._save_work(number, record, step, always_push=False)
+        except Refused as err:
+            if err.payload.get("reason") == "not-a-git-repo":
+                return "nothing-to-park"
+            return {"ok": False, "reason": err.payload.get("reason"), "pushed": False, "commit": None}
+        except Exception as err:  # a checkpoint never fails the step that asked for it
+            return {"ok": False, "reason": f"error: {err}"[:200], "pushed": False, "commit": None}
+        if saved is None:
+            return "nothing-to-park"
+        return {"ok": True, "pushed": saved["pushed"], "commit": saved["commit"],
+                **({"push_error": saved["error"]} if saved["error"] else {})}
 
     @staticmethod
     def step_view(step):
         """What a runner needs to run one step: no prose, only the fields that decide what to do."""
         keep = ("id", "n", "kind", "title", "actor", "agents", "task", "ask", "check", "judge", "questions", "open_if", "loop_to",
-                "alt_of", "on_fail", "on_reject", "in", "out")
+                "alt_of", "on_fail", "on_reject", "condition", "in", "out")
         return {**{k: step[k] for k in keep if k in step}, **({"may_ask": True} if step.get("ask") else {})}
 
     @classmethod
@@ -1290,10 +1430,11 @@ class Machine:
             view["answers"] = answers
         return view
 
-    def run_start(self, workflow, issue=None, title=None, data=None):
+    def run_start(self, workflow, issue=None, title=None, data=None, session_id=None, session_url=None):
         wf = self._wf(workflow)
         record = {"v": 1, "workflow": workflow, "state": "running", "step": wf["steps"][0]["id"], "history": [], "loops": {},
-                  "assumptions": [], "data": data or {}, "started": now_iso()}
+                  "assumptions": [], "data": data or {}, "started": now_iso(),
+                  "session": self._new_session(session_id, session_url)}
         if issue is None:
             made = self.gh.create_issue(f"run:{workflow} {title or ''}".strip(), "A PILOT run. Its state is the JSON comment below.",
                                         [f"run:{workflow}"], [self.gh.me()])
@@ -1325,8 +1466,10 @@ class Machine:
         if assumption:
             record["assumptions"].append(assumption)
         record["data"].update(data or {})
+        self._touch(record)
+        checkpoint = self.checkpoint(number, record, record["step"])
         self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"]}
+        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
 
     def run_advance(self, number, result, note=None, question=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
@@ -1357,23 +1500,19 @@ class Machine:
                 return i + 1  # a jump back to the AI alternative lands on the human one when the human is the executant
             return i
 
-        def following(i):
-            j = i + 1
-            if j + 1 < len(steps) and steps[j + 1].get("alt_of") == steps[j]["id"]:  # entering alternatives: one runs
-                return j + 1 if record["data"].get("executant") == "human" else j
-            if j < len(steps) and steps[j].get("alt_of") == steps[i]["id"]:  # leaving the first alternative: skip the other
-                return j + 1
-            return j
-
-        def opened_by_blocked(i):
-            return i < len(steps) and steps[i]["kind"] == "human-optional" and steps[i].get("open_if") == "blocked"
-
+        held = None
+        if result == "ok" and cur["kind"] == "wait" and cur.get("condition"):  # a coded wait: the engine evaluates it, never the runner
+            problems = self._wait_condition(cur)
+            if problems:
+                record["history"].pop()
+                record["state"] = "waiting"
+                held = self._hold(record, cur, problems)
+                return self._advance_out(number, cid, record, steps, cur, result, index, held)
+        record.pop("wait", None)
         record["state"] = "running"
         target = None
         if result in ("ok", "skip"):
-            target = following(index)
-            while opened_by_blocked(target):
-                target = following(target)
+            target = step_following(record, steps, index)
             if cur["kind"] == "end":
                 record["state"] = "done"
                 target = None
@@ -1410,14 +1549,29 @@ class Machine:
             target = jump(rule["to"])
         else:
             raise Refused({"ok": False, "reason": "unknown-result", "expected": ["ok", "skip", "loop", "fail", "blocked", "reject:<label>"]})
+        if record["state"] == "running" and target is not None:
+            target, problems = self._pass_waits(record, steps, target)
+            if problems:
+                held = self._hold(record, steps[target], problems)
         if target is not None and target >= len(steps):
             record["state"], target = "done", None
         if target is not None:
             record["step"] = steps[target]["id"]
+        return self._advance_out(number, cid, record, steps, cur, result, target, held)
+
+    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None):
+        """Write the run after an advance (session, checkpoint) and build the call's answer."""
+        if held is not None:  # `target` is the index of the wait step the run holds at
+            target = next(i for i, s in enumerate(steps) if s["id"] == held["step"])
+            record["step"] = held["step"]
+        self._touch(record)
+        checkpoint = self.checkpoint(number, record, cur["id"])
         self._run_write(number, cid, record)
         out = {"ok": True, "run": number, "from": cur["id"], "state": record["state"], "loops": record["loops"],
-               "event": self._run_event(number, record, "advance:" + result)}
-        if record["state"] == "running" and target is not None:
+               "checkpoint": checkpoint, "event": self._run_event(number, record, "advance:" + result)}
+        if held is not None:
+            out["waiting"] = held
+        elif record["state"] == "running" and target is not None:
             out["step"] = self.step_out(record, steps[target])
         if record["state"] == "waiting-human":
             if record.get("question"):
@@ -1429,7 +1583,6 @@ class Machine:
                 out["escalated"] = record["data"].get("escalated")
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
                 out["signal"] = self._signal(number, record, True)
-            out["park"] = True  # the runner saves the work: `run park`
         return out
 
     def _signal(self, number, record, raised, answer=None):
@@ -1453,7 +1606,9 @@ class Machine:
 
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
-        the run back to `running` at the step the ask step loops to (the one that asked), which receives the answers."""
+        the run `answered` at the step the ask step loops to (the one that asked), which receives the answers. The answerer does
+        not own the run: only `answered_by` is recorded; the live session that asked goes on (its next advance makes the run
+        `running` again), else `run resume` does."""
         cid, record = self._run_comment(number)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
@@ -1471,15 +1626,24 @@ class Machine:
         del record["question"]
         if target.get("alt_of"):
             record["data"]["executant"] = "human"  # the AI executant asked: the human takes over
-        record["state"], record["step"] = "running", target["id"]
+        record["state"], record["step"] = "answered", target["id"]
+        session = record.get("session")
+        if not session:  # a run recorded before sessions existed
+            session = record["session"] = {"kind": "unknown", "who": None, "id": None, "url": None, "started": None,
+                                           "last_seen": None, "state": "waiting"}
+        try:
+            session["answered_by"] = {"who": self.gh.me(), "at": now_iso()}
+        except (GhError, ValueError):
+            session["answered_by"] = {"who": None, "at": now_iso()}
         self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "state": "running", "step": self.step_out(record, target),
+        return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
                 "signal": self._signal(number, record, False, text.strip()), "event": self._run_event(number, record, "answer")}
 
-    def run_park(self, number):
-        """Save the working tree of a run that waits or ends the session: one commit on `pilot-run/<n>` (built from the whole
-        working tree without touching the current branch or index), pushed when a remote exists. Recorded in the run."""
-        cid, record = self._run_comment(number)
+    def _save_work(self, number, record, step, always_push=True):
+        """Save the working tree of a run: one commit on `pilot-run/<n>` (built from the whole working tree without touching the
+        current branch or index), pushed when a remote exists, and recorded in `record` (the caller writes it). None when there is
+        nothing to save. Raises Refused where git cannot (`not-a-git-repo`, `no-commit`, `restore-first`). An already pushed
+        branch is not pushed again unless `always_push`."""
         branch = f"pilot-run/{number}"
         if git("rev-parse", "--is-inside-work-tree").returncode:
             raise Refused({"ok": False, "reason": "not-a-git-repo"})
@@ -1503,24 +1667,36 @@ class Machine:
         base = tip or head
         committed = False
         if tree != git_out("rev-parse", f"{head}^{{tree}}") and tree != git_out("rev-parse", f"{base}^{{tree}}"):
-            message = f"wip(run {number}): {record['workflow']} {record['step']}"
+            message = f"wip(run {number}): {record['workflow']} {step}"
             commit = git_out("commit-tree", tree, "-p", base, "-m", message, env=git_identity(), check=True)
             git("update-ref", f"refs/heads/{branch}", commit, check=True)
             tip, committed = commit, True
         if not tip:
-            return {"ok": True, "run": number, "parked": False, "reason": "nothing-to-park"}
+            return None
         pushed, error = False, None
         if git("remote", "get-url", "origin").returncode:
             error = "no-remote"
+        elif not always_push and not committed and (record.get("parked") or {}).get("pushed") and record.get("commit") == tip:
+            pushed = True  # saved and pushed by an earlier step: nothing new to send
         else:
             done = git("push", "-u", "origin", branch)
             pushed, error = done.returncode == 0, (done.stderr.strip()[-300:] if done.returncode else None)
         record.update({"branch": branch, "commit": tip, "parked": {"at": now_iso(), "step": record["step"], "pushed": pushed}})
+        return {"branch": branch, "commit": tip, "committed": committed, "pushed": pushed, "error": error}
+
+    def run_park(self, number):
+        """Save the working tree on demand (a session that ends with no step to advance): `_save_work`, recorded in the run.
+        Every `run advance` and `run note` already does it, so this is only the explicit form."""
+        cid, record = self._run_comment(number)
+        saved = self._save_work(number, record, record["step"])
+        if saved is None:
+            return {"ok": True, "run": number, "parked": False, "reason": "nothing-to-park"}
+        self._touch(record)
         self._run_write(number, cid, record)
-        out = {"ok": True, "run": number, "parked": True, "branch": branch, "commit": tip, "committed": committed, "pushed": pushed,
-               "event": self._run_event(number, record, "park")}
-        if error:
-            out["push_error"] = error
+        out = {"ok": True, "run": number, "parked": True, "branch": saved["branch"], "commit": saved["commit"],
+               "committed": saved["committed"], "pushed": saved["pushed"], "event": self._run_event(number, record, "park")}
+        if saved["error"]:
+            out["push_error"] = saved["error"]
         return out
 
     def run_restore(self, number):
@@ -1573,9 +1749,11 @@ class Machine:
             how = "merge"
         return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
 
-    def run_resume(self, number):
+    def run_resume(self, number, session_id=None, session_url=None, force=False):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. Refused while
-        a question of the run is open (`run answer` closes it), or while a ticket carries a `needs-human` that is not one."""
+        a question of the run is open (`run answer` closes it), while a ticket carries a `needs-human` that is not one, and while
+        another session is on the run (`session-active`: active and seen within `sessionStaleMinutes`) unless `force`. The caller's
+        session takes the run. A run held by a coded wait condition stays `waiting` with its reason until it is met."""
         raw = self.gh.get_issue(number)
         if raw is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
@@ -1594,13 +1772,36 @@ class Machine:
         stopped = record["state"] == "waiting-human"  # no question: an escalation, whose flag is the run's own
         if "needs-human" in issue["labels"] and not stopped:  # a flag that is not a run's: only a human removes it
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        fresh = self._new_session(session_id, session_url)
+        held = record.get("session") or {}
+        age = minutes_since(held.get("last_seen"))
+        if (held.get("state") == "active" and not force and age is not None and age <= self.stale_minutes()
+                and not (held.get("id") and held.get("id") == fresh["id"])):
+            raise Refused({"ok": False, "reason": "session-active", "run": number, "who": held.get("who"), "kind": held.get("kind"),
+                           "url": held.get("url"), "last_seen": held.get("last_seen"), "minutes": age,
+                           "hint": f"a session was on this run {age} min ago (stale after {self.stale_minutes()}); `--force` only if it is gone"})
         if stopped and record["data"].get("escalated"):
             record["history"].append({"step": record["step"], "result": "resume", "at": now_iso(), "escalated": record["data"].pop("escalated")})
         record["state"] = "running"
+        steps = self._wf(record["workflow"])["steps"]
+        index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
+        waiting = None
+        target, problems = self._pass_waits(record, steps, index)  # a wait step: re-evaluated now
+        if problems:
+            waiting = self._hold(record, steps[target], problems)
+        else:
+            record.pop("wait", None)
+            if target >= len(steps):
+                record["state"] = "done"
+            else:
+                record["step"] = steps[target]["id"]
+        self._touch(record, fresh)
         self._run_write(number, cid, record)
         if stopped and "needs-human" in issue["labels"]:
             self._signal(number, record, False, "resumed by a human")
         shown = self.run_show(number)
+        if waiting:
+            shown["waiting"], shown["current"] = waiting, None
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
         return {**shown, "event": self._run_event(number, record, "resume")}
@@ -1613,6 +1814,8 @@ class Machine:
             raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
                            "hint": "`pilot.py run answer` first"})
         record.update({"state": "done", "ended": now_iso(), "result": result, "step": record["step"]})
+        record.pop("wait", None)
+        self._touch(record)
         if data:
             record["record"] = data
         self._run_write(number, cid, record)
@@ -2967,6 +3170,8 @@ def build_parser():
     w.add_argument("--issue", type=int, help="the ticket it works (default: a new `run` issue)")
     w.add_argument("--title")
     w.add_argument("--data", help="JSON object kept in the run (e.g. the executant)")
+    w.add_argument("--session-id", help="overrides the id the environment gives the session")
+    w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("issue", type=int)
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
@@ -2987,6 +3192,9 @@ def build_parser():
     w.add_argument("issue", type=int)
     w = rs.add_parser("resume", parents=[common])
     w.add_argument("issue", type=int)
+    w.add_argument("--session-id", help="overrides the id the environment gives the session")
+    w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    w.add_argument("--force", action="store_true", help="take the run although another session was seen on it recently")
     w = rs.add_parser("end", parents=[common])
     w.add_argument("issue", type=int)
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
@@ -3241,7 +3449,8 @@ def run_runs(args, gh):
     machine = Machine(gh)
     cmd = args.run_cmd
     if cmd == "start":
-        return machine.run_start(args.workflow, args.issue, args.title, json.loads(args.data) if args.data else None)
+        return machine.run_start(args.workflow, args.issue, args.title, json.loads(args.data) if args.data else None,
+                                 args.session_id, args.session_url)
     if cmd == "show":
         return machine.run_show(args.issue)
     if cmd == "note":
@@ -3255,7 +3464,7 @@ def run_runs(args, gh):
     if cmd == "restore":
         return machine.run_restore(args.issue)
     if cmd == "resume":
-        return machine.run_resume(args.issue)
+        return machine.run_resume(args.issue, args.session_id, args.session_url, args.force)
     record = None
     if args.record:
         with open(args.record, encoding="utf-8") as handle:

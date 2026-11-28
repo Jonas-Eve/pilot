@@ -346,6 +346,10 @@ var EN={
 "Recherche":"Search",
 "Rejeter":"Reject",
 "Reprendre":"Resume",
+"Ouvrir la session":"Open the session",
+"Voir le run":"View the run",
+"réponse enregistrée":"answer recorded",
+"en attente d’une condition":"waiting for a condition",
 "Retirer le filtre ":"Remove the filter ",
 "Rien de défini pour l’instant.":"Nothing defined yet.",
 "Règles":"Rules",
@@ -665,7 +669,7 @@ function normSnap(i){var t={n:i.n,title:i.t||'(sans titre)',labels:i.l||[],updat
 function pickSnapshot(){
   var s=S.snaps[snapId(S.repo)];
   if(!s){S.gh={state:'empty',msg:'Aucun instantané pour '+S.repo+'.',live:[],at:null};return;}
-  S.gh={state:'live',msg:'',live:(s.issues||[]).map(normSnap),at:s.at,total:s.total,truncated:!!s.truncated,modules:(s.modules&&typeof s.modules==='object'&&!Array.isArray(s.modules))?s.modules:null,workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:(s.workflowSteps&&typeof s.workflowSteps==='object'&&!Array.isArray(s.workflowSteps))?s.workflowSteps:null,workflowPatterns:(s.workflowPatterns&&typeof s.workflowPatterns==='object'&&!Array.isArray(s.workflowPatterns))?s.workflowPatterns:null};
+  S.gh={state:'live',msg:'',live:(s.issues||[]).map(normSnap),at:s.at,total:s.total,truncated:!!s.truncated,modules:(s.modules&&typeof s.modules==='object'&&!Array.isArray(s.modules))?s.modules:null,workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:(s.workflowSteps&&typeof s.workflowSteps==='object'&&!Array.isArray(s.workflowSteps))?s.workflowSteps:null,workflowPatterns:(s.workflowPatterns&&typeof s.workflowPatterns==='object'&&!Array.isArray(s.workflowPatterns))?s.workflowPatterns:null,sessionStaleMinutes:Number(s.sessionStaleMinutes)>0?Number(s.sessionStaleMinutes):0};
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
 }
 function watchSnapshots(){
@@ -744,7 +748,7 @@ function workGroup(t){
   if(k==='hold')return 'pause';
   if(r&&r.state!=='done'){if(r.state==='waiting-human')return 'human';} /* a run's record decides; its ticket's needs-human is only the signal of an open question */
   else if(k==='human')return 'human';
-  if(['planning','building','reviewing'].indexOf(t.status)>-1||(r&&r.state==='running'))return 'going';
+  if(['planning','building','reviewing'].indexOf(t.status)>-1||(r&&(r.state==='running'||r.state==='answered')))return 'going';
   return k==='none'?'idle':'queue';
 }
 function workItem(t){var since=has(t,'needs-human')&&t.nh?t.nh:enteredAt(t); return {t:t,group:workGroup(t),ms:stageMs(since)};}
@@ -793,13 +797,47 @@ function wfPanel(t){
 /* the runs under way: those the events say are not done, and the open run issues no event has spoken of yet */
 function runList(){
   var out=[], seen={};
-  Object.keys(S.runs).forEach(function(k){var e=S.runs[k]; seen[e.n]=1; if(e.state!=='done')out.push({n:e.n,wf:e.workflow,step:e.step,state:e.state,loops:e.loops||{},at:e.at,question:e.question||'',branch:e.branch||'',escalated:e.escalated||null});});
+  Object.keys(S.runs).forEach(function(k){var e=S.runs[k]; seen[e.n]=1; if(e.state!=='done')out.push({n:e.n,wf:e.workflow,step:e.step,state:e.state,loops:e.loops||{},at:e.at,question:e.question||'',branch:e.branch||'',escalated:e.escalated||null,session:e.session||null,reason:e.reason||''});});
   issues().forEach(function(t){if(t.run&&!seen[t.n])out.push({n:t.n,wf:t.run,step:'',state:'open',loops:{},at:t.updated});});
   return out.sort(function(a,b){return String(b.at).localeCompare(String(a.at));});
 }
 /* ---------- the workflow timeline: the steps of the run's workflow (from the snapshot's `workflowSteps`) done, current and upcoming, who acts at each, what is awaited ---------- */
 var KIND_LABEL={'human-start':'humain','human-gate':'humain (gate)','human-optional':'humain (si besoin)','agent':'agent','validator':'validateur','judge':'juge','check':'contrôle','wait':'attente','end':'fin'};
 var AWAITED={'human-gate':'décision humaine à ce gate','human-optional':'réponse humaine à la question posée','human-start':'direction donnée par l’humain','wait':'un humain doit lever la condition d’attente'};
+/* ---------- the session on a run (the `session` of its events): who is on it, how recently, and what that allows: no second session beside a live one ---------- */
+function staleMin(){var v=S.gh&&Number(S.gh.sessionStaleMinutes); return v>0?v:30;}
+function agoL(iso){return LANG==='fr'?ago(iso):tr(ago(iso));}
+/* the viewer's own session: the login of the session is the one typed in "Mon identifiant GitHub", whatever the case */
+function mineS(s){return !!(S.me&&s&&s.who&&String(s.who).toLowerCase()===String(S.me).toLowerCase());}
+/* answered | waiting | ended | active (seen within the threshold) | stale (active, not seen for longer); null: finished, or no session recorded */
+function sess(r){
+  var s=r&&r.session; if(!r||r.state==='done'||!s||typeof s!=='object')return null;
+  var d=(Date.now()-new Date(s.last_seen).getTime())/60000, st;
+  if(r.state==='answered')st='answered';
+  else if(r.state==='waiting-human'||r.state==='waiting'||s.state==='waiting')st='waiting';
+  else if(s.state==='ended')st='ended';
+  else st=isFinite(d)&&d<=staleMin()?'active':'stale';
+  return {st:st,s:s,mine:mineS(s)};
+}
+function sessChip(r){
+  var v=sess(r); if(!v)return null; var s=v.s, who=s.who?' · @'+s.who:'', ci=s.kind==='ci', at=s.last_seen?' · '+agoL(s.last_seen):'', txt, cls='';
+  if(v.st==='active'){cls=' acc';txt=ci?L('exécution CI en cours','CI run under way')+who+at:L('session en cours','session under way')+who+at;}
+  else if(v.st==='waiting'){cls=' warn';txt=r.state==='waiting'?L('run en attente d’une condition','run waiting for a condition'):ci?L('exécution CI en attente d’une réponse','CI run waiting for an answer'):L('session en attente d’une réponse','session waiting for an answer');}
+  else if(v.st==='answered'){cls=' ok';txt=L('réponse enregistrée, en attente d’une session','answer recorded, waiting for a session');}
+  else if(v.st==='ended'){txt=L('session terminée','session ended')+at;}
+  else{txt=(ci?L('exécution CI probablement terminée','CI run probably ended'):L('session probablement terminée','session probably ended'))+at;}
+  return h('span',{class:'chip'+cls,'data-session':v.st,title:s.kind==='ci'?'CI':s.kind==='session'?'session Claude Code':''},txt);
+}
+/* the buttons of a run: the viewer's own live session opens, a CI run is seen, a question is answered (secondary where the viewer owns the session), a run nobody works resumes; a live session offers no resume */
+function runActs(n,run,resumeBtn){
+  var v=sess(run), q=runQ(n), acts=[], alive=v&&(v.st==='active'||v.st==='waiting');
+  if(alive&&v.mine&&v.s.url&&v.s.kind!=='ci')acts.push(h('a',{class:'btn primary','data-act':'open-session',href:v.s.url,target:'_blank',rel:'noopener'},'Ouvrir la session'));
+  if(v&&v.s.kind==='ci'&&v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));
+  if(q){acts.push(answerToggle(n,!(v&&v.mine)));return acts;}
+  if(v&&v.st==='active')return acts;
+  var b=resumeBtn?resumeBtn():null; if(b)acts.push(b);
+  return acts;
+}
 /* a run waiting on a human is a question (its record carries the text) or an escalation (a check, judge or validator out of loops); its draft sits on a branch */
 function runQ(n){var r=S.runs[n]; return r&&r.state==='waiting-human'&&r.question?String(r.question):'';}
 function runBranch(n){var r=S.runs[n]; return r&&r.state!=='done'&&r.branch?String(r.branch):'';}
@@ -822,9 +860,9 @@ function answerPanel(n,q){
     h('p',{class:'note'},'La commande est écrite, pas envoyée. Une fois la réponse enregistrée dans le run, il reprend de lui-même depuis son enregistrement.'),
     cmdEl,h('div',{class:'refresh'},open,copy));
 }
-function answerToggle(n){
+function answerToggle(n,primary){
   var o=S.ans[n]||(S.ans[n]={open:false,text:''});
-  return h('button',{class:'btn primary',type:'button','aria-expanded':String(!!o.open),onclick:function(){o.open=!o.open;render();if(o.open)setTimeout(function(){var t=document.getElementById('ans'+n);if(t)t.focus();},0);}},'Répondre');
+  return h('button',{class:'btn'+(primary===false?'':' primary'),type:'button','aria-expanded':String(!!o.open),onclick:function(){o.open=!o.open;render();if(o.open)setTimeout(function(){var t=document.getElementById('ans'+n);if(t)t.focus();},0);}},'Répondre');
 }
 function wfStepsOf(wid){var w=S.gh&&S.gh.workflowSteps; return w&&Array.isArray(w[wid])&&w[wid].length?w[wid]:null;}
 function personaName(p){for(var i=0;i<AGENTS.length;i++)if(AGENTS[i][0]===p)return AGENTS[i][1];return String(p);}
@@ -832,12 +870,13 @@ function wfTimeline(wid,run,t){
   var steps=wfStepsOf(wid); if(!steps)return null;
   var cur=-1, done=!!run&&run.state==='done', loops=(run&&run.loops)||{};
   if(run&&run.step)steps.forEach(function(x,i){if(x.id===run.step)cur=i;});
-  var waiting=!!run&&run.state==='waiting-human', q=run&&run.question?String(run.question):'';
+  var waiting=!!run&&(run.state==='waiting-human'||run.state==='waiting'), q=run&&run.question?String(run.question):'';
   var items=steps.map(function(x,i){
     var st=done||(cur>-1&&i<cur)?'done':i===cur?'cur':'next', lp=Number(loops[x.id])||0, wait=st==='cur'&&waiting;
     var sub=[h('span',{class:'chip'},KIND_LABEL[x.kind]||String(x.kind))].concat((Array.isArray(x.agents)?x.agents:[]).map(function(a){return h('span',{class:'chip acc'},personaName(a));}));
     if(lp)sub.push(h('span',{class:'chip warn'},lp+' boucle'+(lp>1?'s':'')));
     else if(wait&&q)sub.push(h('span',{class:'note'},'Attendu : '+q));
+    else if(wait&&run.state==='waiting'&&run.reason)sub.push(h('span',{class:'note'},L('Attendu : ','Awaiting: ')+(REASON_FR[run.reason]?L(REASON_FR[run.reason][0],REASON_FR[run.reason][1]):run.reason)));
     else if(wait&&AWAITED[x.kind])sub.push(h('span',{class:'note'},'Attendu : '+AWAITED[x.kind]));
     else if(wait)sub.push(escNote(run.escalated));
     if(st==='cur'&&run&&run.branch&&!done)sub.push(branchNote(run.branch));
@@ -862,21 +901,23 @@ function moduleRuns(wids){
   var rs=runList().filter(function(r){return wids.indexOf(r.wf)>-1&&r.state!=='done';});
   return rs.length?h('section',{class:'list','aria-label':'Runs de ce module'},rs.map(runRow)):null;
 }
-var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'open':['','ouvert']};
+var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
+var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project']};
 function runRow(r){
   var t=issueBy(r.n), info=wfInfo(r.wf), st=RUN_STATE[r.state]||['',r.state], loops=0, acts=[];
   var title=t?t.title.replace(/^run:\S+\s*/,''):'', waiting=r.state==='waiting-human', q=waiting&&r.question?String(r.question):'';
   Object.keys(r.loops).forEach(function(k){loops+=Number(r.loops[k])||0;});
-  if(q)acts.push(answerToggle(r.n));
-  else if(info&&info[2]&&(r.state!=='running'||(t&&has(t,'can-resume'))))acts.push(openLink(info[1]+' --resume '+r.n,'Reprendre',true));
+  var sv=sess(r);
+  acts=runActs(r.n,r,function(){return info&&info[2]&&(r.state!=='running'||(t&&has(t,'can-resume'))||(sv&&sv.st==='stale'))?openLink(info[1]+' --resume '+r.n,'Reprendre',true):null;});
   acts.push(wfButton('r'+r.n,r.wf));
   return h('div',{class:'row'+(waiting?' flag':'')},
     h('div',{class:'main'},
       h('div',{class:'t'},h('span',{class:'num'},'#'+r.n+' '),title||(info?L(info[3],info[4]):r.wf)),
-      h('div',{class:'meta'},h('span',{class:'chip acc'},info?L(info[3],info[4]):r.wf),wfI(r.wf),h('span',{class:'chip '+st[0]},st[0]==='warn'?h('span',{class:'dot'}):null,st[1]),
+      h('div',{class:'meta'},h('span',{class:'chip acc'},info?L(info[3],info[4]):r.wf),wfI(r.wf),h('span',{class:'chip '+st[0]},st[0]==='warn'?h('span',{class:'dot'}):null,st[1]),sessChip(r),
         r.step?h('span',{class:'chip'},r.step):null,loops?h('span',{class:'chip'},loops+' boucle'+(loops>1?'s':'')):null,
         t&&has(t,'can-resume')?h('span',{class:'chip'},FLAG_FR['can-resume']):null,h('span',{class:'note'},ago(r.at))),
       q?h('p',{class:'note'},h('strong',{},'Question : '),q):waiting?h('p',{class:'note'},escNote(r.escalated)):null,
+      r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),REASON_FR[r.reason]?L(REASON_FR[r.reason][0],REASON_FR[r.reason][1]):r.reason):null,
       branchNote(r.branch)),
     h('div',{class:'acts'},acts),
     q?answerPanel(r.n,q):null,
@@ -920,8 +961,8 @@ function flagChips(t){
   return out;
 }
 function actButtons(t,a,full){
-  var acts=[];
-  if(runQ(t.n)){acts.push(answerToggle(t.n));}
+  var acts=[], run=S.runs[t.n], v=sess(run);
+  if(runQ(t.n)||(v&&v.st==='active')){acts=runActs(t.n,run,null);}
   else if(a.kind==='run'){acts.push(openLink(a.cmd,a.label,full)); if(full)acts.push(h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(a.cmd,e.target);}},'Copier'));}
   else if(full)acts.push(ghLink(t,'Voir sur GitHub'));
   if(t.r)acts.push(h('a',{class:'btn ghost',href:'https://github.com/'+S.repo+'/pull/'+t.r,target:'_blank',rel:'noopener'},'PR #'+t.r));
@@ -936,10 +977,11 @@ function stageOpen(k,n){
   var r=ROLE_STAGES[S.role]; return !r||r.indexOf(k)>-1;
 }
 function setStage(k,v){(S.so[S.role]=S.so[S.role]||{})[k]=v;}
-/* a card is a number, a title (the link to the ticket's page), at most one chip, and at most one action; the rest is on the ticket's page. The status is the column. */
+/* a card is a number, a title (the link to the ticket's page), its flag and session chips, and at most one action; the rest is on the ticket's page. The status is the column. */
 function cardAction(t){
-  var a=actionFor(t);
-  if(runQ(t.n))return h('button',{class:'btn primary',type:'button',onclick:function(){(S.ans[t.n]=S.ans[t.n]||{open:false,text:''}).open=true;location.hash='#file/'+t.n;}},'Répondre');
+  var a=actionFor(t), v=sess(S.runs[t.n]);
+  if(runQ(t.n))return h('button',{class:'btn'+(v&&v.mine?'':' primary'),type:'button',onclick:function(){(S.ans[t.n]=S.ans[t.n]||{open:false,text:''}).open=true;location.hash='#file/'+t.n;}},'Répondre');
+  if(v&&v.st==='active')return v.mine&&v.s.url&&v.s.kind!=='ci'?h('a',{class:'btn primary','data-act':'open-session',href:v.s.url,target:'_blank',rel:'noopener'},'Ouvrir la session'):v.s.kind==='ci'&&v.s.url?h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'):null; /* a live session: no second one is encouraged */
   if(a.kind==='run')return openLink(a.cmd,a.label,false);
   return null;
 }
@@ -947,12 +989,13 @@ function boardCard(r,child){
   var t=r.t, flag=has(t,'needs-human'), epic=has(t,'level:epic'), on=S.epic===t.n, par=parentsOf(t)[0], d=t.k&&t.k[1]?Math.round(100*t.k[0]/t.k[1]):0, act;
   if(epic)act=h('button',{class:'btn'+(on?' primary':''),type:'button','aria-pressed':String(on),onclick:function(){S.epic=on?0:t.n;render();}},on?'Tout afficher':'Filtrer sur cette epic');
   else act=cardAction(t);
-  var q=runQ(t.n), showMeta=flag||q||t.k||par;
+  var q=runQ(t.n), sc=sessChip(S.runs[t.n]), showMeta=flag||q||sc||t.k||par;
   return h('div',{class:'card g-'+r.group+(flag?' flag':'')+(child?' child':'')+(epic?' epic':'')+(on?' sel':'')},
     h('div',{class:'t'},h('a',{href:'#file/'+t.n},h('span',{class:'num mono'},'#'+t.n+' '),t.title)),
     t.k&&t.k[1]?h('div',{class:'bar',role:'img','aria-label':t.k[0]+'/'+t.k[1]+' terminés'},h('i',{style:'width:'+d+'%'})):null,
     showMeta?h('div',{class:'meta2'},
       flag?h('span',{class:'chip warn',title:FLAG_FR['needs-human']},h('span',{class:'dot'}),FLAG_FR['needs-human']):null,
+      sc,
       t.k?h('span',{class:'prog'},t.k[0]+'/'+t.k[1]):null,
       q?h('span',{class:'note q',title:q},h('strong',{},'Question : '),str(q,90)+(q.length>90?'…':'')):null,
       par?h('a',Object.assign({class:'up',href:parentHref(par),title:par.title},par.missing?{target:'_blank',rel:'noopener'}:{}),'↑ #'+par.n):null):null,
@@ -1063,8 +1106,9 @@ function ticketRow(t,withLevel,depth,extra){
       h('div',{class:'meta'},withLevel&&lab(t,'level:')?h('span',{class:'chip'},LEVEL_FR[lab(t,'level:')]||lab(t,'level:')):null,ticketChips(t),
         t.assignee?h('span',{class:'chip'+(S.me&&t.assignee===S.me?' acc':'')},'@'+t.assignee):null,
         t.k?h('span',{class:'chip'},t.k[0]+'/'+t.k[1]+' terminés'):null,
+        sessChip(S.runs[t.n]),
         h('span',{class:'note'},ago(t.updated)),
-        a.kind==='run'&&!runQ(t.n)?h('span',{class:'cmd'},a.cmd):null),
+        a.kind==='run'&&!runQ(t.n)&&!(sess(S.runs[t.n])||{}).st?h('span',{class:'cmd'},a.cmd):null),
       runQ(t.n)?h('p',{class:'note'},h('strong',{},'Question : '),runQ(t.n)):null,
       branchNote(runBranch(t.n)),
       extra||null),
@@ -1317,10 +1361,9 @@ function protoFrame(n,full){
 }
 /* what a prototype offers: resume or reject while it is under way, the need once it is finished (unless rejected), its mockup */
 function protoRow(e){
-  var m=e.meta, n=e.n, open=!!S.protoOpen[n], hasHtml=Math.floor(Number(m.parts)||0)>0, acts=[];
+  var m=e.meta, n=e.n, r=S.runs[n], open=!!S.protoOpen[n], hasHtml=Math.floor(Number(m.parts)||0)>0, acts=[];
   if(e.group==='encours'){
-    if(runQ(n))acts.push(answerToggle(n));
-    else acts.push(openLink('/pilot-proto --resume '+n,'Reprendre',true));
+    acts=runActs(n,r,function(){return openLink('/pilot-proto --resume '+n,'Reprendre',true);});
     acts.push(openLink('/pilot-proto '+n+' --reject','Rejeter'));
   }else if(e.result!=='rejected')acts.push(openLink('/pilot-need --proto '+n,'Lancer le besoin',true));
   if(hasHtml)acts.push(h('button',{class:'btn ghost',type:'button',onclick:function(){location.hash='#proto/'+n;}},'Plein écran'));
@@ -1331,6 +1374,7 @@ function protoRow(e){
       h('div',{class:'meta'},
         e.result==='accepted'?h('span',{class:'chip ok'},'accepté'):e.result==='rejected'?h('span',{class:'chip crit'},'rejeté'):null,
         e.group==='encours'?h('span',{class:'chip '+(e.flag||e.state==='waiting-human'?'warn':'acc')},(RUN_STATE[e.state]||RUN_STATE.open)[1]):null,
+        e.group==='encours'?sessChip(r):null,
         h('span',{class:'note'},ago(m.at)),
         hasHtml?null:h('span',{class:'note'},'Pas de maquette enregistrée')),
       runQ(n)?h('p',{class:'note'},h('strong',{},'Question : '),runQ(n)):null,
@@ -1783,6 +1827,7 @@ function vQuestionsHelp(){
   var a=askers();
   return h('div',{},
     h('p',{},L('Une étape d’agent dont la donnée du workflow porte « ask » peut poser une question quand un choix n’est couvert par aucune décision : le run s’arrête, le travail est sauvegardé sur une branche pilot-run/<n°>, et la question s’affiche sur le run, la carte et la frise. La réponse se donne dans le run : « Répondre » écrit la commande run answer, et le run reprend de lui-même depuis son enregistrement. Sans question, un run en attente est une escalade (un contrôle, un juge ou un validateur sans issue après deux boucles) : « Reprendre » le relance.','A step whose workflow data carries “ask” can ask a question when a choice is covered by no decision: the run stops, the work is saved on a pilot-run/<n> branch, and the question shows on the run, the card and the timeline. The answer lives in the run: “Answer” writes the run answer command, and the run resumes by itself from its record. With no question, a waiting run is an escalation (a check, a judge or a validator out of options after two loops): “Resume” restarts it.')),
+    h('p',{},L('Chaque run indique la session qui le travaille : « session en cours » (qui, et depuis quand) tant qu’elle a donné signe de vie, « session probablement terminée » passé le seuil de la page (30 minutes par défaut, réglable par sessionStaleMinutes). Une session en cours n’offre pas « Reprendre » : « Ouvrir la session » apparaît si c’est la vôtre (votre identifiant GitHub, en haut), « Voir le run » pour une exécution CI. Une réponse enregistrée attend qu’une session reprenne le run.','Each run shows the session working it: “session under way” (who, and since when) while it gives signs of life, “session probably ended” past the page’s threshold (30 minutes by default, set with sessionStaleMinutes). A live session offers no “Resume”: “Open the session” shows when it is yours (your GitHub username, at the top), “View the run” for a CI run. A recorded answer waits for a session to resume the run.')),
     a.length?h('p',{class:'note'},L('Étapes qui peuvent poser une question : ','Steps that can ask: '),a.map(function(x,i){return [i?', ':null,code(x)];})):null);
 }
 function vHowTickets(){

@@ -58,7 +58,7 @@ def tickets():
     add(405, "Correctif : horaires affichés au mauvais fuseau", ["type:feature", "level:story", "status:reviewing", "priority:P0", "express"], 4, None, None, "bob", 62)
     add(406, "Carte des équipements hors ligne", ["type:feature", "level:task", "status:ready", "priority:P1", "gap"], 11)
     add(701, "run:proto Itinéraire sans escalier : choisir ses contraintes", ["run:proto"], 2, None, None, "alice")
-    add(702, "run:proto Alerte ascenseur en panne sur le trajet", ["run:proto", "needs-human"], 5)
+    add(702, "run:proto Alerte ascenseur en panne sur le trajet", ["run:proto"], 5)
     add(710, "run:technical-frame Règle de nommage des modules", ["run:technical-frame"], 1, None, None, "carol")
     add(711, "run:design-system Thème à fort contraste", ["run:design-system"], 1, None, None, "bob")
     add(712, "run:persona Persona : Léa, 16 ans, daltonienne", ["run:persona", "needs-human"], 3)
@@ -109,7 +109,7 @@ def snapshot():
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
             "language": "fr", "workflows": WORKFLOWS, "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
+            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows()), "sessionStaleMinutes": 30}
 
 
 WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", "need", "persona", "plan", "proto", "report", "technical-frame", "user-flow"]
@@ -120,6 +120,12 @@ def live_documents():
     def run(n, workflow, step, state, hours, action="advance:ok", loops=None, **extra):
         return {"kind": "run", "n": n, "workflow": workflow, "step": step, "state": state, "loops": loops or {}, "action": action,
                 "by": "alice", "at": iso(hours), **extra}
+    def session(state, who, minutes, kind="session", url="", answered_by=None):
+        """What `run` events carry of the session on a run (kind, who, url, last_seen, state): a web session of Claude Code, or a CI run."""
+        out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}", "last_seen": iso(minutes / 60), "state": state}
+        if answered_by:
+            out["answered_by"] = answered_by
+        return out
     return {
         "event-600": {"kind": "ticket", "n": 600, "title": "Tâche créée par une conception depuis le dernier instantané",
                       "labels": ["type:feature", "level:task", "status:ready", "priority:P1"],
@@ -133,23 +139,24 @@ def live_documents():
                       "labels": ["type:feature", "level:task", "status:building", "priority:P1"],
                       "assignees": ["alice"], "state": "open", "action": "claim:fresh", "phase": "build",
                       "by": "alice", "at": iso(0.4)},
-        "run-111": run(111, "build", "implement", "running", 0.4, "start"),
+        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("active", "alice", 3)),  # alice's live session: "Ouvrir la session" for her
         "run-301": run(301, "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1},
                        question="Découper l'epic par parcours (réserver, annuler) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-                       branch="pilot-run/301"),
+                       branch="pilot-run/301", session=session("waiting", "alice", 48)),
         "run-302": run(302, "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2},
-                       escalated={"from": "check", "failures": 3}),
-        "run-701": run(701, "proto", "build", "running", 0.3),
-        "run-702": run(702, "proto", "ask", "waiting-human", 1.5, "advance:blocked",
-                       question="Faut-il un écran de confirmation avant d'envoyer l'alerte d'ascenseur en panne ?", branch="pilot-run/702"),
-        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted"),
+                       escalated={"from": "check", "failures": 3}, session=session("waiting", "bob", 30)),
+        "run-701": run(701, "proto", "build", "running", 0.3, session=session("active", "bob", 6)),  # someone else's live session: nothing to open
+        "run-702": run(702, "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/702",
+                       session=session("waiting", "alice", 90, answered_by="carol")),  # answered from the cockpit, no session has taken the run yet
+        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("ended", "alice", 29 * 60)),
         "run-704": run(704, "proto", "end", "done", 40, "end", result="accepted"),
         "run-705": run(705, "proto", "end", "done", 150, "end", result="accepted"),
         "run-706": run(706, "proto", "end", "done", 260, "end", result="rejected"),
         "run-710": run(710, "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
-        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}),
+        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("active", "carol", 95)),  # not seen for 95 min: probably gone
         "run-712": run(712, "persona", "challenge", "waiting-human", 2.0),
-        "run-713": run(713, "user-flow", "write", "running", 0.5),
+        "run-713": run(713, "user-flow", "write", "running", 0.5,
+                       session=session("active", "github-actions", 2, kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
     }
 
 

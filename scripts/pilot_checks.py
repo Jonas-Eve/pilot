@@ -307,6 +307,7 @@ def has_cycle(edges):
 # ---- the registry --------------------------------------------------------------------------------------
 CHECKS = {}
 NEEDS_GH = set()  # checks that read a ticket
+CONDITIONS = {}  # condition id -> function(Ctx) -> problems: what a `wait` step's `condition` waits for ([] = met)
 PROTO_FORBIDDEN = (
     (re.compile(r"https?://", re.I), "an external URL (the mockup must be self-contained)"),
     (re.compile(r"""(?:src|href|action|poster)\s*=\s*["']?\s*//""", re.I), "a protocol-relative URL"),
@@ -322,6 +323,13 @@ def check(cid, gh=False):
         CHECKS[cid] = fn
         if gh:
             NEEDS_GH.add(cid)
+        return fn
+    return register
+
+
+def condition(cid):
+    def register(fn):
+        CONDITIONS[cid] = fn
         return fn
     return register
 
@@ -742,3 +750,19 @@ def proto_check(ctx):
         if used:
             problems.append({"code": "outside-design-system", "values": used, "info": True})
     return problems
+
+
+# ---- wait conditions (evaluated by the engine at entry and at each resume) -------------------------------
+@condition("design-system-exists")
+def design_system_exists(ctx):
+    """The project has a design system: a document under `design/` in the `design-entry` format with at least one token."""
+    found = []
+    for base, _dirs, files in os.walk(os.path.join(ctx.root, "design")):
+        found += [os.path.join(base, f) for f in sorted(files) if f.endswith(".md")]
+    for path in sorted(found):
+        try:
+            if read_doc(path)["sections"].get("Tokens"):
+                return []
+        except (OSError, ValueError, KeyError):
+            continue
+    return [problem("design-system-missing")]

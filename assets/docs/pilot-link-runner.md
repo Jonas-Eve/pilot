@@ -12,12 +12,12 @@ JSON: `pilot.py` serves one step at a time.
    `ask-resume` (in progress and assigned, so possibly still running; also the state after a `run answer` cleared the flag: report it and ask the human to re-run with `--resume <issue>` or to add `can-resume`),
    or a `stop` reason (report it; a ticket `flagged` by an open question of its run is answered with `pilot.py run answer`).
    An argument `--resume <issue>` means `resolve <workflow> <issue> --resume` (`resume-orphaned`), then `claim <workflow> <issue> --mode resume-orphaned`, then `run resume <issue>`; for a workflow that works no ticket, `--resume <run issue>` is `run resume <issue>` alone.
-3. `pilot.py run start <workflow> [--issue N] [--data '{"executant":"ai"}']` — or `pilot.py run resume <issue>` for a run that stopped. Both return the step to run; a resume of parked work returns `restore`: run it (`pilot.py run restore <run>`) before the step and before any `run park` (a park refuses with `restore-first` while the tree lacks the parked work).
+3. `pilot.py run start <workflow> [--issue N] [--data '{"executant":"ai"}']` — or `pilot.py run resume <issue>` for a run that stopped. Both return the step to run and record the session themselves: pass nothing. A resume of parked work returns `restore`: run it (`pilot.py run restore <run>`) before the step and before any `run park` (a park refuses with `restore-first` while the tree lacks the parked work).
 
 ## The loop
 
 For the step returned: `pilot.py workflow show <workflow> --step <id>` if you need it again. Run it by its `kind`, then `pilot.py run advance <run> --result …`, which returns the next
-step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is signalled `needs-human`; a human decides, then `pilot.py run resume <run>` goes on. Whenever it returns `waiting-human`, and at the end of a session, `pilot.py run park <run>` before anything else. Push every `event` a `pilot.py` call returns to the cockpit (`.pilot/pilot-link-dashboard.md`).
+step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is signalled `needs-human`; a human decides, then `pilot.py run resume <run>` goes on. The engine saves the work (`checkpoint`) at every advance; `pilot.py run park <run>` only to save by hand when no advance follows. A refusal `session-active` names who is on the run: report it, `pilot.py run resume <run> --force` only when the human says that session is gone. Push every `event` a `pilot.py` call returns to the cockpit (`.pilot/pilot-link-dashboard.md`).
 
 | kind | what you do | result to advance with |
 |---|---|---|
@@ -28,7 +28,7 @@ step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`
 | `check` | `pilot.py check <check> --arg key=value …` (the arguments are in the check's docstring, `pilot_checks.py`); a step flagged `action` is a script: run what its `out` says with `pilot.py` (claim, ticket, `pr open|ci|merge`, labels) | `ok` if `ok`, else `fail` |
 | `human-optional` | `delta-not-empty` (the audit's delta is not empty): open it, else `skip`; `delta-not-empty-or-overcost` (plan): the same, and also open it when the audit names an extra cost or an impossible criterion. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
 | `human-gate` | show the documents of `in`, the recorded assumptions (`pilot.py run show`) and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject` |
-| `wait` | the runner evaluates the condition (nothing in `pilot.py` does); if false, stop with the reason (`run resume` goes on, you evaluate it again) | `ok` |
+| `wait` | the engine evaluates its `condition`: `run advance` and `run resume` answer `waiting` with the `reason` until it is met, then go on; stop and say what is missing | `ok` |
 | `end` | write what `out` says; `pilot.py run end <run> --result …` | — |
 
 An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipped. A challenge is a loop: each turn gives the auditor the delta and the messages since its last turn.
@@ -36,7 +36,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 ## What an agent returns, and what you do with it
 
 - **Assumptions** (`ASSUMPTION:` lines): `pilot.py run note <run> --assumption TEXT`; the gate shows them.
-- **A QUESTION**: `pilot.py run advance <run> --result blocked --question TEXT` (the card: point, options with effect and cost, recommendation), then `run park`. Ask the human now when one is live: `run answer` records the answer and the step re-runs with it. Nobody answers → stop; `needs-human` signals the question, and a later session resumes once `run answer` was given. A refusal `no-ask-here`: the step cannot ask, record the choice as an assumption.
+- **A QUESTION**: `pilot.py run advance <run> --result blocked --question TEXT` (the card: point, options with effect and cost, recommendation), Ask the human now when one is live: `run answer` yourself with the reply, then go on with the step it returns (the next advance makes the run `running` again). No human present → stop, the engine already saved the work; `needs-human` signals the question, and a later session `run resume`s once `run answer` was given. A refusal `no-ask-here`: the step cannot ask, record the choice as an assumption.
 - **A defect list or a verdict**: a validator's or reviewer's defects go back to the producer (`fail`); the producer corrects or contests with arguments, and a contested defect goes to the gate (or to the human where there is none).
 - Outputs are files in the working tree; a document workflow ends by one docs PR (`pilot.py pr open`, then `pr merge` once the gate has passed; a docs-only PR has no CI).
 

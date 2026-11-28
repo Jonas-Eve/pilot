@@ -14,24 +14,27 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import pilot  # noqa: E402
 import pilot_checks  # noqa: E402
 
 
-_CWD, _TMP = None, None
+_CWD, _TMP, _ENV = None, None, {}
 
 
 def setUpModule():
     """Run from an empty directory: the engine reads `.pilot/state.json` from the working directory, so a repo that has
     adopted PILOT (this one does) must not change what the tests see. Tests that need the repo use paths from __file__."""
-    global _CWD, _TMP
+    global _CWD, _TMP, _ENV
     _CWD, _TMP = os.getcwd(), tempfile.TemporaryDirectory()
     os.chdir(_TMP.name)
+    _ENV = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith(("CLAUDE_CODE_", "GITHUB_"))}  # a test names its own session
 
 
 def tearDownModule():
+    os.environ.update(_ENV)
     os.chdir(_CWD)
     _TMP.cleanup()
 
@@ -1527,7 +1530,21 @@ class DemoSnapshotTests(unittest.TestCase):
         for doc in docs.values():
             if doc["kind"] == "run":
                 self.assertIn(doc["workflow"], self.doc["workflows"])
-                self.assertIn(doc["state"], ("running", "waiting-human", "done"))
+                self.assertIn(doc["state"], ("running", "waiting-human", "answered", "done"))
+
+    def test_the_demo_runs_cover_every_session_case_with_only_the_fields_the_engine_writes(self):
+        runs = [d for d in self.demo.live_documents().values() if d["kind"] == "run" and d.get("session")]
+        for d in runs:
+            self.assertLessEqual(set(d["session"]), {"kind", "who", "url", "last_seen", "state", "answered_by"})
+        cases = {(d["state"], d["session"]["state"], d["session"]["kind"], d["session"]["who"] == "alice") for d in runs}
+        self.assertIn(("running", "active", "session", True), cases)    # active, the viewer's (alice)
+        self.assertIn(("running", "active", "session", False), cases)   # active, someone else's
+        self.assertTrue(any(d["state"] == "waiting-human" and d["session"]["state"] == "waiting" for d in runs))
+        self.assertTrue(any(d["state"] == "answered" and d["session"]["answered_by"] for d in runs))
+        self.assertTrue(any(d["state"] == "done" and d["session"]["state"] == "ended" for d in runs))
+        self.assertTrue(any(d["session"]["kind"] == "ci" and d["session"]["url"].startswith("https://github.com/") for d in runs))
+        stale = [d for d in runs if d["state"] == "running" and d["session"]["state"] == "active" and pilot.minutes_since(d["session"]["last_seen"]) > self.doc["sessionStaleMinutes"]]
+        self.assertTrue(stale)
 
 
 class WorkflowDataTests(unittest.TestCase):
@@ -1874,7 +1891,7 @@ class RunTests(unittest.TestCase):
             m.run_resume(1)
         self.assertEqual(caught.exception.payload["reason"], "needs-human")
         gh.store[1]["labels"] = [l for l in gh.store[1]["labels"] if l["name"] != "needs-human"]
-        self.assertEqual(m.run_resume(1)["state"], "running")
+        self.assertEqual(m.run_resume(1, force=True)["state"], "running")
 
     def test_an_assumption_and_data_are_kept(self):
         m, gh, out = self.start()
@@ -1967,7 +1984,9 @@ class RunQuestionTests(unittest.TestCase):
     def test_blocked_records_the_question_waits_and_signals(self):
         m, gh, n = self.build_run()
         out = m.run_advance(n, "blocked", question="Which currency rounding?")
-        self.assertEqual((out["state"], out["step"]["id"], out["signal"], out["park"]), ("waiting-human", "ask", True, True))
+        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("waiting-human", "ask", True))
+        self.assertEqual(out["checkpoint"], "nothing-to-park")  # no repository here: the engine saves nothing and says so
+        self.assertEqual(out["event"]["session"]["state"], "waiting")
         self.assertEqual(out["waiting"], {"kind": "question", "step": "ask", "from": "implement", "text": "Which currency rounding?"})
         shown = m.run_show(n)
         self.assertEqual((shown["state"], shown["step"]), ("waiting-human", "ask"))
@@ -2029,13 +2048,13 @@ class RunQuestionTests(unittest.TestCase):
             m.run_resume(1)
         self.assertEqual(caught.exception.payload["reason"], "needs-human")
         m.unflag(1, "fine")
-        self.assertEqual(m.run_resume(1)["state"], "running")
+        self.assertEqual(m.run_resume(1, force=True)["state"], "running")  # the run's own session still looks alive
 
     def test_the_answer_lives_in_the_run_and_the_producer_reruns_with_it(self):
         m, gh, n = self.build_run()
         m.run_advance(n, "blocked", question="Which rounding?")
         out = m.run_answer(n, "Round half up")
-        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("running", "implement", True))
+        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("answered", "implement", True))
         self.assertEqual([(a["step"], a["question"], a["answer"]) for a in out["step"]["answers"]], [("implement", "Which rounding?", "Round half up")])
         self.assertNotIn("needs-human", names(gh.store[1]))
         self.assertTrue(any("Round half up" in text for _n, text in gh.posted if "pilot:run" not in text))  # the resolution comment
@@ -2066,7 +2085,7 @@ class RunQuestionTests(unittest.TestCase):
             raise pilot.GhError("gh: denied")
         gh.patch_issue = broken
         out = m.run_answer(n, "Half up")
-        self.assertEqual((out["state"], out["signal"]), ("running", False))
+        self.assertEqual((out["state"], out["signal"]), ("answered", False))
         self.assertEqual(m.run_show(n)["answers"][0]["answer"], "Half up")
 
     def test_a_run_without_a_ticket_signals_on_its_own_issue(self):
@@ -2122,7 +2141,7 @@ class RunQuestionTests(unittest.TestCase):
         out = m.run_advance(n, "blocked", question="Which persona logs in?")
         self.assertEqual((out["state"], out["step"]["id"]), ("waiting-human", "ask"))
         out = m.run_answer(n, "The persona with a wheelchair")
-        self.assertEqual((out["state"], out["step"]["id"]), ("running", "run-human"))
+        self.assertEqual((out["state"], out["step"]["id"]), ("answered", "run-human"))
         self.assertEqual(out["step"]["answers"][0]["answer"], "The persona with a wheelchair")
         self.assertEqual(m.run_show(n)["data"]["executant"], "human")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "dossier")  # the question step is skipped after the human executant
@@ -2235,11 +2254,54 @@ class ParkTests(unittest.TestCase):
         self.assertEqual((out["parked"], out["pushed"]), (True, False))
         self.assertTrue(out["push_error"])
 
+    def test_every_advance_and_note_saves_the_work_on_the_run_branch(self):
+        self.write(self.work, "src/one.txt", "step 1\n")
+        out = self.m.run_advance(self.n, "ok")
+        cp = out["checkpoint"]
+        self.assertEqual((cp["ok"], cp["pushed"]), (True, True))
+        self.assertEqual(self.sh(self.remote, "rev-parse", f"pilot-run/{self.n}"), cp["commit"])
+        self.assertIn("src/one.txt", self.sh(self.work, "ls-tree", "-r", "--name-only", cp["commit"]).split())
+        self.assertEqual(self.m.run_show(self.n)["commit"], cp["commit"])  # recorded in the run
+        self.write(self.work, "src/two.txt", "note time\n")
+        noted = self.m.run_note(self.n, assumption="- x | question: y | default: z")["checkpoint"]
+        self.assertIn("src/two.txt", self.sh(self.work, "ls-tree", "-r", "--name-only", noted["commit"]).split())
+        self.assertEqual(self.sh(self.work, "rev-parse", f"{noted['commit']}^"), cp["commit"])  # history stacks, one commit per change
+        again = self.m.run_note(self.n, data={"k": 1})["checkpoint"]  # nothing changed: nothing new, nothing pushed again
+        self.assertEqual((again["commit"], again["pushed"]), (noted["commit"], True))
+
+    def test_a_clean_tree_checkpoints_nothing(self):
+        self.assertEqual(self.m.run_advance(self.n, "ok")["checkpoint"], "nothing-to-park")
+        self.assertEqual(self.m.run_note(self.n, data={"k": 1})["checkpoint"], "nothing-to-park")
+
+    def test_a_checkpoint_never_fails_the_step(self):
+        self.sh(self.work, "remote", "set-url", "origin", os.path.join(self.tmp.name, "missing.git"))
+        self.write(self.work, "a.txt", "two\n")
+        out = self.m.run_advance(self.n, "ok")
+        self.assertEqual((out["ok"], out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True, False))
+        self.assertTrue(out["checkpoint"]["push_error"])
+        self.sh(self.work, "remote", "remove", "origin")
+        self.write(self.work, "a.txt", "three\n")
+        out = self.m.run_advance(self.n, "ok")
+        self.assertEqual((out["ok"], out["checkpoint"]["pushed"], out["checkpoint"]["push_error"]), (True, False, "no-remote"))
+        self.assertEqual(self.sh(self.work, "show", f"pilot-run/{self.n}:a.txt"), "three")
+        self.assertEqual(self.m.run_show(self.n)["step"], "check")  # the run moved on all the same
+
+    def test_a_checkpoint_before_restoring_is_reported_not_raised(self):
+        self.write(self.work, "a.txt", "parked work\n")
+        self.m.run_advance(self.n, "ok")
+        other = self.clone()  # a new container that has not restored yet
+        os.chdir(other)
+        self.write(other, "b.txt", "fresh\n")
+        out = self.m.run_advance(self.n, "ok")
+        self.assertEqual((out["ok"], out["checkpoint"]["ok"], out["checkpoint"]["reason"]), (True, False, "restore-first"))
+        self.assertEqual(self.sh(self.remote, "show", f"pilot-run/{self.n}:a.txt"), "parked work")  # the parked work is intact
+
     def test_a_question_then_a_session_loss_loses_neither_the_answer_nor_the_work(self):
         self.write(self.work, "a.txt", "half done\n")
         out = self.m.run_advance(self.n, "blocked", question="Which rounding?")
-        self.assertTrue(out["park"])
+        self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))  # the engine saved it at the advance
         parked = self.m.run_park(self.n)
+        self.assertEqual((parked["committed"], parked["commit"]), (False, out["checkpoint"]["commit"]))
         self.m.run_answer(self.n, "Half up")
         other = self.clone()  # a new container: a fresh clone of main
         os.chdir(other)
@@ -2318,7 +2380,20 @@ class WorkflowGraphEngineTests(unittest.TestCase):
         m._run_write(n, cid, record)
         return n
 
+    DESIGN = "design/system.md"
+
+    def with_design_system(self, present):
+        """The coded condition of a wait step reads the working tree: a design system (a `design-entry` with a token) or none."""
+        if present:
+            os.makedirs("design", exist_ok=True)
+            with open(self.DESIGN, "w", encoding="utf-8") as handle:
+                handle.write("# Design system\n\n## Tokens\n\n- color.primary | light: #112233 | dark: #ddeeff\n")
+        elif os.path.exists(self.DESIGN):
+            os.remove(self.DESIGN)
+
     def outcome(self, out):
+        if out["state"] == "waiting":
+            return out["waiting"]["step"]  # held at a wait step by its coded condition
         if out["state"] == "done":
             return self.lint.DONE
         return self.lint.WAIT if out["state"] == "waiting-human" and "waiting" in out and out["waiting"]["kind"] == "escalation" else out["step"]["id"]
@@ -2333,6 +2408,8 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                 for result in results:
                     for executant in ("ai", "human"):
                         with self.subTest(workflow=wid, step=s["id"], result=result, executant=executant):
+                            self.addCleanup(self.with_design_system, False)
+                            self.with_design_system(s["kind"] == "wait")  # a wait step leaves when its condition is met; others run without
                             m, gh = machine([])
                             data = {"executant": executant}
                             if result == "answer":
@@ -2372,14 +2449,16 @@ class CrossSessionResumeTests(unittest.TestCase):
     EDGE = ("workflow", "started", "loops", "assumptions", "data")
 
     class Session:
-        def __init__(self, case, path):
-            self.case, self.dir = case, path
+        def __init__(self, case, path, sid=None):
+            self.case, self.dir, self.sid = case, path, sid
 
-        def cli(self, *argv):
+        def cli(self, *argv, env=None):
             os.chdir(self.dir)
             args = pilot.build_parser().parse_args([str(a) for a in argv])
+            named = {"CLAUDE_CODE_REMOTE_SESSION_ID": self.sid} if self.sid else {}
             try:
-                return pilot.run(args, self.case.gh)
+                with unittest.mock.patch.dict(os.environ, {**named, **(env or {})}):
+                    return pilot.run(args, self.case.gh)
             except pilot.Refused as refusal:
                 return refusal.payload
 
@@ -2444,7 +2523,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.count += 1
         path = os.path.join(self.tmp.name, f"session{self.count}")
         self.sh(self.tmp.name, "clone", "-q", self.remote, path)
-        return self.Session(self, path)
+        return self.Session(self, path, f"cse_test{self.count}")
 
     def end(self, session):
         """The session is gone with its container: its working tree is deleted, only GitHub and the remote remain."""
@@ -2475,7 +2554,8 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.ok("note", n, "--assumption", "- keep the legacy field | question: drop it? | default: keep")
         self.drafted(s)
         out = s.ok("advance", n, "--result", "blocked", "--question", "Which rounding for amounts: half up or banker's?")
-        self.assertEqual((out["state"], out["step"]["id"], out["park"], out["signal"]), ("waiting-human", "ask", True, True))
+        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("waiting-human", "ask", True))
+        self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))  # the draft is saved by the advance itself
         return n
 
     BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
@@ -2503,7 +2583,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2.refused("question-open", "advance", n, "--result", "ok")  # nothing moves until the answer
 
         answered = s2.ok("answer", n, "--text", "Half up, always")  # what the cockpit command does
-        self.assertEqual((answered["state"], answered["step"]["id"]), ("running", "implement"))
+        self.assertEqual((answered["state"], answered["step"]["id"]), ("answered", "implement"))
         self.assertNotIn("needs-human", self.labels())
         restored = s2.ok("restore", n)
         self.assertEqual((restored["merged"], restored["commit"]), ("fast-forward", parked["commit"]))
@@ -2624,20 +2704,37 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.kept(before, resumed)
 
     # ---- before the park: what is and is not lost -----------------------------------------------------------------
-    def test_a_session_that_dies_before_parking_keeps_the_record_and_loses_only_the_unparked_files(self):
+    def test_a_session_that_dies_mid_step_loses_at_most_that_steps_files(self):
         s1 = self.session()
-        n = self.build_until_question(s1)
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"))
+        s1.write("src/step1.py", "done in step 1\n")
+        out = s1.ok("advance", n, "--result", "ok")  # validate: the checkpoint saves step 1's files
+        self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))
+        s1.write("src/step2.py", "half written\n")  # the session dies in the middle of this step
         before = s1.ok("show", n)
-        self.end(s1)  # no `run park`: the draft only ever lived in this working tree
+        self.end(s1)  # no `run park`, no later advance
         s2 = self.session()
-        self.assertEqual(s2.ok("show", n)["question"]["text"], before["question"]["text"])
-        s2.ok("answer", n, "--text", "Half up")
-        resumed = s2.ok("resume", n)
-        self.assertNotIn("restore", resumed)  # nothing to restore
-        self.assertFalse(s2.exists("src/draft.py"))  # the loss is the draft files, and only them
+        s2.refused("session-active", "resume", n)  # the dead session still looks alive until it is stale
+        resumed = s2.ok("resume", n, "--force")
+        self.assertEqual(resumed["restore"], f"python3 .pilot/pilot.py run restore {n}")
+        s2.ok("restore", n)
+        self.assertEqual(s2.read("src/step1.py"), "done in step 1\n")  # the earlier step is on the branch
+        self.assertFalse(s2.exists("src/step2.py"))  # the loss is the unfinished step's files, and only them
+        self.kept(before, s2.ok("show", n))
+
+    def test_a_session_that_dies_before_its_first_checkpoint_keeps_the_record_and_loses_the_draft(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.write("src/draft.py", "never saved\n")
+        before = s1.ok("show", n)
+        self.end(s1)
+        s2 = self.session()
+        resumed = s2.ok("resume", n, "--force")
+        self.assertNotIn("restore", resumed)
+        self.assertFalse(s2.exists("src/draft.py"))
         s2.refused("no-branch", "restore", n)
         self.kept(before, s2.ok("show", n))
-        self.assertEqual(resumed["current"]["answers"][0]["answer"], "Half up")
 
     # ---- c. the label is only a signal -----------------------------------------------------------------------------
     def test_a_label_removed_by_hand_does_not_let_a_new_session_resume_before_the_answer(self):
@@ -2680,7 +2777,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2 = self.session()
         s2.refused("needs-human", "resume", 1)
         s2.cli("unflag", 1, "--comment", "fine")
-        self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
+        self.assertEqual(s2.ok("resume", 1, "--force")["current"]["id"], "implement")
 
     # ---- d. escalation: no question, a failure beyond its loops -----------------------------------------------------
     def test_an_escalation_resumes_in_a_new_session_at_the_failed_step_with_its_counters(self):
@@ -2691,12 +2788,12 @@ class CrossSessionResumeTests(unittest.TestCase):
         s1.advance(n, ("fail", "implement"), ("ok", "validate"), ("ok", "check"), ("fail", "implement"), ("ok", "validate"), ("ok", "check"))
         self.drafted(s1)
         out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
-        self.assertEqual((out["state"], out["park"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
+        self.assertEqual((out["state"], out["checkpoint"]["pushed"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
         self.assertNotIn("question", out)
         self.assertTrue(out["signal"])  # no gate: the stop is signalled like a question, naming the way back
         self.assertIn("needs-human", self.labels())
         self.assertTrue(any(f"run resume {n}" in text for _n, text in self.gh.posted if "pilot:run" not in text))
-        self.assertEqual(s1.ok("park", n)["parked"], True)  # the runner parks whenever `waiting-human` comes back
+        self.assertEqual(s1.ok("park", n)["parked"], True)  # an explicit park after the checkpoint changes nothing
         before = s1.ok("show", n)
         self.end(s1)
         s2 = self.session()
@@ -2716,16 +2813,18 @@ class CrossSessionResumeTests(unittest.TestCase):
         again = s2.ok("advance", n, "--result", "fail")  # counters are kept: no extra loops are granted
         self.assertEqual((again["state"], again["waiting"]["kind"]), ("waiting-human", "escalation"))
 
-    def test_the_runner_doc_says_when_to_park_and_the_engine_asks_for_it_each_time_the_run_waits(self):
-        text = (pathlib.Path(pilot.__file__).resolve().parent.parent / "assets/docs/pilot-link-runner.md").read_text()
-        self.assertRegex(text, r"Whenever it returns `waiting-human`, and at the end of a session, `pilot\.py run park <run>`")
+    def test_the_engine_saves_the_work_at_every_step_and_whenever_the_run_waits(self):
         s = self.session()
         n = s.ok("start", "build", "--issue", 1)["run"]
         s.advance(n, ("ok", "implement"))
-        self.assertTrue(s.ok("advance", n, "--result", "blocked", "--question", "Q?")["park"])  # a question
+        s.write("src/one.py", "1\n")
+        self.assertTrue(s.ok("advance", n, "--result", "blocked", "--question", "Q?")["checkpoint"]["pushed"])  # a question
         self.assertNotIn("park", s.ok("answer", n, "--text", "A"))
         s.advance(n, ("ok", "validate"), ("fail", "implement"), ("ok", "validate"), ("fail", "implement"), ("ok", "validate"))
-        self.assertTrue(s.ok("advance", n, "--result", "fail")["park"])  # an escalation
+        s.write("src/two.py", "2\n")
+        self.assertTrue(s.ok("advance", n, "--result", "fail")["checkpoint"]["pushed"])  # an escalation
+        text = (pathlib.Path(pilot.__file__).resolve().parent.parent / "assets/docs/pilot-link-runner.md").read_text()
+        self.assertNotIn("`pilot.py run park <run>` before anything else", text)  # the runner no longer parks by hand at each wait
 
     # ---- e. accept: the AI executant asks, the human takes over ---------------------------------------------------
     def test_an_accept_question_hands_over_to_the_human_executant_in_a_new_session(self):
@@ -2793,7 +2892,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2 = self.session()
         shown = s2.ok("show", n)
         self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "validate", False))
-        self.assertEqual(s2.ok("resume", 1)["assumptions"], ["- took the default | question: which one? | default: A"])
+        self.assertEqual(s2.ok("resume", 1, "--force")["assumptions"], ["- took the default | question: which one? | default: A"])
         s2.advance(n, *self.BUILD_REST[1:])
         s2.ok("end", n, "--result", "ok")
         self.assertEqual(len(s2.ok("show", n)["assumptions"]), 1)
@@ -2912,11 +3011,261 @@ class CrossSessionResumeTests(unittest.TestCase):
         s1.ok("park", n)
         self.end(s1)
         s2 = self.session()
-        s2.ok("resume", n)
+        s2.ok("resume", n, "--force")  # the lost session still looks alive
         s2.ok("restore", n)
         s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
         self.assertEqual([a.split(" |")[0] for a in s2.ok("show", n)["assumptions"]], ["- glossary in French"])
         self.assertTrue(s2.exists("wiki/frame.md"))
+
+
+class SessionTests(unittest.TestCase):
+    """The run records the session that works it (kind, who, id, url, last_seen, state), refuses a second one while it looks alive,
+    and an answer records who answered without taking the run."""
+
+    REMOTE = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_abc123"}
+
+    def mk(self, env=None, me="alice", issues=None):
+        m, gh = machine(issues if issues is not None else [ticket(1, status="building", assignees=["bot"])], me=me)
+        m.environ = dict(self.REMOTE if env is None else env)
+        return m, gh
+
+    def age(self, m, n, minutes):
+        cid, record = m._run_comment(n)
+        then = pilot.datetime.datetime.now(pilot.datetime.timezone.utc) - pilot.datetime.timedelta(minutes=minutes)
+        record["session"]["last_seen"] = then.strftime("%Y-%m-%dT%H:%M:%SZ")
+        m._run_write(n, cid, record)
+
+    def as_session(self, m, env, me=None):
+        m.environ = env
+        if me:
+            m.gh._me = me
+
+    def test_the_environment_names_the_session(self):
+        self.assertEqual(pilot.session_info({"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "99", "GITHUB_SERVER_URL": "https://github.com",
+                                             "GITHUB_REPOSITORY": "o/r", "GITHUB_ACTOR": "ci-bot", "CLAUDE_CODE_SESSION_ID": "x"}),
+                         {"kind": "ci", "id": "99", "url": "https://github.com/o/r/actions/runs/99", "who": "ci-bot"})
+        self.assertEqual(pilot.session_info({"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_abc", "CLAUDE_CODE_SESSION_ID": "local"}),
+                         {"kind": "session", "id": "cse_abc", "url": "https://claude.ai/code/session_abc", "who": None})
+        self.assertEqual(pilot.session_info({"CLAUDE_CODE_SESSION_ID": "local-1"}),
+                         {"kind": "session", "id": "local-1", "url": None, "who": None})  # a local CLI session has no web URL
+        self.assertEqual(pilot.session_info({"CLAUDE_CODE_REMOTE_SESSION_ID": "other", "ANTHROPIC_EMAIL": "a@b.c"}),
+                         {"kind": "unknown", "id": None, "url": None, "who": None})
+        self.assertEqual(pilot.session_info({})["kind"], "unknown")
+        self.assertEqual(pilot.session_info({"GITHUB_ACTIONS": "false", "GITHUB_RUN_ID": "1"})["kind"], "unknown")
+
+    def test_a_start_records_who_and_where_and_nothing_else(self):
+        m, gh = self.mk(env={**self.REMOTE, "CLAUDE_CODE_USER_EMAIL": "a@b.c", "CLAUDE_CODE_ORGANIZATION_UUID": "org-1"})
+        out = m.run_start("build", 1)
+        session = m._run_comment(1)[1]["session"]
+        self.assertEqual(set(session), {"kind", "who", "id", "url", "started", "last_seen", "state"})
+        self.assertEqual((session["kind"], session["who"], session["id"], session["url"], session["state"]),
+                         ("session", "alice", "cse_abc123", "https://claude.ai/code/session_abc123", "active"))
+        self.assertNotIn("a@b.c", json.dumps(m._run_comment(1)[1]))
+        self.assertEqual(out["event"]["session"], {k: session[k] for k in ("kind", "who", "url", "last_seen", "state")})
+
+    def test_ci_has_its_actor_and_the_runs_url_and_explicit_flags_win(self):
+        m, _gh = self.mk(env={"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "o/r", "GITHUB_ACTOR": "ci-bot"})
+        m.run_start("build", 1)
+        s = m._run_comment(1)[1]["session"]
+        self.assertEqual((s["kind"], s["who"], s["url"]), ("ci", "ci-bot", "https://github.com/o/r/actions/runs/7"))
+        m2, _ = self.mk(env={})
+        m2.run_start("build", 1, session_id="cse_zz", session_url="https://claude.ai/code/session_zz")
+        s = m2._run_comment(1)[1]["session"]
+        self.assertEqual((s["kind"], s["id"], s["url"]), ("session", "cse_zz", "https://claude.ai/code/session_zz"))
+
+    def test_the_session_follows_the_run(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        self.age(m, n, 10)
+        m.run_advance(n, "ok")
+        s = m._run_comment(n)[1]["session"]
+        self.assertEqual((s["state"], pilot.minutes_since(s["last_seen"])), ("active", 0))  # refreshed by the advance
+        self.age(m, n, 10)
+        m.run_note(n, assumption="- a | question: b | default: c")
+        self.assertEqual(pilot.minutes_since(m._run_comment(n)[1]["session"]["last_seen"]), 0)
+        out = m.run_advance(n, "blocked", question="Which?")
+        self.assertEqual((out["event"]["session"]["state"], out["event"]["state"]), ("waiting", "waiting-human"))
+        m.run_answer(n, "A")
+        m.run_advance(n, "ok")
+        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "active")
+        m.run_end(n, "ok")
+        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
+
+    def test_an_answer_records_who_answered_and_does_not_take_the_run(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        m.run_advance(n, "blocked", question="Which?")
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_other"}, me="bob")
+        out = m.run_answer(n, "A")
+        record = m._run_comment(n)[1]
+        self.assertEqual((record["state"], out["state"]), ("answered", "answered"))
+        self.assertEqual((record["session"]["id"], record["session"]["who"], record["session"]["state"]), ("cse_abc123", "alice", "waiting"))
+        self.assertEqual(record["session"]["answered_by"]["who"], "bob")
+        self.assertEqual(out["event"]["session"]["answered_by"], "bob")
+        self.assertEqual(out["event"]["state"], "answered")
+
+    def test_an_answered_run_goes_on_through_the_live_session_or_a_resume(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        m.run_advance(n, "blocked", question="Which?")
+        m.run_answer(n, "A")  # the live session asked the human in conversation and records the answer itself
+        self.assertEqual(m.run_advance(n, "ok")["state"], "running")  # its next advance flips the state back
+        m.run_advance(n, "fail")  # back to the producer, which asks again
+        m.run_advance(n, "blocked", question="Again?")
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_other"}, me="bob")
+        m.run_answer(n, "B")
+        resumed = m.run_resume(n)  # a waiting session was on it: free to resume, whoever answered
+        self.assertEqual(resumed["state"], "running")
+        s = m._run_comment(n)[1]["session"]
+        self.assertEqual((s["id"], s["who"], s["state"]), ("cse_other", "bob", "active"))
+        self.assertNotIn("answered_by", s)  # a new session block
+        m.run_end(n, "ok")  # an answered run can also be ended
+        m2, _ = self.mk()
+        k = m2.run_start("build", 1)["run"]
+        m2.run_advance(k, "ok")
+        m2.run_advance(k, "blocked", question="Q?")
+        m2.run_answer(k, "A")
+        self.assertEqual(m2.run_end(k, "ok")["event"]["state"], "done")
+
+    def test_a_session_that_looks_alive_blocks_a_resume_for_anyone_but_itself(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"})  # the same user, another session
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_resume(n)
+        got = caught.exception.payload
+        self.assertEqual((got["reason"], got["who"], got["url"]), ("session-active", "alice", "https://claude.ai/code/session_abc123"))
+        self.assertTrue(got["last_seen"])
+        self.assertEqual(m._run_comment(n)[1]["session"]["id"], "cse_abc123")  # a refusal changes nothing
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_third"}, me="bob")  # another user
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_resume(n)
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["who"]), ("session-active", "alice"))
+        self.as_session(m, dict(self.REMOTE), me="alice")  # the session that owns it resumes its own run
+        self.assertEqual(m.run_resume(n)["state"], "running")
+
+    def test_a_stale_session_or_a_force_or_a_waiting_one_lets_the_run_resume(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"}, me="bob")
+        self.age(m, n, 29)
+        with self.assertRaises(pilot.Refused):
+            m.run_resume(n)  # within the threshold
+        self.age(m, n, 31)
+        out = m.run_resume(n)  # stale: probably gone
+        self.assertEqual((out["state"], m._run_comment(n)[1]["session"]["who"]), ("running", "bob"))
+        self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_third"}, me="carol")
+        with self.assertRaises(pilot.Refused):
+            m.run_resume(n)
+        self.assertEqual(m.run_resume(n, force=True)["state"], "running")
+        m.run_end(n, "ok")
+        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
+
+    def test_the_threshold_is_the_projects_and_validated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, ".pilot", "state.json")
+            m, _gh = self.mk()
+            m.state_path = path
+            self.assertEqual(m.stale_minutes(), 30)
+            self.assertEqual(pilot.config_set("sessionStaleMinutes", "5", path)["value"], 5)
+            self.assertEqual(m.stale_minutes(), 5)
+            for bad in ("0", "-3", "soon", ""):
+                with self.assertRaises(pilot.Refused, msg=bad):
+                    pilot.config_set("sessionStaleMinutes", bad, path)
+            n = m.run_start("build", 1)["run"]
+            self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"})
+            self.age(m, n, 6)
+            self.assertEqual(m.run_resume(n)["state"], "running")  # stale after 5 minutes here
+            self.assertEqual(m.snapshot()["sessionStaleMinutes"], 5)
+
+    def test_a_run_recorded_before_sessions_resumes_and_adopts_the_caller(self):
+        m, gh = self.mk()
+        n = m.run_start("build", 1)["run"]
+        cid, record = m._run_comment(n)
+        del record["session"]
+        m._run_write(n, cid, record)
+        self.assertEqual(m.run_resume(n)["state"], "running")
+        self.assertEqual(m._run_comment(n)[1]["session"]["who"], "alice")
+
+
+class WaitConditionTests(unittest.TestCase):
+    """A `wait` step with a `condition` is evaluated by the engine: `waiting` with its reason until it is met."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+        self.m, self.gh = machine([])
+
+    def design_system(self):
+        os.makedirs("design", exist_ok=True)
+        with open("design/system.md", "w", encoding="utf-8") as handle:
+            handle.write("# Design system\n\n## Tokens\n\n- color.primary | light: #112233 | dark: #ddeeff\n")
+
+    def at_wait(self):
+        n = self.m.run_start("proto", title="x")["run"]
+        cid, record = self.m._run_comment(n)
+        record["step"] = "gate"
+        self.m._run_write(n, cid, record)
+        return n
+
+    def test_the_condition_is_data_registered_and_checked(self):
+        step = next(x for x in self.m.wfs["proto"]["steps"] if x["id"] == "wait-design-system")
+        self.assertEqual(step["condition"], "design-system-exists")
+        self.assertIn("design-system-exists", pilot.CONDITIONS)
+        wfs = copy.deepcopy(self.m.wfs)
+        wfs["proto"]["steps"][[x["id"] for x in wfs["proto"]["steps"]].index("wait-design-system")]["condition"] = "nope"
+        wfs["proto"]["steps"][0]["condition"] = "design-system-exists"
+        codes = {(p["step"], p["code"]) for p in pilot.workflow_problems(wfs) if p["workflow"] == "proto"}
+        self.assertIn(("wait-design-system", "unknown-condition"), codes)
+        self.assertIn((wfs["proto"]["steps"][0]["id"], "condition-on-non-wait"), codes)
+        self.assertEqual(pilot.workflow_problems(self.m.wfs), [])
+
+    def test_entering_the_wait_without_a_design_system_holds_the_run_with_a_reason(self):
+        n = self.at_wait()
+        out = self.m.run_advance(n, "ok")
+        self.assertEqual((out["state"], out["waiting"]), ("waiting", {"kind": "condition", "step": "wait-design-system",
+                                                                      "condition": "design-system-exists", "reason": "design-system-missing"}))
+        self.assertNotIn("step", out)
+        self.assertEqual(out["event"]["reason"], "design-system-missing")
+        self.assertEqual((self.m.run_show(n)["state"], self.m.run_show(n)["step"]), ("waiting", "wait-design-system"))
+        self.assertEqual(self.m._run_comment(n)[1]["session"]["state"], "waiting")
+        again = self.m.run_advance(n, "ok")  # the runner cannot skip it: the engine evaluates
+        self.assertEqual((again["state"], again["waiting"]["reason"]), ("waiting", "design-system-missing"))
+        self.assertEqual([h["step"] for h in self.m._run_comment(n)[1]["history"]].count("wait-design-system"), 0)
+
+    def test_a_resume_re_evaluates_and_goes_on_once_the_design_system_exists(self):
+        n = self.at_wait()
+        self.m.run_advance(n, "ok")
+        held = self.m.run_resume(n)
+        self.assertEqual((held["state"], held["waiting"]["reason"]), ("waiting", "design-system-missing"))
+        self.design_system()
+        went = self.m.run_resume(n)
+        self.assertEqual((went["state"], went["step"], went.get("waiting")), ("running", "end", None))
+        self.assertNotIn("wait", self.m._run_comment(n)[1])
+        self.assertTrue(any(h.get("auto") == "design-system-exists" for h in self.m._run_comment(n)[1]["history"]))
+
+    def test_an_advance_on_the_wait_step_proceeds_when_it_is_met_and_a_met_wait_is_passed_at_entry(self):
+        n = self.at_wait()
+        self.m.run_advance(n, "ok")
+        self.design_system()
+        out = self.m.run_advance(n, "ok")
+        self.assertEqual((out["state"], out["step"]["id"]), ("running", "end"))
+        k = self.at_wait()  # the design system exists when the run reaches the wait: no pause at all
+        out = self.m.run_advance(k, "ok")
+        self.assertEqual((out["state"], out["step"]["id"]), ("running", "end"))
+
+    def test_a_document_without_a_token_is_not_a_design_system(self):
+        os.makedirs("design")
+        with open("design/notes.md", "w", encoding="utf-8") as handle:
+            handle.write("# Notes\n\nNothing here.\n")
+        out = self.m.run_advance(self.at_wait(), "ok")
+        self.assertEqual(out["waiting"]["reason"], "design-system-missing")
 
 
 class RunLifecycleTests(unittest.TestCase):

@@ -220,6 +220,7 @@
   {
    "id": "wait-design-system",
    "kind": "wait",
+   "condition": "design-system-exists",
    "title": "Waiting for the design system",
    "actor": "The runner evaluates the condition at entry and at each resume request. Human F says \"it's good\" when the Design system workflow is finished",
    "in": [
