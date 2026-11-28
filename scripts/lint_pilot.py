@@ -24,6 +24,8 @@ PERSONAS_RE = re.compile(r"\b(%s)\s+personas\b" % "|".join(NUMBER_WORDS), re.I)
 OF_THE_RE = re.compile(r"\bof the (%s)\b" % "|".join(NUMBER_WORDS), re.I)
 DOC_SECTION_RE = re.compile(r"`(?:\.pilot/(pilot-[a-z-]+\.md)|\.claude/skills/([a-z-]+)/SKILL\.md)`(?:\s+§[\d.]+)?\s+\"([^\"\n]{4,})\"")
 COMMAND_RE = re.compile(r"python3 \.pilot/pilot\.py\s+([a-z][a-z-]*)")
+RUN_CALL_RE = re.compile(r"pilot\.py\s+run\s+([a-z][a-z-]*)([^`\n]*)")
+RESULT_RE = re.compile(r"--result\s+([A-Za-z:<>]+)")
 MARKER_RE = re.compile(r"<!-- PILOT:([A-Z_]+):(START|END) -->")
 
 
@@ -32,6 +34,111 @@ def load_pilot(root):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+DONE, WAIT = "<done>", "<wait>"
+
+
+def workflow_edges(steps):
+    """The transitions `Machine.run_advance` makes, read from the data: {(step id, result): {next step id | DONE | WAIT}}.
+    A step opened only by `blocked` is skipped by ok/skip; `answer` is the ask step's exit (`run answer`); both executants of an
+    alternative are walked. `test_pilot.py` checks these against the engine itself."""
+    edges, ids = {}, [s["id"] for s in steps]
+
+    def add(step, result, target):
+        edges.setdefault((step["id"], result), set()).add(target)
+
+    def following(i, executant):
+        j = i + 1
+        if j + 1 < len(steps) and steps[j + 1].get("alt_of") == steps[j]["id"]:
+            return j + 1 if executant == "human" else j
+        if j < len(steps) and steps[j].get("alt_of") == steps[i]["id"]:
+            return j + 1
+        return j
+
+    def opened_by_blocked(i):
+        return i < len(steps) and steps[i]["kind"] == "human-optional" and steps[i].get("open_if") == "blocked"
+
+    for i, s in enumerate(steps):
+        for executant in ("ai", "human"):
+            target = following(i, executant)
+            while opened_by_blocked(target):
+                target = following(target, executant)
+            for result in () if opened_by_blocked(i) else ("ok", "skip"):
+                add(s, result, DONE if s["kind"] == "end" or target >= len(steps) else ids[target])
+        if s.get("loop_to"):
+            add(s, "loop", s["loop_to"])
+        if s.get("ask"):
+            add(s, "blocked", s["ask"])
+        if s["kind"] == "human-optional" and s.get("open_if") == "blocked" and s.get("loop_to"):
+            add(s, "answer", s["loop_to"])
+        rule = s.get("on_fail")
+        if rule:
+            add(s, "fail", rule["to"])
+            gate = next((x["id"] for x in steps[i + 1:] if x["kind"] == "human-gate"), None)
+            add(s, "fail", (gate or WAIT) if rule.get("then") == "gate" else WAIT)
+        for r in s.get("on_reject", []):
+            add(s, "reject:" + r["label"], r["to"])
+    return edges
+
+
+def graph_problems(wfs):
+    """Invariants of every workflow as a graph: findings as (workflow, step, code, message)."""
+    found = []
+    for wid, wf in wfs.items():
+        steps = wf["steps"]
+        by_id = {s["id"]: i for i, s in enumerate(steps)}
+        edges = workflow_edges([s for s in steps])
+
+        def bad(step, code, msg):
+            found.append((wid, step["id"] if step else "", code, msg))
+
+        for i, s in enumerate(steps):
+            if s.get("alt_of") and by_id.get(s["alt_of"]) != i - 1:
+                bad(s, "alt-not-adjacent", f"`{s['id']}` is an alternative of `{s['alt_of']}`, which must be the step just before it")
+            for field, target in [("loop_to", s.get("loop_to")), ("on_fail.to", (s.get("on_fail") or {}).get("to"))] + \
+                    [(f"on_reject[{r['label']}]", r["to"]) for r in s.get("on_reject", [])]:
+                if target in by_id and by_id[target] >= i:
+                    bad(s, "forward-loop", f"{field} -> `{target}` does not go back")
+            rule = s.get("on_fail")
+            if rule and rule.get("then") not in ("gate", "ask"):
+                bad(s, "bad-then", f"on_fail.then is `{rule.get('then')}`: `gate` or `ask`")
+            if rule and rule.get("then") == "gate" and not any(x["kind"] == "human-gate" for x in steps[i + 1:]):
+                bad(s, "gate-missing", "on_fail.then `gate` but no human gate follows: the run would wait with no gate")
+            if s.get("ask"):
+                asked = steps[by_id[s["ask"]]] if s["ask"] in by_id else None
+                producers = {s["id"]} | {x["id"] for x in steps if x.get("alt_of") == s["id"]}
+                if asked is not None and asked.get("loop_to") not in producers:
+                    bad(s, "ask-not-returning", f"`{s['ask']}` loops to `{asked.get('loop_to')}`, not back to `{s['id']}` or its alternative")
+        reached, todo = set(), [steps[0]["id"]]
+        while todo:
+            cur = todo.pop()
+            if cur in reached or cur not in by_id:
+                continue
+            reached.add(cur)
+            todo += [t for (sid, _r), ts in edges.items() if sid == cur for t in ts if t not in (DONE, WAIT)]
+        for s in steps:
+            if s["id"] not in reached:
+                bad(s, "unreachable", "no ok/skip/loop/fail/reject/blocked path from the first step reaches it")
+        ends, grew = {s["id"] for s in steps if (s["id"], "ok") in edges and DONE in edges[(s["id"], "ok")]}, True
+        while grew:  # a step is safe when an ok/skip/answer path leads from it to the end of the run
+            grew = False
+            for (sid, result), ts in edges.items():
+                if sid not in ends and result in ("ok", "skip", "answer") and ts & ends:
+                    ends.add(sid)
+                    grew = True
+        for s in steps:
+            if s["id"] in reached and s["id"] not in ends:
+                bad(s, "no-path-to-end", "no ok path leads from this step to the end of the run")
+    by_judge = {}
+    for wf in wfs.values():
+        for s in wf["steps"]:
+            if s.get("judge"):
+                by_judge.setdefault(s["judge"], []).append(s["questions"])
+    for jid, qs in sorted(by_judge.items()):  # an included step (express runs the build's) shares its judge; the questions must be the same
+        if any(q != qs[0] for q in qs):
+            found.append(("", "", "ambiguous-judge", f"judge id {jid} is used with different questions: `pilot.py judge` finds only the first"))
+    return found
 
 
 def frontmatter(text):
@@ -151,6 +258,33 @@ class Linter:
         except (OSError, ValueError) as err:
             self.add("error", "formats", "assets/formats.json", str(err))
 
+    def check_workflow_graph(self):
+        for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
+            self.add("error", "workflow-graph", f"assets/workflows/{wid}.json" if wid else "assets/workflows", f"[{code}] {step}: {msg}")
+
+    def check_run_calls(self, files):
+        """Every `pilot.py run <sub> …` a doc or skill tells to run names a real subcommand, its real flags, and (advance) a real result."""
+        parser = load_pilot(self.root).build_parser()
+        top = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+        subs = next(a for a in top["run"]._actions if isinstance(a, argparse._SubParsersAction)).choices
+        cited = set()
+        for p in files:
+            for sub, tail in RUN_CALL_RE.findall(p.read_text()):
+                if sub not in subs:
+                    self.add("error", "run-call", p, f"`pilot.py run {sub}` is not a subcommand of `pilot.py run`")
+                    continue
+                cited.add(sub)
+                flags = {o for a in subs[sub]._actions for o in a.option_strings}
+                for flag in re.findall(r"--[a-z][a-z-]*", tail):
+                    if flag not in flags:
+                        self.add("error", "run-call", p, f"`pilot.py run {sub}` has no {flag}")
+                if sub == "advance":
+                    for value in RESULT_RE.findall(tail):
+                        if value not in ("ok", "skip", "loop", "fail", "blocked", "reject:<label>") and not value.startswith("reject:"):
+                            self.add("error", "run-call", p, f"`run advance --result {value}` is not a result of the engine")
+        for sub in sorted(set(subs) - cited):
+            self.add("error", "run-call", "assets/docs", f"`pilot.py run {sub}` exists but no skill or doc tells to run it")
+
     def check_labels(self, files):
         mod = load_pilot(self.root)
         known = set(mod.required_labels())
@@ -267,8 +401,10 @@ class Linter:
         self.check_doc_refs(skills, agents, docs)
         self.check_agents(agents, docs)
         self.check_workflows(skills, agents, docs)
+        self.check_workflow_graph()
         self.check_labels(llm_read)
         self.check_commands(llm_read)
+        self.check_run_calls(llm_read)
         mentions = llm_read + [p for p in (self.root / "CLAUDE.md", self.root / "README.md") if p.exists()]
         self.check_named_lists(skills, agents, mentions)
         self.check_section_refs(llm_read)

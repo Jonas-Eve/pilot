@@ -436,16 +436,6 @@ def read_modules(path=STATE_PATH):
     return {k: bool(v) for k, v in modules.items()} if isinstance(modules, dict) else {}
 
 
-def state_apps(path=STATE_PATH):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return []
-    apps = data.get("apps") if isinstance(data, dict) else None
-    return [a["name"] for a in apps if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(apps, list) else []
-
-
 DEFAULT_LANGUAGE = "en"
 # a few of the commonest function words per language: enough to tell which of the two a paragraph is written in
 LANG_WORDS = {
@@ -455,8 +445,9 @@ LANG_WORDS = {
 
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
-              "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt")  # written by init/update, besides CONFIG_KEYS
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold")  # what `config` may write
+              "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
+              "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
@@ -477,6 +468,8 @@ def config_set(key, value, path=STATE_PATH):
     head, _, tail = key.partition(".")
     if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
+    if head == "executant" and value not in ("ai", "human"):
+        raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -1486,6 +1479,14 @@ class Machine:
             git("read-tree", "HEAD", env=env, check=True)
             git("add", "-A", env=env, check=True)
             tree = git_out("write-tree", env=env)
+        if not tip and git("remote", "get-url", "origin").returncode == 0:  # a new container: the earlier park is on the remote only
+            remote = f"refs/remotes/origin/{branch}"
+            git("fetch", "-q", "origin", f"+refs/heads/{branch}:{remote}")
+            parked = git_out("rev-parse", "--verify", "-q", remote)
+            if parked and git("merge-base", "--is-ancestor", parked, head).returncode and tree not in (
+                    git_out("rev-parse", f"{head}^{{tree}}"), git_out("rev-parse", f"{parked}^{{tree}}")):
+                raise Refused({"ok": False, "reason": "restore-first", "branch": branch,
+                               "hint": "this tree never restored the parked work: parking it would replace that work; `pilot.py run restore` first"})
         base = tip or head
         committed = False
         if tree != git_out("rev-parse", f"{head}^{{tree}}") and tree != git_out("rev-parse", f"{base}^{{tree}}"):

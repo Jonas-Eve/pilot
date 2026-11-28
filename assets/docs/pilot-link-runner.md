@@ -9,7 +9,7 @@ JSON: `pilot.py` serves one step at a time.
 1. `python3 .pilot/pilot.py doctor` once per session; stop on a failure and say which.
 2. A workflow that works a ticket takes the number given, else `pilot.py pool <workflow>` and its `pick`; `pilot.py resolve <workflow> <issue>` says what to do with it
    (`claim-fresh`, `resume-cleared`, `ask-resume`, `descend`, or a `stop` reason: report it; a ticket `flagged` by an open question of its run is answered with `pilot.py run answer`). `pilot.py claim <workflow> <issue> --mode …` before any work.
-3. `pilot.py run start <workflow> [--issue N] [--data '{"executant":"ai"}']` — or `pilot.py run resume <issue>` for a run that stopped. Both return the step to run; a resume of parked work returns `restore`: run it (`pilot.py run restore <run>`) before the step.
+3. `pilot.py run start <workflow> [--issue N] [--data '{"executant":"ai"}']` — or `pilot.py run resume <issue>` for a run that stopped. Both return the step to run; a resume of parked work returns `restore`: run it (`pilot.py run restore <run>`) before the step and before any `run park` (a park refuses with `restore-first` while the tree lacks the parked work).
 
 ## The loop
 

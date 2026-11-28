@@ -5,6 +5,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import shutil
 import contextlib
 import io
 import os
@@ -2299,6 +2300,617 @@ class ParkTests(unittest.TestCase):
         self.assertEqual(self.sh(self.remote, "rev-parse", parked["branch"]), parked["commit"])
 
 
+class WorkflowGraphEngineTests(unittest.TestCase):
+    """The graph `lint_pilot.workflow_edges` reads from the workflow data is the one `run_advance` and `run_answer` walk."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("lint_pilot", pathlib.Path(__file__).resolve().parent / "lint_pilot.py")
+        cls.lint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.lint)
+
+    def land(self, m, wid, step, data=None, loops=None, question=None):
+        n = m.run_start(wid, title="x")["run"]
+        cid, record = m._run_comment(n)
+        record.update({"step": step, "data": data or {}, "loops": loops or {}})
+        if question:
+            record.update({"question": question, "state": "waiting-human"})
+        m._run_write(n, cid, record)
+        return n
+
+    def outcome(self, out):
+        if out["state"] == "done":
+            return self.lint.DONE
+        return self.lint.WAIT if out["state"] == "waiting-human" and "waiting" in out and out["waiting"]["kind"] == "escalation" else out["step"]["id"]
+
+    def test_every_transition_of_every_workflow_is_the_one_the_engine_makes(self):
+        wfs = pilot.load_workflows()
+        for wid, wf in wfs.items():
+            edges = self.lint.workflow_edges(wf["steps"])
+            steps = wf["steps"]
+            for i, s in enumerate(steps):
+                results = [r for (sid, r) in edges if sid == s["id"]]
+                for result in results:
+                    for executant in ("ai", "human"):
+                        with self.subTest(workflow=wid, step=s["id"], result=result, executant=executant):
+                            m, gh = machine([])
+                            data = {"executant": executant}
+                            if result == "answer":
+                                n = self.land(m, wid, s["id"], data, question={"step": next(a["id"] for a in steps if a.get("ask") == s["id"]), "text": "Q?", "at": "x"})
+                                out = m.run_answer(n, "A")
+                                got = {out["step"]["id"]}
+                            elif result == "fail":
+                                rule = s["on_fail"]
+                                again = self.land(m, wid, s["id"], data)
+                                first = self.outcome(m.run_advance(again, "fail"))
+                                spent = self.land(m, wid, s["id"], data, loops={s["id"]: rule.get("max", 2)})
+                                last = self.outcome(m.run_advance(spent, "fail"))
+                                self.assertEqual(first, rule["to"])
+                                got = {first, last}
+                            else:
+                                n = self.land(m, wid, s["id"], data)
+                                args = {"question": "Q?"} if result == "blocked" else {}
+                                got = {self.outcome(m.run_advance(n, result, **args))}
+                            self.assertLessEqual(got, edges[(s["id"], result)])
+                # the graph offers no transition the engine would refuse, and no result goes unmodelled
+                m, gh = machine([])
+                for result in ("loop", "blocked", "fail"):
+                    if (s["id"], result) not in edges:
+                        n = self.land(m, wid, s["id"])
+                        with self.assertRaises(pilot.Refused, msg=f"{wid}.{s['id']} {result}"):
+                            m.run_advance(n, result, **({"question": "Q?"} if result == "blocked" else {}))
+
+
+class CrossSessionResumeTests(unittest.TestCase):
+    """A session ends, another one answers: the run continues from its record with nothing lost.
+
+    A session is a fresh working directory (a new `git clone` of a local bare remote, as a new container has) driven through the
+    CLI of `pilot-link-runner.md` (every call builds its own `Machine`); the GitHub side (`FakeGh`: issue, labels, comments, the
+    `<!-- pilot:run -->` comment) and the remote are the only things sessions share."""
+
+    EDGE = ("workflow", "started", "loops", "assumptions", "data")
+
+    class Session:
+        def __init__(self, case, path):
+            self.case, self.dir = case, path
+
+        def cli(self, *argv):
+            os.chdir(self.dir)
+            args = pilot.build_parser().parse_args([str(a) for a in argv])
+            try:
+                return pilot.run(args, self.case.gh)
+            except pilot.Refused as refusal:
+                return refusal.payload
+
+        def run(self, *argv):
+            return self.cli("run", *argv)
+
+        def ok(self, *argv):
+            out = self.run(*argv)
+            self.case.assertTrue(out.get("ok"), out)
+            return out
+
+        def refused(self, reason, *argv):
+            out = self.run(*argv)
+            self.case.assertEqual((out.get("ok"), out.get("reason")), (False, reason), out)
+            return out
+
+        def write(self, name, text):
+            self.case.write(self.dir, name, text)
+
+        def read(self, name):
+            return self.case.read(self.dir, name)
+
+        def exists(self, name):
+            return os.path.exists(os.path.join(self.dir, name))
+
+        def advance(self, n, *plan):
+            """`run advance` with each result, checking the step it returns (or the state when it ends the run)."""
+            out = None
+            for result, expect in plan:
+                out = self.ok("advance", n, "--result", result)
+                self.case.assertEqual(out["step"]["id"] if "step" in out else out["state"], expect, out)
+            return out
+
+    sh = ParkTests.sh
+    write = ParkTests.write
+    read = staticmethod(ParkTests.read)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.remote = os.path.join(self.tmp.name, "remote.git")
+        seed = os.path.join(self.tmp.name, "seed")
+        os.makedirs(seed)
+        self.sh(self.tmp.name, "init", "-q", "--bare", self.remote)
+        self.sh(self.remote, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.sh(seed, "init", "-q")
+        self.sh(seed, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.write(seed, "a.txt", "one\n")
+        self.sh(seed, "add", "-A")
+        self.sh(seed, "commit", "-q", "-m", "init")
+        self.sh(seed, "remote", "add", "origin", self.remote)
+        self.sh(seed, "push", "-q", "-u", "origin", "main")
+        self.seed = seed
+        self.gh = FakeGh([ticket(1, status="building", assignees=["bot"]), ticket(2, status="merged"),
+                          ticket(3, status="building", assignees=["bot"])])
+        self.here = os.getcwd()
+        self.addCleanup(os.chdir, self.here)
+        self.count = 0
+
+    def session(self):
+        """A new container: a fresh clone of `main`, a new process (no `Machine` survives a call)."""
+        self.count += 1
+        path = os.path.join(self.tmp.name, f"session{self.count}")
+        self.sh(self.tmp.name, "clone", "-q", self.remote, path)
+        return self.Session(self, path)
+
+    def end(self, session):
+        """The session is gone with its container: its working tree is deleted, only GitHub and the remote remain."""
+        os.chdir(self.tmp.name)
+        shutil.rmtree(session.dir)
+
+    def labels(self, number=1):
+        return names(self.gh.store[number])
+
+    def kept(self, before, after):
+        """What a resume must carry over: the identity of the run, loops, assumptions, data, and every history and answer entry so far."""
+        for key in self.EDGE:
+            self.assertEqual(after[key], before[key], key)
+        for key in ("history", "answers"):
+            self.assertEqual(after.get(key, [])[:len(before.get(key, []))], before.get(key, []), key)
+
+    def drafted(self, s):
+        s.write("src/draft.py", "def rounding():\n    pass  # half done\n")
+        s.write("a.txt", "one\ndraft line\n")
+
+    def build_until_question(self, s, issue=1, workflow="build"):
+        """Session 1 of the build: steps, assumptions, data, loops, a draft in the tree, then the agent's QUESTION."""
+        n = s.ok("start", workflow, "--issue", issue)["run"]
+        s.advance(n, ("ok", "implement"))
+        s.ok("note", n, "--assumption", "- locale fr-FR | question: which locale? | default: fr-FR")
+        s.ok("note", n, "--data", '{"executant": "ai", "scope": "checkout"}')
+        s.advance(n, ("ok", "validate"), ("fail", "implement"))  # one loop spent
+        s.ok("note", n, "--assumption", "- keep the legacy field | question: drop it? | default: keep")
+        self.drafted(s)
+        out = s.ok("advance", n, "--result", "blocked", "--question", "Which rounding for amounts: half up or banker's?")
+        self.assertEqual((out["state"], out["step"]["id"], out["park"], out["signal"]), ("waiting-human", "ask", True, True))
+        return n
+
+    BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
+                  ("ok", "check-2"), ("ok", "judge-2"), ("ok", "pr-ci"), ("ok", "merge"))
+
+    # ---- a. the whole protocol across a lost session ------------------------------------------------------------
+    def test_a_question_answered_in_a_new_session_resumes_with_nothing_lost(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        parked = s1.ok("park", n)
+        self.assertEqual((parked["parked"], parked["pushed"]), (True, True))
+        before = s1.ok("show", n)
+        self.end(s1)
+
+        s2 = self.session()  # a new container
+        self.assertFalse(s2.exists("src/draft.py"))
+        shown = s2.ok("show", n)
+        self.assertEqual((shown["state"], shown["step"], shown["question"]["step"]), ("waiting-human", "ask", "implement"))
+        self.assertEqual(shown["question"]["text"], "Which rounding for amounts: half up or banker's?")
+        self.assertIn("needs-human", self.labels())
+        flagged = s2.cli("resolve", "build", 1)
+        self.assertEqual((flagged["action"], flagged["reason"]), ("stop", "flagged"))
+        refused = s2.refused("question-open", "resume", 1)
+        self.assertEqual(refused["question"]["text"], shown["question"]["text"])
+        s2.refused("question-open", "advance", n, "--result", "ok")  # nothing moves until the answer
+
+        answered = s2.ok("answer", n, "--text", "Half up, always")  # what the cockpit command does
+        self.assertEqual((answered["state"], answered["step"]["id"]), ("running", "implement"))
+        self.assertNotIn("needs-human", self.labels())
+        restored = s2.ok("restore", n)
+        self.assertEqual((restored["merged"], restored["commit"]), ("fast-forward", parked["commit"]))
+        self.assertEqual(s2.read("src/draft.py"), "def rounding():\n    pass  # half done\n")
+        self.assertEqual(s2.read("a.txt"), "one\ndraft line\n")
+        resumed = s2.ok("resume", n)
+        self.assertEqual(resumed["restore"], f"python3 .pilot/pilot.py run restore {n}")
+        self.assertEqual(resumed["current"]["id"], "implement")
+        self.assertEqual([(a["step"], a["question"], a["answer"]) for a in resumed["current"]["answers"]],
+                         [("implement", "Which rounding for amounts: half up or banker's?", "Half up, always")])
+        self.assertEqual(resumed["loops"], {"validate": 1})
+        self.kept(before, s2.ok("show", n))
+        self.assertEqual(s2.ok("show", n)["assumptions"], before["assumptions"])
+        self.assertEqual(s2.ok("show", n)["data"], {"executant": "ai", "scope": "checkout"})
+        # the work goes on to the end of the workflow, the answers only reach the step that asked
+        s2.advance(n, *self.BUILD_REST)
+        self.assertNotIn("answers", s2.ok("show", n)["current"])
+        s2.ok("end", n, "--result", "ok")
+        final = s2.ok("show", n)
+        self.assertEqual((final["state"], final["assumptions"], final["loops"]), ("done", before["assumptions"], {"validate": 1}))
+        self.assertEqual(len(final["answers"]), 1)
+
+    def test_the_two_assumptions_are_still_shown_at_the_gate_after_a_lost_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "need", "--title", "search")["run"]
+        s1.advance(n, ("ok", "audit"), ("ok", "challenge"), ("skip", "write"))
+        s1.ok("note", n, "--assumption", "- audience adults | question: which audience? | default: adults")
+        out = s1.ok("advance", n, "--result", "blocked", "--question", "Which scope?")
+        self.assertEqual(out["step"]["id"], "ask")
+        s1.write("wiki/draft.md", "# draft\n")
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        self.assertEqual(s2.ok("answer", n, "--text", "Whole catalog")["step"]["id"], "write")
+        s2.ok("restore", n)
+        self.assertTrue(s2.exists("wiki/draft.md"))
+        s2.ok("note", n, "--assumption", "- tone neutral | question: which tone? | default: neutral")
+        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        gate = s2.ok("show", n)
+        self.assertEqual(gate["current"]["kind"], "human-gate")
+        self.assertEqual([a.split(" |")[0] for a in gate["assumptions"]], ["- audience adults", "- tone neutral"])
+        self.assertEqual(gate["answers"][0]["answer"], "Whole catalog")
+        s2.advance(n, ("ok", "group"), ("ok", "check-2"), ("ok", "gate-2"), ("ok", "end"))
+        s2.ok("end", n, "--result", "ok")
+
+    # ---- b. two stops in a row ------------------------------------------------------------------------------------
+    def test_a_second_session_that_only_looks_and_stops_neither_overwrites_nor_loses_the_park(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        first = s1.ok("park", n)
+        before = s1.ok("show", n)
+        self.end(s1)
+
+        s2 = self.session()  # looks, cannot do anything, stops: a clean tree parks nothing and keeps the record's branch
+        s2.refused("question-open", "resume", 1)
+        idle = s2.ok("park", n)
+        self.assertEqual((idle["parked"], idle["reason"]), (False, "nothing-to-park"))
+        record = s2.ok("show", n)
+        self.assertEqual((record["branch"], record["commit"]), (first["branch"], first["commit"]))
+        self.end(s2)
+
+        s3 = self.session()
+        s3.ok("answer", n, "--text", "Banker's")
+        s3.ok("restore", n)
+        self.assertEqual(s3.read("src/draft.py"), "def rounding():\n    pass  # half done\n")
+        self.kept(before, s3.ok("resume", n))
+
+    def test_a_second_park_after_a_restore_keeps_the_first_work_and_adds_the_new(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        first = s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        s2.ok("restore", n)
+        again = s2.ok("park", n)  # restored and untouched: nothing new, the first park stands
+        self.assertEqual((again["parked"], again.get("reason")), (False, "nothing-to-park"))
+        s2.write("src/more.py", "more = 1\n")  # new work after the restore (the answer is still awaited)
+        second = s2.ok("park", n)
+        self.assertEqual((second["committed"], second["pushed"]), (True, True))
+        self.assertEqual(self.sh(s2.dir, "rev-parse", f"{second['commit']}^"), first["commit"])
+        self.end(s2)
+        s3 = self.session()
+        s3.ok("answer", n, "--text", "Half up")
+        s3.ok("restore", n)
+        self.assertEqual((s3.read("src/more.py"), s3.read("src/draft.py")), ("more = 1\n", "def rounding():\n    pass  # half done\n"))
+
+    def test_a_park_before_restoring_never_replaces_the_parked_work_by_a_tree_that_lacks_it(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        first = s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        s2.write("src/other.py", "other = 1\n")  # new files in a tree that never restored the parked work
+        refused = s2.refused("restore-first", "park", n)
+        self.assertIn("restore", refused["hint"])
+        self.assertEqual(s2.ok("show", n)["commit"], first["commit"])  # the record still points at the parked work
+        self.assertEqual(self.sh(self.remote, "rev-parse", first["branch"]), first["commit"])
+        self.assertEqual(s2.refused("dirty-worktree", "restore", n)["paths"], ["src/other.py"])  # restore never clobbers it either
+        os.remove(os.path.join(s2.dir, "src/other.py"))  # the human sets it aside, then the protocol goes on
+        self.assertEqual(s2.ok("restore", n)["merged"], "fast-forward")
+        self.assertEqual(s2.read("src/draft.py"), "def rounding():\n    pass  # half done\n")
+
+    def test_the_answer_given_in_session_two_is_found_by_session_three_which_restores_and_continues(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        s1.ok("park", n)
+        before = s1.ok("show", n)
+        self.end(s1)
+        s2 = self.session()
+        s2.ok("answer", n, "--text", "Half up")
+        self.end(s2)  # stopped right after the answer, before restoring anything
+        s3 = self.session()
+        resumed = s3.ok("resume", n)
+        self.assertIn("restore", resumed)
+        s3.ok("restore", n)
+        self.assertEqual(s3.read("a.txt"), "one\ndraft line\n")
+        self.assertEqual(resumed["current"]["answers"][0]["answer"], "Half up")
+        self.kept(before, resumed)
+
+    # ---- before the park: what is and is not lost -----------------------------------------------------------------
+    def test_a_session_that_dies_before_parking_keeps_the_record_and_loses_only_the_unparked_files(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        before = s1.ok("show", n)
+        self.end(s1)  # no `run park`: the draft only ever lived in this working tree
+        s2 = self.session()
+        self.assertEqual(s2.ok("show", n)["question"]["text"], before["question"]["text"])
+        s2.ok("answer", n, "--text", "Half up")
+        resumed = s2.ok("resume", n)
+        self.assertNotIn("restore", resumed)  # nothing to restore
+        self.assertFalse(s2.exists("src/draft.py"))  # the loss is the draft files, and only them
+        s2.refused("no-branch", "restore", n)
+        self.kept(before, s2.ok("show", n))
+        self.assertEqual(resumed["current"]["answers"][0]["answer"], "Half up")
+
+    # ---- c. the label is only a signal -----------------------------------------------------------------------------
+    def test_a_label_removed_by_hand_does_not_let_a_new_session_resume_before_the_answer(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        s1.ok("park", n)
+        self.end(s1)
+        self.gh.store[1]["labels"] = [l for l in self.gh.store[1]["labels"] if l["name"] != "needs-human"]
+        s2 = self.session()
+        s2.refused("question-open", "resume", 1)
+        self.assertEqual(s2.ok("show", n)["state"], "waiting-human")
+        answered = s2.ok("answer", n, "--text", "Half up")  # unlabelling an absent label is harmless
+        self.assertEqual(answered["step"]["id"], "implement")
+        self.assertEqual(s2.ok("resume", n)["current"]["answers"][0]["answer"], "Half up")
+
+    def test_a_labelling_failure_never_loses_the_question_for_the_next_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"))
+        real = self.gh.patch_issue
+        self.gh.patch_issue = lambda *a, **k: (_ for _ in ()).throw(pilot.GhError("gh: label denied"))
+        out = s1.ok("advance", n, "--result", "blocked", "--question", "Which rounding?")
+        self.assertEqual((out["state"], out["signal"]), ("waiting-human", False))
+        self.gh.patch_issue = real
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        self.assertNotIn("needs-human", self.labels())  # the signal never existed ...
+        shown = s2.ok("show", n)
+        self.assertEqual(shown["question"]["text"], "Which rounding?")  # ... the question did
+        s2.refused("question-open", "resume", 1)
+        self.assertEqual(s2.ok("answer", n, "--text", "Half up")["step"]["id"], "implement")
+
+    def test_a_flag_that_is_not_a_run_question_still_blocks_the_resume_in_a_new_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"))
+        s1.cli("flag", 1, "--comment", "a human pauses this for another reason")
+        self.end(s1)
+        s2 = self.session()
+        s2.refused("needs-human", "resume", 1)
+        s2.cli("unflag", 1, "--comment", "fine")
+        self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
+
+    # ---- d. escalation: no question, a failure beyond its loops -----------------------------------------------------
+    def test_an_escalation_resumes_in_a_new_session_at_the_failed_step_with_its_counters(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"), ("ok", "validate"), ("ok", "check"))
+        s1.ok("note", n, "--assumption", "- default retry 3 | question: how many? | default: 3")
+        s1.advance(n, ("fail", "implement"), ("ok", "validate"), ("ok", "check"), ("fail", "implement"), ("ok", "validate"), ("ok", "check"))
+        self.drafted(s1)
+        out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
+        self.assertEqual((out["state"], out["park"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
+        self.assertNotIn("question", out)
+        self.assertEqual(s1.ok("park", n)["parked"], True)  # the runner parks whenever `waiting-human` comes back
+        before = s1.ok("show", n)
+        self.end(s1)
+        s2 = self.session()
+        shown = s2.ok("show", n)
+        self.assertEqual((shown["state"], shown["step"], shown["data"]["escalated"]["from"]), ("waiting-human", "check", "check"))
+        resumed = s2.ok("resume", n)  # an escalation is not a question: nothing to answer, a human's go
+        self.assertEqual((resumed["state"], resumed["current"]["id"], resumed["loops"]), ("running", "check", {"check": 2}))
+        self.assertEqual(resumed["restore"], f"python3 .pilot/pilot.py run restore {n}")
+        s2.ok("restore", n)
+        self.assertEqual(s2.read("a.txt"), "one\ndraft line\n")
+        self.assertEqual(resumed["assumptions"], before["assumptions"])
+        self.kept(before, resumed)
+        again = s2.ok("advance", n, "--result", "fail")  # counters are kept: no extra loops are granted
+        self.assertEqual((again["state"], again["waiting"]["kind"]), ("waiting-human", "escalation"))
+
+    def test_the_runner_doc_says_when_to_park_and_the_engine_asks_for_it_each_time_the_run_waits(self):
+        text = (pathlib.Path(pilot.__file__).resolve().parent.parent / "assets/docs/pilot-link-runner.md").read_text()
+        self.assertRegex(text, r"Whenever it returns `waiting-human`, and at the end of a session, `pilot\.py run park <run>`")
+        s = self.session()
+        n = s.ok("start", "build", "--issue", 1)["run"]
+        s.advance(n, ("ok", "implement"))
+        self.assertTrue(s.ok("advance", n, "--result", "blocked", "--question", "Q?")["park"])  # a question
+        self.assertNotIn("park", s.ok("answer", n, "--text", "A"))
+        s.advance(n, ("ok", "validate"), ("fail", "implement"), ("ok", "validate"), ("fail", "implement"), ("ok", "validate"))
+        self.assertTrue(s.ok("advance", n, "--result", "fail")["park"])  # an escalation
+
+    # ---- e. accept: the AI executant asks, the human takes over ---------------------------------------------------
+    def test_an_accept_question_hands_over_to_the_human_executant_in_a_new_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "accept", "--issue", 2, "--data", '{"executant": "ai"}')["run"]
+        s1.advance(n, ("ok", "plan-cases"), ("ok", "check"), ("ok", "judge"), ("ok", "run-ai"))
+        s1.ok("note", n, "--assumption", "- Chrome only | question: which browser? | default: Chrome")
+        s1.write("recette/notes.md", "case 1 passed\n")
+        out = s1.ok("advance", n, "--result", "blocked", "--question", "Which persona logs in?")
+        self.assertEqual(out["step"]["id"], "ask")
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        answered = s2.ok("answer", n, "--text", "The wheelchair persona")
+        self.assertEqual((answered["step"]["id"], answered["step"]["answers"][0]["answer"]), ("run-human", "The wheelchair persona"))
+        self.end(s2)
+        s3 = self.session()
+        resumed = s3.ok("resume", n)
+        s3.ok("restore", n)
+        self.assertEqual(s3.read("recette/notes.md"), "case 1 passed\n")
+        self.assertEqual((resumed["current"]["id"], resumed["data"]["executant"]), ("run-human", "human"))
+        s3.advance(n, ("ok", "dossier"), ("ok", "judge-2"), ("ok", "gate"))
+        self.assertEqual(len(s3.ok("show", n)["assumptions"]), 1)
+        s3.advance(n, ("ok", "record"))
+        s3.ok("end", n, "--result", "ok")
+
+    # ---- f. express: an included, prefixed step -------------------------------------------------------------------
+    def test_an_express_build_question_returns_to_the_prefixed_producer_in_a_new_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "express", "--issue", 3)["run"]
+        s1.advance(n, ("ok", "audit"), ("ok", "challenge"), ("skip", "write"), ("ok", "validate"), ("ok", "check"), ("ok", "judge"),
+                   ("ok", "gate"), ("ok", "lock"), ("ok", "build-implement"))
+        s1.ok("note", n, "--assumption", "- no feature flag | question: flag? | default: none")
+        self.drafted(s1)
+        out = s1.ok("advance", n, "--result", "blocked", "--question", "Which one?")
+        self.assertEqual(out["step"]["id"], "build-ask")
+        s1.ok("park", n)
+        before = s1.ok("show", n)
+        self.end(s1)
+        s2 = self.session()
+        answered = s2.ok("answer", n, "--text", "That one")
+        self.assertEqual(answered["step"]["id"], "build-implement")
+        self.end(s2)
+        s3 = self.session()
+        resumed = s3.ok("resume", n)
+        s3.ok("restore", n)
+        self.assertEqual((resumed["current"]["id"], resumed["current"]["answers"][0]["step"]), ("build-implement", "build-implement"))
+        self.kept(before, resumed)
+        s3.advance(n, ("ok", "build-validate"), ("ok", "build-check"), ("ok", "build-judge"), ("ok", "build-review"),
+                   ("ok", "build-decision"), ("ok", "build-pr-ci"), ("ok", "build-merge"))
+        s3.ok("end", n, "--result", "ok")
+        self.assertEqual(s3.ok("show", n)["assumptions"], before["assumptions"])
+
+    # ---- g. a step without `ask` ----------------------------------------------------------------------------------
+    def test_a_step_without_ask_refuses_blocked_and_the_assumption_path_works_across_sessions(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"), ("ok", "validate"))
+        refused = s1.run("advance", n, "--result", "blocked", "--question", "Which one?")
+        self.assertEqual((refused["ok"], refused["reason"]), (False, "no-ask-here"))
+        self.assertNotIn("needs-human", self.labels())
+        s1.ok("note", n, "--assumption", "- took the default | question: which one? | default: A")
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        shown = s2.ok("show", n)
+        self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "validate", False))
+        self.assertEqual(s2.ok("resume", 1)["assumptions"], ["- took the default | question: which one? | default: A"])
+        s2.advance(n, *self.BUILD_REST[1:])
+        s2.ok("end", n, "--result", "ok")
+        self.assertEqual(len(s2.ok("show", n)["assumptions"]), 1)
+
+    def test_a_blocked_without_a_question_is_refused_and_leaves_no_trace_for_the_next_session(self):
+        s1 = self.session()
+        n = s1.ok("start", "build", "--issue", 1)["run"]
+        s1.advance(n, ("ok", "implement"))
+        s1.refused("question-required", "advance", n, "--result", "blocked", "--question", " ")
+        self.end(s1)
+        s2 = self.session()
+        shown = s2.ok("show", n)
+        self.assertEqual((shown["state"], shown["step"], len(shown["history"])), ("running", "implement", 1))
+
+    # ---- h. a working tree that is not the parked one -------------------------------------------------------------
+    def test_a_dirty_tree_that_differs_from_the_parked_work_is_refused_and_nothing_is_lost(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        parked = s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        s2.write("a.txt", "my own edit\n")
+        s2.write("scratch.txt", "mine\n")
+        s2.ok("answer", n, "--text", "Half up")
+        refused = s2.refused("dirty-worktree", "restore", n)
+        self.assertEqual(refused["paths"], ["a.txt", "scratch.txt"])  # whatever differs from the parked tree, untracked included
+        self.assertEqual((s2.read("a.txt"), s2.read("scratch.txt")), ("my own edit\n", "mine\n"))
+        self.assertEqual(self.sh(self.remote, "rev-parse", parked["branch"]), parked["commit"])
+        self.assertEqual(s2.ok("show", n)["answers"][0]["answer"], "Half up")
+        self.sh(s2.dir, "checkout", "-q", "a.txt")  # the human moves their edits away, then it restores
+        os.remove(os.path.join(s2.dir, "scratch.txt"))
+        self.assertEqual(s2.ok("restore", n)["merged"], "fast-forward")
+        self.assertEqual(s2.read("a.txt"), "one\ndraft line\n")
+
+    def test_a_main_that_moved_on_is_merged_and_a_real_conflict_is_refused_without_losing_either_side(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        parked = s1.ok("park", n)
+        self.end(s1)
+        # main moves on (another file): the parked work is merged in
+        self.write(self.seed, "other.txt", "main moved\n")
+        self.sh(self.seed, "add", "-A")
+        self.sh(self.seed, "commit", "-q", "-m", "main moved")
+        self.sh(self.seed, "push", "-q", "origin", "main")
+        s2 = self.session()
+        self.assertEqual(s2.ok("restore", n)["merged"], "merge")
+        self.assertTrue(s2.exists("other.txt") and s2.exists("src/draft.py"))
+        self.end(s2)
+        # main changes the very line the draft changed: refused, the tree is left clean and the branch intact
+        self.write(self.seed, "a.txt", "one\nmain line\n")
+        self.sh(self.seed, "add", "-A")
+        self.sh(self.seed, "commit", "-q", "-m", "main edits a.txt")
+        self.sh(self.seed, "push", "-q", "origin", "main")
+        s3 = self.session()
+        refused = s3.refused("merge-conflict", "restore", n)
+        self.assertEqual(refused["branch"], parked["branch"])
+        self.assertEqual(self.sh(s3.dir, "status", "--porcelain"), "")
+        self.assertEqual(s3.read("a.txt"), "one\nmain line\n")
+        self.assertEqual(self.sh(self.remote, "rev-parse", parked["branch"]), parked["commit"])  # the parked work is intact for a manual merge
+
+    # ---- resolve: how a new session meets the ticket --------------------------------------------------------------
+    def test_a_new_session_sees_a_flagged_ticket_until_the_answer_then_asks_before_resuming(self):
+        s1 = self.session()
+        n = self.build_until_question(s1)
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        self.assertEqual(s2.cli("resolve", "build", 1)["reason"], "flagged")
+        s2.ok("answer", n, "--text", "Half up")
+        # the answer cleared the flag; an in-progress claim is never taken over silently: a human decides (`ask-resume` or `--resume`)
+        self.assertEqual(s2.cli("resolve", "build", 1)["action"], "ask-resume")
+        self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")
+        self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
+
+    # ---- i. every workflow that asks, patterns included ----------------------------------------------------------
+    def test_every_asking_workflow_returns_the_answer_to_its_producer_in_a_new_session(self):
+        for wid, wf in pilot.load_workflows().items():
+            asks = [s for s in wf["steps"] if s.get("ask")]
+            for producer in asks:
+                with self.subTest(workflow=wid, producer=producer["id"]):
+                    self.gh = FakeGh([ticket(1, status="ready"), ticket(2, status="merged"), ticket(3, status="building", assignees=["bot"])])
+                    for ref in self.sh(self.remote, "for-each-ref", "--format=%(refname)", "refs/heads/pilot-run").split():
+                        self.sh(self.remote, "update-ref", "-d", ref)  # a new GitHub, run numbers start again
+                    s1 = self.session()
+                    n = s1.ok("start", wid, "--title", "x")["run"]
+                    cid, record = pilot.Machine(self.gh)._run_comment(n)
+                    record["step"] = producer["id"]  # the walk to it is covered above: land on the producer
+                    record["data"]["executant"] = "ai"
+                    pilot.Machine(self.gh)._run_write(n, cid, record)
+                    s1.ok("note", n, "--assumption", "- a | question: q | default: d")
+                    s1.write("draft.txt", wid)
+                    out = s1.ok("advance", n, "--result", "blocked", "--question", "Q?")
+                    self.assertEqual(out["step"]["id"], producer["ask"])
+                    s1.ok("park", n)
+                    self.end(s1)
+                    s2 = self.session()
+                    s2.refused("question-open", "resume", n)
+                    answered = s2.ok("answer", n, "--text", "A")
+                    target = next(s for s in wf["steps"] if s["id"] == next(a for a in wf["steps"] if a["id"] == producer["ask"])["loop_to"])
+                    self.assertEqual(answered["step"]["id"], target["id"])
+                    self.assertEqual(answered["step"]["answers"][0]["step"], producer["id"])
+                    s2.ok("restore", n)
+                    self.assertEqual(s2.read("draft.txt"), wid)
+                    resumed = s2.ok("resume", n)
+                    self.assertEqual(resumed["assumptions"], ["- a | question: q | default: d"])
+                    self.assertEqual(resumed["current"]["answers"][0]["answer"], "A")
+                    self.end(s2)
+
+    def test_a_document_workflow_without_ask_refuses_blocked_and_keeps_its_assumption_to_the_gate(self):
+        s1 = self.session()
+        n = s1.ok("start", "functional-frame", "--title", "frame")["run"]
+        s1.advance(n, ("ok", "audit"), ("ok", "challenge"), ("skip", "write"))
+        s1.refused("no-ask-here", "advance", n, "--result", "blocked", "--question", "?")
+        s1.ok("note", n, "--assumption", "- glossary in French | question: language? | default: French")
+        s1.write("wiki/frame.md", "# frame\n")
+        s1.ok("park", n)
+        self.end(s1)
+        s2 = self.session()
+        s2.ok("resume", n)
+        s2.ok("restore", n)
+        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        self.assertEqual([a.split(" |")[0] for a in s2.ok("show", n)["assumptions"]], ["- glossary in French"])
+        self.assertTrue(s2.exists("wiki/frame.md"))
+
+
 class TicketTests(unittest.TestCase):
     def test_a_ticket_is_created_at_a_status_its_level_has_and_linked_under_its_parent(self):
         m, gh = machine([issue(1, ["level:epic", "status:forming"])])
@@ -2375,9 +2987,11 @@ class ConfigTests(unittest.TestCase):
             pilot.config_set("commands.test", "npm test", path)
             self.assertEqual(pilot.config_value("commands.test", path), "npm test")
             self.assertEqual(pilot.config_value("language", path), "fr")
-            for key in ("nope", "commands.deploy"):
+            for key in ("nope", "commands.deploy", "executant"):
                 with self.assertRaises(pilot.Refused):
                     pilot.config_set(key, "x", path)
+            pilot.config_set("executant", "human", path)
+            self.assertEqual(pilot.config_value("executant", path), "human")
 
 
 class LabelMigrationTests(unittest.TestCase):
@@ -2447,6 +3061,23 @@ class DoctorStateKeysTests(unittest.TestCase):
                 os.chdir(old)
         self.assertEqual([c["name"] for c in got["failed"]], ["state-keys"])
         self.assertIn("workflow", got["failed"][0]["detail"])
+
+    def test_the_keys_init_update_and_the_dashboard_write_are_known_and_the_old_ones_are_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".pilot")
+                with open(".pilot/state.json", "w") as f:
+                    json.dump({"pilotVersion": "6.0.0", "repo": "o/r", "dashboardHash": "h", "dashboardSyncedAt": "t", "executant": "ai",
+                               "apps": [], "archInitialized": True}, f)
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        detail = got["failed"][0]["detail"]
+        self.assertIn("apps, archInitialized", detail)
+        self.assertNotIn("repo", detail.split(": ", 1)[1])
 
 
 class DashboardPayloadTests(unittest.TestCase):

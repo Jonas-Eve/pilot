@@ -58,8 +58,8 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    modules exist (`.pilot/pilot-process.md` §7) and that each is turned on by its own skill; enable nothing here,
    never change `wiki/` or `architecture/`. With `wiki` on and `wiki/` missing, `doctor` fails until `/pilot-functional-frame`
    repairs it; with entries in the earlier format (`wiki lint` reporting `no-frontmatter`), offer
-   `python3 .pilot/pilot.py wiki migrate`. A project with `archInitialized`, `apps` or real content in its
-   `PILOT:ARCHITECTURE` block keeps it working. If `commands` has no
+   `python3 .pilot/pilot.py wiki migrate`. `doctor` reports `archInitialized` and `apps` as obsolete keys: remove them (the content of the
+   `PILOT:ARCHITECTURE` block stays and keeps working). If `commands` has no
    entry for the project's test, rules, e2e, build, a11y, render or version commands, ask for them and set each with
    `python3 .pilot/pilot.py config set commands.<key> "<cmd>"` (same for `threshold`).
 

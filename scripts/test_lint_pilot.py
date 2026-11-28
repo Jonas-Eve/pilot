@@ -106,6 +106,62 @@ class LintTests(unittest.TestCase):
         self.edit("assets/templates/CLAUDE.md.tmpl", lambda t: t.replace("<!-- PILOT:INTRO:END -->", "", 1))
         self.assertTrue(self.errors("marker"))
 
+    def graph(self, wid, mutate):
+        import json
+        wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
+        mutate(wfs[wid]["steps"])
+        return {f[2] for f in lint.graph_problems(wfs) if f[0] == wid}
+
+    def test_the_shipped_workflows_are_sound_graphs(self):
+        self.assertEqual(lint.graph_problems(lint.load_pilot(REPO).load_workflows()), [])
+
+    def test_an_ask_that_does_not_return_to_its_producer(self):
+        def mutate(steps):
+            next(s for s in steps if s["id"] == "ask")["loop_to"] = "audit"
+        self.assertIn("ask-not-returning", self.graph("need", mutate))
+
+    def test_an_alternative_ask_returns_to_the_producers_alternative(self):
+        self.assertFalse(self.graph("accept", lambda steps: None))  # run-ai asks, `ask` loops to run-human (alt_of run-ai)
+
+    def test_a_step_no_edge_reaches_and_a_step_that_cannot_end(self):
+        def island(steps):
+            next(s for s in steps if s["id"] == "challenge")["open_if"] = "blocked"  # opened only by `blocked`, but nobody asks it
+        self.assertIn("unreachable", self.graph("need", island))
+
+        def stuck(steps):
+            del next(s for s in steps if s["id"] == "ask")["loop_to"]  # a question that can never be answered back to its producer
+        self.assertIn("no-path-to-end", self.graph("need", stuck))
+
+    def test_a_dangling_forward_or_gateless_failure_target(self):
+        def forward(steps):
+            next(s for s in steps if s["id"] == "validate")["on_fail"]["to"] = "gate"
+        self.assertIn("forward-loop", self.graph("need", forward))
+        def gateless(steps):
+            steps[:] = [s for s in steps if s["kind"] != "human-gate"]
+        self.assertIn("gate-missing", self.graph("functional-frame", gateless))
+        def then(steps):
+            next(s for s in steps if s["id"] == "validate")["on_fail"]["then"] = "nowhere"
+        self.assertIn("bad-then", self.graph("need", then))
+
+    def test_a_judge_id_shared_by_different_questions(self):
+        import json
+        wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
+        next(s for s in wfs["express"]["steps"] if s["id"] == "build-judge")["questions"] = []
+        self.assertIn("ambiguous-judge", {f[2] for f in lint.graph_problems(wfs)})
+
+    def test_a_run_call_with_an_unknown_subcommand_flag_or_result(self):
+        for text in ("`python3 .pilot/pilot.py run nope 1`", "`pilot.py run answer <run> --txt X`", "`pilot.py run advance <run> --result maybe`",
+                     "`pilot.py run advance <run> --questio X`"):
+            self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
+            self.assertTrue(self.errors("run-call"), text)
+            shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        for text in ("`pilot.py run advance <run> --result blocked --question TEXT`", "`pilot.py run advance <run> --result reject:<label>`"):
+            self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
+            self.assertFalse(self.errors("run-call"), text)
+
+    def test_the_repo_has_no_warning_either(self):
+        self.assertEqual(lint.Linter(REPO).run(), [])  # sizes of the LLM-read files, orphans, unlisted skills
+
 
 class HookTests(unittest.TestCase):
     def run_hook(self, mode, rel):
