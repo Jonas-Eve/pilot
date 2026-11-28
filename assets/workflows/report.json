@@ -51,7 +51,7 @@
    "on_fail": {
     "to": "start",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {

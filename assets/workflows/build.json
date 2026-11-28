@@ -184,7 +184,7 @@
    "on_fail": {
     "to": "implement",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -225,7 +225,7 @@
    "on_fail": {
     "to": "implement",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -277,7 +277,7 @@
    "on_fail": {
     "to": "implement",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -364,7 +364,7 @@
    "on_fail": {
     "to": "implement",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -436,7 +436,7 @@
    "on_fail": {
     "to": "e2e",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -472,7 +472,7 @@
    "on_fail": {
     "to": "e2e",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -506,7 +506,7 @@
    "on_fail": {
     "to": "implement",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {

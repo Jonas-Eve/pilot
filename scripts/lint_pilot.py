@@ -101,8 +101,8 @@ def graph_problems(wfs):
                 if target in by_id and by_id[target] >= i:
                     bad(s, "forward-loop", f"{field} -> `{target}` does not go back")
             rule = s.get("on_fail")
-            if rule and rule.get("then") not in ("gate", "ask"):
-                bad(s, "bad-then", f"on_fail.then is `{rule.get('then')}`: `gate` or `ask`")
+            if rule and rule.get("then") not in ("gate", "wait"):
+                bad(s, "bad-then", f"on_fail.then is `{rule.get('then')}`: `gate` or `wait`")
             if rule and rule.get("then") == "gate" and not any(x["kind"] == "human-gate" for x in steps[i + 1:]):
                 bad(s, "gate-missing", "on_fail.then `gate` but no human gate follows: the run would wait with no gate")
             if s.get("ask"):

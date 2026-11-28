@@ -264,6 +264,8 @@ def workflow_problems(wfs):
             for agent in step.get("agents", []):
                 if agent.get("persona") not in PERSONAS:
                     bad("unknown-persona", step, persona=agent.get("persona"))
+            if step.get("on_fail") and step["on_fail"].get("then") not in ("gate", "wait"):
+                bad("bad-on-fail-then", step, then=step["on_fail"].get("then"))
             if step.get("open_if") and step["open_if"] not in OPEN_IF:
                 bad("unknown-open-if", step, open_if=step["open_if"])
             if step.get("ask"):
@@ -1350,7 +1352,10 @@ class Machine:
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
 
         def jump(step_id):
-            return next(i for i, s in enumerate(steps) if s["id"] == step_id)
+            i = next(i for i, s in enumerate(steps) if s["id"] == step_id)
+            if record["data"].get("executant") == "human" and i + 1 < len(steps) and steps[i + 1].get("alt_of") == step_id:
+                return i + 1  # a jump back to the AI alternative lands on the human one when the human is the executant
+            return i
 
         def following(i):
             j = i + 1
@@ -1423,6 +1428,7 @@ class Machine:
             else:
                 out["escalated"] = record["data"].get("escalated")
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
+                out["signal"] = self._signal(number, record, True)
             out["park"] = True  # the runner saves the work: `run park`
         return out
 
@@ -1430,7 +1436,12 @@ class Machine:
         """The `needs-human` label with its comment, as a visible signal of an open question (or its removal once answered).
         Best effort: the record is the truth, so a failure to label never fails the call. True when it went through."""
         try:
-            if raised:
+            if raised and not record.get("question"):
+                e = record["data"].get("escalated") or {}
+                self.flag(number, f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
+                                  f"beyond its loops.\n\nA human decides, then `python3 .pilot/pilot.py run resume {number}` continues the run "
+                                  f"from its record.")
+            elif raised:
                 q = record["question"]
                 self.flag(number, f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
                                   f"Answer with `python3 .pilot/pilot.py run answer {number} --text \"…\"`; the run resumes from its record.")
@@ -1444,6 +1455,8 @@ class Machine:
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
         the run back to `running` at the step the ask step loops to (the one that asked), which receives the answers."""
         cid, record = self._run_comment(number)
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
         question = record.get("question")
         if not question:
             raise Refused({"ok": False, "reason": "no-question", "run": number})
@@ -1573,15 +1586,20 @@ class Machine:
             if err.payload.get("reason") != "no-run" or "needs-human" not in issue["labels"]:
                 raise
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
         if record.get("question"):
             raise Refused({"ok": False, "reason": "question-open", "issue": number, "question": record["question"],
                            "hint": "`pilot.py run answer` records the human's answer first"})
-        if "needs-human" in issue["labels"]:  # a flag that is not a run's question: only a human removes it
+        stopped = record["state"] == "waiting-human"  # no question: an escalation, whose flag is the run's own
+        if "needs-human" in issue["labels"] and not stopped:  # a flag that is not a run's: only a human removes it
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
-        if record["state"] == "done":
-            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        if stopped and record["data"].get("escalated"):
+            record["history"].append({"step": record["step"], "result": "resume", "at": now_iso(), "escalated": record["data"].pop("escalated")})
         record["state"] = "running"
         self._run_write(number, cid, record)
+        if stopped and "needs-human" in issue["labels"]:
+            self._signal(number, record, False, "resumed by a human")
         shown = self.run_show(number)
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
@@ -1591,6 +1609,9 @@ class Machine:
         """Close a run: the record stays as the last comment (a Recette's record is read from it, a prototype's verdict too);
         a run issue is closed, a ticket is left to its own status."""
         cid, record = self._run_comment(number)
+        if record.get("question"):  # an open question is a human's to answer: ending would leave a flag and a question on a finished run
+            raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
+                           "hint": "`pilot.py run answer` first"})
         record.update({"state": "done", "ended": now_iso(), "result": result, "step": record["step"]})
         if data:
             record["record"] = data

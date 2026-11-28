@@ -115,7 +115,7 @@
    "on_fail": {
     "to": "plan-cases",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -155,7 +155,7 @@
    "on_fail": {
     "to": "plan-cases",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -287,7 +287,7 @@
    "on_fail": {
     "to": "run-ai",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
@@ -323,7 +323,7 @@
    "on_fail": {
     "to": "run-ai",
     "max": 2,
-    "then": "ask"
+    "then": "wait"
    }
   },
   {
