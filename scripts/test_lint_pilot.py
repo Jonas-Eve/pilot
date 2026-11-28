@@ -159,6 +159,20 @@ class LintTests(unittest.TestCase):
             self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
             self.assertFalse(self.errors("run-call"), text)
 
+    def test_the_runner_must_tell_to_show_ask_human_to_the_present_human(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("ask_human", "ask_somebody"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("SHOW it", "Mention it"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`pilot.py run answer <run> --text …` for a question, ", "", 1))
+        self.assertTrue(self.errors("ask-human"))
+
+    def test_a_skill_that_resumes_offers_force(self):
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t.replace("--resume <issue> [--force]", "--resume <issue>", 1))
+        self.assertTrue(self.errors("ask-human"))
+
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
         self.edit("CLAUDE.md", lambda t: t.replace("advance, answer, park, restore, resume", "advance, resume", 1))
         self.assertTrue(self.errors("run-call"))

@@ -201,7 +201,7 @@ const STUB = (opts) => `
       run({ n: 16, workflow: 'build', step: 'implement', state: 'running', loops: { check: 1, judge: 1 } }),
       run({ n: 13, workflow: 'plan', step: 'ask', state: 'waiting-human', at: iso(3), action: 'advance:blocked', question: 'Découper par parcours ou par écran ?', branch: 'pilot-run/13' }),
       run({ n: 40, workflow: 'need', step: 'check', state: 'waiting-human', at: iso(2), action: 'advance:fail', escalated: { from: 'check', failures: 3 } }),
-      run({ n: 41, workflow: 'accept', step: 'gate', state: 'waiting-human', at: iso(1), escalated: { from: 'judge-2', failures: 3 } }),
+      run({ n: 41, workflow: 'accept', step: 'gate', state: 'waiting-human', at: iso(1), awaiting: { kind: 'gate', step: 'gate' }, escalated: { from: 'judge-2', failures: 3 } }),
       run({ n: 42, workflow: 'plan', step: 'end', state: 'done', at: iso(1) }),
       run({ n: 31, workflow: 'technical-frame', step: 'gate', state: 'waiting-human', at: iso(1) }),
       run({ n: 43, workflow: 'design-system', step: 'gate', state: 'waiting-human', at: iso(1) }),
@@ -215,21 +215,11 @@ const STUB = (opts) => `
     check('runs: only the ticket workflows, the ones not done; no admin workflow (proto, technical-frame, design-system)', /Runs en cours · 4/.test(s) && !/#42 /.test(s) && !/#30 |#31 |#43 /.test(s) && !/Prototype|Cadre technique|Design system/.test(s), s.slice(0, 300));
     check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /attend un humain/.test(await rr(41).textContent()));
     check('runs: the title is the ticket\'s, else the workflow\'s', /Tâche en cours/.test(await rr(16).textContent()) && /Besoin/.test(await rr(40).textContent()));
-    check('runs: a run in progress is not resumed (it may be alive), unless its ticket can-resume', !(await rc(16)).some((c) => /--resume/.test(c)));
-    check('runs: an escalated run is resumed with --resume; a run with a question is answered, not resumed', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|')) && !(await rc(13)).some((c) => /--resume/.test(c)) && (await rr(13).locator('button:has-text("Répondre")').count()) === 1 && !(await rc(13)).some((c) => /Voir sur GitHub$/.test(c)), JSON.stringify([await rc(40), await rc(41)]));
-    check('runs: the question is on the run row, with the draft branch; an escalation says so instead', /Question : Découper par parcours ou par écran \?/.test(await rr(13).textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).textContent()) && /escalade/.test(await rr(40).textContent()) && /après 3 échecs à l’étape check/.test(await rr(40).textContent()) && !/Question :/.test(await rr(40).textContent()) && !/brouillon/.test(await rr(40).textContent()));
-    check('runs: the answer panel is closed until "Répondre"', (await rr(13).locator('textarea').count()) === 0);
-    await rr(13).locator('button:has-text("Répondre")').click(); await pg.waitForTimeout(150);
-    { const pn = rr(13).locator('.ans');
-      const openHref = () => pn.locator('a.btn.primary').evaluate((a) => a.getAttribute('href') && decodeURIComponent(a.getAttribute('href').split('?q=')[1].split('&repo=')[0]));
-      check('answer: the question above a textarea, the command written, open disabled until text', (await pn.locator('textarea').count()) === 1 && /Question : Découper par parcours/.test(await pn.textContent()) && /reprend de lui-même/.test(await pn.textContent()) && (await pn.locator('a.btn.primary').getAttribute('aria-disabled')) === 'true' && (await pn.locator('.cmd').textContent()) === 'python3 .pilot/pilot.py run answer 13 --text "…"');
-      await pn.locator('textarea').fill('Par parcours, "toujours" $HOME\nsuite');
-      const want = 'python3 .pilot/pilot.py run answer 13 --text "Par parcours, \\"toujours\\" \\$HOME suite"';
-      check('answer: typing writes the exact command (quotes and $ escaped, newlines flattened), opened in Claude Code; the dashboard writes nothing else', (await pn.locator('.cmd').textContent()) === want && (await openHref()) === want && (await pn.locator('button:has-text("Copier la commande")').isEnabled()), await pn.locator('.cmd').textContent());
-      await pg.evaluate(() => { window.dispatchEvent(new Event('hashchange')); }); await pg.waitForTimeout(100);
-      check('answer: the typed text survives a re-render', (await rr(13).locator('textarea').inputValue()).startsWith('Par parcours'));
-      await rr(13).locator('button:has-text("Répondre")').click(); await pg.waitForTimeout(100);
-      check('answer: "Répondre" folds the panel again', (await rr(13).locator('.ans').count()) === 0); }
+    check('runs: a run with no session recorded counts as inactive: it resumes in a new session, with the workflow\'s own command', (await rc(16)).some((c) => c.startsWith('/pilot-build --resume 16|Reprendre')) && (await rr(16).locator('[data-act=resume]').count()) === 1, JSON.stringify(await rc(16)));
+    check('runs: an escalated run resumes ("Reprendre"); a run with a question "Reprendre et répondre"; none offers GitHub nor an inline answer', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|Reprendre')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')) && (await rc(13)).some((c) => c.startsWith('/pilot-plan --resume 13|Reprendre et répondre')) && !(await rc(13)).some((c) => /Voir sur GitH/.test(c)) && (await rr(13).locator('button:has-text("Répondre")').count()) === 0, JSON.stringify([await rc(13), await rc(40), await rc(41)]));
+    check('runs: the question is on the run row, read-only, with the draft branch; an escalation says "Escaladé après N échecs à X"', /Question : Découper par parcours ou par écran \?/.test(await rr(13).textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).textContent()) && /Escaladé après 3 échecs à check/.test(await rr(40).textContent()) && !/Question :/.test(await rr(40).textContent()), await rr(40).textContent());
+    check('runs: a gate says "Attente de validation (étape gate)", with the failures that opened it, and resumes with "Reprendre et répondre"', /Attente de validation \(étape gate\) · Escaladé après 3 échecs à judge-2/.test(await rr(41).textContent()) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre et répondre')), await rr(41).textContent());
+    check('runs: no inline answer UI anywhere (no textarea, no "Répondre", no answer command)', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button:has-text("Répondre")').count()) === 0 && !/run answer/.test(await pg.textContent('#view')) && (await pg.locator('#view .ans').count()) === 0);
     // the workflow timeline of a run
     await rr(16).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     const tl = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#16 ' }).first().locator('.tl');
@@ -245,7 +235,7 @@ const STUB = (opts) => `
     check('timeline: the button folds it again', (await pg.locator('#view .tl').count()) === 0);
     await rr(40).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     const tw = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#40 ' }).first();
-    check('timeline: an escalated run says so at its current step, with no question', /escalade/.test(await tw.locator('li.cur').textContent()) && !/Attendu/.test(await tw.locator('li.cur').textContent()) && /--resume/.test(await tw.locator('li.cur').textContent()) && (await tw.locator('li.cur.wait').count()) === 1, await tw.locator('li.cur').textContent());
+    check('timeline: an escalated run says so at its current step, with no question', /Escaladé après 3 échecs à check/.test(await tw.locator('li.cur').textContent()) && !/Attendu/.test(await tw.locator('li.cur').textContent()) && (await tw.locator('li.cur.wait').count()) === 1, await tw.locator('li.cur').textContent());
     await rr(13).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     check('timeline: a run with a question shows it at the ask step ("Attendu : …") with the draft branch', /Attendu : Découper par parcours ou par écran \?/.test(await rr(13).locator('li.cur').textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).locator('li.cur').textContent()) && /ask/.test(await rr(13).locator('li.cur').textContent() + 'ask'));
     await rr(41).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
@@ -262,9 +252,9 @@ const STUB = (opts) => `
     await pgc.close();
     { await pg.click('#view .seg button:has-text("Board")'); await pg.waitForTimeout(150);
       const c13 = pg.locator('#view .board .card', { hasText: '#13 ' }).first();
-      check('board: a card of a run with a question shows it and one action, "Répondre", not the resume nor GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('button:has-text("Répondre")').count()) === 1 && (await c13.locator('a.btn').count()) === 0);
-      await c13.locator('button:has-text("Répondre")').click(); await pg.waitForTimeout(250);
-      check('board: "Répondre" opens the ticket page with the answer panel (question, textarea) open', (await pg.evaluate(() => location.hash)) === '#file/13' && (await pg.locator('#view .ans textarea').count()) === 1 && /Question : Découper par parcours/.test(await text(pg, '#view .ans')) && /Attendu/.test((await pg.locator('#view').textContent()) + 'Attendu'));
+      check('board: a card of a run with a question shows it, read-only, and one action, "Reprendre et répondre" (a new session), not GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('a.btn:has-text("Reprendre et répondre")').count()) === 1 && (await c13.locator('textarea, button:has-text("Répondre")').count()) === 0 && decodeURIComponent(await c13.locator('a.btn').getAttribute('href')).includes('/pilot-plan --resume 13'));
+      await pg.evaluate(() => { location.hash = '#file/13'; }); await pg.waitForTimeout(250);
+      check('ticket page: the question is shown read-only with the resume button; no answer panel', /Question : Découper par parcours/.test(await text(pg, '#view')) && (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view a.btn:has-text("Reprendre et répondre")').count()) >= 1);
       await pg.locator('#view button:has-text("Workflow")').first().click(); await pg.waitForTimeout(150);
       check('ticket page: the timeline says "Attendu : <question>" at the ask step', /Attendu : Découper par parcours ou par écran \?/.test(await pg.locator('#view .tl li.cur').first().textContent()));
       await pg.evaluate(() => { location.hash = 'file'; }); await pg.waitForTimeout(150); }
@@ -819,7 +809,7 @@ const STUB = (opts) => `
   check('prototypes: sub-tabs En cours / Terminés with their counts', JSON.stringify(await pSubs()) === JSON.stringify(['En cours (3)', 'Terminés (3)']), JSON.stringify(await pSubs()));
   check('prototypes: "En cours" lists the three, not the others nor another project\'s', JSON.stringify(await pRows()) === JSON.stringify(['Proto brouillon', 'Proto en cours', 'Proto à décider']), JSON.stringify(await pRows()));
   check('prototypes: one under way is resumed or rejected, by command', (await pCmds(707)).includes('/pilot-proto --resume 707') && (await pCmds(707)).includes('/pilot-proto 707 --reject'), JSON.stringify(await pCmds(707)));
-  check('prototypes: one with a question is answered (inline), never resumed, with its question and draft branch, no GitHub button', !(await pCmds(702)).some((c) => /--resume|\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('button:has-text("Répondre")').count()) === 1 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
+  check('prototypes: one with a question shows it read-only, with its draft branch, and "Reprendre et répondre" (a new session); no GitHub button, no inline answer', (await pCmds(702)).includes('/pilot-proto --resume 702') && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('a.btn:has-text("Reprendre et répondre")').count()) === 1 && !(await pCmds(702)).some((c) => /\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('textarea, button:has-text("Répondre")').count()) === 0 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
   check('prototypes: the brief is shown', /Brief du proto 702/.test(await text(page, '#view')));
   check('prototypes: a prototype with no mockup says so; one with a mockup does not', /Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#701 ' }).textContent()) && !/Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()));
   await page.click('#subtabs >> text=Terminés'); await page.waitForTimeout(200);
@@ -865,7 +855,7 @@ const STUB = (opts) => `
     check('help: workflows lists those the snapshot lists, with their command and the statuses they take and produce', /\/pilot-build/.test(wf) && /Prend :\s*building, ready, reviewing/.test(wf) && /Produit :\s*merged, reviewing/.test(wf) && !/\/pilot-design-system/.test(wf), wf.slice(0, 400));
     const tk = await get('tickets');
     check('help: tickets give the statuses per level and the command of each status', /epic : forming → to-plan → planning → planned → done → wont-do/.test(tk) && /task : ready → building → reviewing → merged → done/.test(tk) && /merged\s+\/pilot-accept <n°>/.test(tk) && /ready\s+\/pilot-build <n°>/.test(tk) && /reviewing\s+\/pilot-build --resume <n°>/.test(tk), tk.slice(0, 600));
-    check('help: questions: which steps can ask (from the workflow data), the answer in the run, the branch, the escalation', /Questions/.test(tk) && /run answer/.test(tk) && /pilot-run\/<n°>/.test(tk) && /de lui-même depuis son enregistrement/.test(tk) && /escalade/.test(tk) && /build\.implement/.test(tk) && /plan\.write/.test(tk) && /proto\.build/.test(tk) && /accept\.run-ai/.test(tk) && !/build\.ask/.test(tk), tk.slice(tk.indexOf('Questions'), tk.indexOf('Questions') + 1200));
+    check('help: questions: which steps can ask (from the workflow data), the answer given in a conversation never in the cockpit, the branch, the escalation', /Questions/.test(tk) && !/run answer/.test(tk) && /n’enregistre jamais une réponse/.test(tk) && /Reprendre et répondre/.test(tk) && /pilot-run\/<n°>/.test(tk) && /escalade/.test(tk) && /build\.implement/.test(tk) && /plan\.write/.test(tk) && /proto\.build/.test(tk) && /accept\.run-ai/.test(tk) && !/build\.ask/.test(tk), tk.slice(tk.indexOf('Questions'), tk.indexOf('Questions') + 1200));
     check('help: the flags are explained', ['needs-human', 'on-hold', 'can-resume', 'express', 'fix', 'gap'].every((f) => tk.includes(f)));
     const md = await get('modules');
     check('help: modules describe the five tabs, the runs and where the data comes from', ['Travail', 'Prototypes', 'Design', 'Wiki', 'Architecture'].every((t) => md.includes(t)) && /étapes de run/.test(md));
@@ -964,7 +954,7 @@ const STUB = (opts) => `
     check('Architecture: launchers write /pilot-architecture (question, read-only), /pilot-technical-frame --guideline and the entry actions, no --lint', ['/pilot-architecture', '/pilot-technical-frame --guideline'].every((c) => archCmds.includes(c)) && archCmds.some((c) => /^\/pilot-technical-frame --(edit|accept|remove) /.test(c)) && !archCmds.some((c) => /--(lint|bootstrap|verify|adr|scaffold)|\/pilot-architecture --/.test(c)), JSON.stringify(archCmds.slice(0, 8)));
     // Design
     await tab(pg, 'Design');
-    check('Design: the design-system run at the top, running, with its Workflow button and no resume (the workflow has none)', /#32 /.test(await text(pg, `#view ${ARUNS}`)) && /Design system/.test(await text(pg, `#view ${ARUNS}`)) && !(await cmdsOf(32)).some((c) => /--resume/.test(c)) && (await rowsOf(32).locator('button:has-text("Workflow")').count()) === 1);
+    check('Design: the design-system run at the top, with no session recorded (inactive: "Reprendre" with the run issue), and its Workflow button', /#32 /.test(await text(pg, `#view ${ARUNS}`)) && /Design system/.test(await text(pg, `#view ${ARUNS}`)) && (await cmdsOf(32)).some((c) => /^\/pilot-design-system --resume 32\|Reprendre$/.test(c)) && (await rowsOf(32).locator('button:has-text("Workflow")').count()) === 1);
     await pg.click('#designEToggle'); await pg.fill('#designText', 'thème sombre'); await pg.waitForTimeout(100);
     check('Design: the launcher command is /pilot-design-system <text>', (await text(pg, '#designCmd')) === '/pilot-design-system thème sombre');
     // Wiki: functional-frame, persona and user-flow runs
@@ -1140,107 +1130,191 @@ const STUB = (opts) => `
     check('language: every English key is a French text the page really contains', stale.length === 0, stale.join(' | '));
   }
 
-  // ---- sessions: who is on a run, what the page shows and offers (live and recent, waiting, stale, answered, ended, CI) ----
+  // ---- sessions: who is on a run, what the page shows and offers, per row of the button table; the cockpit never answers ----
   { const WF = ['accept', 'build', 'design-system', 'express', 'functional-frame', 'need', 'persona', 'plan', 'proto', 'report', 'technical-frame', 'user-flow'];
     const ses = (state, who, min, extra = {}) => ({ kind: 'session', who, url: `https://claude.ai/code/session_${who}_${min}`, last_seen: iso(min), state, ...extra });
-    const SNAP = (extra = {}) => Object.assign(snapshot([
-      ticket(50, ['type:tech', 'level:task', 'status:building'], { t: 'Live à moi' }), ticket(51, ['type:tech', 'level:task', 'status:building'], { t: 'Live à Bob' }),
-      ticket(52, ['type:tech', 'level:story', 'status:planning'], { t: 'En attente de réponse' }), ticket(53, ['type:tech', 'level:task', 'status:building'], { t: 'Session disparue' }),
-      ticket(54, ['type:tech', 'level:task', 'status:building'], { t: 'Réponse enregistrée' }), ticket(55, ['type:tech', 'level:task', 'status:building'], { t: 'Run en CI' }),
-      ticket(56, ['type:tech', 'level:task', 'status:building'], { t: 'Session terminée' }),
-      ticket(60, ['run:design-system'], { t: 'run:design-system Thème' }), ticket(61, ['run:design-system'], { t: 'run:design-system Attente' })], 5),
-      { workflows: WF, workflowSteps: WFSTEPS, modules: { wiki: true, architecture: true, design: true, proto: true, dashboard: true }, sessionStaleMinutes: 30 }, extra);
-    const EV = [
-      run({ n: 50, state: 'running', session: ses('active', 'alice', 3) }),
-      run({ n: 51, state: 'running', session: ses('active', 'bob', 4) }),
-      run({ n: 52, workflow: 'plan', step: 'ask', state: 'waiting-human', question: 'Par parcours ou par écran ?', session: ses('waiting', 'alice', 20) }),
-      run({ n: 53, state: 'running', session: ses('active', 'alice', 50) }),
-      run({ n: 54, state: 'answered', session: ses('waiting', 'alice', 40, { answered_by: 'bob' }) }),
-      run({ n: 55, state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/9', last_seen: iso(2), state: 'active' } }),
-      run({ n: 56, state: 'running', session: ses('ended', 'alice', 15) }),
-      run({ n: 60, workflow: 'design-system', step: 'build', state: 'running', session: ses('active', 'bob', 5) }),
-      run({ n: 61, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'design-system-missing', session: ses('waiting', 'bob', 6) }),
+    // every row of the table, for the viewers alice, bob and nobody: [n, run event, who, live (within 30 min, or 120 when waiting), what it waits for]
+    const Q = 'Par parcours ou par écran ?';
+    const CASES = [
+      [50, { state: 'running', session: ses('active', 'alice', 3) }, 'alice', true, null],
+      [51, { state: 'running', session: ses('active', 'bob', 4) }, 'bob', true, null],
+      [52, { state: 'running', session: ses('active', 'alice', 50) }, 'alice', false, null],
+      [53, { state: 'running', session: ses('active', 'bob', 50) }, 'bob', false, null],
+      [54, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'alice', 60) }, 'alice', true, 'question'],
+      [55, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'bob', 60) }, 'bob', true, 'question'],
+      [56, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'question'],
+      [57, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'bob', 200) }, 'bob', false, 'question'],
+      [58, { step: 'gate', state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'gate'],
+      [59, { state: 'waiting-human', escalated: { from: 'check', failures: 3 }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'escalation'],
+      [62, { state: 'waiting-human', escalated: { from: 'check', failures: 3 }, session: ses('waiting', 'alice', 60) }, 'alice', true, 'escalation'],
+      [63, { state: 'answered', session: ses('waiting', 'alice', 60, { answered_by: 'bob' }) }, 'alice', true, 'answered'],
+      [64, { state: 'answered', session: ses('waiting', 'alice', 200, { answered_by: 'bob' }) }, 'alice', false, 'answered'],
+      [65, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/9', last_seen: iso(2), state: 'active' } }, 'github-actions', true, null],
+      [66, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/8', last_seen: iso(300), state: 'active' } }, 'github-actions', false, null],
+      [67, { state: 'running', session: { kind: 'session', who: 'alice', url: null, last_seen: iso(2), state: 'active' } }, 'alice', true, null],
+      [68, { state: 'running', session: { kind: 'weird', who: 'alice', url: 'https://example.org/x', last_seen: iso(2), state: 'active' } }, 'alice', false, null],
+      [69, { state: 'running' }, null, false, null],
+      [70, { step: 'challenge', state: 'waiting-human', awaiting: { kind: 'discussion', step: 'challenge' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'discussion'],
+      [71, { step: 'start', state: 'waiting-human', awaiting: { kind: 'input', step: 'start' }, session: ses('waiting', 'bob', 200) }, 'bob', false, 'input'],
+      [72, { state: 'running', session: ses('ended', 'alice', 15) }, 'alice', false, null],
     ];
-    const allRows = (pg, n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).evaluateAll((rs) => rs.map((r) => ({ text: r.textContent, links: [...r.querySelectorAll('a.btn')].map((a) => ({ text: a.textContent.trim(), href: a.href, target: a.target, rel: a.rel, cls: a.className })),
-      btns: [...r.querySelectorAll('button.btn')].map((b) => ({ text: b.textContent.trim(), cls: b.className })) })));
-    const sessionsOf = async (pg, n) => { const rows = await allRows(pg, n); return { rows, text: rows.map((r) => r.text).join('\n'), links: rows.flatMap((r) => r.links), btns: rows.flatMap((r) => r.btns) }; };
-    const resumes = (o) => o.links.filter((l) => /Reprendre|Resume/.test(l.text));
-    let pg = await open({ preload: [SNAP()], events: EV });
-    await tab(pg, 'Travail'); await pg.fill('#meInput', 'Alice'); await pg.waitForTimeout(150); // the case of the identifier does not matter
-    let a = await sessionsOf(pg, 50);
-    check('session: a live recent session shows who and since when, on the run row and the ticket row', a.rows.length >= 2 && a.rows.every((r) => /session en cours · @alice · il y a \d+ min/.test(r.text)), a.text);
-    check('session: a live session offers no "Reprendre", wherever the ticket shows', resumes(a).length === 0 && !/--resume/.test(a.text), JSON.stringify(a.links));
-    const open50 = a.links.filter((l) => l.text === 'Ouvrir la session');
-    check('session: the viewer\'s own live session opens, in a new tab, noopener, as the primary action', open50.length >= 1 && open50.every((l) => l.href === 'https://claude.ai/code/session_alice_3' && l.target === '_blank' && /noopener/.test(l.rel) && /primary/.test(l.cls)), JSON.stringify(open50));
-    a = await sessionsOf(pg, 51);
-    check('session: someone else\'s live session is shown with its owner, nothing to open, nothing to resume', a.rows.every((r) => /session en cours · @bob/.test(r.text)) && !a.links.some((l) => /Ouvrir la session/.test(l.text)) && resumes(a).length === 0, a.text);
-    a = await sessionsOf(pg, 52);
-    check('session: a run waiting for an answer says so; "Répondre" is secondary and the session opens when it is the viewer\'s', a.rows.every((r) => /session en attente d’une réponse/.test(r.text)) && a.btns.some((b) => b.text === 'Répondre' && !/primary/.test(b.cls)) && a.links.some((l) => l.text === 'Ouvrir la session' && /primary/.test(l.cls)), JSON.stringify(a.btns) + JSON.stringify(a.links));
-    a = await sessionsOf(pg, 53);
-    check('session: a session not seen for longer than the threshold is "probablement terminée" and the run resumes', a.rows.every((r) => /session probablement terminée · il y a \d+ min/.test(r.text)) && resumes(a).some((l) => /--resume(%20| )53/.test(decodeURIComponent(l.href)) || /\/pilot-build --resume 53/.test(decodeURIComponent(l.href))) && !a.links.some((l) => l.text === 'Ouvrir la session'), JSON.stringify(a.links));
-    a = await sessionsOf(pg, 54);
-    check('session: an answered run waits for a session: chip, and "Reprendre"', a.rows.every((r) => /réponse enregistrée, en attente d’une session/.test(r.text)) && resumes(a).length >= 1, a.text);
-    a = await sessionsOf(pg, 55);
-    check('session: a CI run shows its url as "Voir le run" to anyone with an identity or not, and offers no resume while live', a.rows.every((r) => /exécution CI en cours · @github-actions/.test(r.text)) && a.links.some((l) => l.text === 'Voir le run' && l.href === 'https://github.com/o/r/actions/runs/9') && resumes(a).length === 0 && !a.links.some((l) => l.text === 'Ouvrir la session'), JSON.stringify(a.links));
-    a = await sessionsOf(pg, 56);
-    check('session: an ended session on a run still open resumes', a.rows.every((r) => /session terminée/.test(r.text)) && resumes(a).length >= 1, a.text);
-    // the viewer is someone else, or nobody
-    await pg.fill('#meInput', 'carol'); await pg.waitForTimeout(150);
-    a = await sessionsOf(pg, 50);
-    check('session: another viewer never gets "Ouvrir la session" on a session that is not theirs', !a.links.some((l) => l.text === 'Ouvrir la session') && resumes(a).length === 0);
-    a = await sessionsOf(pg, 52);
-    check('session: and for a waiting run "Répondre" is then the primary action', a.btns.some((b) => b.text === 'Répondre' && /primary/.test(b.cls)) && !a.links.some((l) => l.text === 'Ouvrir la session'), JSON.stringify(a.btns));
-    await pg.fill('#meInput', ''); await pg.waitForTimeout(150);
-    a = await sessionsOf(pg, 55);
-    check('session: with no identity at all a CI run is still viewable', a.links.some((l) => l.text === 'Voir le run'));
-    a = await sessionsOf(pg, 50);
-    check('session: with no identity nothing opens', !a.links.some((l) => l.text === 'Ouvrir la session'));
+    const SNAP = (extra = {}) => Object.assign(snapshot(CASES.map(([n]) => ticket(n, ['type:tech', 'level:task', 'status:building'], { t: 'Cas ' + n })).concat([
+      ticket(60, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61, ['run:design-system'], { t: 'run:design-system Thème' })]), 5),
+      { workflows: WF, workflowSteps: WFSTEPS, modules: { wiki: true, architecture: true, design: true, proto: true, dashboard: true }, sessionStaleMinutes: 30, sessionWaitingMinutes: 120 }, extra);
+    const EV = CASES.map(([n, o]) => run(Object.assign({ n }, o))).concat([
+      run({ n: 60, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'design-system-missing', session: ses('waiting', 'bob', 6) }),
+      run({ n: 61, workflow: 'design-system', step: 'build', state: 'running', session: ses('active', 'carol', 95) }),
+      run({ n: 99, workflow: 'build', step: 'end', state: 'done', session: ses('ended', 'alice', 5) }),
+    ]);
+    const DESIGN_DOC = { kind: 'design', repo: REPO, at: iso(5), colors: [], components: [] };
+    const cmdOf = (href) => decodeURIComponent((href.split('?q=')[1] || href).split('&repo=')[0]);
+    // the controls of a run in the viewer's list (every row that shows it: the run row and the ticket row)
+    const ctl = (pg, n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).evaluateAll((rs) => rs.map((r) => ({ text: r.textContent,
+      acts: [...r.querySelectorAll('.acts [data-act]')].map((x) => ({ tag: x.tagName, act: x.dataset.act, text: x.textContent.trim(), href: x.getAttribute('href'), target: x.target, rel: x.rel, cls: x.className,
+        disabled: x.disabled, ariaDisabled: x.getAttribute('aria-disabled'), title: x.title })) })));
+    // what the table says, written from the specification and not from the page: [text, tag, enabled, target]
+    const expected = (viewer, [n, o, who, live, what]) => {
+      const mine = !!viewer && !!who && who.toLowerCase() === viewer.toLowerCase(), ci = o.session && o.session.kind === 'ci';
+      if (ci) return o.session.url ? ['Voir le run', 'A', true] : null;
+      const asked = ['question', 'gate', 'input', 'discussion'].includes(what);
+      if (live && mine) return o.session.url ? ['Ouvrir la session', 'A', true] : ['Ouvrir la session', 'BUTTON', false];
+      if (live) return [`Session active (${who})`, 'BUTTON', 'grey'];
+      return [asked ? 'Reprendre et répondre' : 'Reprendre', who && !mine ? 'BUTTON' : 'A', true];
+    };
+    const verify = async (pg, viewer, label) => {
+      const bad = [];
+      for (const c of CASES) {
+        const want = expected(viewer, c), rows = await ctl(pg, c[0]);
+        if (!rows.length) { bad.push(c[0] + ': no row'); continue; }
+        for (const r of rows) {
+          const got = r.acts[0];
+          if (!want) { if (r.acts.length) bad.push(c[0] + ': expected no button, got ' + got.text); continue; }
+          if (!got || got.text !== want[0] || got.tag !== want[1]) { bad.push(`${c[0]}: expected ${want[0]}/${want[1]}, got ${got && got.text}/${got && got.tag}`); continue; }
+          if (want[2] === true && (got.disabled || got.ariaDisabled === 'true')) bad.push(c[0] + ': should be enabled');
+          if (want[2] === false && !(got.disabled && got.title === 'session locale, revenez dans votre terminal')) bad.push(c[0] + ': should be disabled with its tooltip');
+          if (want[2] === 'grey' && !(got.ariaDisabled === 'true' && !got.disabled)) bad.push(c[0] + ': should be grey, aria-disabled and focusable');
+          if (want[0] === 'Ouvrir la session' && got.tag === 'A' && (got.href !== c[1].session.url || got.target !== '_blank' || !/noopener/.test(got.rel))) bad.push(c[0] + ': opens ' + got.href);
+          if (want[0] === 'Voir le run' && got.href !== c[1].session.url) bad.push(c[0] + ': views ' + got.href);
+          if (/^Reprendre/.test(want[0]) && got.tag === 'A' && cmdOf(got.href) !== `/pilot-build --resume ${c[0]}`) bad.push(c[0] + ': resumes with ' + cmdOf(got.href));
+          if (r.acts.some((x) => /^(Répondre|Valider|Renvoyer)$/.test(x.text))) bad.push(c[0] + ': inline answer button');
+          if (c[3] && !(c[1].session && c[1].session.kind === 'ci') && /Reprendre/.test(r.acts.map((x) => x.text).join())) bad.push(c[0] + ': a live session offers no resume');
+        }
+      }
+      check(`sessions (${label}): every row of the button table (text, enabled or grey, target, command)`, bad.length === 0, bad.join(' | '));
+    };
+    let pg = await open({ preload: [SNAP()], events: EV, design: [DESIGN_DOC] });
+    await tab(pg, 'Travail');
+    // no identity: every session is someone else's, and a banner says why
+    check('sessions: with no identity, a banner invites to set one', /Indiquez votre identifiant GitHub \(en haut de la page\) pour ouvrir ou reprendre vos propres sessions/.test(await text(pg, '#view')) && (await pg.locator('[data-banner=identity]').count()) >= 1);
+    await verify(pg, '', 'no identity');
+    await pg.fill('#meInput', 'Alice'); await pg.waitForTimeout(150); // the case of the identifier does not matter
+    check('sessions: with an identity the banner is gone', (await pg.locator('[data-banner=identity]').count()) === 0);
+    await verify(pg, 'alice', 'alice');
+    await pg.fill('#meInput', 'bob'); await pg.waitForTimeout(150);
+    await verify(pg, 'bob', 'bob');
+    await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    // chips: colored dot and text
+    { const chip = async (n) => (await pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().locator('[data-session]').evaluate((e) => ({ s: e.dataset.session, t: e.textContent.trim(), dot: e.querySelector('.sdot').className, bg: getComputedStyle(e.querySelector('.sdot')).backgroundColor })));
+      const g = await chip(50), w = await chip(54), n = await chip(52), ci = await chip(65), none = await pg.locator('#view .row', { hasText: '#69 ' }).first().locator('[data-session]').count();
+      check('chips: green dot "session active" with who and since when', g.s === 'active' && /session active · @alice · il y a 3 min/.test(g.t) && /\bg\b/.test(g.dot), JSON.stringify(g));
+      check('chips: orange dot "session en attente de réponse" for a session waiting for its human, live within the longer threshold', w.s === 'waiting' && /session en attente de réponse · @alice · il y a 1 h/.test(w.t) && /\bw\b/.test(w.dot), JSON.stringify(w));
+      check('chips: grey dot "session inactive"; CI says so; no session block, no chip', n.s === 'inactive' && /session inactive · @alice/.test(n.t) && /\bn\b/.test(n.dot) && ci.s === 'active' && /exécution CI active · @github-actions/.test(ci.t) && none === 0, JSON.stringify([n, ci, none]));
+      check('chips: three distinct dot colors', new Set([g.bg, w.bg, n.bg]).size === 3, JSON.stringify([g.bg, w.bg, n.bg])); }
+    // what each wait shows, read-only
+    { const t = async (n) => (await pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().textContent());
+      check('waits: the question, the gate, the discussion, the input and the escalation are shown read-only', /Question : Par parcours ou par écran \?/.test(await t(54)) && /Attente de validation \(étape gate\)/.test(await t(58)) && /Discussion en attente \(étape challenge\)/.test(await t(70)) && /Attente d’une saisie \(étape start\)/.test(await t(71)) && /Escaladé après 3 échecs à check/.test(await t(59)) && !/Question :/.test(await t(59)));
+      check('no inline answer UI anywhere: no textarea, no "Répondre", "Valider" or "Renvoyer" button, no "Répondre sur GitHub", no answer command', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button, #view a.btn').evaluateAll((bs) => bs.filter((b) => /^(Répondre|Valider|Renvoyer|Répondre sur GitHub)$/.test(b.textContent.trim())).length)) === 0 && !/run answer|Répondre sur GitHub/.test(await pg.textContent('body')) && (await pg.locator('.ans').count()) === 0);
+      check('a finished run offers nothing and is not listed', (await pg.locator('#view .row', { hasText: '#99 ' }).count()) === 0); }
+    // the other-user confirmation: the new session starts only after "Oui, reprendre"
+    { const row = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#53 ' }).first();
+      await row.locator('[data-act=resume]').click(); await pg.waitForTimeout(150);
+      const dlg = pg.locator('[role=alertdialog]');
+      check('dialog: "Cette session n’est pas la vôtre (bob). Voulez-vous vraiment la reprendre ?", with confirm and cancel; focus on cancel', (await dlg.count()) === 1 && /Cette session n’est pas la vôtre \(bob\)\. Voulez-vous vraiment la reprendre \?/.test(await dlg.textContent()) && (await dlg.locator('[data-act=confirm-resume]').count()) === 1 && (await pg.evaluate(() => document.activeElement && document.activeElement.dataset.act)) === 'cancel-resume');
+      check('dialog: the confirmation opens a new session with the resume command (no --force), in a new tab', cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 53' && (await dlg.locator('[data-act=confirm-resume]').getAttribute('target')) === '_blank' && /^https:\/\/claude\.ai\/code\/new\?q=/.test(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')));
+      await dlg.locator('[data-act=cancel-resume]').click(); await pg.waitForTimeout(100);
+      check('dialog: cancel closes it and nothing is opened', (await pg.locator('[role=alertdialog]').count()) === 0);
+      await row.locator('[data-act=resume]').click(); await pg.waitForTimeout(100); await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      check('dialog: Escape closes it', (await pg.locator('[role=alertdialog]').count()) === 0);
+      // someone else's live session: grey, a message, then the forced resume behind the same dialog
+      const busy = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#55 ' }).first();
+      check('force: the message is hidden until the grey button is clicked', (await busy.locator('.busy').count()) === 0);
+      await busy.locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(150);
+      const msg = busy.locator('.busy');
+      check('force: "Session active avec bob, dernière activité il y a N min." with "Forcer la reprise"', /Session active avec bob, dernière activité il y a 60 min\./.test(await msg.textContent()) && (await msg.locator('[data-act=force]').count()) === 1 && (await busy.locator('[data-act=busy]').getAttribute('aria-expanded')) === 'true');
+      await msg.locator('[data-act=force]').click(); await pg.waitForTimeout(150);
+      const fd = pg.locator('[role=alertdialog]');
+      check('force: the same confirmation, then the resume command carries --force', /Cette session n’est pas la vôtre \(bob\)/.test(await fd.textContent()) && cmdOf(await fd.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 55 --force', await fd.textContent());
+      await fd.locator('[data-act=cancel-resume]').click(); await pg.waitForTimeout(100);
+      await busy.locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(100);
+      check('force: the grey button toggles the message away again', (await busy.locator('.busy').count()) === 0); }
     // the ticket page and the board card
-    await pg.fill('#meInput', 'alice'); await pg.evaluate(() => { location.hash = '#file/50'; }); await pg.waitForTimeout(200);
-    const tp = await text(pg, '#view');
-    check('session: the ticket page carries the chip and the link', /session en cours · @alice/.test(tp) && (await pg.locator('#view a.btn:has-text("Ouvrir la session")').count()) >= 1 && !/Reprendre/.test(tp));
+    await pg.evaluate(() => { location.hash = '#file/54'; }); await pg.waitForTimeout(200);
+    { const tp = await text(pg, '#view');
+      check('sessions: the ticket page carries the chip, the question (read-only) and "Ouvrir la session"', /session en attente de réponse · @alice/.test(tp) && /Question : Par parcours/.test(tp) && (await pg.locator('#view a.btn:has-text("Ouvrir la session")').count()) >= 1 && (await pg.locator('#view textarea').count()) === 0); }
     await pg.close();
-    pg = await open({ preload: [SNAP()], events: EV, view: 'board' });
+    const SNAPB = () => { const d = SNAP(); d.issues = d.issues.filter((i) => [50, 51, 52, 56, 58].includes(i.n)); d.total = d.issues.length; return d; };
+    pg = await open({ preload: [SNAPB()], events: EV, view: 'board', design: [DESIGN_DOC] });
     await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    const card = (n) => pg.locator('#view .board .card', { hasText: '#' + n + ' ' }).first();
-    const cardOf = async (n) => ({ text: await card(n).textContent(), acts: await card(n).locator('.acts .btn').evaluateAll((as) => as.map((x) => x.textContent.trim())) });
-    let c = await cardOf(50);
-    check('session: the board card of a ticket with a live run of the viewer shows the chip and "Ouvrir la session", no resume', /session en cours · @alice/.test(c.text) && c.acts.join() === 'Ouvrir la session', JSON.stringify(c));
-    c = await cardOf(51);
-    check('session: the card of someone else\'s live run has the chip and no action', /session en cours · @bob/.test(c.text) && c.acts.length === 0, JSON.stringify(c));
-    c = await cardOf(53);
-    check('session: the card of a stale run is resumable', /session probablement terminée/.test(c.text) && c.acts.join() === 'Reprendre', JSON.stringify(c));
-    c = await cardOf(52);
-    check('session: the card of a waiting run answers', /session en attente d’une réponse/.test(c.text) && c.acts.join() === 'Répondre', JSON.stringify(c));
+    { const card = (n) => pg.locator('#view .board .card', { hasText: '#' + n + ' ' }).first();
+      const cardOf = async (n) => ({ text: await card(n).textContent(), acts: await card(n).locator('.acts [data-act]').evaluateAll((as) => as.map((x) => x.textContent.trim())) });
+      let c = await cardOf(50);
+      check('cards: the viewer\'s live run shows the chip and "Ouvrir la session"', /session active · @alice/.test(c.text) && c.acts.join() === 'Ouvrir la session', JSON.stringify(c));
+      c = await cardOf(51);
+      check('cards: someone else\'s live run: the chip and the grey "Session active (bob)"', /session active · @bob/.test(c.text) && c.acts.join() === 'Session active (bob)', JSON.stringify(c));
+      c = await cardOf(52);
+      check('cards: an inactive run of the viewer is resumable', /session inactive/.test(c.text) && c.acts.join() === 'Reprendre', JSON.stringify(c));
+      c = await cardOf(56);
+      check('cards: an inactive run waiting for an answer: the question, read-only, and "Reprendre et répondre"', /Question : Par parcours/.test(c.text) && c.acts.join() === 'Reprendre et répondre' && (await card(56).locator('textarea').count()) === 0, JSON.stringify(c));
+      c = await cardOf(58);
+      check('cards: a gate says "Attente de validation (étape gate)"', /Attente de validation \(étape gate\)/.test(c.text), JSON.stringify(c));
+      check('cards: a card of someone else\'s live run has the grey button focusable and aria-disabled', (await card(51).locator('[data-act=busy]').getAttribute('aria-disabled')) === 'true'); }
     await pg.close();
-    // module tab: a coded wait, and a live admin run
+    // module tab: a coded wait, and an admin run by someone else (stale), with and without a design system
+    pg = await open({ preload: [SNAP()], events: EV, design: [DESIGN_DOC] });
+    await tab(pg, 'Design'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    { const dt = await text(pg, 'section[aria-label="Runs de ce module"]');
+      const mc = async (n) => pg.locator(`#view section[aria-label="Runs de ce module"] .row`, { hasText: '#' + n + ' ' }).first().locator('[data-act]').evaluateAll((as) => as.map((x) => x.tagName + ':' + x.textContent.trim()));
+      check('module tab: the coded wait shows its reason and, a design system existing, "Reprendre" (bob\'s: asks a confirmation); carol\'s stale run: "Reprendre" with a confirmation', /Attendu : un design system dans le projet/.test(dt) && JSON.stringify(await mc(60)) === '["BUTTON:Reprendre"]' && JSON.stringify(await mc(61)) === '["BUTTON:Reprendre"]' && /session inactive · @carol/.test(dt), dt + JSON.stringify([await mc(60), await mc(61)]));
+      await pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#61 ' }).first().locator('[data-act=resume]').click(); await pg.waitForTimeout(120);
+      check('module tab: the admin run resumes with its run issue number', cmdOf(await pg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-design-system --resume 61' && /\(carol\)/.test(await pg.locator('[role=alertdialog]').textContent()));
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100); }
+    await pg.close();
     pg = await open({ preload: [SNAP()], events: EV });
     await tab(pg, 'Design');
-    const dt = await text(pg, 'section[aria-label="Runs de ce module"]');
-    check('session: the module tab shows the live run\'s session and the coded wait with its reason', /#60 [\s\S]*session en cours · @bob/.test(dt) && /#61 [\s\S]*run en attente d’une condition/.test(dt) && /Attendu : un design system dans le projet/.test(dt), dt);
+    { const g = pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#60 ' }).first().locator('[data-act]');
+      check('module tab: with no design system, the coded wait is the grey "En attente : design système manquant", whoever the viewer is', (await g.count()) === 1 && (await g.first().textContent()) === 'En attente : design système manquant' && (await g.first().getAttribute('aria-disabled')) === 'true' && (await g.first().evaluate((e) => e.tagName)) === 'BUTTON'); }
     await pg.close();
-    // the threshold comes from the snapshot
-    pg = await open({ preload: [SNAP({ sessionStaleMinutes: 60 })], events: EV }); await tab(pg, 'Travail');
-    a = await sessionsOf(pg, 53);
-    check('session: a longer threshold in the snapshot keeps the 50-minute-old session live', a.rows.every((r) => /session en cours · @alice/.test(r.text)) && resumes(a).length === 0, a.text);
+    // thresholds come from the snapshot: 30 minutes for an active session, 120 for a waiting one
+    pg = await open({ preload: [SNAP({ sessionStaleMinutes: 60 })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    check('thresholds: a longer active threshold keeps the 50-minute-old active session live', (await ctl(pg, 52))[0].acts[0].text === 'Ouvrir la session');
     await pg.close();
-    pg = await open({ preload: [SNAP({ sessionStaleMinutes: 3 })], events: EV }); await tab(pg, 'Travail');
-    a = await sessionsOf(pg, 51);
-    check('session: a shorter one makes a 4-minute-old session probably gone', a.rows.every((r) => /session probablement terminée/.test(r.text)) && resumes(a).length >= 1, a.text);
+    pg = await open({ preload: [SNAP({ sessionWaitingMinutes: 30 })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    check('thresholds: a shorter waiting threshold makes the 60-minute-old waiting session inactive', (await ctl(pg, 54))[0].acts[0].text === 'Reprendre et répondre');
     await pg.close();
-    pg = await open({ preload: [Object.assign(SNAP(), { sessionStaleMinutes: undefined })], events: EV }); await tab(pg, 'Travail');
-    a = await sessionsOf(pg, 53);
-    check('session: with no threshold in the snapshot the page uses 30 minutes', a.rows.every((r) => /session probablement terminée/.test(r.text)));
+    pg = await open({ preload: [Object.assign(SNAP(), { sessionStaleMinutes: undefined, sessionWaitingMinutes: undefined })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    check('thresholds: with none in the snapshot the page uses 30 and 120 minutes', (await ctl(pg, 52))[0].acts[0].text === 'Reprendre' && (await ctl(pg, 54))[0].acts[0].text === 'Ouvrir la session' && (await ctl(pg, 56))[0].acts[0].text === 'Reprendre et répondre');
     await pg.close();
-    // English: no French left
-    pg = await open({ lang: 'en', preload: [SNAP()], events: EV }); await tab(pg, 'Work'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    const en = await text(pg, '#view');
-    check('session (en): the chips and buttons are English', /session under way · @alice · \d+ min ago/.test(en) && /session waiting for an answer/.test(en) && /session probably ended · \d+ min ago/.test(en) && /answer recorded, waiting for a session/.test(en) && /CI run under way/.test(en) && /session ended/.test(en) && /Open the session/.test(en) && /View the run/.test(en), en.slice(0, 600));
-    check('session (en): no French in the runs and cards', !/session en cours|session en attente|probablement|Ouvrir la session|Voir le run|Reprendre|réponse enregistrée|il y a|attente d’une/.test(en), en.match(/session en [^\n]{0,40}|probablement[^\n]{0,30}|il y a [^\n]{0,10}/g));
-    await pg.evaluate(() => { location.hash = '#aide/tickets'; }); await pg.waitForTimeout(200);
-    const helpEn = await text(pg, '#view');
-    check('session (en): the help paragraph explains the indicator in English', /session under way/.test(helpEn) && !/session en cours/.test(helpEn), helpEn.slice(0, 300));
-    check('session: no page errors', pg.errors.length === 0, pg.errors.join('|'));
+    // English: no French left in the runs, the chips, the buttons, the messages and the dialog
+    pg = await open({ lang: 'en', preload: [SNAP()], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Work');
+    { const en0 = await text(pg, '#view');
+      check('sessions (en): the banner is English', /Enter your GitHub username \(top of the page\) to open or resume your own sessions/.test(en0));
+      await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+      const en = await text(pg, '#view');
+      check('sessions (en): chips, buttons and waits are English', /session active · @alice · \d+ min ago/.test(en) && /session waiting for an answer · @alice/.test(en) && /session inactive · @alice/.test(en) && /CI run active/.test(en) && /Open the session/.test(en) && /View the run/.test(en) && /Resume and answer/.test(en) && /Active session \(bob\)/.test(en) && /Question: Par parcours/.test(en) && /Waiting for validation \(step gate\)/.test(en) && /Discussion waiting \(step challenge\)/.test(en) && /Waiting for your input \(step start\)/.test(en) && /Escalated after 3 failures at check/.test(en), en.slice(0, 600));
+      const FR = /[éèêàùçôîï]|\b(le|la|les|des|du|une|pour|avec|sur|dans|est|vous|votre|ou|ne|pas|il y a|aucun|aucune|session en|probablement|Reprendre|Ouvrir|Voir le run|Attente|Escaladé|étape)\b/i;
+      const own = en.split(/\n|(?=#\d\d )/).filter((l) => FR.test(l) && !/Par parcours ou par écran|Cas \d|myavimobility|Jonas/.test(l));
+      check('sessions (en): no French in the runs, chips, buttons and messages', own.length === 0, own.slice(0, 4).join(' ¦ '));
+      await pg.locator('#view .row', { hasText: '#53 ' }).first().locator('[data-act=resume]').click(); await pg.waitForTimeout(150);
+      const dl = await pg.locator('[role=alertdialog]').textContent();
+      check('sessions (en): the confirmation dialog is English', /This session is not yours \(bob\)\. Do you really want to resume it\?/.test(dl) && /Yes, resume/.test(dl) && /Cancel/.test(dl) && !/Oui|Annuler|vôtre/.test(dl), dl);
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      await pg.locator('#view .row', { hasText: '#55 ' }).first().locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(120);
+      const bz = await pg.locator('#view .busy').first().textContent();
+      check('sessions (en): the busy message and "Force the resume" are English', /Active session with bob, last activity 60 min ago\./.test(bz) && /Force the resume/.test(bz) && !/Forcer|dernière/.test(bz), bz);
+      await pg.evaluate(() => { location.hash = '#aide/tickets'; }); await pg.waitForTimeout(200);
+      const helpEn = await text(pg, '#view');
+      check('sessions (en): the help explains the indicator and that the cockpit never answers, in English', /session active/.test(helpEn) && /never records an answer or a validation/.test(helpEn) && !/session en cours|n’enregistre jamais/.test(helpEn), helpEn.slice(0, 300)); }
+    check('sessions: no page errors', pg.errors.length === 0, pg.errors.join('|'));
     await pg.close(); }
 
   // ---- renderer: the project name is HTML-escaped ----

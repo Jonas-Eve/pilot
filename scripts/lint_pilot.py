@@ -264,6 +264,30 @@ class Linter:
         except (OSError, ValueError) as err:
             self.add("error", "formats", "assets/formats.json", str(err))
 
+    def check_runner_asks_the_human(self, skills):
+        """A run that waits for a human is shown to the human present, never answered elsewhere: the runner doc says how to handle
+        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; a skill with
+        `--resume` offers `--force`."""
+        mod = load_pilot(self.root)
+        runner = self.root / "assets/docs/pilot-link-runner.md"
+        text = runner.read_text() if runner.exists() else ""
+        if "ask_human" not in text or not re.search(r"SHOW it", text):
+            self.add("error", "ask-human", runner, "the runner doc must cite `ask_human` and tell to SHOW it to the present human")
+        for kind in ("question", "gate", "input", "discussion", "escalation"):
+            if not re.search(rf"\b{kind}\b", text.split("ask_human", 1)[-1][:700]):
+                self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
+        for call in ("run answer", "run advance"):
+            if call not in text.split("ask_human", 1)[-1][:1500]:
+                self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")
+        for wid, wf in mod.load_workflows().items():
+            for step in wf["steps"]:
+                if step["kind"].startswith("human-") and step["kind"] not in mod.HUMAN_WAITS:
+                    self.add("error", "ask-human", f"assets/workflows/{wid}.json", f"step {step['id']} is a `{step['kind']}` the engine does not enter as a wait")
+        for p in skills:
+            hint = re.search(r"^argument-hint:\s*(.*)$", p.read_text(), re.M)
+            if hint and "--resume" in hint.group(1) and "--force" not in hint.group(1):
+                self.add("error", "ask-human", p, "offers --resume without --force (the cockpit's forced resume)")
+
     def check_workflow_graph(self):
         for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
             self.add("error", "workflow-graph", f"assets/workflows/{wid}.json" if wid else "assets/workflows", f"[{code}] {step}: {msg}")
@@ -417,6 +441,7 @@ class Linter:
         self.check_agents(agents, docs)
         self.check_workflows(skills, agents, docs)
         self.check_workflow_graph()
+        self.check_runner_asks_the_human(skills)
         self.check_labels(llm_read)
         self.check_commands(llm_read)
         self.check_run_calls(llm_read)

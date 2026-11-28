@@ -1,7 +1,7 @@
 ---
 name: pilot-report
 description: "Runs the report workflow: a person who saw an abnormal behavior outside a recette describes it, an agent helps fill the form without guessing, and the report is qualified (gap, uncovered behavior, technical defect, conform, duplicate) and sent to the right workflow with its input prepared. Never creates a correction ticket: only a Recette does."
-argument-hint: "[\"<what happened>\"] | --resume <run issue>"
+argument-hint: "[\"<what happened>\"] | --resume <run issue> [--force]"
 ---
 
 # PILOT — report

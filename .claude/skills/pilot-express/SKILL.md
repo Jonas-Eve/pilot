@@ -1,7 +1,7 @@
 ---
 name: pilot-express
 description: "Runs the express workflow: a simplified path to go fast — a hotfix, a core feature — for accounts allowed to use it. It writes provisional documentation, makes one story without tasks and builds it in the same workflow, so the need can still change while the work runs. The Recette stays a separate workflow."
-argument-hint: "\"<request>\" [--from-report <issue>] | --resume <run issue>"
+argument-hint: "\"<request>\" [--from-report <issue>] | --resume <run issue> [--force]"
 ---
 
 # PILOT — express

@@ -381,7 +381,7 @@ LABELS = {
     "status:merged": ("0E8A16", "PILOT: merged on main, waits for the Recette"),
     "status:done": ("0E8A16", "PILOT: the Recette passed"),
     "status:wont-do": ("E4E669", "PILOT: decided not to build it"),
-    "needs-human": ("B60205", "PILOT: an open question for a human (a signal: the answer goes through `run answer`); status: stays where it was"),
+    "needs-human": ("B60205", "PILOT: an open question for a human (a signal: the answer is given in a session); status: stays where it was"),
     "on-hold": ("C2C2C2", "PILOT: deliberately paused; in no pool"),
     "can-resume": ("0E8A16", "PILOT: a human's signal that an interrupted run is safe to continue"),
     "express": ("D93F0B", "PILOT: made by the express workflow; provisional documents await their catch-up"),
@@ -454,7 +454,7 @@ LANG_WORDS = {
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
               "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant", "sessionStaleMinutes")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant", "sessionStaleMinutes", "sessionWaitingMinutes")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
@@ -477,7 +477,7 @@ def config_set(key, value, path=STATE_PATH):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
     if head == "executant" and value not in ("ai", "human"):
         raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
-    if head == "sessionStaleMinutes":
+    if head in ("sessionStaleMinutes", "sessionWaitingMinutes"):
         try:
             value = int(value)
         except (TypeError, ValueError):
@@ -777,7 +777,9 @@ def minutes_since(stamp):
     return max(0, int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds() // 60))
 
 
-DEFAULT_STALE_MINUTES = 30  # a run whose session was last seen longer ago is probably abandoned (`sessionStaleMinutes` overrides)
+DEFAULT_STALE_MINUTES = 30  # a run whose active session was last seen longer ago is probably abandoned (`sessionStaleMinutes` overrides)
+DEFAULT_WAITING_MINUTES = 120  # the same for a session that waits for its human (`sessionWaitingMinutes` overrides): a human takes longer to answer
+HUMAN_WAITS = {"human-gate": "gate", "human-start": "input", "human-optional": "discussion"}  # step kind -> what the run awaits there
 
 
 def session_info(environ=None):
@@ -969,7 +971,18 @@ class Machine:
 
     def resolve(self, phase, number, resume=False):
         self._cfg(phase)
-        return self.resolve_raw(phase, number, resume, self.gh.get_issue(number))
+        raw = self.gh.get_issue(number)
+        if resume and raw is not None and self._own_flag(number):  # `--resume` of a run that waits on its question: its own flag is no obstacle
+            raw = {**raw, "labels": [l for l in raw.get("labels", []) if (l.get("name") if isinstance(l, dict) else l) != "needs-human"]}
+        return self.resolve_raw(phase, number, resume, raw)
+
+    def _own_flag(self, number):
+        """True when the `needs-human` on this ticket is its run's own: the run waits on a question or an escalation."""
+        try:
+            _cid, record = self._run_comment(number)
+        except (Refused, GhError, ValueError):
+            return False
+        return (self.awaiting(record) or {}).get("kind") in ("question", "escalation")
 
     def resolve_raw(self, phase, number, resume, raw):
         return self._resolve(phase, number, resume, raw)
@@ -1130,7 +1143,8 @@ class Machine:
         doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
         doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
         doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
-        doc["sessionStaleMinutes"] = self.stale_minutes()  # after which a run's session is shown as probably gone
+        doc["sessionStaleMinutes"] = self.stale_minutes()  # after which a run's active session is shown as probably gone
+        doc["sessionWaitingMinutes"] = self.stale_minutes(waiting=True)  # and a session that waits for its human
         while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
             del rows[max(1, len(rows) * 9 // 10):]
             doc["truncated"] = True
@@ -1190,8 +1204,11 @@ class Machine:
             new_assignees = None  # already claimed: only the one-time signal is consumed
         else:
             refuse("unknown-mode")
-        if any(f in labels for f in FLAGS):
-            refuse("flagged", flags=sorted(f for f in FLAGS if f in labels))
+        flags = {f for f in FLAGS if f in labels}
+        if mode == "resume-orphaned" and "needs-human" in flags and self._own_flag(number):
+            flags.discard("needs-human")  # the run's own flag stays until its question is answered or its escalation is lifted
+        if flags:
+            refuse("flagged", flags=sorted(flags))
         labels.discard("can-resume")
         self._write(number, labels, new_assignees)
         after = normalize(self.gh.get_issue(number))
@@ -1336,6 +1353,8 @@ class Machine:
             event["result"] = record["result"]  # a finished run's outcome (a prototype's accepted or rejected), shown by the dashboard
         if record.get("wait"):
             event["reason"] = record["wait"]["reason"]  # a coded wait condition not met yet
+        if record.get("awaiting"):
+            event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
         session = record.get("session")
         if session:  # who is on the run, for the cockpit: never more than these fields
             event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "last_seen", "state")}
@@ -1344,10 +1363,40 @@ class Machine:
         return event
 
     # ---- the session on a run, and the work saved after each step ------------------------------------------------
-    def stale_minutes(self):
-        """After this many minutes without a sign of life a session is probably gone (`sessionStaleMinutes`, default 30)."""
-        value = config_value("sessionStaleMinutes", self.state_path)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else DEFAULT_STALE_MINUTES
+    def stale_minutes(self, waiting=False):
+        """After this many minutes without a sign of life a session is probably gone: `sessionStaleMinutes` (default 30) for an
+        active one, `sessionWaitingMinutes` (default 120) for one that waits for its human."""
+        key, default = ("sessionWaitingMinutes", DEFAULT_WAITING_MINUTES) if waiting else ("sessionStaleMinutes", DEFAULT_STALE_MINUTES)
+        value = config_value(key, self.state_path)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
+
+    def _enter(self, record, step):
+        """A run that lands on a human step waits for the human there: `waiting-human` and what it awaits (gate, input, discussion).
+        A step a `blocked` result opens is the question's wait, set by the caller."""
+        kind = HUMAN_WAITS.get(step["kind"])
+        if kind and record["state"] == "running":
+            record["state"], record["awaiting"] = "waiting-human", {"kind": kind, "step": step["id"]}
+        return kind
+
+    @staticmethod
+    def awaiting(record):
+        """What a `waiting-human` run waits for: {kind: question|gate|input|discussion|escalation, step}; None when it does not."""
+        if record["state"] != "waiting-human":
+            return None
+        if record.get("question"):
+            return {"kind": "question", "step": record["step"]}
+        if record.get("awaiting"):
+            return dict(record["awaiting"])
+        return {"kind": "escalation", "step": record["step"]}
+
+    def _verify_session(self, number, mine):
+        """After writing the session block, read the run back: the recorded session must be the caller's, else another session
+        wrote after it and holds the run (`session-race`)."""
+        _cid, record = self._run_comment(number)
+        got = record.get("session") or {}
+        if got.get("id") != mine.get("id") or got.get("started") != mine.get("started"):
+            raise Refused({"ok": False, "reason": "session-race", "run": number, "who": got.get("who"), "kind": got.get("kind"),
+                           "url": got.get("url"), "hint": "another session took the run first: leave it to that session, or `--force` once it is gone"})
 
     def _new_session(self, session_id=None, session_url=None):
         info = session_info(self.environ)
@@ -1451,8 +1500,12 @@ class Machine:
             except Refused as err:
                 if err.payload.get("reason") != "no-run":
                     raise
+        waiting = self._enter(record, wf["steps"][0])
+        self._touch(record)
         self._run_write(issue, None, record)
+        self._verify_session(issue, record["session"])
         return {"ok": True, "run": issue, "step": self.step_view(wf["steps"][0]),
+                **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}),
                 "event": self._run_event(issue, record, "start")}
 
     def run_show(self, number):
@@ -1493,6 +1546,10 @@ class Machine:
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
+        lift = record["state"] == "waiting-human" and not record.get("awaiting")  # an escalation: its signal is lifted unless it escalates again
+        escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
+        if escalated:
+            record["history"][-1]["escalated"] = escalated
 
         def jump(step_id):
             i = next(i for i, s in enumerate(steps) if s["id"] == step_id)
@@ -1509,6 +1566,7 @@ class Machine:
                 held = self._hold(record, cur, problems)
                 return self._advance_out(number, cid, record, steps, cur, result, index, held)
         record.pop("wait", None)
+        record.pop("awaiting", None)
         record["state"] = "running"
         target = None
         if result in ("ok", "skip"):
@@ -1557,9 +1615,12 @@ class Machine:
             record["state"], target = "done", None
         if target is not None:
             record["step"] = steps[target]["id"]
-        return self._advance_out(number, cid, record, steps, cur, result, target, held)
+            self._enter(record, steps[target])
+            if record.get("question"):
+                record["awaiting"] = {"kind": "question", "step": record["step"]}
+        return self._advance_out(number, cid, record, steps, cur, result, target, held, lift)
 
-    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None):
+    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None, lift=False):
         """Write the run after an advance (session, checkpoint) and build the call's answer."""
         if held is not None:  # `target` is the index of the wait step the run holds at
             target = next(i for i, s in enumerate(steps) if s["id"] == held["step"])
@@ -1573,7 +1634,12 @@ class Machine:
             out["waiting"] = held
         elif record["state"] == "running" and target is not None:
             out["step"] = self.step_out(record, steps[target])
-        if record["state"] == "waiting-human":
+        elif (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values() and target is not None:  # a human step: the run waits there
+            out["step"] = self.step_out(record, steps[target])
+            out["waiting"] = dict(record["awaiting"])
+        if lift and record["state"] != "waiting-human":
+            self._signal(number, record, False, "continued by a human")
+        if record["state"] == "waiting-human" and not (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values():
             if record.get("question"):
                 out["question"] = record["question"]
                 out["step"] = self.step_view(steps[target])
@@ -1592,12 +1658,13 @@ class Machine:
             if raised and not record.get("question"):
                 e = record["data"].get("escalated") or {}
                 self.flag(number, f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
-                                  f"beyond its loops.\n\nA human decides, then `python3 .pilot/pilot.py run resume {number}` continues the run "
-                                  f"from its record.")
+                                  f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                                  f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
             elif raised:
                 q = record["question"]
                 self.flag(number, f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
-                                  f"Answer with `python3 .pilot/pilot.py run answer {number} --text \"…\"`; the run resumes from its record.")
+                                  f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
+                                  f"and `run answer {number}` records the answer; the run resumes from its record.")
             else:
                 self.unflag(number, f"Answered, the run continues: {answer}")
             return True
@@ -1624,6 +1691,7 @@ class Machine:
                                                            "answer": text.strip(), "at": now_iso()}]
         record["history"].append({"step": ask["id"], "result": "answer", "at": now_iso()})
         del record["question"]
+        record.pop("awaiting", None)
         if target.get("alt_of"):
             record["data"]["executant"] = "human"  # the AI executant asked: the human takes over
         record["state"], record["step"] = "answered", target["id"]
@@ -1750,10 +1818,13 @@ class Machine:
         return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
 
     def run_resume(self, number, session_id=None, session_url=None, force=False):
-        """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. Refused while
-        a question of the run is open (`run answer` closes it), while a ticket carries a `needs-human` that is not one, and while
-        another session is on the run (`session-active`: active and seen within `sessionStaleMinutes`) unless `force`. The caller's
-        session takes the run. A run held by a coded wait condition stays `waiting` with its reason until it is met."""
+        """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
+        session takes the run, refused (`session-active`) while another session is on it (`active` and seen within
+        `sessionStaleMinutes`, or `waiting` for its human and seen within `sessionWaitingMinutes`) unless `force`, and (`session-race`)
+        when another session wrote its own right after. A ticket carrying a `needs-human` that is not the run's own refuses.
+        A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
+        returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
+        A run held by a coded wait condition stays `waiting` with its reason until it is met."""
         raw = self.gh.get_issue(number)
         if raw is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
@@ -1766,44 +1837,50 @@ class Machine:
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
-        if record.get("question"):
-            raise Refused({"ok": False, "reason": "question-open", "issue": number, "question": record["question"],
-                           "hint": "`pilot.py run answer` records the human's answer first"})
-        stopped = record["state"] == "waiting-human"  # no question: an escalation, whose flag is the run's own
-        if "needs-human" in issue["labels"] and not stopped:  # a flag that is not a run's: only a human removes it
+        was = self.awaiting(record)  # a question and an escalation carry the run's own flag, a gate or an input does not
+        if "needs-human" in issue["labels"] and (was is None or was["kind"] in HUMAN_WAITS.values()):
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
         fresh = self._new_session(session_id, session_url)
         held = record.get("session") or {}
         age = minutes_since(held.get("last_seen"))
-        if (held.get("state") == "active" and not force and age is not None and age <= self.stale_minutes()
-                and not (held.get("id") and held.get("id") == fresh["id"])):
+        limit = self.stale_minutes(waiting=held.get("state") == "waiting")
+        if (held.get("state") in ("active", "waiting") and record["state"] != "waiting" and not force and age is not None
+                and age <= limit and not (held.get("id") and held.get("id") == fresh["id"])):
             raise Refused({"ok": False, "reason": "session-active", "run": number, "who": held.get("who"), "kind": held.get("kind"),
-                           "url": held.get("url"), "last_seen": held.get("last_seen"), "minutes": age,
-                           "hint": f"a session was on this run {age} min ago (stale after {self.stale_minutes()}); `--force` only if it is gone"})
-        if stopped and record["data"].get("escalated"):
-            record["history"].append({"step": record["step"], "result": "resume", "at": now_iso(), "escalated": record["data"].pop("escalated")})
-        record["state"] = "running"
+                           "url": held.get("url"), "last_seen": held.get("last_seen"), "minutes": age, "state": held.get("state"),
+                           "hint": f"a session was on this run {age} min ago (stale after {limit}); `--force` only if it is gone"})
         steps = self._wf(record["workflow"])["steps"]
         index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
         waiting = None
-        target, problems = self._pass_waits(record, steps, index)  # a wait step: re-evaluated now
-        if problems:
-            waiting = self._hold(record, steps[target], problems)
-        else:
-            record.pop("wait", None)
-            if target >= len(steps):
-                record["state"] = "done"
+        if was is None:
+            record["state"] = "running"
+            record.pop("awaiting", None)
+            target, problems = self._pass_waits(record, steps, index)  # a wait step: re-evaluated now
+            if problems:
+                waiting = self._hold(record, steps[target], problems)
             else:
-                record["step"] = steps[target]["id"]
+                record.pop("wait", None)
+                if target >= len(steps):
+                    record["state"] = "done"
+                else:
+                    record["step"] = steps[target]["id"]
+                    was = None if not self._enter(record, steps[target]) else self.awaiting(record)
         self._touch(record, fresh)
         self._run_write(number, cid, record)
-        if stopped and "needs-human" in issue["labels"]:
-            self._signal(number, record, False, "resumed by a human")
+        self._verify_session(number, record["session"])
         shown = self.run_show(number)
         if waiting:
             shown["waiting"], shown["current"] = waiting, None
+        elif was is not None:
+            ask = {"kind": was["kind"], "step": was["step"]}
+            if was["kind"] == "question":
+                ask["text"] = record["question"]["text"]
+            elif (record["data"] or {}).get("escalated"):
+                ask["failures"] = record["data"]["escalated"]
+            shown["ask_human"] = ask
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
+            shown["branch"] = record["branch"]
         return {**shown, "event": self._run_event(number, record, "resume")}
 
     def run_end(self, number, result=None, data=None):

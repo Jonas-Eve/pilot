@@ -3,8 +3,7 @@
 PILOT runs **workflows**: sequences of steps where a human decides, agents execute and code checks. A workflow is data
 (`.pilot/workflows/<id>.json`, `python3 .pilot/pilot.py workflow show <id> [--step N]`) run by its skill as
 `.pilot/pilot-link-runner.md` says. This document holds what every workflow shares: where objects live (§1), statuses and flags
-(§2), the run (§3), claim and resume (§4), isolation (§5), events (§6) and modules (§7). Nothing here describes a single
-workflow: its contract (statuses it consumes, claims, produces) is `pilot.py contract <workflow>`.
+(§2), the run (§3), claim and resume (§4), isolation (§5), events (§6) and modules (§7). A workflow's own contract is `pilot.py contract <workflow>`.
 
 ## 1. Objects and where each lives
 
@@ -16,8 +15,7 @@ workflow: its contract (statuses it consumes, claims, produces) is `pilot.py con
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing comment of its run (accepted or rejected) | `pilot.py proto-pack` |
 | Recette record | the closing comment of a Recette run, never edited | derived marks (`recetted`, `gap`) | `pilot.py` reads it |
 
-Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets and runs, behind one tracker adapter (the
-`gh` calls live in one module), and the cockpit shows them (§6). A docs-only PR needs no CI (`paths-ignore`).
+Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets and runs, behind one tracker adapter, and the cockpit only shows them (§6): every answer and validation is given in a conversation. 
 
 ## 2. Labels
 
@@ -32,7 +30,7 @@ Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets an
 | task | `ready` → `building` → `reviewing` → `merged` → `done` |
 
   `forming`: still takes entries until a human closes it. `merged`: awaits the Recette (a split story is `merged` when all its tasks are). `done`: the Recette passed. `wont-do`: a human dropped an epic or story from `forming` or `to-plan`; a task has none.
-- Flags, beside the status: `needs-human` (a signal that a run waits on an open question or stopped on an escalation, with a comment saying what is asked or how to resume; `run answer` or `run resume` removes it, a human removes any other), `on-hold` (paused for something larger), `can-resume` (a human's signal that an interrupted run is safe to continue), `express`, `fix` (a correction ticket made by a Recette), `gap` (depends on a ticket whose Recette is in gap).
+- Flags, beside the status: `needs-human` (a signal that a run waits on an open question or stopped on an escalation, with a comment saying what is asked; `run answer` or the `run advance` after an escalation removes it, a human removes any other), `on-hold` (paused for something larger), `can-resume` (a human's signal that an interrupted run is safe to continue), `express`, `fix` (a correction ticket made by a Recette), `gap` (depends on a ticket whose Recette is in gap).
 - `priority:P0|P1|P2` orders the pool; never on an epic.
 - A ticket carrying `needs-human` or `on-hold`, or with an open "Depends on #N" (one per line, one number), is in no pool; the gate is `pilot.py`'s, never an agent's.
 
@@ -47,16 +45,16 @@ inputs and outputs, the agent and its task doc, the check or judge id and where 
 - **Challenge.** The script opens it only when the auditor's delta is not empty. It is a loop between the human and the auditor; each turn receives the delta and the messages since the auditor's last turn.
 - **Blocking and assumptions.** On an agent step that carries `ask`, a choice no decision or guideline covers, whose options differ in effect or cost, is a question: the run records it and waits at the step's human-optional `ask` step (`waiting-human`); the human's answer is recorded in the run (`run answer`), the run is `answered`, and the step re-runs with it once a session takes the run (the live session that asked goes on; else `run resume`). `needs-human` only signals it. Every other choice, and every choice on a step without `ask`, becomes a recorded assumption with its default, shown at the next gate.
 - **Work saved.** Every `run advance` and `run note` commits the working tree on `pilot-run/<n>` and pushes it when a remote exists (`checkpoint`: `nothing-to-park`, or `ok`/`pushed`/`commit`; never fails the call). `run park` is the explicit form, `run restore` brings the work back.
-- **States and session.** A run is `running`, `waiting-human` (a question or an escalation), `answered` (answer recorded, no session has taken the run yet), `waiting` (a `wait` step's coded condition is unmet, with its `reason`) or `done`. `session` records who is on it: `kind` `session|ci|unknown`, `who` (GitHub login), `id`, `url`, `started`, `last_seen`, `state` `active|waiting|ended`, nothing else. The environment names the session, so a call passes nothing (`--session-id`/`--session-url` override); `run start` and `resume` write it, every `advance`, `note` and `park` refreshes it, `run end` ends it; `run answer` records `answered_by` only, never the ownership.
+- **States and session.** A run is `running`, `waiting-human` (landing on a human step, a question or an escalation: `awaiting` `{kind: gate|input|discussion|question, step}`, none for an escalation; the next `advance` leaves it), `answered` (answer recorded, no session has taken the run yet), `waiting` (a `wait` step's coded condition is unmet, with its `reason`) or `done`. `session` records who is on it: `kind` `session|ci|unknown`, `who` (GitHub login), `id`, `url`, `started`, `last_seen`, `state` `active|waiting` (waiting for its human)`|ended`. The environment names the session; `run start` and `resume` write it (and read it back: `session-race` if another session wrote after), every `advance`, `note` and `park` refreshes it, `run end` ends it; `run answer` records `answered_by` only, never the ownership.
 - **Rework.** A workflow that finds a criterion impossible or an entry wrong does not edit it: it opens a need run carrying the question card; the entry is `rework` while that run is open.
-- **Provisional.** An express writes provisional documents; `pilot.py` creates the catch-up item with its deadline.
+- **Provisional.** An express writes provisional documents; `pilot.py` creates the catch-up item.
 - **Hierarchy.** The need workflow groups entries into stories and stories into an epic; the plan workflow splits a story into tasks only when the code checks say it does not fit. Documents and tickets are never copied into each other: a story points to its entries.
 
 ## 4. Claim, resume, pool
 
-- A workflow that works a ticket **claims** it first: `pilot.py claim <workflow> <issue> --mode …` sets the assignee and the in-progress status in one write, then re-reads; a different assignee afterwards means another run won, so stand down. Optimistic, not a lock.
+- A workflow that works a ticket **claims** it first: `pilot.py claim <workflow> <issue> --mode …` sets the assignee and the in-progress status in one write, then re-reads; a different assignee afterwards means another run won, so stand down.
 - `pilot.py pool <workflow>` lists claimable tickets: fresh (the workflow's pre-claim status, unassigned) and resumable (in-progress with `can-resume`); highest priority, then blocks, then oldest.
-- **Resume.** `pilot.py run resume <issue>` reads the run comment and continues at the recorded step, with its loop counters and assumptions. An orphaned claim (assigned, in progress, no `needs-human`) resumes only by an explicit `--resume` or `can-resume`, because only a human can tell it is dead. A run with an open question refuses to resume until `run answer` records the answer, which is given back to the step that asked. A run whose session is `active`, seen within `sessionStaleMinutes` (default 30, `pilot.py config`), refuses with `session-active` (who, when) unless it is that session or `--force`; a waiting, ended or stale one resumes freely, and the resumer takes the run. An escalation (a failure beyond its loops, no question) is flagged `needs-human` too; `run resume` lifts that flag and continues at the recorded step, loop counters kept. A finished run neither resumes nor answers. `run resume` returns `restore` when work was parked. A `wait` step with a `condition` (`pilot.py workflow check` knows the ids) is evaluated by the engine at entry, at `run advance` and at each `run resume`: the run stays `waiting` with its reason until the condition is met, then goes on. A workflow with no ticket creates its `run` issue assigned to the current user.
+- **Resume.** `pilot.py run resume <issue>` reads the run comment and continues at the recorded step, with its loop counters and assumptions. An orphaned claim (assigned, in progress, no `needs-human`) resumes only by an explicit `--resume` or `can-resume`, because only a human can tell it is dead. A run whose session is `active` and seen within `sessionStaleMinutes` (default 30), or `waiting` and seen within `sessionWaitingMinutes` (default 120; `pilot.py config`), refuses with `session-active` (who, when) unless it is that session or `--force`; an ended or stale one resumes freely, and the resumer takes the run. A run that waits for a human (open question, gate, input, discussion, escalation) is not refused: the resume registers the session as `waiting`, keeps `waiting-human` and returns `ask_human` `{kind: question|gate|input|discussion|escalation, step, text?, failures?}` for the human present to answer in the conversation; `run advance` refuses with `question-open` until `run answer`. A finished run neither resumes nor answers. `run resume` returns `restore` and `branch` when work was parked. A `wait` step with a `condition` (`pilot.py workflow check` knows the ids) is evaluated at entry, at `run advance` and at each `run resume`: the run stays `waiting` with its reason until it is met. A workflow with no ticket creates its `run` issue.
 
 ## 5. Isolation
 
@@ -64,8 +62,8 @@ Every agent call is its own context. It receives only the typed documents its st
 
 ## 6. Events and the cockpit
 
-Every `pilot.py` write returns an `event`, step transitions of a run included, which the skill pushes to the project's dashboard (`.pilot/pilot-link-dashboard.md`); best effort, never blocking. A run ends with a snapshot. What changes outside a skill (a label edited by hand, the merge workflow, a CI result) shows at the next snapshot.
+Every `pilot.py` write returns an `event`, step transitions of a run included, which the skill pushes to the project's dashboard (`.pilot/pilot-link-dashboard.md`); best effort, never blocking. A run ends with a snapshot; what changes outside a skill shows at the next one.
 
 ## 7. Optional modules
 
-`.pilot/state.json` turns a module on (`pilot.py module list|enable|disable`): `wiki` (what the product does), `architecture` (how it is built and why), `dashboard`, `design`, `proto`. A module that is off changes nothing; every step that names it is skipped. Every agent reads `wiki` and `architecture` the same way (`.pilot/pilot-link-knowledge.md`). **When the wiki and the code disagree, the wiki is right**, and a divergence is a human's call.
+`.pilot/state.json` turns a module on (`pilot.py module`): `wiki` (what the product does), `architecture` (how it is built and why), `dashboard`, `design`, `proto`. A module that is off changes nothing; every step that names it is skipped. Every agent reads `wiki` and `architecture` the same way (`.pilot/pilot-link-knowledge.md`). **When the wiki and the code disagree, the wiki is right**, and a divergence is a human's call.

@@ -1,7 +1,7 @@
 ---
 name: pilot-technical-frame
 description: "Creates, changes, accepts or removes an entry of the project's technical frame: how the code is built (stack, structure, guidelines AIs and developers must respect), kept in architecture/. \"<rule>\" or --guideline \"<rule>\" creates a guideline; --edit <id> \"<change>\" changes entry <id>; --accept <id> puts a proposed entry in force; --remove <id> deletes an entry nothing cites. Runs the `technical-frame` workflow (architect leads the discussion, validator, code checks, judge, a first gate on the rule, then its implementation, a second gate, one PR); --remove is one PR with no run. Works no ticket; ADRs are written by /pilot-plan; questions about the architecture are /pilot-architecture."
-argument-hint: "\"<rule>\" | --guideline \"<rule>\" | --edit <id> \"<change>\" | --accept <id> | --remove <id> | --resume <run issue>"
+argument-hint: "\"<rule>\" | --guideline \"<rule>\" | --edit <id> \"<change>\" | --accept <id> | --remove <id> | --resume <run issue> [--force]"
 disable-model-invocation: true
 ---
 

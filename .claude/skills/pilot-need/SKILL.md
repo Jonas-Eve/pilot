@@ -1,7 +1,7 @@
 ---
 name: pilot-need
 description: "Runs the need workflow: a request becomes a wiki entry of observable criteria (when / then / verified by), validated by human F at a first gate, then grouped into a story (and an epic if the request is large) at a second gate. Takes a raw request, an accepted prototype, an entry sent back for rework, a user flow's candidate request, or a report qualified as uncovered."
-argument-hint: "\"<request>\" [--proto <prototype run issue>] | --rework <run issue> | --from-flow <flow id>#<K> | --from-report <issue> | --resume <run issue>"
+argument-hint: "\"<request>\" [--proto <prototype run issue>] | --rework <run issue> | --from-flow <flow id>#<K> | --from-report <issue> | --resume <run issue> [--force]"
 ---
 
 # PILOT — need

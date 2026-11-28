@@ -1,7 +1,7 @@
 ---
 name: pilot-functional-frame
 description: "Creates or changes an entry of the project's functional frame: what the product does in shared terms (vision, vocabulary, the rules several behaviors have in common), kept in wiki/. \"<description>\" creates a new entry or changes one; --edit <id> \"<change>\" changes entry <id>; --remove <id> deletes an entry nothing cites. Runs the `functional-frame` workflow (PM leads the discussion, validator, code checks, judge, a gate, one PR); --remove is one PR with no run. Works no ticket. Behaviors are written by /pilot-need, personas by /pilot-persona, user flows by /pilot-user-flow; questions about the wiki are /pilot-wiki."
-argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue>"
+argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue> [--force]"
 disable-model-invocation: true
 ---
 

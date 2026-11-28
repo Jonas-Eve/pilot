@@ -1,7 +1,7 @@
 ---
 name: pilot-proto
 description: "Builds a clickable prototype of a feature with a human, to decide whether to build it, before any need: runs the `proto` workflow (the designer builds the mockup shown in the dashboard's Prototypes tab, validator, checks, judge, an acceptance gate). If the design system lacks something the prototype needs, the run waits in pause. Its decision, accepted or rejected, is the closing comment of its run. Works no ticket. --resume continues a paused run."
-argument-hint: "<feature idea in free text> | --from-artifact <artifact url> [note] | --resume <run issue number> | <run issue number> --reject [reason]"
+argument-hint: "<feature idea in free text> | --from-artifact <artifact url> [note] | --resume <run issue number> [--force] | <run issue number> --reject [reason]"
 disable-model-invocation: true
 ---
 

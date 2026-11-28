@@ -1,7 +1,7 @@
 ---
 name: pilot-accept
 description: "Runs the accept workflow (the Recette): verifies on the deployed main, by a human or an AI, that a merged story, a technical ticket or a user flow behaves as described, optionally as a persona; leaves a record from which recetted or in-gap marks derive, and creates correction tickets for what failed."
-argument-hint: "<story or ticket issue | user-flow id> [--executant human|ai] [--persona <id>] [--version <deployed version>] | --resume <issue>"
+argument-hint: "<story or ticket issue | user-flow id> [--executant human|ai] [--persona <id>] [--version <deployed version>] | --resume <issue> [--force]"
 ---
 
 # PILOT — accept
