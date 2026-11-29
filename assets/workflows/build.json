@@ -215,7 +215,7 @@
    "out": [
     [
      "REPORT",
-     "Tests green, run locally by the script before any PR, frame rules green, diff within the ticket's declared scope, hypotheses declared, each criterion referenced by at least one test of the diff (excluding e2e)"
+     "Tests green, run locally by the script before any PR, frame rules green, diff within the ticket's declared scope (computed by the check from git against `--arg base=origin/main`, never from the dev's list), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
     ],
     [
      "TICKET",

@@ -4817,6 +4817,21 @@ class ChecksTests(unittest.TestCase):
         self.assertTrue({"criterion-in-several-tickets", "dependency-cycle", "task-without-verifiable-criterion"} <= codes, codes)
         self.assertEqual(self.run_check("plan.check", **{**ok, "orientation": ""})[-1], "orientation-missing")
 
+    def test_a_guideline_statement_is_applied_or_waived_by_a_decision_of_the_ticket(self):
+        self.write("wiki/search/f.md", NEED)
+        self.write("architecture/guidelines/g.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "criteria": ["f#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]})
+        ok = dict(plan="p.json", entries="wiki/search/f.md", adrs="architecture/adr/0001-x.md", orientation="none")
+
+        def codes(extra):
+            self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: proposed\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y" + extra + "\n")
+            return [(p["code"], p.get("id") or p.get("ref")) for p in pilot_checks.CHECKS["plan.check"](pilot_checks.Ctx(dict(ok), self.root))]
+        self.assertEqual(codes(""), [("guideline-without-decision", "g#E1")])  # an ADR without the field fails clearly
+        self.assertEqual(codes(" | applies: g#E1"), [])
+        self.assertEqual(codes(" | waives: g#E1 | waiver: not a screen"), [])
+        self.assertEqual(codes(" | waives: g#E1"), [("waiver-without-reason", "0001-x#D1")])
+        self.assertIn(("unknown-guideline-ref", "g#E9"), codes(" | applies: g#E1, g#E9"))
+
     def test_a_plan_ticket_has_a_type_and_auto_merge_needs_automated_criteria(self):
         self.write("wiki/search/f.md", NEED)  # its only criterion is verified by e2e
         adr = "---\npilot:\n  status: proposed\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n"
@@ -4867,12 +4882,46 @@ class ChecksTests(unittest.TestCase):
     def test_build_checks_read_the_projects_results(self):
         good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "diff_paths": ["web/a.js"], "scope_globs": ["web/*"],
                 "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}}
+        self.write("t.js", "test('keeps the filter', () => {})")
         self.write("r.json", good)
-        self.assertEqual(self.run_check("build.check", results="r.json"), [])
+        self.assertEqual(self.run_check("build.check", results="r.json"), [])  # no git here: the supplied diff_paths stand in
         self.write("r.json", {**good, "tests_ok": False, "diff_paths": ["api/x.py"], "test_refs": {}})
         self.assertEqual(sorted(self.run_check("build.check", results="r.json")), ["criterion-without-test", "outside-scope", "tests-failing"])
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
+
+    def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
+        self.write("t.js", "test('keeps the filter', () => {})")
+        base = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "criteria": ["f#C1"]}
+
+        def codes(ref):
+            self.write("r.json", {**base, "test_refs": {"f#C1": [ref]}})
+            return self.run_check("build.check", results="r.json")
+        self.assertEqual(codes("t.js"), [])
+        self.assertEqual(codes("t.js::keeps the filter"), [])
+        self.assertEqual(codes("t.js::other"), ["test-name-not-found"])
+        self.assertEqual(codes("nope.js"), ["test-ref-missing"])
+        self.assertEqual(codes("../t.js"), ["test-ref-missing"])
+
+    def test_the_diff_comes_from_git_not_from_the_agents_results(self):
+        def git(*a):
+            subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *a], cwd=self.root, check=True, capture_output=True)
+        self.write("web/a.js", "1")
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("checkout", "-q", "-b", "work")
+        self.write("web/b.js", "2")
+        git("add", "-A")
+        git("commit", "-qm", "in scope")
+        self.write("api/x.py", "3")  # untracked, outside the scope
+        self.write("t.js", "test('x')")
+        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js", "r.json"],
+                              "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
+        self.assertEqual(pilot_checks.CHECKS["build.check"](ctx), [])
 
     def test_the_review_decision_lists_blocking_defects_by_class(self):
         self.write("rv.json", [{"persona": "pm", "verdict": "changes", "defects": [{"class": "criterion", "blocking": True, "text": "x"},

@@ -5,6 +5,7 @@ A check reads what it needs through a `Ctx` (the documents, the previous version
 ticket) and returns a list of problems, each `{"code": …}`; none means it passes. Formats are `assets/formats.json`.
 """
 import datetime
+import glob
 import json
 import os
 import re
@@ -456,6 +457,27 @@ def rule_check(ctx):
     return problems
 
 
+def guideline_problems(ctx, tickets, cited):
+    """Each statement of the guidelines (architecture/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
+    by a decision the ticket lists; a reference to an unknown guideline statement is a problem."""
+    guidelines = {}
+    for path in sorted(glob.glob(os.path.join(ctx.root, "architecture", "guidelines", "*.md"))):
+        try:
+            doc = read_doc(path)
+        except (OSError, ValueError):
+            continue
+        scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
+        gid = os.path.splitext(os.path.basename(path))[0]
+        guidelines[gid] = (scope, [s["id"] for s in doc["sections"].get("Statements", [])])
+    known = {f"{g}#{e}" for g, (_, ids) in guidelines.items() for e in ids}
+    problems = [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
+    for t in tickets:
+        done = {r for d in t.get("decisions", []) for r in cited.get(d, [])}
+        problems += [problem("guideline-without-decision", ticket=t["id"], id=f"{g}#{e}") for g, (scope, ids) in guidelines.items()
+                     if overlaps(scope, t["scope"]) for e in ids if f"{g}#{e}" not in done]
+    return problems
+
+
 @check("plan.check")
 def plan_check(ctx):
     """--arg plan=<json or path to a JSON file> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json or path to a JSON file> --arg threshold=N]"""
@@ -475,14 +497,18 @@ def plan_check(ctx):
     problems += [problem("criterion-in-no-ticket", id=c) for c in sorted(set(crit) - set(placed))]
     problems += [problem("criterion-in-several-tickets", id=c, tickets=v) for c, v in sorted(placed.items()) if len(v) > 1]
     problems += [problem("unknown-criterion", id=c) for c in sorted(set(placed) - set(crit))]
-    decisions = {}
+    decisions, cited = {}, {}
     for rel in csv(ctx, "adrs"):
         adr = read_doc(os.path.join(ctx.root, rel))
         aid = os.path.splitext(os.path.basename(rel))[0]
         problems += validate_markdown("adr-local", adr, ctx)
         for d in adr["sections"].get("Decisions", []):
             decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
+            cited[f"{aid}#{d['id']}"] = [x.strip() for k in ("applies", "waives") for x in d["fields"].get(k, "").split(",") if x.strip()]
+            if d["fields"].get("waives") and not d["fields"].get("waiver", "").strip():
+                problems.append(problem("waiver-without-reason", id=f"{aid}#{d['id']}"))
     problems += [problem("unknown-decision", ticket=t["id"], id=d) for t in tickets for d in t.get("decisions", []) if d not in decisions]
+    problems += guideline_problems(ctx, tickets, cited)
     covered = {c for covers in decisions.values() for c in covers}
     own = set(criteria_of(ctx, csv(ctx, "adrs")))  # an ADR's own criteria are covered by it
     problems += [problem("criterion-without-decision", id=c) for c in sorted(set(crit) - covered - own)]
@@ -582,16 +608,48 @@ def _results_problems(ctx, rules):
     return [problem(code, **({"detail": res.get(key)} if res.get(key) not in (None, True) else {})) for key, code in rules if not res.get(key)]
 
 
+def git_diff_paths(root, base):
+    """The paths the work changed against `base`: the commits (`git diff --name-only <base>...HEAD`), the working tree and the untracked files.
+    None when git cannot say (not a repository, unknown base)."""
+    def git(*args):
+        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        return out.stdout.splitlines() if out.returncode == 0 else None
+    parts = [git("diff", "--name-only", f"{base}...HEAD"), git("diff", "--name-only", "HEAD"), git("ls-files", "--others", "--exclude-standard")]
+    return None if parts[0] is None else sorted({p for part in parts for p in (part or [])})
+
+
+def test_ref_problem(root, ref):
+    """A test reference is `path` or `path::name`: the path is a file of the working tree (inside it), and the name, when given, appears in that file's text."""
+    path, _, name = ref.partition("::")
+    full = os.path.realpath(os.path.join(root, path))
+    if not (full.startswith(os.path.realpath(root) + os.sep) and os.path.isfile(full)):
+        return "test-ref-missing"
+    if name:
+        with open(full, encoding="utf-8", errors="replace") as handle:
+            if name not in handle.read():
+                return "test-name-not-found"
+    return None
+
+
 @check("build.check")
 def build_check(ctx):
-    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, diff_paths, scope_globs, criteria (the ids whose `by` is test), test_refs>"""
+    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
+    The diff is computed here from git against `base`, never taken from `results` while git works. A test reference names an existing file, and the name after `::` appears in it."""
     res = jsonarg(ctx, "results")
     problems = _results_problems(ctx, (("tests_ok", "tests-failing"), ("rules_ok", "rules-failing"), ("hypotheses_declared", "hypotheses-undeclared")))
     from fnmatch import fnmatch
     globs = res.get("scope_globs", [])
-    problems += [problem("outside-scope", path=p) for p in res.get("diff_paths", []) if globs and not any(fnmatch(p, g) for g in globs)]
+    diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
+    if diff is None:
+        diff = res.get("diff_paths", [])
+    problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})
     problems += [problem("criterion-without-test", id=c) for c in res.get("criteria", []) if not refs.get(c)]
+    for c in res.get("criteria", []):
+        for ref in refs.get(c) or []:
+            code = test_ref_problem(ctx.root, ref)
+            if code:
+                problems.append(problem(code, id=c, ref=ref))
     return problems
 
 

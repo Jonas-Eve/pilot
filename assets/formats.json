@@ -118,7 +118,10 @@
      "fields": {
       "decision": "text",
       "covers": "list:xref",
-      "reason": "text"
+      "reason": "text",
+      "applies": "list:xref?",
+      "waives": "list:xref?",
+      "waiver": "text?"
      }
     },
     "Why": {

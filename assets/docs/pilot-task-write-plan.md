@@ -7,6 +7,7 @@ You receive the need entries, the human's orientation, the audit's delta, the pr
 
 Architect:
 - Write local ADRs in the `adr-local` format, status `proposed`. A decision D<n> says what is decided, which criteria it `covers` (`entry#C<n>`), and why.
+- Every guideline statement (`architecture/guidelines/`) whose scope overlaps a ticket's scope is cited by a decision of that ticket: `applies: <guideline>#E<n>`, or `waives: <guideline>#E<n>` with a `waiver` giving the reason it does not apply. Never cite a statement that does not exist.
 - Every criterion is covered by at least one decision. A decision that changes nothing about how the criterion is built is still written, with its reason.
 - Respect the orientation the human gave and the accepted guidelines and ADRs; scope only with terms of the technical scopes. A decision that overlaps an accepted ADR
   names it as replaced, or is dropped. Never decide what an accepted ADR already decides.
