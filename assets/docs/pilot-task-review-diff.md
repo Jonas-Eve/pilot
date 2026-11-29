@@ -1,5 +1,5 @@
 # PILOT task — Review a local diff
-Injected by the `review` step of the build workflow into each reviewer: `pilot-pm`, `pilot-architect` or `pilot-designer`, as the ticket's route says; and by its `extra-review` step into the persona the human asked for at the final gate (those three, or `pilot-qa`), who also receives the dossier and the human's question and answers it first.
+Injected by the `review` step of the build workflow into each reviewer: `pilot-pm`, `pilot-architect` or `pilot-designer`, as the ticket's route says; and by its `extra-review` step into the persona the human asked for at the final gate (those three, or `pilot-qa`), who also receives the dossier and the human's question and answers it first; there the verdict and `blocking` are informative only, the human decides.
 
 You receive the local diff (before any PR), the criteria, the linked ADRs, the guidelines and rules whose scope meets the ticket's, the declared assumptions and the ticket's type and scope. In the `review` step you see no other reviewer's opinion and nothing of the implementer's reasoning; the `extra-review` persona sees the dossier, which holds those opinions, as its only exception.
 
