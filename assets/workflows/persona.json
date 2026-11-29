@@ -1,0 +1,191 @@
+{
+ "id": "persona",
+ "title": "Persona",
+ "category": "admin",
+ "pattern": "document",
+ "params": {
+  "start_in": [
+   [
+    "TEXT",
+    "Who this user is, in their words: goals, skills, constraints, vocabulary"
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "Intent: the persona to describe"
+   ]
+  ],
+  "lead": "designer",
+  "audit_in": [
+   [
+    "TEXT",
+    "Intent"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Existing vision, functional guidelines, vocabulary and personas. Selected by script, index first"
+   ]
+  ],
+  "audit_out": [
+   [
+    "REPORT",
+    "Delta: duplicate, contradiction, hole, gap with the vision, principles or vocabulary (flagged, never blocking), overlap with an existing persona"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+   ]
+  ],
+  "write_task": "write-persona",
+  "write_in": [
+   [
+    "TEXT",
+    "Intent"
+   ],
+   [
+    "REPORT",
+    "Delta"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ]
+  ],
+  "write_out": [
+   [
+    "WIKI GLOBAL",
+    "Persona proposed in fixed format (goals, skills, constraints, vocabulary, usage context, way of using the product: device, input mode, accessibility needs), without status"
+   ]
+  ],
+  "validator": "pm",
+  "validate_in": [
+   [
+    "TEXT",
+    "Intent"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Proposed persona"
+   ]
+  ],
+  "check_in": [
+   [
+    "WIKI GLOBAL",
+    "Proposed persona"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "Valid schema, scope from the vocabulary, ambiguous words, no duplicate of an existing persona, way of using the product filled in"
+   ]
+  ],
+  "judge_questions": [
+   {
+    "q": "Is the persona distinct from the other personas?",
+    "fail_on": "no"
+   },
+   {
+    "q": "Is the persona free of prescribed behavior?",
+    "fail_on": "no"
+   }
+  ],
+  "judge_in": [
+   [
+    "TEXT",
+    "Intent"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Proposed persona"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no: is the persona distinct from the other personas? is the persona free of prescribed behavior?"
+   ]
+  ],
+  "gate_in": [
+   [
+    "WIKI GLOBAL",
+    "Proposed persona"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ],
+   [
+    "REPORT",
+    "Code checks and judge, all green"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Persona accepted, scope validated"
+   ],
+   [
+    "TEXT",
+    "Or changes: back to the intent"
+   ]
+  ]
+ },
+ "steps": [
+  {
+   "id": "end",
+   "kind": "end",
+   "title": "Accepted · merge",
+   "in": [
+    [
+     "VALIDATION",
+     "Gate passed"
+    ]
+   ],
+   "out": [
+    [
+     "WIKI GLOBAL",
+     "Persona in the wiki, available for the Recette"
+    ]
+   ],
+   "after": "gate"
+  }
+ ],
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "A type of user to describe."
+   ],
+   [
+    "Produces",
+    "An accepted persona in the wiki, available for the Recette and for the user flows that cite it."
+   ],
+   [
+    "Human",
+    "Human F, at the gate. No human T."
+   ]
+  ],
+  "notes": [
+   [
+    "When the challenge opens",
+    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+   ],
+   [
+    "A persona promises no behavior",
+    "It has no status and is not itself recetted: it steers the Recettes that use it."
+   ],
+   [
+    "The AI rephrases, it does not invent",
+    "The intent comes from human F, with what they know of their real users. A persona invented by the AI would only be a cliché."
+   ],
+   [
+    "User flows",
+    "A user flow cites its personas and belongs to the User flow workflow."
+   ]
+  ],
+  "lede": "A human F describes a type of user. The result is a persona entry of the wiki that the Recette uses to steer what it plays. The AI rephrases, it does not invent.",
+  "eyebrow": "Admin · persona"
+ }
+}

@@ -1,0 +1,303 @@
+{
+ "id": "report",
+ "title": "Report",
+ "category": "run",
+ "steps": [
+  {
+   "id": "start",
+   "n": "1",
+   "kind": "human-start",
+   "title": "Report",
+   "actor": "Anyone: user, support, team. An AI helps fill it in, without guessing what is missing",
+   "agents": [
+    {
+     "persona": "qa",
+     "when": "helps fill in, without guessing"
+    }
+   ],
+   "task": "assist-report",
+   "in": [
+    [
+     "TEXT",
+     "What happened, in their words"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Fixed-format form: steps, expected, observed, version or date, optional capture, perceived severity"
+    ]
+   ]
+  },
+  {
+   "id": "check",
+   "n": "2",
+   "kind": "check",
+   "title": "Code checks",
+   "actor": "Script",
+   "check": "report.check",
+   "in": [
+    [
+     "REPORT",
+     "The form"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Complete form, existing version or date, readable capture if present"
+    ]
+   ],
+   "on_fail": {
+    "to": "start",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "audit",
+   "n": "3",
+   "kind": "agent",
+   "title": "Auditor",
+   "actor": "AI: a single auditor, who holds the discussion with the human",
+   "agents": [
+    {
+     "persona": "pm"
+    }
+   ],
+   "task": "audit",
+   "in": [
+    [
+     "REPORT",
+     "The form"
+    ],
+    [
+     "WIKI GLOBAL",
+     "Functional guidelines, vocabulary, personas. Selected by script, index first"
+    ],
+    [
+     "WIKI",
+     "Need entries and user flows whose scope overlaps the report's, with their log"
+    ],
+    [
+     "ADR",
+     "ADRs whose scope overlaps the report's"
+    ],
+    [
+     "TICKET",
+     "Open correction tickets and reports"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Proposed qualification, with citation: gap on criterion or step X, or uncovered behavior, or conforms to decision Y (log or ADR), or technical defect with no visible criterion, or duplicate of T-n"
+    ],
+    [
+     "REPORT",
+     "Proposed severity: blocking, major or minor"
+    ],
+    [
+     "SCOPE",
+     "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+    ]
+   ]
+  },
+  {
+   "id": "check-2",
+   "n": "4",
+   "kind": "check",
+   "title": "Code checks",
+   "actor": "Script",
+   "check": "report.check-2",
+   "in": [
+    [
+     "REPORT",
+     "Proposed qualification"
+    ],
+    [
+     "SCOPE",
+     "Proposed scope"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "The cited criterion, step, decision or ticket exists, scope from the vocabulary, a qualification and a severity present"
+    ]
+   ],
+   "on_fail": {
+    "to": "audit",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "judge",
+   "n": "5",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, three fixed questions, citation required",
+   "task": "judge",
+   "judge": "report.judge",
+   "questions": [
+    {
+     "q": "Does the cited criterion, step or decision really concern the reported behavior?",
+     "fail_on": "no"
+    },
+    {
+     "q": "Is the cited duplicate really one?",
+     "fail_on": "no"
+    },
+    {
+     "q": "Does the report's expectation contradict an option discarded in a log?",
+     "fail_on": "yes"
+    }
+   ],
+   "in": [
+    [
+     "REPORT",
+     "The form"
+    ],
+    [
+     "REPORT",
+     "Proposed qualification"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no: does the cited criterion, step or decision really concern the reported behavior? is a cited duplicate really one? does the report's expectation contradict an option discarded in a log?"
+    ]
+   ],
+   "on_fail": {
+    "to": "audit",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "gate",
+   "n": "6",
+   "kind": "human-gate",
+   "title": "Gate · Qualification",
+   "actor": "Human F, or human T for a technical defect. Mandatory unless the qualification is \"gap\" and the judge and checks are green",
+   "in": [
+    [
+     "REPORT",
+     "The form"
+    ],
+    [
+     "REPORT",
+     "Proposed qualification and severity"
+    ],
+    [
+     "SCOPE",
+     "Proposed scope"
+    ],
+    [
+     "REPORT",
+     "Code checks and judge, all green"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Qualification, severity and scope validated"
+    ],
+    [
+     "TEXT",
+     "Or other qualification: back to the audit, with the reason"
+    ],
+    [
+     "TEXT",
+     "Or incomplete report: back to the person reporting"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "substance",
+     "to": "start"
+    }
+   ]
+  },
+  {
+   "id": "orientation",
+   "n": "7",
+   "kind": "end",
+   "title": "Direction",
+   "in": [
+    [
+     "VALIDATION",
+     "Qualification validated, or \"gap\" without a gate"
+    ]
+   ],
+   "out": [
+    [
+     "CRITERIA",
+     "Gap: Recette workflow to launch. Input ready: the reference (the cited criteria or user flow), the report's version, the suggested persona if any. The Recette alone creates the correction ticket if it fails"
+    ],
+    [
+     "WIKI",
+     "Uncovered behavior: Need workflow to launch. Input ready: the report as a request, with its proposed scope"
+    ],
+    [
+     "TEXT",
+     "Technical defect: Plan workflow to launch, entry 2. Input ready: the report as a technical need, with its proposed scope"
+    ],
+    [
+     "TEXT",
+     "Conforms: reasoned answer to the person, citing the log or the ADR, then closure"
+    ],
+    [
+     "TEXT",
+     "Duplicate: link to the existing ticket or report, then closure"
+    ],
+    [
+     "TEXT",
+     "Recette without gap: the defect is not reproduced, a request for details goes to the person, then closure after the delay set by the project"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "A defect noticed outside a Recette, by a user, support or the team."
+   ],
+   [
+    "Produces",
+    "A validated qualification, then depending on the case: a reproduction Recette, an entry to reframe, a technical need, or a reasoned closure."
+   ],
+   [
+    "Human",
+    "The person reporting, then human F to decide, or human T for a technical defect. No gate if the qualification is \"gap\" and the judge and checks are green: the Recette that follows has its own."
+   ]
+  ],
+  "notes": [
+   [
+    "Report is a switch",
+    "It fixes nothing and creates no ticket. It qualifies, names the next workflow and prepares its input. The human launches that workflow by hand."
+   ],
+   [
+    "A single producer of correction tickets",
+    "The Recette. Report never creates them itself: every correction ticket thus has a Recette record behind it."
+   ],
+   [
+    "Same qualification vocabulary as the Recette",
+    "Gap (bug), uncovered behavior or wrong expectation (Need), technical defect (Plan). It is defined in one place."
+   ],
+   [
+    "No validator",
+    "The judge and the code checks replace it. The gate is mandatory, except for a \"gap\" that the Recette then verifies."
+   ],
+   [
+    "Severity",
+    "The proposed severity orders the correction tickets. A blocking severity can justify using the Express workflow."
+   ]
+  ],
+  "lede": "A person notices abnormal behavior outside a Recette. The workflow qualifies it, then sends it to the right place. It never creates a correction ticket: only the Recette does.",
+  "eyebrow": "Run · defect report"
+ }
+}

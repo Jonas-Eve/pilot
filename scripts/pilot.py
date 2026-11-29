@@ -1,36 +1,42 @@
 #!/usr/bin/env python3
-"""PILOT's deterministic ticket mechanics (assets/docs/pilot-process.md §3-§4), as a CLI.
+"""PILOT's deterministic mechanics (assets/docs/pilot-process.md), as a CLI.
 
-  pilot.py pool    <spec|dev|review|qa> [--limit N]
-  pilot.py resolve <phase> <issue> [--resume]
-  pilot.py claim   <phase> <issue> --mode fresh|reclaim|resume-orphaned|resume-cleared|rescope
+  pilot.py workflow list|show [ID] [--step S|--raw]|check   # the workflows as data, one step at a time; check validates them all
+  pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
+  pilot.py pool    <workflow> [--limit N]              # tickets a workflow may take
+  pilot.py resolve <workflow> <issue> [--resume]
+  pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
+  pilot.py run     start|show|note|advance|answer|park|restore|resume|end   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
+  pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
+  pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py event   <issue>... --action NAME [--phase P]  # those tickets' current state as dashboard events, no write
-  pilot.py flag    <issue> --comment TEXT      # needs-human + the mandatory why/what's-needed comment
-  pilot.py unflag  <issue> --comment TEXT      # resolution comment, then needs-human removed
-  pilot.py doctor  [--verbose] [--no-wiki]      # preflight: can the commands above work here? (+ wiki/, when that module is on)
-  pilot.py contract [PHASE] [--profile P]      # a phase's contract (statuses it consumes / claims / produces); bare: all, and whether they compose
-  pilot.py module  list|enable|disable [NAME] [--with-requires]  # the optional modules of .pilot/state.json
-  pilot.py workflow show|check|set [PROFILE]   # the project's workflow profile: the chain it runs, and the check that every profile composes
-  pilot.py snapshot [--out FILE]               # every open ticket as the dashboard's snapshot document, with each ticket's stage history (`h`) and `needs-human` start (`nh`), one label-events call per ticket; with `--out` the summary also gives `history_failed`
-  pilot.py wiki    index [--under D] [--depth 1]|search|describe|reindex|show|status|lint|snapshot|add|set|remove|migrate  # the project's wiki (wiki/, an OKF bundle)
-  pilot.py flow    doc --in FILE [--out FILE]   # the dashboard's `flowRuns` document of a run of a user flow (no GitHub)
-  pilot.py arch    index [--active] [--app A] [--under D] [--depth 1]|search|describe|next-number|inventory|reindex|show|lint|snapshot|add|set|remove|supersede  # the architecture bundle (architecture/: overview, guidelines, ADR; no GitHub)
+  pilot.py flag|unflag <issue> --comment TEXT           # needs-human and its mandatory comment
+  pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, the merge workflow's call
+  pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
+  pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green
+  pilot.py labels  sync [--dry-run]|migrate [--apply]   # create the labels; move a v5 project's tickets to v6 (dry run by default)
+  pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
+  pilot.py event   <issue>... --action NAME             # those tickets' current state as dashboard events, no write
+  pilot.py snapshot [--out FILE]                        # every open ticket as the dashboard's snapshot document
+  pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
+  pilot.py module  list|enable|disable [NAME] [--with-requires]
+  pilot.py proto-pack | flow doc                        # prototype bundle; a user flow run's document
+  pilot.py wiki    index|search|describe|reindex|show|status|lint|snapshot|add|set|remove|migrate  # the wiki (wiki/, an OKF bundle)
+  pilot.py arch    index|search|describe|next-number|inventory|reindex|show|lint|snapshot|add|set|remove|supersede  # architecture/
 
 Every command takes `--repo owner/repo` (default: the git remote of the current directory) and
 prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
 (JSON says why), 2 GitHub or usage failure.
 
-claim/set/flag/unflag also return an `event`, and `event` builds it for
-tickets the skill changed itself (Discovery, one call for all of them): the ready-made payloads the skills forward to the
-project's dashboard (pilot-link-dashboard.md). An event carries the ticket's parent, and the open
-PR (`set --pr N`) when the caller just opened one.
+claim/set/flag/unflag and `run` commands also return an `event`, the ready-made payload the skills forward to the
+project's dashboard (pilot-link-dashboard.md).
 
-Judgment never lives here: which agent to call, what a story/spec/review says, and pair
-dialogue stay with the skills. Requires the `gh` CLI and Python 3.
+Judgment never lives here: which agent to call and what a document says stay with the skills.
+Requires the `gh` CLI and Python 3.
 """
 import argparse
 import concurrent.futures
+import copy
 import datetime
 import hashlib
 import json
@@ -38,213 +44,390 @@ import math
 import os
 import posixpath
 import re
+import secrets
 import subprocess
 import sys
+import tempfile
 import unicodedata
 
-# phase -> statuses and which §4 rules apply to an explicitly-given ticket
-PHASES = {
-    "spec": {"fresh": "status:backlog", "inprog": "status:in-spec", "reclaim": None,
-             "gate": False, "containers": {"epic"},
-             "resumable": {"status:in-spec", "status:draft"}},
-    "dev": {"fresh": "status:dev-ready", "inprog": "status:in-dev",
-            "reclaim": "status:changes-requested", "gate": True, "containers": {"epic", "split"},
-            "resumable": {"status:in-dev"}},
-    "review": {"fresh": "status:review-ready", "inprog": "status:in-review", "reclaim": None,
-               "gate": False, "containers": {"epic", "split"}, "resumable": {"status:in-review"}},
-    "qa": {"fresh": "status:qa", "inprog": "status:in-qa", "reclaim": None,
-           "gate": True, "containers": set(), "resumable": {"status:in-qa"}},
-    "proto": {"fresh": None, "inprog": "status:poc-draft", "reclaim": None,
-              "gate": False, "containers": set(), "resumable": {"status:poc-draft"}},
-}
-STATUSES = {
-    "draft", "backlog", "in-spec", "dev-ready", "in-dev", "review-ready", "in-review",
-    "changes-requested", "approved", "wont-do", "split", "qa", "in-qa", "done",
-    "poc-draft", "poc-review", "poc-validated", "poc-rejected",
-}
-# What each phase produces (the statuses it sets), on top of what PHASES already says it consumes (fresh, reclaim,
-# in progress, resumable). `consumes` adds what a phase reads that PHASES does not list. A phase knows only these two
-# sides of itself; the chain is their composition, checked by `composition_problems`.
-CONTRACTS = {
-    "discovery": {"consumes": ["status:poc-validated"],
-                  "produces": ["status:draft", "status:backlog", "status:wont-do"]},
-    "spec": {"consumes": ["status:qa", "status:in-qa", "status:split"],
-             "produces": ["status:draft", "status:backlog", "status:dev-ready", "status:split", "status:wont-do"]},
-    "dev": {"consumes": [], "produces": ["status:review-ready", "status:dev-ready"]},  # dev-ready: handed back for a prerequisite
-    "review": {"consumes": [], "produces": ["status:approved", "status:changes-requested"]},
-    "qa": {"consumes": [], "produces": ["status:done", "status:qa"]},  # qa: handed back after a bug ticket
-    "proto": {"consumes": ["status:poc-review", "status:poc-validated"],
-              "produces": ["status:poc-draft", "status:poc-review", "status:poc-validated", "status:poc-rejected"]},
-}
-# transitions the merge/close workflow makes, or a human, not a phase
-EXTERNAL = (("status:approved", "status:done"), ("status:split", "status:done"), ("status:split", "status:qa"),
-            ("status:approved", "status:review-ready"))  # moved back by hand before the merge
-SINKS = ("status:done", "status:wont-do", "status:poc-rejected")  # statuses nothing consumes
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pilot_checks  # noqa: E402  (the code checks and the formats, shipped next to this file)
+
+# The model (assets/docs/pilot-process.md §2): levels, statuses per level, flags, and what no workflow does by itself.
+LEVELS = ("epic", "story", "task")
+STATUSES = ("forming", "to-plan", "planning", "planned", "ready", "building", "reviewing", "merged", "done", "wont-do")
+LEVEL_STATUSES = {"epic": ("forming", "to-plan", "planning", "planned", "done", "wont-do"), "story": STATUSES,
+                  "task": ("ready", "building", "reviewing", "merged", "done")}
+# Transitions no workflow makes: a human closing a forming ticket or dropping one, or the script deriving a parent from its children.
+EXTERNAL = (("status:forming", "status:to-plan"), ("status:forming", "status:wont-do"), ("status:to-plan", "status:wont-do"),
+            ("status:planned", "status:building"), ("status:planned", "status:done"), ("status:building", "status:merged"))
+SINKS = ("status:done", "status:wont-do")  # statuses nothing consumes
+PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md
+STEP_KINDS = ("human-start", "human-gate", "human-optional", "agent", "validator", "judge", "check", "wait", "end")
+OPEN_IF = ("delta-not-empty", "delta-not-empty-or-overcost", "blocked")  # when an optional human step opens
 
 
-DEFAULT_PROFILE = "standard"
-# A workflow profile is the part of the chain a project runs (`workflow.profile` in .pilot/state.json). `standard` is
-# the whole chain, what every project ran before profiles. A profile drops phases, merge-workflow transitions and the
-# statuses only those use, says whether a feature split carries an e2e task (`e2e_task`) and who reviews which type
-# (`review`, None = the default sets); what it keeps must still compose (`pilot.py workflow check`). `ready` stays false
-# while the skills, the task docs and the merge workflow do not follow a profile: `workflow set` refuses it until they do.
-REVIEWERS = ("pilot-pm", "pilot-techlead", "pilot-architect")
-DEFAULT_REVIEW = {"feature": ["pilot-pm", "pilot-techlead"], "e2e": ["pilot-pm", "pilot-techlead"],
-                  "tech": ["pilot-techlead"], "bug": ["pilot-techlead"]}
-PROFILES = {
-    "standard": {"drop_phases": (), "drop_external": (), "drop_statuses": (), "e2e_task": True, "review": None,
-                 "default_mode": "pair", "spec_tech": {"architect": "validates"}, "ready": True},
-    "lean": {"drop_phases": ("qa",), "drop_external": (("status:split", "status:qa"),),
-             "drop_statuses": ("status:qa", "status:in-qa"), "e2e_task": False,
-             "review": {kind: ["pilot-techlead"] for kind in DEFAULT_REVIEW},
-             "default_mode": "auto", "spec_tech": {"architect": "on-signal"}, "ready": True},
-}
+# ---- the workflows: assets/workflows/*.json (`.pilot/workflows/` in a project), expanded and checked here ----
+def workflow_dir():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(here, "workflows"), os.path.join(here, os.pardir, "assets", "workflows")):
+        if os.path.isdir(candidate):
+            return os.path.normpath(candidate)
+    raise Refused({"ok": False, "reason": "no-workflows", "hint": "run /pilot-update: .pilot/workflows/ is missing"})
 
 
-def chain(profile=DEFAULT_PROFILE):
-    """The part of the chain a profile runs: its phases, their contracts, the merge-workflow transitions and the
-    statuses. A phase keeps no consumption of a status the profile dropped; a contract that still produces one is
-    a drift `composition_problems` reports."""
-    if profile not in PROFILES:
-        raise Refused({"ok": False, "reason": "unknown-profile", "expected": list(PROFILES)})
-    drop = PROFILES[profile]
-    gone = set(drop["drop_statuses"])
-    return {"phases": {k: v for k, v in PHASES.items() if k not in drop["drop_phases"]},
-            "contracts": {k: {"consumes": [st for st in v["consumes"] if st not in gone], "produces": list(v["produces"])}
-                          for k, v in CONTRACTS.items() if k not in drop["drop_phases"]},
-            "external": tuple(t for t in EXTERNAL if t not in drop["drop_external"]),
-            "statuses": {f"status:{name}" for name in STATUSES} - gone}
+def renumber(steps):
+    """Display numbers: 1, 2, … and `5bis` for a step that is the alternative of the one before it."""
+    n = 0
+    for step in steps:
+        if step.get("alt_of"):
+            step["n"] = f"{n}bis"
+        else:
+            n += 1
+            step["n"] = str(n)
+    return steps
 
 
-def profile_rules(profile=DEFAULT_PROFILE):
-    """What a profile means for the skills, the task docs and the merge workflow, as data they read (`workflow show`)
-    instead of restating it: whether there is a QA phase and an e2e task, where a finished feature story goes, and the
-    default reviewers of each ticket type."""
-    ch, meta = chain(profile), PROFILES[profile]
-    review = meta["review"] or DEFAULT_REVIEW
-    return {"qa": "qa" in ch["phases"], "e2e_task": meta["e2e_task"],
-            "feature_done_goes_to": "status:qa" if ("status:split", "status:qa") in ch["external"] else "status:done",
-            "review": {kind: list(review[kind]) for kind in DEFAULT_REVIEW},
-            "default_mode": meta["default_mode"], "spec": {"tech": dict(meta["spec_tech"])}}
+def patched(step, changes):
+    """A step with `changes` applied: a field replaces, `on_fail` merges."""
+    changes = copy.deepcopy(changes)
+    if "on_fail" in changes:
+        step["on_fail"] = {**step.get("on_fail", {}), **changes.pop("on_fail")}
+    step.update(changes)
+    return step
 
 
-def rules_problems(profile=DEFAULT_PROFILE):
-    """What makes a profile's rules contradict themselves: a QA stop without a QA phase (or the reverse), a review without
-    the tech lead (every change is reviewed by it, whatever the profile), or an unknown reviewer."""
-    rules, problems = profile_rules(profile), []
-    if rules["qa"] != (rules["feature_done_goes_to"] == "status:qa"):
-        problems.append({"code": "qa-stop-without-qa-phase" if not rules["qa"] else "qa-phase-without-qa-stop"})
-    if rules["default_mode"] not in ("auto", "pair"):
-        problems.append({"code": "bad-default-mode", "mode": rules["default_mode"]})
-    if rules["spec"]["tech"].get("architect") not in ("validates", "on-signal"):
-        problems.append({"code": "bad-spec-rule", "architect": rules["spec"]["tech"].get("architect")})
-    for kind, reviewers in rules["review"].items():
-        if "pilot-techlead" not in reviewers:
-            problems.append({"code": "review-without-techlead", "type": kind})
-        problems += [{"code": "unknown-reviewer", "type": kind, "reviewer": r} for r in reviewers if r not in REVIEWERS]
+def fill(node, values, missing):
+    """`node` with every `${name}` replaced by values[name]: a whole-string placeholder keeps the value's type, and a dict field
+    whose placeholder is None disappears. A name with no value is added to `missing`."""
+    if isinstance(node, str):
+        whole = re.fullmatch(r"\$\{(\w+)\}", node)
+        if whole:
+            if whole[1] not in values:
+                missing.add(whole[1])
+            return copy.deepcopy(values.get(whole[1]))
+        for name in re.findall(r"\$\{(\w+)\}", node):
+            if name not in values:
+                missing.add(name)
+        return re.sub(r"\$\{(\w+)\}", lambda m: str(values.get(m[1], m[0])), node)
+    if isinstance(node, list):
+        return [fill(item, values, missing) for item in node]
+    if isinstance(node, dict):
+        out = {}
+        for key, item in node.items():
+            value = fill(item, values, missing)
+            if value is not None or not (isinstance(item, str) and re.fullmatch(r"\$\{\w+\}", item)):
+                out[key] = value
+        return out
+    return node
+
+
+def pattern_steps(definition, wid, params, patch, problems):
+    """The steps of a pattern with the workflow's params filled in (`id` is the workflow's) and its `patch` applied by step id."""
+    declared = definition.get("params", {})
+    for name in sorted(set(params) - set(declared)):
+        problems.append({"code": "unknown-parameter", "parameter": name})
+    for name in sorted(n for n, d in declared.items() if "default" not in d and n not in params):
+        problems.append({"code": "missing-parameter", "parameter": name})
+    values = {"id": wid, **{n: d["default"] for n, d in declared.items() if "default" in d}, **params}
+    steps = fill(copy.deepcopy(definition["steps"]), values, set())
+    for sid, changes in patch.items():
+        step = next((s for s in steps if s["id"] == sid), None)
+        if step is None:
+            problems.append({"code": "unknown-anchor", "anchor": sid, "field": "patch"})
+        else:
+            patched(step, changes)
+    return steps
+
+
+def expand(raw, wid, patterns=None):
+    """A workflow as the runner sees it. Its own `steps` have their `include` entries replaced by the steps of the workflow they
+    name (prefixed ids, patched fields). With a `pattern`, those steps are added to the pattern's, each run after its `after` step
+    (default: after the one before it, the first at the end). `pattern`, `params` and `patch` are consumed (the pattern's name stays as `built_on`); errors go in `_problems`."""
+    wf, own, problems = copy.deepcopy(raw[wid]), [], []
+    pattern, params, patch = wf.pop("pattern", None), wf.pop("params", {}), wf.pop("patch", {})
+    for step in wf["steps"]:
+        if "include" not in step:
+            own.append(step)
+            continue
+        source = raw[step["include"]]["steps"]
+        wanted = step.get("ids") or [s["id"] for s in source]
+        prefix, changes = step.get("prefix", ""), step.get("patch", {})
+        for s in (copy.deepcopy(s) for s in source if s["id"] in wanted):
+            patched(s, changes.get(s["id"], {}))
+            old = s["id"]
+            s["id"] = prefix + old
+            for key in ("loop_to", "alt_of", "ask"):
+                if s.get(key) in wanted:
+                    s[key] = prefix + s[key]
+            if s.get("on_fail", {}).get("to") in wanted:
+                s["on_fail"]["to"] = prefix + s["on_fail"]["to"]
+            for rej in s.get("on_reject", []):
+                if rej["to"] in wanted:
+                    rej["to"] = prefix + rej["to"]
+            own.append(s)
+    steps = own
+    if pattern is not None:
+        definition = (patterns or {}).get(pattern)
+        if definition is None:
+            problems.append({"code": "unknown-pattern", "pattern": pattern})
+        else:
+            steps, anchor = pattern_steps(definition, wid, params, patch, problems), None
+            for step in own:
+                anchor = step.pop("after", anchor if anchor is not None else steps[-1]["id"])
+                at = next((i for i, s in enumerate(steps) if s["id"] == anchor), None)
+                if at is None:
+                    problems.append({"code": "unknown-anchor", "anchor": anchor, "step": step["id"]})
+                    at = len(steps) - 1
+                steps.insert(at + 1, step)
+                anchor = step["id"]
+    wf["steps"] = renumber(steps)
+    if pattern is not None:
+        wf["built_on"] = pattern  # the pattern's name, so a reader of the expanded form knows which skeleton it was built on
+    if problems:
+        wf["_problems"] = problems
+    return wf
+
+
+def workflow_steps(wfs, title_max=36):
+    """What the dashboard's timeline needs of each workflow, from the expanded steps: {id: [{id, kind, agents, title}]}."""
+    short = lambda text: text if len(text) <= title_max else text[:title_max - 1].rstrip() + "…"
+    def row(s):
+        out = {"id": s["id"], "kind": s["kind"], "agents": [a["persona"] for a in s.get("agents", [])], "title": short(s.get("title", ""))}
+        if s.get("ask"):
+            out["ask"] = s["ask"]  # the step that may ask a question, and the gate it opens
+        return out
+    return {wid: [row(s) for s in wfs[wid]["steps"]] for wid in sorted(wfs)}
+
+
+def workflow_patterns(wfs):
+    """The workflows built on a pattern: {id: pattern name} (the dashboard flags them, and links the pattern's page)."""
+    return {wid: wfs[wid]["built_on"] for wid in sorted(wfs) if wfs[wid].get("built_on")}
+
+
+def load_raw(directory=None):
+    """The workflows as written ({id: data}) and the patterns they may use ({name: definition}, from `_patterns.json`)."""
+    directory = directory or workflow_dir()
+    raw, patterns = {}, {}
+    for name in sorted(os.listdir(directory)):
+        if name.endswith(".json"):
+            with open(os.path.join(directory, name), encoding="utf-8") as handle:
+                data = json.load(handle)
+            if name == "_patterns.json":
+                patterns = data
+            else:
+                raw[data["id"]] = data
+    return raw, patterns
+
+
+def load_workflows(directory=None):
+    """Every workflow of the project, expanded: {id: workflow}."""
+    raw, patterns = load_raw(directory)
+    return {wid: expand(raw, wid, patterns) for wid in raw}
+
+
+def pattern_problems(raw, patterns):
+    """What is wrong with the patterns themselves: a placeholder no parameter declares, a parameter nothing uses, a pattern no workflow uses."""
+    problems = []
+    for name, definition in patterns.items():
+        used = set(re.findall(r"\$\{(\w+)\}", json.dumps(definition["steps"])))
+        declared = set(definition.get("params", {}))
+        problems += [{"pattern": name, "code": "undeclared-placeholder", "parameter": p} for p in sorted(used - declared - {"id"})]
+        problems += [{"pattern": name, "code": "unused-parameter", "parameter": p} for p in sorted(declared - used)]
+        if not any(wf.get("pattern") == name for wf in raw.values()):
+            problems.append({"pattern": name, "code": "unused-pattern"})
     return problems
 
 
-def profile_problems(profile=DEFAULT_PROFILE):
-    """Everything wrong with a profile: its chain does not compose, or its rules contradict themselves."""
-    return composition_problems(profile) + rules_problems(profile)
+def workflow_problems(wfs):
+    """What is wrong with the workflows as data: structure, references, unknown personas, unimplemented checks, statuses that do not compose."""
+    problems = []
+    for wid, wf in wfs.items():
+        ids = [s["id"] for s in wf["steps"]]
+
+        def bad(code, step=None, **extra):
+            problems.append({"workflow": wid, **({"step": step["id"]} if step else {}), "code": code, **extra})
+
+        for prob in wf.get("_problems", []):
+            problems.append({"workflow": wid, **prob})
+        for dup in sorted({i for i in ids if ids.count(i) > 1}):
+            bad("duplicate-step-id", id=dup)
+        for step in wf["steps"]:
+            if step.get("kind") not in STEP_KINDS:
+                bad("unknown-kind", step, kind=step.get("kind"))
+            for key in ("loop_to", "alt_of"):
+                if step.get(key) and step[key] not in ids:
+                    bad("unknown-target", step, field=key, target=step[key])
+            targets = ([step["on_fail"]["to"]] if step.get("on_fail") else []) + [r["to"] for r in step.get("on_reject", [])]
+            bad_targets = [t for t in targets if t not in ids]
+            if bad_targets:
+                bad("unknown-target", step, target=bad_targets[0])
+            for agent in step.get("agents", []):
+                if agent.get("persona") not in PERSONAS:
+                    bad("unknown-persona", step, persona=agent.get("persona"))
+            if step.get("on_fail") and step["on_fail"].get("then") not in ("gate", "wait"):
+                bad("bad-on-fail-then", step, then=step["on_fail"].get("then"))
+            if step.get("open_if") and step["open_if"] not in OPEN_IF:
+                bad("unknown-open-if", step, open_if=step["open_if"])
+            if step.get("ask"):
+                asked = next((s for s in wf["steps"] if s["id"] == step["ask"]), None)
+                if step["kind"] != "agent":
+                    bad("ask-on-non-agent", step, kind=step["kind"])
+                if asked is None:
+                    bad("unknown-ask", step, target=step["ask"])
+                elif asked["kind"] != "human-optional" or asked.get("open_if") != "blocked":
+                    bad("ask-not-blocked-step", step, target=step["ask"])
+            if step.get("condition") and step["kind"] != "wait":
+                bad("condition-on-non-wait", step, kind=step["kind"])
+            if step.get("condition") and step["condition"] not in CONDITIONS:
+                bad("unknown-condition", step, condition=step["condition"])
+            if step["kind"] == "check" and not step.get("check"):
+                bad("check-without-id", step)
+            if step["kind"] == "judge" and not step.get("questions"):
+                bad("judge-without-questions", step)
+            if step.get("check") and not step.get("action") and step["check"] not in CHECKS:
+                bad("unimplemented-check", step, check=step["check"])
+        asked = {s.get("ask") for s in wf["steps"]}
+        for step in wf["steps"]:
+            if step["kind"] == "human-optional" and step.get("open_if") == "blocked":
+                if step["id"] not in asked:
+                    bad("unasked-step", step)
+                if not step.get("loop_to"):
+                    bad("blocked-step-without-loop", step)
+        if not any(s["kind"] == "end" for s in wf["steps"]):
+            bad("no-end-step")
+    return problems + composition_problems(wfs)
 
 
-def phase_contract(phase, profile=DEFAULT_PROFILE):
-    """One phase's contract: the statuses it consumes, the one it claims into, the ones it produces."""
-    ch = chain(profile)
-    if phase not in ch["contracts"]:
-        if phase in CONTRACTS:
-            raise Refused({"ok": False, "reason": "phase-not-in-profile", "phase": phase, "profile": profile})
-        raise Refused({"ok": False, "reason": "unknown-phase", "expected": sorted(ch["contracts"])})
-    cfg, extra = ch["phases"].get(phase, {}), ch["contracts"][phase]
-    consumes = {cfg.get("fresh"), cfg.get("reclaim"), cfg.get("inprog")} | set(cfg.get("resumable", ())) | set(extra["consumes"])
-    consumes.discard(None)
-    return {"ok": True, "phase": phase, "consumes": sorted(consumes), "claims": cfg.get("inprog"),
-            "produces": sorted(extra["produces"])}
+def wf_cfg(wfs, wid):
+    """The claim/pool/resolve configuration of one workflow, from its contract (the `PHASES` of earlier versions)."""
+    if wid not in wfs:
+        raise Refused({"ok": False, "reason": "unknown-workflow", "expected": sorted(wfs)})
+    c = wfs[wid].get("contract") or {}
+    status = lambda name: f"status:{name}" if name else None
+    return {"fresh": status((c.get("consumes") or [None])[0]), "inprog": status(c.get("claims")), "reclaim": None,
+            "gate": bool(c.get("gate")), "containers": set(c.get("containers", ())),
+            "resumable": {status(n) for n in c.get("resumable", ())}}
 
 
-def composition_problems(profile=DEFAULT_PROFILE):
-    """The chain a profile runs as the composition of the contracts: every status has a producer and a consumer, a sink apart."""
-    ch = chain(profile)
-    known = ch["statuses"]
-    produced = {cfg["inprog"] for cfg in ch["phases"].values()} | {b for _a, b in ch["external"]}
-    consumed = {a for a, _b in ch["external"]}
-    for phase in ch["contracts"]:
-        contract = phase_contract(phase, profile)
-        produced |= set(contract["produces"])
-        consumed |= set(contract["consumes"])
+def workflow_contract(wfs, wid):
+    """One workflow's contract: the statuses it consumes, the one it claims into, the ones it produces."""
+    if wid not in wfs:
+        raise Refused({"ok": False, "reason": "unknown-workflow", "expected": sorted(wfs)})
+    c = wfs[wid].get("contract") or {}
+    pre = lambda names: sorted(f"status:{n}" for n in names or ())
+    return {"ok": True, "workflow": wid, "consumes": pre(set(c.get("consumes", ())) | set(c.get("resumable", ()))),
+            "claims": f"status:{c['claims']}" if c.get("claims") else None, "produces": pre(c.get("produces"))}
+
+
+def composition_problems(wfs):
+    """The chain as the composition of the contracts: every status has a producer and a consumer, a sink apart."""
+    known = {f"status:{s}" for s in STATUSES}
+    produced = {b for _a, b in EXTERNAL}
+    consumed = {a for a, _b in EXTERNAL}
+    for wid in wfs:
+        c = workflow_contract(wfs, wid)
+        produced |= set(c["produces"]) | ({c["claims"]} if c["claims"] else set())
+        consumed |= set(c["consumes"]) | ({c["claims"]} if c["claims"] else set())
     problems = [{"status": st, "code": "no-producer"} for st in sorted(known - produced)]
     problems += [{"status": st, "code": "no-consumer"} for st in sorted(known - consumed - set(SINKS))]
     problems += [{"status": st, "code": "unknown-status"} for st in sorted((produced | consumed) - known)]
     return problems
 
 
-def transition_allowed(current, new, profile=DEFAULT_PROFILE):
-    """Whether some contract of the profile admits `current` -> `new` (a phase that consumes or claims `current` and
-    produces or claims `new`, or the merge workflow). Creation (no status yet), no change and clearing the status are always fine."""
-    if not current or current == new or new == "status:none":
+def transition_allowed(wfs, current, new):
+    """Whether some contract admits `current` -> `new` (a workflow that consumes or claims `current` and produces or claims
+    `new`, or a closing or derivation). Creation (no status yet), no change and clearing the status are always fine."""
+    if not current or current == new or new == "status:none" or (current, new) in EXTERNAL:
         return True
-    ch = chain(profile)
-    if (current, new) in ch["external"]:
-        return True
-    for phase in ch["contracts"]:
-        contract = phase_contract(phase, profile)
-        if current in contract["consumes"] + [contract["claims"]] and new in contract["produces"] + [contract["claims"]]:
+    for wid in wfs:
+        c = workflow_contract(wfs, wid)
+        if current in c["consumes"] + [c["claims"]] and new in c["produces"] + [c["claims"]]:
             return True
     return False
 
 
-POC_OPEN = ("status:poc-draft", "status:poc-review", "status:poc-validated")  # a prototype can still be rejected
-RESCOPABLE = ("status:qa", "status:in-qa", "status:split")  # spec re-scopes these in place
-REQUIRED_LABELS = (
-    {"type:feature", "type:tech", "type:bug", "type:e2e", "type:poc", "level:epic", "level:story", "level:task",
-     "priority:P0", "priority:P1", "priority:P2", "needs-human", "on-hold", "can-resume"}
-    | {f"status:{name}" for name in STATUSES}
-)
+def required_labels(wfs=None):
+    return set(LABELS) | {f"run:{w}" for w in (wfs if wfs is not None else load_workflows())}
+
+
+CHECKS = pilot_checks.CHECKS  # check id -> function(Ctx) -> problems: one per `check` step of the workflows
+CONDITIONS = pilot_checks.CONDITIONS  # condition id -> function(Ctx) -> problems: what a `wait` step's `condition` waits for
+
+
+# What a v5 label becomes (`labels migrate`); a label with no entry has no equivalent and is reported.
+STATUS_MIGRATION = {"draft": "forming", "backlog": "to-plan", "in-spec": "planning", "dev-ready": "ready", "in-dev": "building",
+                    "review-ready": "reviewing", "in-review": "reviewing", "changes-requested": "reviewing", "approved": "reviewing",
+                    "split": "planned", "qa": "merged", "in-qa": "merged", "done": "done", "wont-do": "wont-do"}
+TYPE_MIGRATION = {"type:bug": ("type:tech", "fix"), "type:e2e": ("type:tech", None)}
+
+
+# name -> (color, description): the one list of PILOT labels (`pilot.py labels sync` creates them)
+LABELS = {
+    "type:feature": ("1D76DB", "PILOT: a ticket that changes what the product does; validated by the PM, run by human F"),
+    "type:tech": ("0E8A16", "PILOT: a technical need; run by human T"),
+    "level:epic": ("5319E7", "PILOT: groups stories a human wants designed together; never built itself"),
+    "level:story": ("BFD4F2", "PILOT: one or more wiki entries that go together; built as is, or split into tasks"),
+    "level:task": ("C2C2C2", "PILOT: a technical split of a story, only when the code checks say it does not fit"),
+    "priority:P0": ("B60205", "PILOT: highest priority"),
+    "priority:P1": ("D93F0B", "PILOT: medium priority"),
+    "priority:P2": ("FBCA04", "PILOT: lowest priority"),
+    "status:forming": ("C5DEF5", "PILOT: still takes entries until a human closes it"),
+    "status:to-plan": ("BFD4F2", "PILOT: ready for the plan workflow"),
+    "status:planning": ("C5DEF5", "PILOT: the plan workflow has claimed it"),
+    "status:planned": ("D4C5F9", "PILOT: split into tasks; follows them"),
+    "status:ready": ("BFD4F2", "PILOT: designed, ready for the build workflow"),
+    "status:building": ("C5DEF5", "PILOT: the build workflow has claimed it"),
+    "status:reviewing": ("FBCA04", "PILOT: implemented, being reviewed and checked before the merge"),
+    "status:merged": ("0E8A16", "PILOT: merged on main, waits for the Recette"),
+    "status:done": ("0E8A16", "PILOT: the Recette passed"),
+    "status:wont-do": ("E4E669", "PILOT: decided not to build it"),
+    "needs-human": ("B60205", "PILOT: an open question for a human (a signal: the answer is given in a session); status: stays where it was"),
+    "on-hold": ("C2C2C2", "PILOT: deliberately paused; in no pool"),
+    "can-resume": ("0E8A16", "PILOT: a human's signal that an interrupted run is safe to continue"),
+    "express": ("D93F0B", "PILOT: made by the express workflow; provisional documents await their catch-up"),
+    "fix": ("F9D0C4", "PILOT: a correction ticket made by a Recette"),
+    "gap": ("F9D0C4", "PILOT: depends on a ticket whose Recette is in gap"),
+    "legacy": ("BDBDBD", "PILOT: could not be migrated automatically; outside every workflow and the cockpit; handled by hand, remove this label to bring it back"),
+}
+
 PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
 FLAGS = ("needs-human", "on-hold")
+LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
 PROTO_MAX_BYTES = 1_000_000   # one mockup, all parts together
 PROTO_PART_BYTES = 200_000     # a database document is capped at 256 KiB
-PROTO_FORBIDDEN = (
-    (re.compile(r"https?://", re.I), "an external URL (the mockup must be self-contained)"),
-    (re.compile(r"""(?:src|href|action|poster)\s*=\s*["']?\s*//""", re.I), "a protocol-relative URL"),
-    (re.compile(r"@import", re.I), "@import"),
-    (re.compile(r"<\s*(?:iframe|object|embed|link|base)\b", re.I), "an iframe, object, embed, link or base element"),
-    (re.compile(r"<\s*meta[^>]+http-equiv\s*=\s*[\"']?refresh", re.I), "a meta refresh"),
-)
+PROTO_FORBIDDEN = pilot_checks.PROTO_FORBIDDEN
 REMOTE_RE = re.compile(r"(?:github\.com[:/]|/git/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 STATE_PATH = os.path.join(".pilot", "state.json")
 WIKI_DIR = "wiki"
 ARCH_DIR = "architecture"
 # The optional modules a project turns on in .pilot/state.json (`modules`): the skills each owns, the modules
-# it needs, the command that turns it on at first use (`use`), the one that drafts its content from what the
-# project already has (`bootstrap`, only where there is such content), and the folder (if any) `doctor` expects.
+# it needs, the command that turns it on at first use (`use`) and the folder (if any) `doctor` expects.
 MODULES = {
-    "wiki": {"skills": ["pilot-wiki", "pilot-flow"], "requires": [], "use": "/pilot-wiki", "bootstrap": "/pilot-wiki --bootstrap",
-             "dir": WIKI_DIR},
-    "architecture": {"skills": ["pilot-architecture"], "requires": [], "use": "/pilot-architecture",
-                     "bootstrap": "/pilot-architecture --bootstrap", "dir": ARCH_DIR},
+    "wiki": {"skills": ["pilot-wiki", "pilot-functional-frame", "pilot-persona", "pilot-user-flow"], "requires": [],
+             "use": "/pilot-functional-frame", "dir": WIKI_DIR},
+    "architecture": {"skills": ["pilot-architecture", "pilot-technical-frame"], "requires": [], "use": "/pilot-technical-frame",
+                     "dir": ARCH_DIR},
     "dashboard": {"skills": ["pilot-dashboard"], "requires": [], "use": "/pilot-dashboard"},
-    "design": {"skills": ["pilot-design"], "requires": ["dashboard"], "use": "/pilot-design"},
+    "design": {"skills": ["pilot-design-system"], "requires": ["dashboard"], "use": "/pilot-design-system"},
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 WIKI_SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
-WIKI_STATUSES = ("proposed", "specified", "implemented")  # the only ones a file holds
+WIKI_STATUSES = ("proposed", "specified", "implemented", "provisional")  # the only ones a file holds
 OKF_VERSION = "0.2"  # the Open Knowledge Format the wiki follows (https://github.com/GoogleCloudPlatform/open-knowledge-format)
 WIKI_RESERVED = ("index.md", "log.md")  # OKF: never concept files
-WIKI_OKF_STATUS = {"proposed": "draft", "specified": "draft", "implemented": "stable"}
+WIKI_OKF_STATUS = {"proposed": "draft", "specified": "draft", "implemented": "stable", "provisional": "draft"}
 WIKI_VERIFIER = "process:pilot-wiki"
 WIKI_VERIFIERS = ("process:pilot-wiki", "process:pilot-dev", "process:pilot-qa")  # who verified: a lint, a Dev PR, a QA run
 WIKI_DEFAULT_TYPE = "Behavior"
 WIKI_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-WIKI_IN_DEV = ("status:in-dev",)
-WIKI_IN_REVIEW = ("status:review-ready", "status:in-review", "status:changes-requested")
-WIKI_IN_QA = ("status:qa", "status:in-qa")
-WIKI_PRE_DEV = ("status:draft", "status:backlog", "status:in-spec", "status:dev-ready")
+WIKI_IN_DEV = ("status:building",)
+WIKI_IN_REVIEW = ("status:reviewing",)
+WIKI_IN_QA = ("status:merged",)  # merged, waiting for the Recette
+WIKI_PRE_DEV = ("status:forming", "status:to-plan", "status:planning", "status:planned", "status:ready")
 
 
 class GhError(Exception):
@@ -263,124 +446,54 @@ def read_modules(path=STATE_PATH):
     return {k: bool(v) for k, v in modules.items()} if isinstance(modules, dict) else {}
 
 
-def read_workflow(path=STATE_PATH):
-    """The project's workflow profile, from `.pilot/state.json` (`workflow.profile`): {"profile", "source"} where source is
-    "state" or "default" (the standard chain: no file, no field, or a name that is not a profile, which `unknown` then names)."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return {"profile": DEFAULT_PROFILE, "source": "default"}
-    block = data.get("workflow") if isinstance(data, dict) else None
-    name = block.get("profile") if isinstance(block, dict) else None
-    if name is None:
-        return {"profile": DEFAULT_PROFILE, "source": "default"}
-    if name not in PROFILES:
-        return {"profile": DEFAULT_PROFILE, "source": "default", "unknown": name}
-    return {"profile": name, "source": "state"}
-
-
-def workflow_ignored(path=STATE_PATH):
-    """The keys of the project's `workflow` block that nothing reads any more (risk signals and `allow`, removed in 5.0):
-    only `profile` counts."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return []
-    block = data.get("workflow") if isinstance(data, dict) else None
-    return sorted(k for k in block if k != "profile") if isinstance(block, dict) else []
-
-
-def read_profile(path=STATE_PATH):
-    return read_workflow(path)["profile"]
-
-
-def set_workflow(name, path=STATE_PATH):
-    """Choose the project's workflow profile in `.pilot/state.json`, leaving every other field alone. Refused for a profile
-    the skills do not follow yet, or whose chain does not compose."""
-    if name not in PROFILES:
-        raise Refused({"ok": False, "reason": "unknown-profile", "expected": list(PROFILES)})
-    if not PROFILES[name]["ready"]:
-        raise Refused({"ok": False, "reason": "profile-not-ready", "profile": name,
-                       "hint": "the skills, task docs and merge workflow do not follow it yet"})
-    problems = profile_problems(name)
-    if problems:
-        raise Refused({"ok": False, "reason": "does-not-compose", "profile": name, "problems": problems})
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        raise Refused({"ok": False, "reason": "no-state", "hint": "run /pilot-init"})
-    block = data.get("workflow") if isinstance(data.get("workflow"), dict) else {}
-    block["profile"] = name
-    data["workflow"] = block
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, indent=2, ensure_ascii=False)
-        handle.write("\n")
-    result = {"ok": True, "profile": name}
-    gone = list(PROFILES[name]["drop_statuses"])
-    if gone:  # a ticket already at one of them has no phase to claim it any more
-        result["warning"] = {"code": "dropped-statuses", "statuses": gone,
-                             "hint": "no ticket should be at these statuses when the profile is switched: nothing claims them afterwards"}
-    return result
-
-
-# ---- one ticket's route: who leads its Spec, who reviews it, its mode ---------------------------------------------------
-DEPENDENCY_RE = re.compile(r"\b(?:Depends on|Blocks) #\d+", re.IGNORECASE)
-
-
-def state_apps(path=STATE_PATH):
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return []
-    apps = data.get("apps") if isinstance(data, dict) else None
-    return [a["name"] for a in apps if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(apps, list) else []
-
-
-def spec_route(issue, profile, apps, declared=True):
-    """Who leads the Spec of a ticket and whether the architect validates: a feature always has the architect lead, a bug
-    never has one, and a tech story follows its profile: the tech lead leads, the architect leads instead when the ticket
-    declares dependencies or names several apps, and validates when the profile asks. A
-    project that declares no workflow keeps the dialogue of both, as every project had before profiles."""
-    both, alone = ["pilot-architect", "pilot-techlead"], ["pilot-techlead"]
-    if not declared and "type:bug" not in issue["labels"]:
-        return {"architect": "leads", "leads": both, "triggers": []}
-    if "type:feature" in issue["labels"]:
-        return {"architect": "leads", "leads": both, "triggers": []}
-    if "type:bug" in issue["labels"]:
-        return {"architect": "absent", "leads": alone, "triggers": []}
-    text, triggers = f"{issue['title']}\n{issue['body']}", []
-    if DEPENDENCY_RE.search(text):
-        triggers.append("dependencies")
-    if sum(1 for app in apps if re.search(r"(?<![\w-])" + re.escape(app) + r"(?![\w-])", text, re.IGNORECASE)) >= 2:
-        triggers.append("several-apps")
-    if triggers:
-        return {"architect": "leads", "leads": both, "triggers": triggers}
-    asked = PROFILES[profile]["spec_tech"]["architect"] == "validates"
-    return {"architect": "validates" if asked else "absent", "leads": alone, "triggers": []}
-
-
-def ticket_route(issue, path=STATE_PATH):
-    """One ticket's route under the project's profile: its mode, its reviewers by type, its Spec rule. A project without a
-    `workflow` block has the standard chain."""
-    declared = read_workflow(path)
-    profile = declared["profile"]
-    rules = profile_rules(profile)
-    kind = next((k for k in DEFAULT_REVIEW if f"type:{k}" in issue["labels"]), None)
-    return {"ok": True, "profile": profile, "rules": rules, "mode": rules["default_mode"],
-            "review": list(rules["review"][kind]) if kind else [],
-            "spec": spec_route(issue, profile, state_apps(path), declared["source"] == "state")}
-
-
 DEFAULT_LANGUAGE = "en"
 # a few of the commonest function words per language: enough to tell which of the two a paragraph is written in
 LANG_WORDS = {
     "en": frozenset("the of and to in is are for with that this on be as by it from at or an not can when each".split()),
     "fr": frozenset("le la les des du de et en est un une pour avec que qui dans sur par au aux ce cette ne pas ou chaque quand".split()),
 }
+
+
+STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
+              "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
+              "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
+COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
+
+
+def config_value(key, path=STATE_PATH):
+    """A dotted key of `.pilot/state.json` (`commands.test`), or None."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            node = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    for part in key.split("."):
+        node = node.get(part) if isinstance(node, dict) else None
+    return node
+
+
+def config_set(key, value, path=STATE_PATH):
+    """Write one dotted key of `.pilot/state.json`, leaving everything else alone. `commands.<name>` takes a shell command."""
+    head, _, tail = key.partition(".")
+    if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS):
+        raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
+    if head == "executant" and value not in ("ai", "human"):
+        raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = {}
+    if tail:
+        data.setdefault(head, {})[tail] = value
+    else:
+        data[head] = value
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2)
+        handle.write("\n")
+    return {"ok": True, "key": key, "value": value}
 
 
 def read_language(path=STATE_PATH):
@@ -406,9 +519,9 @@ def detect_language(text):
 
 
 def module_registry(modules):
-    """Every known module with whether it is on, what it needs, its skills, its first-use command and its bootstrap."""
+    """Every known module with whether it is on, what it needs, its skills and its first-use command."""
     return {name: {"enabled": bool(modules.get(name)), "requires": meta["requires"], "skills": meta["skills"],
-                   "use": meta["use"], "bootstrap": meta.get("bootstrap")} for name, meta in MODULES.items()}
+                   "use": meta["use"]} for name, meta in MODULES.items()}
 
 
 def state_modules(path=STATE_PATH):
@@ -545,6 +658,40 @@ class GhClient:
     def post_comment(self, number, text):
         self._run(f"repos/{self.repo}/issues/{number}/comments", method="POST", body={"body": text})
 
+    def comment_items(self, number):
+        return [{"id": c["id"], "body": c.get("body") or ""} for c in self._pages(f"repos/{self.repo}/issues/{number}/comments")]
+
+    def patch_comment(self, comment_id, text):
+        self._run(f"repos/{self.repo}/issues/comments/{comment_id}", method="PATCH", body={"body": text})
+
+    def create_issue(self, title, body, labels, assignees):
+        return json.loads(self._run(f"repos/{self.repo}/issues", method="POST",
+                                    body={"title": title, "body": body, "labels": labels, "assignees": assignees}))
+
+    def create_pull(self, title, body, head, base):
+        return json.loads(self._run(f"repos/{self.repo}/pulls", method="POST", body={"title": title, "body": body, "head": head, "base": base}))
+
+    def get_pull(self, number):
+        return json.loads(self._run(f"repos/{self.repo}/pulls/{number}"))
+
+    def check_runs(self, sha):
+        """The check runs of a commit (the CI): [{name, status, conclusion}]."""
+        items = json.loads(self._run(f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100")).get("check_runs", [])
+        return [{"name": c["name"], "status": c["status"], "conclusion": c.get("conclusion")} for c in items]
+
+    def merge_pull(self, number, method):
+        return json.loads(self._run(f"repos/{self.repo}/pulls/{number}/merge", method="PUT", body={"merge_method": method}))
+
+    def add_sub_issue(self, parent, child_id):
+        self._run(f"repos/{self.repo}/issues/{parent}/sub_issues", method="POST", body={"sub_issue_id": child_id})
+
+    def upsert_label(self, name, color, description, exists):
+        body = {"color": color, "description": description[:100]}
+        if exists:
+            self._run(f"repos/{self.repo}/labels/{name}", method="PATCH", body=body)
+        else:
+            self._run(f"repos/{self.repo}/labels", method="POST", body={"name": name, **body})
+
 
 def stage_history(events, labels):
     """What the dashboard's work view needs of a ticket's label events: `h`, the statuses it went through
@@ -617,6 +764,52 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+HUMAN_WAITS = {"human-gate": "gate", "human-start": "input", "human-optional": "discussion"}  # step kind -> what the run awaits there
+
+
+# ---- ADAPTER:START -- execution-environment adapter ----------------------------------------------------------------
+# How this process identifies itself. Replace or extend it for another runner (CI, another agent host): one more function in
+# SESSION_ADAPTERS. Nothing outside this block may read a session's `kind`: the run machinery never branches on the mode
+# (`lint_pilot.py` checks it); the session block it fills is informational and decides nothing.
+def _adapter_github_actions(env):
+    if env.get("GITHUB_ACTIONS") != "true":
+        return None
+    rid, repo = env.get("GITHUB_RUN_ID") or None, env.get("GITHUB_REPOSITORY")
+    server = (env.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+    return {"kind": "ci", "id": rid, "url": f"{server}/{repo}/actions/runs/{rid}" if rid and repo else None,
+            "who": env.get("GITHUB_ACTOR") or None}
+
+
+def _adapter_claude_code_remote(env):
+    remote = env.get("CLAUDE_CODE_REMOTE_SESSION_ID") or ""
+    if remote.startswith("cse_") and len(remote) > 4:
+        return {"kind": "session", "id": remote, "url": "https://claude.ai/code/session_" + remote[4:], "who": None}
+    return None
+
+
+def _adapter_claude_code_local(env):
+    if env.get("CLAUDE_CODE_SESSION_ID"):
+        return {"kind": "session", "id": env["CLAUDE_CODE_SESSION_ID"], "url": None, "who": None}  # a local CLI session has no web URL
+    return None
+
+
+SESSION_ADAPTERS = (_adapter_github_actions, _adapter_claude_code_remote, _adapter_claude_code_local)  # the first that answers wins
+
+
+def session_info(environ=None, session_id=None, session_url=None):
+    """Who is running this call, from the environment alone: {kind: ci|session|unknown, id, url, who} (`who` is only known to
+    some adapters; the caller completes it with the GitHub login). Explicit `session_id`/`session_url` win over the environment.
+    Never reads an email, an account or an organization."""
+    env = os.environ if environ is None else environ
+    info = next((got for got in (adapter(env) for adapter in SESSION_ADAPTERS) if got), None) \
+        or {"kind": "unknown", "id": None, "url": None, "who": None}
+    if session_id or session_url:
+        info["kind"] = "session" if info["kind"] == "unknown" else info["kind"]
+        info["id"], info["url"] = session_id or info["id"], session_url or info["url"]
+    return info
+# ---- ADAPTER:END ---------------------------------------------------------------------------------------------------
+
+
 SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
 
 
@@ -628,17 +821,58 @@ class Refused(Exception):
         self.payload = payload
 
 
+def git(*args, env=None, check=False):
+    """One git call in the working directory; `check` raises a Refused naming the failed command."""
+    done = subprocess.run(["git", *args], capture_output=True, text=True, env={**os.environ, **(env or {})})
+    if check and done.returncode:
+        raise Refused({"ok": False, "reason": "git-failed", "command": "git " + " ".join(args[:2]), "error": done.stderr.strip()[-300:]})
+    return done
+
+
+def git_out(*args, env=None, check=False):
+    return git(*args, env=env, check=check).stdout.strip()
+
+
+def git_identity():
+    """An author for a commit PILOT makes, only when the project has none configured."""
+    if git_out("config", "user.email"):
+        return {}
+    return {"GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
+
+
+SESSION_STATES = {"waiting-human": "waiting", "waiting": "waiting", "done": "ended"}  # run state -> session state (else `active`)
+
+
+def step_following(record, steps, i):
+    """The index of the step after `i` (an alternative the executant does not take is skipped; a human-optional step that only a
+    `blocked` result opens is skipped too)."""
+    def following(i):
+        j = i + 1
+        if j + 1 < len(steps) and steps[j + 1].get("alt_of") == steps[j]["id"]:  # entering alternatives: one runs
+            return j + 1 if record["data"].get("executant") == "human" else j
+        if j < len(steps) and steps[j].get("alt_of") == steps[i]["id"]:  # leaving the first alternative: skip the other
+            return j + 1
+        return j
+    target = following(i)
+    while target < len(steps) and steps[target]["kind"] == "human-optional" and steps[target].get("open_if") == "blocked":
+        target = following(target)
+    return target
+
+
 class Machine:
-    def __init__(self, gh, profile=None, state_path=STATE_PATH):
+    def __init__(self, gh, workflows=None, state_path=STATE_PATH, environ=None):
         self.gh = gh
         self.state_path = state_path
-        self.profile = profile or read_profile(state_path)
+        self.environ = environ  # None: the process environment (`session_info`)
+        self.wfs = workflows if workflows is not None else load_workflows()
         self._open = {}
         self._parent_bodies = {}
 
-    def _require_phase(self, phase):
-        if phase not in chain(self.profile)["phases"]:
-            raise Refused({"ok": False, "reason": "phase-not-in-profile", "phase": phase, "profile": self.profile})
+    def _cfg(self, workflow):
+        cfg = wf_cfg(self.wfs, workflow)
+        if not cfg["inprog"]:
+            raise Refused({"ok": False, "reason": "workflow-claims-no-ticket", "workflow": workflow})
+        return cfg
 
     # ---- shared checks -------------------------------------------------------------------
     def open_state(self, number):
@@ -678,14 +912,15 @@ class Machine:
 
     # ---- pool ----------------------------------------------------------------------------
     def pool(self, phase, limit, only=None):
-        self._require_phase(phase)
-        cfg = PHASES[phase]
+        cfg = self._cfg(phase)
         candidates, excluded, raws = [], [], {}
 
         def reject(issue, reason, **extra):
             excluded.append(public(issue, reason=reason, **extra))
 
         def consider(issue, pool):
+            if "legacy" in issue["labels"]:
+                return reject(issue, "legacy")
             for flag in FLAGS:
                 if flag in issue["labels"]:
                     return reject(issue, flag)
@@ -707,8 +942,8 @@ class Machine:
                 consider(issue, "fresh")
         for raw in raw_issues(cfg["inprog"]):
             issue = normalize(raw)
-            if "can-resume" in issue["labels"]:
-                consider(issue, "resumable")
+            if "can-resume" in issue["labels"] or "legacy" in issue["labels"]:
+                consider(issue, "resumable")  # a `legacy` ticket is rejected there with its own reason
             else:
                 reject(issue, "in-progress-without-can-resume")
         if cfg["reclaim"]:
@@ -742,20 +977,31 @@ class Machine:
                 continue
             found.append(child["number"])
             labels = normalize(child)["labels"]
-            if "status:split" in labels:
+            if "status:planned" in labels:
                 found += [g["number"] for g in self.gh.sub_issues(child["number"])
                           if g.get("state") == "open"]
         return found
 
     def resolve(self, phase, number, resume=False):
-        self._require_phase(phase)
-        return self.resolve_raw(phase, number, resume, self.gh.get_issue(number))
+        self._cfg(phase)
+        raw = self.gh.get_issue(number)
+        if resume and raw is not None and self._own_flag(number):  # `--resume` of a run that waits on its question: its own flag is no obstacle
+            raw = {**raw, "labels": [l for l in raw.get("labels", []) if (l.get("name") if isinstance(l, dict) else l) != "needs-human"]}
+        return self.resolve_raw(phase, number, resume, raw)
+
+    def _own_flag(self, number):
+        """True when the `needs-human` on this ticket is its run's own: the run waits on a question or an escalation."""
+        try:
+            _cid, record = self._run_comment(number)
+        except (Refused, GhError, ValueError):
+            return False
+        return (self.awaiting(record) or {}).get("kind") in ("question", "escalation")
 
     def resolve_raw(self, phase, number, resume, raw):
         return self._resolve(phase, number, resume, raw)
 
     def _resolve(self, phase, number, resume, raw):
-        cfg = PHASES[phase]
+        cfg = self._cfg(phase)
         if raw is None:
             return {"action": "stop", "reason": "not-found", "issue": number}
         issue = normalize(raw)
@@ -765,26 +1011,22 @@ class Machine:
             return {"action": "stop", "reason": "closed", **base}
         if issue["is_pr"]:
             return {"action": "manual", "reason": "pr-number", **base}
-        if (phase == "proto") != ("type:poc" in labels):
-            return {"action": "stop", "reason": "not-a-poc" if phase == "proto" else "poc", **base}
+        if "legacy" in labels:
+            return {"action": "stop", "reason": "legacy", "hint": LEGACY_HINT, **base}
+        if status and status[len("status:"):] not in STATUSES:
+            return {"action": "stop", "reason": "legacy-status", "hint": "a pre-v6 status label: run `pilot.py labels migrate`", **base}
         if not resume:
             kind = ("epic" if "level:epic" in labels else
-                    "split" if "level:story" in labels and status == "status:split" else None)
+                    "planned" if "level:story" in labels and status == "status:planned" else None)
             if kind in cfg["containers"]:
                 tree = self.open_tree(number)
                 if tree:
                     found = self.pool(phase, 5, only=set(tree))
                     return {"action": "descend", "via": number, "pick": found["pick"],
                             "candidate_count": found["candidate_count"]}
-                if phase == "spec" and kind == "epic":
-                    return {"action": "stop", "reason": "epic-without-open-subissues", **base}
-        if phase == "spec" and not resume and status in RESCOPABLE:
-            return {"action": "rescope", **base}
         flags = sorted(f for f in FLAGS if f in labels)
         assigned = issue["assignees"]
         if resume:
-            if phase == "spec" and status == "status:draft" and "type:feature" in labels:
-                return {"action": "stop", "reason": "draft-awaits-discovery", **base}  # Discovery's story, not yet approved
             if status in cfg["resumable"] and assigned and not flags:
                 return {"action": "resume-orphaned", **base}
             return {"action": "stop", "reason": "resume-mismatch", "flags": flags,
@@ -839,11 +1081,17 @@ class Machine:
                       "the account can push (a session may still restrict writes)"
                       if perms.get("push") or perms.get("admin")
                       else "read-only access: claim/set/flag would be refused")
-                missing = sorted(REQUIRED_LABELS - self.gh.label_names())
+                missing = sorted(required_labels(self.wfs) - self.gh.label_names())
                 check("pilot-labels", not missing,
                       "all present" if not missing else
                       f"{len(missing)} missing (run /pilot-update): " + ", ".join(missing[:6])
                       + ("…" if len(missing) > 6 else ""))
+                checks[-1]["missing"] = missing
+                held = sorted(i["number"] for i in self.gh.issues_with_label("legacy"))
+                check("legacy-tickets", True, "none" if not held else
+                      f"{len(held)} open tickets labelled `legacy` (does not fail): " + ", ".join(f"#{n}" for n in held[:20])
+                      + ("…" if len(held) > 20 else "") + f"; {LEGACY_HINT}")
+                checks[-1].update(count=len(held), issues=held[:20])
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:
@@ -854,6 +1102,23 @@ class Machine:
                 check(name, os.path.isdir(folder),
                       f"{folder}/ found" if os.path.isdir(folder) else
                       f"the {name} module is enabled but {folder}/ is missing: run {meta['use']}")
+        try:
+            with open(STATE_PATH, encoding="utf-8") as handle:
+                state = json.load(handle)
+        except (OSError, ValueError):
+            state = {}
+        legacy = []
+        for name, cls, folder in (("wiki", Wiki, wiki_dir), ("architecture", Architecture, ARCH_DIR)):
+            if modules.get(name) and os.path.isdir(folder):
+                legacy += [{**l, "path": f"{folder}/{l['path']}"} for l in cls(folder).legacy()]
+        if legacy or any(modules.get(n) for n in ("wiki", "architecture")):
+            check("legacy-documents", True, "none" if not legacy else
+                  f"{len(legacy)} entries in a pre-v6 format (does not fail): rework each with `--edit <id>` of /pilot-functional-frame, "
+                  "/pilot-technical-frame, /pilot-persona or /pilot-user-flow; `wiki lint`/`arch lint` list the missing parts")
+            checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
+        unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
+        check("state-keys", not unknown, "all known" if not unknown else
+              "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
         failed = [c for c in checks if not c["ok"]]
         return {"ok": not failed, "login": login, "failed": failed, "checks": checks}
 
@@ -884,8 +1149,13 @@ class Machine:
         for pr in self.gh.open_pulls():  # the open PR that closes a ticket: `Closes #<issue>` in its body
             for num in CLOSES_RE.findall(pr.get("body") or ""):
                 prs[int(num)] = max(prs.get(int(num), 0), pr["number"])
+        hidden = {}  # parent -> legacy children: outside the cockpit, not even in a count
         for raw in self.gh.open_issues():
             t = normalize(raw)
+            if "legacy" in t["labels"]:
+                if t["parent"]:
+                    hidden[t["parent"]] = hidden.get(t["parent"], 0) + 1
+                continue
             row = {"n": t["number"], "t": t["title"], "l": sorted(t["labels"]),
                    "u": raw.get("updated_at", "")}
             if t["assignees"]:
@@ -899,6 +1169,11 @@ class Machine:
             if summary.get("total"):
                 row["k"] = [summary.get("completed", 0), summary["total"]]  # sub-issues done / total
             rows.append(row)
+        for row in rows:
+            if row["n"] in hidden and "k" in row:
+                row["k"][1] -= hidden[row["n"]]
+                if row["k"][1] <= 0:
+                    del row["k"]
         self._add_history(rows)
         rows.sort(key=lambda r: r["u"], reverse=True)
         doc = {"repo": self.gh.repo, "at": now_iso(), "source": "pilot.py", "total": len(rows),
@@ -907,10 +1182,9 @@ class Machine:
         if modules is not None:
             doc["modules"] = modules  # the dashboard's tabs follow the modules a project has on
         doc["language"] = read_language()  # the dashboard opens in it (a reader can switch)
-        declared = read_workflow(self.state_path)
-        if declared["source"] == "state":  # the chain this project runs: the dashboard shows its phases and its rules
-            doc["workflow"] = {"profile": declared["profile"], "phases": sorted(chain(declared["profile"])["contracts"]),
-                               "rules": profile_rules(declared["profile"])}
+        doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
+        doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
+        doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
         while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
             del rows[max(1, len(rows) * 9 // 10):]
             doc["truncated"] = True
@@ -923,7 +1197,7 @@ class Machine:
         failed = []
         def history(row):
             status = next((l[len("status:"):] for l in row["l"] if l.startswith("status:")), "")
-            if not status or status == "split":
+            if not status or status == "planned":
                 return
             try:
                 row.update(stage_history(self.gh.issue_events(row["n"]), row["l"]))
@@ -942,8 +1216,7 @@ class Machine:
         return normalize(self.gh.patch_issue(number, body))
 
     def claim(self, phase, number, mode):
-        self._require_phase(phase)
-        cfg = PHASES[phase]
+        cfg = self._cfg(phase)
         raw = self.gh.get_issue(number)
         if raw is None:
             raise Refused({"claimed": False, "reason": "not-found", "issue": number})
@@ -957,15 +1230,13 @@ class Machine:
 
         if issue["state"] != "open":
             refuse("closed")
+        if "legacy" in labels:
+            refuse("legacy", hint=LEGACY_HINT)
         new_assignees = [me]
         if mode == "fresh":
             if status != cfg["fresh"] or issue["assignees"]:
                 refuse("not-claimable", expected=cfg["fresh"])
             labels = labels - {cfg["fresh"]} | {cfg["inprog"]}
-        elif mode == "reclaim":
-            if not cfg["reclaim"] or status != cfg["reclaim"]:
-                refuse("not-claimable", expected=cfg["reclaim"])
-            labels = labels - {cfg["reclaim"]} | {cfg["inprog"]}
         elif mode == "resume-orphaned":
             if status not in cfg["resumable"] or not issue["assignees"]:
                 refuse("not-claimable", expected=sorted(cfg["resumable"]))
@@ -973,14 +1244,13 @@ class Machine:
             if status != cfg["inprog"] or "can-resume" not in labels:
                 refuse("not-claimable", expected=cfg["inprog"] + " + can-resume")
             new_assignees = None  # already claimed: only the one-time signal is consumed
-        elif mode == "rescope":
-            if phase != "spec" or status not in RESCOPABLE:
-                refuse("not-claimable", expected="status:qa, status:in-qa or status:split (spec only)")
-            labels = {l for l in labels if not l.startswith("status:")} | {cfg["inprog"]}
         else:
             refuse("unknown-mode")
-        if any(f in labels for f in FLAGS):
-            refuse("flagged", flags=sorted(f for f in FLAGS if f in labels))
+        flags = {f for f in FLAGS if f in labels}
+        if mode == "resume-orphaned" and "needs-human" in flags and self._own_flag(number):
+            flags.discard("needs-human")  # the run's own flag stays until its question is answered or its escalation is lifted
+        if flags:
+            refuse("flagged", flags=sorted(flags))
         labels.discard("can-resume")
         self._write(number, labels, new_assignees)
         after = normalize(self.gh.get_issue(number))
@@ -1001,7 +1271,7 @@ class Machine:
             name = status[len("status:"):] if status.startswith("status:") else status
             if name != "none" and name not in STATUSES:
                 raise Refused({"ok": False, "reason": "unknown-status", "status": status,
-                               "allowed": sorted(STATUSES)})
+                               "allowed": list(STATUSES)})
             labels = {l for l in labels if not l.startswith("status:")}
             if name != "none":
                 labels.add(f"status:{name}")
@@ -1013,51 +1283,10 @@ class Machine:
         result = {"ok": True, "issue": number, "status": status_of(after["labels"]),
                   "labels": sorted(after["labels"]), "assignees": after["assignees"],
                   "state": after["state"], "event": self._event(after, "set", pr=pr)}
-        if not transition_allowed(before, result["status"], self.profile):
+        if not transition_allowed(self.wfs, before, result["status"]):
             result["warning"] = {"code": "unexpected-transition", "from": before, "to": result["status"],
-                                 "hint": "no phase contract (`pilot.py contract`) takes a ticket from one to the other"}
+                                 "hint": "no workflow contract (`pilot.py contract`) takes a ticket from one to the other"}
         return result
-
-    def proto(self, number, verdict, reason=None):
-        """accept / reject a prototype, or check it is accepted before a Discovery starts from it."""
-        raw = self.gh.get_issue(number)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        issue = normalize(raw)
-        labels, status = set(issue["labels"]), status_of(issue["labels"])
-
-        def refuse(why, **extra):
-            raise Refused({"ok": False, "reason": why, "issue": number, "status": status, **extra})
-
-        if issue["state"] != "open":
-            refuse("closed")
-        if issue["is_pr"] or "type:poc" not in labels:
-            refuse("not-a-poc")
-        flags = sorted(f for f in FLAGS if f in labels)
-        if flags:
-            refuse("flagged", flags=flags)
-        if verdict == "from-proto":
-            if status != "status:poc-validated":
-                refuse("not-accepted", expected="status:poc-validated")
-            return {"ok": True, "verdict": verdict, "issue": number, "status": status, "title": issue["title"]}
-        if verdict == "accept":
-            if status == "status:poc-validated":
-                return {"ok": True, "changed": False, "verdict": verdict, "issue": number, "status": status}
-            if status != "status:poc-review":
-                refuse("not-reviewable", expected="status:poc-review")
-            after = self._write(number, labels - {"status:poc-review"} | {"status:poc-validated"})
-            return {"ok": True, "changed": True, "verdict": verdict, "issue": number,
-                    "status": status_of(after["labels"]), "event": self._event(after, "accept", "proto")}
-        if status not in POC_OPEN:
-            refuse("not-rejectable", expected=list(POC_OPEN))
-        if not (reason or "").strip():
-            raise Refused({"ok": False, "reason": "reason-required"})
-        self.gh.post_comment(number, reason)  # the reason is on the record before anything changes
-        labels = {l for l in labels if not l.startswith("status:")} - {"can-resume"} | {"status:poc-rejected"}
-        after = self._write(number, labels, [], {"state": "closed", "state_reason": "not_planned"})
-        return {"ok": True, "changed": True, "verdict": "reject", "issue": number,
-                "status": status_of(after["labels"]), "state": after["state"],
-                "event": self._event(after, "reject", "proto")}
 
     def proto_pack(self, number, html_path, out_dir, brief=None, height=None):
         """Check a prototype's mockup and write the cockpit documents for it: proto-<n>.json (the
@@ -1066,8 +1295,8 @@ class Machine:
         if raw is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
         issue = normalize(raw)
-        if "type:poc" not in issue["labels"]:
-            raise Refused({"ok": False, "reason": "not-a-poc", "issue": number})
+        if "run:proto" not in issue["labels"]:
+            raise Refused({"ok": False, "reason": "not-a-proto-run", "issue": number})
         with open(html_path, encoding="utf-8") as handle:
             html = handle.read()
         size = len(html.encode("utf-8"))
@@ -1127,6 +1356,770 @@ class Machine:
         self.gh.post_comment(number, comment)  # the resolution is always on the record first
         after = self._write(number, labels - {"needs-human"})
         return {"ok": True, "issue": number, "flagged": False, "event": self._event(after, "unflag")}
+
+    # ---- runs: one JSON comment on the run's issue, advanced by the workflow's own data -------------------------
+    RUN_MARK = "<!-- pilot:run -->"
+
+    def _wf(self, workflow):
+        if workflow not in self.wfs:
+            raise Refused({"ok": False, "reason": "unknown-workflow", "expected": sorted(self.wfs)})
+        return self.wfs[workflow]
+
+    def _run_comment(self, number):
+        found = None
+        for item in self.gh.comment_items(number):
+            if item["body"].startswith(self.RUN_MARK):
+                found = item
+        if found is None:
+            raise Refused({"ok": False, "reason": "no-run", "issue": number})
+        body = found["body"][len(self.RUN_MARK):].strip()
+        return found["id"], json.loads(body.removeprefix("```json").removesuffix("```").strip())
+
+    def _run_write(self, number, comment_id, record):
+        text = self.RUN_MARK + "\n```json\n" + json.dumps(record, ensure_ascii=False, indent=1) + "\n```"
+        if comment_id is None:
+            self.gh.post_comment(number, text)
+        else:
+            self.gh.patch_comment(comment_id, text)
+
+    def _run_event(self, number, record, action):
+        event = {"kind": "run", "n": number, "workflow": record["workflow"], "step": record["step"], "state": record["state"],
+                 "loops": record["loops"], "action": action, "by": self.gh.me(), "at": now_iso()}
+        if record.get("question"):
+            event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
+        if record.get("branch"):
+            event["branch"] = record["branch"]  # where the run's work in progress is parked
+        if (record.get("data") or {}).get("escalated"):
+            event["escalated"] = record["data"]["escalated"]  # a check, judge or validator out of loops: the run waits for a human
+        if record.get("result"):
+            event["result"] = record["result"]  # a finished run's outcome (a prototype's accepted or rejected), shown by the dashboard
+        if record.get("wait"):
+            event["reason"] = record["wait"]["reason"]  # a coded wait condition not met yet
+        if record.get("awaiting"):
+            event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
+        session = record.get("session")
+        if session:  # who is on the run, for the cockpit: never more than these fields
+            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "state")}
+            if session.get("answered_by"):
+                event["session"]["answered_by"] = session["answered_by"].get("who")
+        return event
+
+    # ---- the session on a run, and the work saved after each step ------------------------------------------------
+    def _enter(self, record, step):
+        """A run that lands on a human step waits for the human there: `waiting-human` and what it awaits (gate, input, discussion).
+        A step a `blocked` result opens is the question's wait, set by the caller."""
+        kind = HUMAN_WAITS.get(step["kind"])
+        if kind and record["state"] == "running":
+            record["state"], record["awaiting"] = "waiting-human", {"kind": kind, "step": step["id"]}
+        return kind
+
+    @staticmethod
+    def awaiting(record):
+        """What a `waiting-human` run waits for: {kind: question|gate|input|discussion|escalation, step}; None when it does not."""
+        if record["state"] != "waiting-human":
+            return None
+        if record.get("question"):
+            return {"kind": "question", "step": record["step"]}
+        if record.get("awaiting"):
+            return dict(record["awaiting"])
+        return {"kind": "escalation", "step": record["step"]}
+
+    def _verify_session(self, number, mine):
+        """After writing the session block, read the run back: the recorded session must be the caller's, else another session
+        wrote after it and holds the run (`session-race`)."""
+        _cid, record = self._run_comment(number)
+        got = record.get("session") or {}
+        if got.get("token") != mine.get("token") or got.get("started") != mine.get("started"):  # the token is this call's own, whatever the adapter knew
+            raise Refused({"ok": False, "reason": "session-race", "run": number, "who": got.get("who"),
+                           "url": got.get("url"), "hint": "another session took the run first: leave it to that session"})
+
+    def _new_session(self, session_id=None, session_url=None):
+        info = session_info(self.environ, session_id, session_url)
+        try:
+            login = self.gh.me()
+        except (GhError, ValueError):
+            login = None
+        now = now_iso()
+        return {**info, "who": info["who"] or login,
+                "started": now, "state": "active", "token": secrets.token_hex(8)}
+
+    def _touch(self, record, fresh=None):
+        """The session block follows the run: the state its run implies. `fresh` replaces the
+        block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
+        session = record.get("session")
+        if fresh is not None or not session:
+            session = record["session"] = fresh or self._new_session()
+        if record["state"] != "answered":  # an answer does not own the run: its session stays as it was until someone resumes
+            session["state"] = SESSION_STATES.get(record["state"], "active")
+
+    def _wait_condition(self, step):
+        """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
+        fn = pilot_checks.CONDITIONS.get(step.get("condition"))
+        if fn is None:
+            return []
+        return [p for p in fn(pilot_checks.Ctx(root=".", machine=self)) if not p.get("info")]
+
+    def _pass_waits(self, record, steps, target):
+        """From `target`, pass every wait step whose coded condition is met (recorded in the history); stop at one that is not met.
+        Returns (target, problems): problems is [] when the run goes on."""
+        while target is not None and target < len(steps) and steps[target]["kind"] == "wait" and steps[target].get("condition"):
+            problems = self._wait_condition(steps[target])
+            if problems:
+                return target, problems
+            record["history"].append({"step": steps[target]["id"], "result": "ok", "at": now_iso(), "auto": steps[target]["condition"]})
+            target = step_following(record, steps, target)
+        return target, []
+
+    def _hold(self, record, step, problems):
+        """The run waits for a coded condition: its state, the reason (the first problem's code) and since when."""
+        reason = problems[0]["code"]
+        since = (record.get("wait") or {}).get("since") if (record.get("wait") or {}).get("condition") == step["condition"] else None
+        record["state"] = "waiting"
+        record["wait"] = {"condition": step["condition"], "reason": reason, "since": since or now_iso(), "checked": now_iso()}
+        return {"kind": "condition", "step": step["id"], "condition": step["condition"], "reason": reason}
+
+    def checkpoint(self, number, record, step):
+        """The work saved after a step: `_save_work` on `pilot-run/<n>`, never failing the call. `nothing-to-park` when there is
+        no repository or nothing to save; else {ok, pushed, commit} (ok false with a reason when git refused)."""
+        try:
+            saved = self._save_work(number, record, step, always_push=False)
+        except Refused as err:
+            if err.payload.get("reason") == "not-a-git-repo":
+                return "nothing-to-park"
+            return {"ok": False, "reason": err.payload.get("reason"), "pushed": False, "commit": None}
+        except Exception as err:  # a checkpoint never fails the step that asked for it
+            return {"ok": False, "reason": f"error: {err}"[:200], "pushed": False, "commit": None}
+        if saved is None:
+            return "nothing-to-park"
+        return {"ok": True, "pushed": saved["pushed"], "commit": saved["commit"],
+                **({"push_error": saved["error"]} if saved["error"] else {})}
+
+    @staticmethod
+    def step_view(step):
+        """What a runner needs to run one step: no prose, only the fields that decide what to do."""
+        keep = ("id", "n", "kind", "title", "actor", "agents", "task", "ask", "check", "judge", "questions", "open_if", "loop_to",
+                "alt_of", "on_fail", "on_reject", "condition", "in", "out")
+        return {**{k: step[k] for k in keep if k in step}, **({"may_ask": True} if step.get("ask") else {})}
+
+    @classmethod
+    def step_out(cls, record, step):
+        """`step_view` plus the human's answers the step must receive: those to a question it asked, or that were routed to it."""
+        view = cls.step_view(step)
+        answers = [a for a in record.get("answers", []) if step["id"] in (a["step"], a.get("to"))]
+        if answers:
+            view["answers"] = answers
+        return view
+
+    def run_start(self, workflow, issue=None, title=None, data=None, session_id=None, session_url=None):
+        wf = self._wf(workflow)
+        record = {"v": 1, "workflow": workflow, "state": "running", "step": wf["steps"][0]["id"], "history": [], "loops": {},
+                  "assumptions": [], "data": data or {}, "started": now_iso(),
+                  "session": self._new_session(session_id, session_url)}
+        if issue is None:
+            made = self.gh.create_issue(f"run:{workflow} {title or ''}".strip(), "A PILOT run. Its state is the JSON comment below.",
+                                        [f"run:{workflow}"], [self.gh.me()])
+            issue = made["number"]
+        else:
+            raw = self.gh.get_issue(issue)
+            if raw is None:
+                raise Refused({"ok": False, "reason": "not-found", "issue": issue})
+            if "legacy" in normalize(raw)["labels"]:
+                raise Refused({"ok": False, "reason": "legacy", "issue": issue, "hint": LEGACY_HINT})
+            try:
+                _cid, old = self._run_comment(issue)
+                if old["state"] != "done" and old["workflow"] == workflow:
+                    raise Refused({"ok": False, "reason": "run-in-progress", "issue": issue, "step": old["step"],
+                                   "hint": "`pilot.py run resume`"})
+            except Refused as err:
+                if err.payload.get("reason") != "no-run":
+                    raise
+        waiting = self._enter(record, wf["steps"][0])
+        self._touch(record)
+        self._run_write(issue, None, record)
+        self._verify_session(issue, record["session"])
+        return {"ok": True, "run": issue, "step": self.step_view(wf["steps"][0]),
+                **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}),
+                "event": self._run_event(issue, record, "start")}
+
+    def run_show(self, number):
+        _cid, record = self._run_comment(number)
+        step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
+        return {"ok": True, "run": number, **record, "current": self.step_out(record, step) if step else None}
+
+    def run_note(self, number, assumption=None, data=None):
+        """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
+        cid, record = self._run_comment(number)
+        if assumption:
+            record["assumptions"].append(assumption)
+        record["data"].update(data or {})
+        self._touch(record)
+        checkpoint = self.checkpoint(number, record, record["step"])
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
+
+    def run_advance(self, number, result, note=None, question=None):
+        """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
+        step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
+        reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
+        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here."""
+        cid, record = self._run_comment(number)
+        wf = self._wf(record["workflow"])
+        steps = wf["steps"]
+        index = next(i for i, s in enumerate(steps) if s["id"] == record["step"])
+        cur = steps[index]
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        if record.get("question"):
+            raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
+                           "hint": "`pilot.py run answer` records the human's answer first"})
+        if result == "blocked":
+            if not cur.get("ask"):
+                raise Refused({"ok": False, "reason": "no-ask-here", "step": cur["id"],
+                               "hint": "this step cannot ask: record an assumption with `run note --assumption` and go on"})
+            if not (question or "").strip():
+                raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
+        record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
+        lift = record["state"] == "waiting-human" and not record.get("awaiting")  # an escalation: its signal is lifted unless it escalates again
+        escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
+        if escalated:
+            record["history"][-1]["escalated"] = escalated
+
+        def jump(step_id):
+            i = next(i for i, s in enumerate(steps) if s["id"] == step_id)
+            if record["data"].get("executant") == "human" and i + 1 < len(steps) and steps[i + 1].get("alt_of") == step_id:
+                return i + 1  # a jump back to the AI alternative lands on the human one when the human is the executant
+            return i
+
+        held = None
+        if result == "ok" and cur["kind"] == "wait" and cur.get("condition"):  # a coded wait: the engine evaluates it, never the runner
+            problems = self._wait_condition(cur)
+            if problems:
+                record["history"].pop()
+                record["state"] = "waiting"
+                held = self._hold(record, cur, problems)
+                return self._advance_out(number, cid, record, steps, cur, result, index, held)
+        record.pop("wait", None)
+        record.pop("awaiting", None)
+        record["state"] = "running"
+        target = None
+        if result in ("ok", "skip"):
+            target = step_following(record, steps, index)
+            if cur["kind"] == "end":
+                record["state"] = "done"
+                target = None
+        elif result == "blocked":
+            record["question"] = {"step": cur["id"], "text": question.strip(), "at": now_iso()}
+            record["state"] = "waiting-human"
+            target = jump(cur["ask"])
+        elif result == "loop":
+            if not cur.get("loop_to"):
+                raise Refused({"ok": False, "reason": "no-loop", "step": cur["id"]})
+            target = jump(cur["loop_to"])
+        elif result == "fail":
+            rule = cur.get("on_fail")
+            if not rule:
+                raise Refused({"ok": False, "reason": "no-on-fail", "step": cur["id"]})
+            count = record["loops"].get(cur["id"], 0)
+            if count < rule.get("max", 2):
+                record["loops"][cur["id"]] = count + 1
+                target = jump(rule["to"])
+            elif rule.get("then") == "gate":
+                target = next((i for i in range(index + 1, len(steps)) if steps[i]["kind"] == "human-gate"), None)
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+                if target is None:
+                    record["state"] = "waiting-human"
+            else:
+                record["state"] = "waiting-human"
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+        elif result.startswith("reject:"):
+            label = result.split(":", 1)[1]
+            rule = next((r for r in cur.get("on_reject", []) if r["label"] == label), None)
+            if not rule:
+                raise Refused({"ok": False, "reason": "unknown-reject", "step": cur["id"],
+                               "expected": [r["label"] for r in cur.get("on_reject", [])]})
+            target = jump(rule["to"])
+        else:
+            raise Refused({"ok": False, "reason": "unknown-result", "expected": ["ok", "skip", "loop", "fail", "blocked", "reject:<label>"]})
+        if record["state"] == "running" and target is not None:
+            target, problems = self._pass_waits(record, steps, target)
+            if problems:
+                held = self._hold(record, steps[target], problems)
+        if target is not None and target >= len(steps):
+            record["state"], target = "done", None
+        if target is not None:
+            record["step"] = steps[target]["id"]
+            self._enter(record, steps[target])
+            if record.get("question"):
+                record["awaiting"] = {"kind": "question", "step": record["step"]}
+        return self._advance_out(number, cid, record, steps, cur, result, target, held, lift)
+
+    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None, lift=False):
+        """Write the run after an advance (session, checkpoint) and build the call's answer."""
+        if held is not None:  # `target` is the index of the wait step the run holds at
+            target = next(i for i, s in enumerate(steps) if s["id"] == held["step"])
+            record["step"] = held["step"]
+        self._touch(record)
+        checkpoint = self.checkpoint(number, record, cur["id"])
+        self._run_write(number, cid, record)
+        out = {"ok": True, "run": number, "from": cur["id"], "state": record["state"], "loops": record["loops"],
+               "checkpoint": checkpoint, "event": self._run_event(number, record, "advance:" + result)}
+        if held is not None:
+            out["waiting"] = held
+        elif record["state"] == "running" and target is not None:
+            out["step"] = self.step_out(record, steps[target])
+        elif (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values() and target is not None:  # a human step: the run waits there
+            out["step"] = self.step_out(record, steps[target])
+            out["waiting"] = dict(record["awaiting"])
+        if lift and record["state"] != "waiting-human":
+            self._signal(number, record, False, "continued by a human")
+        if record["state"] == "waiting-human" and not (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values():
+            if record.get("question"):
+                out["question"] = record["question"]
+                out["step"] = self.step_view(steps[target])
+                out["waiting"] = {"kind": "question", "step": record["step"], "from": cur["id"], "text": record["question"]["text"]}
+                out["signal"] = self._signal(number, record, True)
+            else:
+                out["escalated"] = record["data"].get("escalated")
+                out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
+                out["signal"] = self._signal(number, record, True)
+        return out
+
+    def _signal(self, number, record, raised, answer=None):
+        """The `needs-human` label with its comment, as a visible signal of an open question (or its removal once answered).
+        Best effort: the record is the truth, so a failure to label never fails the call. True when it went through."""
+        try:
+            if raised and not record.get("question"):
+                e = record["data"].get("escalated") or {}
+                self.flag(number, f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
+                                  f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                                  f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
+            elif raised:
+                q = record["question"]
+                self.flag(number, f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
+                                  f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
+                                  f"and `run answer {number}` records the answer; the run resumes from its record.")
+            else:
+                self.unflag(number, f"Answered, the run continues: {answer}")
+            return True
+        except (Refused, GhError):
+            return False
+
+    def run_answer(self, number, text):
+        """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
+        the run `answered` at the step the ask step loops to (the one that asked), which receives the answers. The answerer does
+        not own the run: only `answered_by` is recorded; the live session that asked goes on (its next advance makes the run
+        `running` again), else `run resume` does."""
+        cid, record = self._run_comment(number)
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        question = record.get("question")
+        if not question:
+            raise Refused({"ok": False, "reason": "no-question", "run": number})
+        if not (text or "").strip():
+            raise Refused({"ok": False, "reason": "text-required"})
+        steps = self._wf(record["workflow"])["steps"]
+        ask = next(s for s in steps if s["id"] == record["step"])
+        target = next(s for s in steps if s["id"] == (ask.get("loop_to") or question["step"]))
+        record["answers"] = record.get("answers", []) + [{"step": question["step"], "to": target["id"], "question": question["text"],
+                                                           "answer": text.strip(), "at": now_iso()}]
+        record["history"].append({"step": ask["id"], "result": "answer", "at": now_iso()})
+        del record["question"]
+        record.pop("awaiting", None)
+        if target.get("alt_of"):
+            record["data"]["executant"] = "human"  # the AI executant asked: the human takes over
+        record["state"], record["step"] = "answered", target["id"]
+        session = record.get("session")
+        if not session:  # a run recorded before sessions existed
+            session = record["session"] = {"kind": "unknown", "who": None, "id": None, "url": None, "started": None,
+                                           "state": "waiting"}
+        try:
+            session["answered_by"] = {"who": self.gh.me(), "at": now_iso()}
+        except (GhError, ValueError):
+            session["answered_by"] = {"who": None, "at": now_iso()}
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
+                "signal": self._signal(number, record, False, text.strip()), "event": self._run_event(number, record, "answer")}
+
+    def _save_work(self, number, record, step, always_push=True):
+        """Save the working tree of a run: one commit on `pilot-run/<n>` (built from the whole working tree without touching the
+        current branch or index), pushed when a remote exists, and recorded in `record` (the caller writes it). None when there is
+        nothing to save. Raises Refused where git cannot (`not-a-git-repo`, `no-commit`, `restore-first`). An already pushed
+        branch is not pushed again unless `always_push`."""
+        branch = f"pilot-run/{number}"
+        if git("rev-parse", "--is-inside-work-tree").returncode:
+            raise Refused({"ok": False, "reason": "not-a-git-repo"})
+        head = git_out("rev-parse", "--verify", "-q", "HEAD")
+        if not head:
+            raise Refused({"ok": False, "reason": "no-commit", "hint": "the repository has no commit to park the work on"})
+        tip = git_out("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            git("read-tree", "HEAD", env=env, check=True)
+            git("add", "-A", env=env, check=True)
+            tree = git_out("write-tree", env=env)
+        if not tip and git("remote", "get-url", "origin").returncode == 0:  # a new container: the earlier park is on the remote only
+            remote = f"refs/remotes/origin/{branch}"
+            git("fetch", "-q", "origin", f"+refs/heads/{branch}:{remote}")
+            parked = git_out("rev-parse", "--verify", "-q", remote)
+            if parked and git("merge-base", "--is-ancestor", parked, head).returncode and tree not in (
+                    git_out("rev-parse", f"{head}^{{tree}}"), git_out("rev-parse", f"{parked}^{{tree}}")):
+                raise Refused({"ok": False, "reason": "restore-first", "branch": branch,
+                               "hint": "this tree never restored the parked work: parking it would replace that work; `pilot.py run restore` first"})
+        base = tip or head
+        committed = False
+        if tree != git_out("rev-parse", f"{head}^{{tree}}") and tree != git_out("rev-parse", f"{base}^{{tree}}"):
+            message = f"wip(run {number}): {record['workflow']} {step}"
+            commit = git_out("commit-tree", tree, "-p", base, "-m", message, env=git_identity(), check=True)
+            git("update-ref", f"refs/heads/{branch}", commit, check=True)
+            tip, committed = commit, True
+        if not tip:
+            return None
+        pushed, error = False, None
+        if git("remote", "get-url", "origin").returncode:
+            error = "no-remote"
+        elif not always_push and not committed and (record.get("parked") or {}).get("pushed") and record.get("commit") == tip:
+            pushed = True  # saved and pushed by an earlier step: nothing new to send
+        else:
+            done = git("push", "-u", "origin", branch)
+            pushed, error = done.returncode == 0, (done.stderr.strip()[-300:] if done.returncode else None)
+        record.update({"branch": branch, "commit": tip, "parked": {"at": now_iso(), "step": record["step"], "pushed": pushed}})
+        return {"branch": branch, "commit": tip, "committed": committed, "pushed": pushed, "error": error}
+
+    def run_park(self, number):
+        """Save the working tree on demand (a session that ends with no step to advance): `_save_work`, recorded in the run.
+        Every `run advance` and `run note` already does it, so this is only the explicit form."""
+        cid, record = self._run_comment(number)
+        saved = self._save_work(number, record, record["step"])
+        if saved is None:
+            return {"ok": True, "run": number, "parked": False, "reason": "nothing-to-park"}
+        self._touch(record)
+        self._run_write(number, cid, record)
+        out = {"ok": True, "run": number, "parked": True, "branch": saved["branch"], "commit": saved["commit"],
+               "committed": saved["committed"], "pushed": saved["pushed"], "event": self._run_event(number, record, "park")}
+        if saved["error"]:
+            out["push_error"] = saved["error"]
+        return out
+
+    def run_restore(self, number):
+        """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
+        refused when the working tree holds changes that differ from the parked ones."""
+        _cid, record = self._run_comment(number)
+        branch = record.get("branch")
+        if not branch:
+            raise Refused({"ok": False, "reason": "no-branch", "run": number, "hint": "nothing was parked: `pilot.py run park` first"})
+        remote, local = f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"
+        fetched = git("remote", "get-url", "origin").returncode == 0 and git("fetch", "-q", "origin", f"+{local}:{remote}").returncode == 0
+        found = [(r, git_out("rev-parse", "--verify", "-q", r)) for r in (remote, local)]
+        found = [(r, sha) for r, sha in found if sha]
+        if not found:
+            raise Refused({"ok": False, "reason": "branch-missing", "branch": branch})
+        ref, sha = found[0]
+        if len(found) == 2 and git("merge-base", "--is-ancestor", found[0][1], found[1][1]).returncode == 0:
+            ref, sha = found[1]  # the local branch is ahead of (or equal to) the fetched one
+        differing = []
+        status = git("status", "--porcelain", "-z", "--untracked-files=all").stdout.split("\0")  # raw: the first column may be a space
+        paths, skip = [], False
+        for entry in status:
+            if skip or not entry:
+                skip = False
+                continue
+            paths.append(entry[3:])
+            skip = entry[0] in "RC" or entry[1] in "RC"  # the next entry is the source of a rename
+        for path in paths:
+            mine = git_out("hash-object", path) if os.path.isfile(path) else None
+            parked = git_out("rev-parse", "-q", "--verify", f"{sha}:{path}") or None
+            if mine != parked:
+                differing.append(path)
+        if differing:
+            raise Refused({"ok": False, "reason": "dirty-worktree", "paths": differing,
+                           "hint": "commit, stash or move these changes first: they differ from the parked work"})
+        if paths:  # identical to the parked content: nothing is lost by clearing them before the merge
+            git("stash", "push", "-q", "-u", check=True)
+            git("stash", "drop", "-q", check=True)
+        head = git_out("rev-parse", "HEAD")
+        if head == sha or git("merge-base", "--is-ancestor", sha, head).returncode == 0:
+            how = "already"
+        elif git("merge-base", "--is-ancestor", head, sha).returncode == 0:
+            git("merge", "-q", "--ff-only", sha, check=True)
+            how = "fast-forward"
+        else:
+            if git("merge", "-q", "--no-edit", sha, env=git_identity()).returncode:
+                git("merge", "--abort")
+                raise Refused({"ok": False, "reason": "merge-conflict", "branch": branch,
+                               "hint": f"merge {ref} by hand, then continue the run"})
+            how = "merge"
+        return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
+
+    def run_resume(self, number, session_id=None, session_url=None):
+        """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
+        session takes the run, refused (`session-race`) when another session wrote its own right after (whether the
+        session on the run is still alive is the skills' and the cockpit's check, not the engine's). A ticket carrying a `needs-human` that is not the run's own refuses.
+        A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
+        returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
+        A run held by a coded wait condition stays `waiting` with its reason until it is met."""
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        issue = normalize(raw)
+        try:
+            cid, record = self._run_comment(number)
+        except Refused as err:
+            if err.payload.get("reason") != "no-run" or "needs-human" not in issue["labels"]:
+                raise
+            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        was = self.awaiting(record)  # a question and an escalation carry the run's own flag, a gate or an input does not
+        if "needs-human" in issue["labels"] and (was is None or was["kind"] in HUMAN_WAITS.values()):
+            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        fresh = self._new_session(session_id, session_url)
+        steps = self._wf(record["workflow"])["steps"]
+        index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
+        waiting = None
+        if was is None:
+            record["state"] = "running"
+            record.pop("awaiting", None)
+            target, problems = self._pass_waits(record, steps, index)  # a wait step: re-evaluated now
+            if problems:
+                waiting = self._hold(record, steps[target], problems)
+            else:
+                record.pop("wait", None)
+                if target >= len(steps):
+                    record["state"] = "done"
+                else:
+                    record["step"] = steps[target]["id"]
+                    was = None if not self._enter(record, steps[target]) else self.awaiting(record)
+        self._touch(record, fresh)
+        self._run_write(number, cid, record)
+        self._verify_session(number, record["session"])
+        shown = self.run_show(number)
+        if waiting:
+            shown["waiting"], shown["current"] = waiting, None
+        elif was is not None:
+            ask = {"kind": was["kind"], "step": was["step"]}
+            if was["kind"] == "question":
+                ask["text"] = record["question"]["text"]
+            elif (record["data"] or {}).get("escalated"):
+                ask["failures"] = record["data"]["escalated"]
+            shown["ask_human"] = ask
+        if record.get("branch"):
+            shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
+            shown["branch"] = record["branch"]
+        return {**shown, "event": self._run_event(number, record, "resume")}
+
+    def run_end(self, number, result=None, data=None):
+        """Close a run: the record stays as the last comment (a Recette's record is read from it, a prototype's verdict too);
+        a run issue is closed, a ticket is left to its own status."""
+        cid, record = self._run_comment(number)
+        if record.get("question"):  # an open question is a human's to answer: ending would leave a flag and a question on a finished run
+            raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
+                           "hint": "`pilot.py run answer` first"})
+        record.update({"state": "done", "ended": now_iso(), "result": result, "step": record["step"]})
+        record.pop("wait", None)
+        self._touch(record)
+        if data:
+            record["record"] = data
+        self._run_write(number, cid, record)
+        raw = normalize(self.gh.get_issue(number))
+        if not any(l.startswith("level:") for l in raw["labels"]):
+            self._write(number, raw["labels"], [], {"state": "closed", "state_reason": "completed"})
+        return {"ok": True, "run": number, "result": result, "event": self._run_event(number, record, "end")}
+
+    # ---- tickets: the two human closings, and the statuses derived from the children --------------------------
+    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=()):
+        """Create an epic, story or task as a GitHub issue (a story points to its entries in its body; nothing is copied), under `parent`
+        as a native sub-issue. The status must exist for the level."""
+        if level not in LEVELS or kind not in ("feature", "tech"):
+            raise Refused({"ok": False, "reason": "bad-level-or-type", "levels": list(LEVELS), "types": ["feature", "tech"]})
+        if status not in LEVEL_STATUSES[level]:
+            raise Refused({"ok": False, "reason": "status-not-for-level", "level": level, "allowed": list(LEVEL_STATUSES[level])})
+        names = [f"level:{level}", f"type:{kind}", f"status:{status}", *labels] + ([f"priority:{priority}"] if priority else [])
+        made = self.gh.create_issue(title, body, names, [])
+        if parent:
+            self.gh.add_sub_issue(parent, made["id"])
+        issue = normalize(made)
+        return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created")}
+
+    def ticket_merged(self, number):
+        """A ticket whose PR merged: `merged` (a ticket still `building` or `reviewing`), then its parent derived. Idempotent, so the merge
+        workflow of GitHub and the build run may both call it."""
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        issue = normalize(raw)
+        status = status_of(issue["labels"])
+        if status not in ("status:building", "status:reviewing", "status:merged"):
+            raise Refused({"ok": False, "reason": "wrong-status", "issue": number, "status": status})
+        out = self.set(number, "merged", None, (), ()) if status != "status:merged" else {"ok": True, "issue": number, "status": status}
+        if issue.get("parent"):
+            out["parent"] = self.derive(issue["parent"])
+        return out
+
+    def ticket_close_forming(self, number, drop=False):
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        issue = normalize(raw)
+        status = status_of(issue["labels"])
+        allowed = ("status:forming", "status:to-plan") if drop else ("status:forming",)
+        if status not in allowed:
+            raise Refused({"ok": False, "reason": "wrong-status", "issue": number, "status": status, "expected": list(allowed)})
+        new = "wont-do" if drop else "to-plan"
+        return self.set(number, new, None, (), (), close=drop)
+
+    def derive(self, number):
+        """The status of a split story (from its tasks) or of an epic (from its stories), written when it changed."""
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        issue = normalize(raw)
+        status = status_of(issue["labels"])
+        children = [c for c in (normalize(c) for c in self.gh.sub_issues(number)) if "legacy" not in c["labels"]]
+        if "level:story" in issue["labels"] and status in ("status:planned", "status:building", "status:merged") and children:
+            states = [status_of(c["labels"]) for c in children]
+            if all(s in ("status:merged", "status:done") for s in states):
+                new = "merged"
+            elif any(s in ("status:building", "status:reviewing", "status:merged", "status:done") for s in states):
+                new = "building"
+            else:
+                new = "planned"
+        elif "level:epic" in issue["labels"] and status == "status:planned" and children:
+            done = all(c["state"] == "closed" for c in children)
+            new = "done" if done else "planned"
+        else:
+            return {"ok": True, "issue": number, "status": status, "changed": False}
+        if f"status:{new}" == status:
+            return {"ok": True, "issue": number, "status": status, "changed": False}
+        result = self.set(number, new, None, (), (), close=(new == "done" and "level:epic" in issue["labels"]))
+        return {**result, "changed": True}
+
+    # ---- pull requests: the carrier of a change, and the CI's verdict ------------------------------------------
+    def pr_open(self, branch, title, body, base="main"):
+        made = self.gh.create_pull(title, body, branch, base)
+        return {"ok": True, "pr": made["number"], "url": made.get("html_url", ""), "head": (made.get("head") or {}).get("sha", "")}
+
+    def pr_ci(self, number):
+        """The CI's verdict on a PR now: `pending`, `green` or `red` (no check at all counts as green: a docs-only PR runs none)."""
+        pull = self.gh.get_pull(number)
+        runs = self.gh.check_runs(pull["head"]["sha"])
+        failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
+        waiting = [r["name"] for r in runs if r["status"] != "completed"]
+        verdict = "red" if failed else "pending" if waiting else "green"
+        return {"ok": True, "pr": number, "ci": verdict, "failed": failed, "waiting": waiting}
+
+    def pr_merge(self, number, method="squash"):
+        """Merge a PR whose CI is green (the only way a PR is merged here; a human approval is the workflow's gate before it)."""
+        verdict = self.pr_ci(number)
+        if verdict["ci"] != "green":
+            raise Refused({"ok": False, "reason": "ci-not-green", **verdict})
+        done = self.gh.merge_pull(number, method)
+        return {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
+
+    def migrate_labels(self, apply=False):
+        """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
+        status to `planned`. A prototype ticket, or any label with no equivalent, is only reported; a `workflow:*` label on an open ticket is
+        listed under `obsolete` and removed by `apply` (the one removal beyond the mapping); a repo label that no longer exists in `LABELS` is
+        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention. A ticket with an unmapped label or any attention is listed under `legacy`;
+        `apply` adds the `legacy` label to it (a human handles it by hand). Dry run unless `apply`."""
+        changes, unmapped, attention, obsolete, legacy = [], [], [], [], []
+        for raw in self.gh.open_issues():
+            labels = set(normalize(raw)["labels"])
+            if "legacy" in labels:  # already handed to a human: nothing more to report or change
+                continue
+            first_attention = len(attention)
+            add, remove, stuck = set(), set(), []
+            old_flow = sorted(l for l in labels if l.startswith("workflow:"))
+            if old_flow:
+                obsolete.append({"issue": raw["number"], "labels": old_flow})
+                remove.update(old_flow)
+            if "needs-human" in labels:
+                try:
+                    self._run_comment(raw["number"])
+                except Refused:
+                    attention.append({"issue": raw["number"], "code": "flag-legacy",
+                                      "do": f"a flag with no run record: a human decides, then `pilot.py unflag {raw['number']} --comment …`, then restart with "
+                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign` (`set --status` does not clear the flag)"})
+            for label in sorted(labels):
+                if label.startswith("status:"):
+                    name = label[len("status:"):]
+                    if name in STATUSES:
+                        continue
+                    if name in STATUS_MIGRATION:
+                        remove.add(label)
+                        add.add(f"status:{STATUS_MIGRATION[name]}")
+                    else:
+                        stuck.append(label)
+                elif label in TYPE_MIGRATION:
+                    new, flag = TYPE_MIGRATION[label]
+                    remove.add(label)
+                    add |= {new} | ({flag} if flag else set())
+                elif label == "type:poc":
+                    stuck.append(label)
+            if "level:epic" in labels and not any(l.startswith("status:") for l in labels):
+                add.add("status:planned")
+            if stuck:
+                unmapped.append({"issue": raw["number"], "labels": stuck})
+            if add or remove:
+                changes.append({"issue": raw["number"], "remove": sorted(remove), "add": sorted(add - labels)})
+                assigned = normalize(raw)["assignees"]
+                old_status = next((l[len("status:"):] for l in remove if l.startswith("status:")), None)
+                if "status:merged" in add and assigned:  # accept's pool takes unassigned tickets only: the assignee is cleared on apply
+                    attention.append({"issue": raw["number"], "code": "merged-assigned", "unassign": True,
+                                      "do": "its assignee is removed by --apply: the Recette pool only takes unassigned tickets"})
+                elif old_status in ("in-dev", "in-spec") and assigned:  # v5 work in progress has no run record
+                    attention.append({"issue": raw["number"], "code": "no-run",
+                                      "do": "no run record: `run resume` would say no-run; restart it with "
+                                            f"`pilot.py set {raw['number']} --status {'ready' if old_status == 'in-dev' else 'to-plan'} --unassign`"})
+                elif old_status == "changes-requested":
+                    attention.append({"issue": raw["number"], "code": "no-reclaim",
+                                      "do": "`reviewing` is reclaimed by no workflow: rebuild it with "
+                                            f"`pilot.py set {raw['number']} --status ready --unassign`, or leave it until its PR merges"})
+            reasons = (["unmapped"] if stuck else []) + [a["code"] for a in attention[first_attention:] if a["code"] != "merged-assigned"]  # --apply fixes that one itself
+            if reasons:
+                legacy.append({"issue": raw["number"], "reasons": reasons})
+        if apply:
+            unassign = {a["issue"] for a in attention if a.get("unassign")}
+            marked = {l["issue"] for l in legacy}
+            for change in changes:
+                current = set(normalize(self.gh.get_issue(change["issue"]))["labels"])
+                extra = {"legacy"} if change["issue"] in marked else set()
+                self._write(change["issue"], current - set(change["remove"]) | set(change["add"]) | extra, [] if change["issue"] in unassign else None)
+                marked.discard(change["issue"])
+            for number in sorted(marked):
+                self._write(number, set(normalize(self.gh.get_issue(number))["labels"]) | {"legacy"})
+        repo_old = sorted(l for l in self.gh.label_names() if l not in LABELS and (
+            (l.startswith("status:") and l[len("status:"):] not in STATUSES) or l in TYPE_MIGRATION or l == "type:poc" or l.startswith("workflow:")))
+        out = {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped, "attention": attention, "obsolete": obsolete,
+               "legacy": legacy, "obsolete_repo_labels": repo_old}
+        if legacy:
+            out["legacy_note"] = ("`--apply` adds the `legacy` label to these tickets (kept out of every workflow and of the cockpit, handled by hand); "
+                                  "a human brings one back by removing the label" if not apply else
+                                  "these tickets now carry `legacy`: handled by hand; a human brings one back by removing the label")
+        if obsolete:
+            out["obsolete_note"] = "`--apply` removes these `workflow:*` labels from the open tickets (the only removal beyond the status and type mapping)"
+        if repo_old:
+            out["obsolete_repo_hint"] = "the tool never deletes a repo label: the human may, with `gh label delete <name>`"
+        return out
+
+    def sync_labels(self, dry_run=False):
+        """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists.
+        A dry run lists what it would create and update and writes nothing."""
+        names = required_labels(self.wfs)
+        have = self.gh.label_names()
+        if dry_run:
+            return {"ok": True, "dry_run": True, "labels": len(names), "create": sorted(names - have), "update": sorted(names & have)}
+        for name in sorted(names):
+            color, description = LABELS.get(name, ("EDEDED", f"PILOT: a run of the {name.split(':', 1)[-1]} workflow"))
+            self.gh.upsert_label(name, color, description, name in have)
+        if os.path.exists(self.state_path):
+            with open(self.state_path, encoding="utf-8") as handle:
+                state = json.load(handle)
+            if "lastLabelsSyncAt" in state:
+                state["lastLabelsSyncAt"] = now_iso()
+                with open(self.state_path, "w", encoding="utf-8") as handle:
+                    json.dump(state, handle, ensure_ascii=False, indent=2)
+                    handle.write("\n")
+        return {"ok": True, "labels": len(names)}
 
 
 def split_frontmatter(text):
@@ -1298,7 +2291,7 @@ class Bundle:
     DIR = WIKI_DIR
     TITLE = "Wiki"
     ABSENT = "wiki-absent"
-    ABSENT_HINT = "run /pilot-wiki (it turns the wiki module on and creates wiki/)"
+    ABSENT_HINT = "run /pilot-functional-frame (it turns the wiki module on and creates wiki/)"
     PATH_HINT = "<domain>/<id>.md, the id in lowercase letters, digits and dashes"
     STATUSES = WIKI_STATUSES
     OKF_STATUS = WIKI_OKF_STATUS
@@ -1632,6 +2625,30 @@ class Bundle:
                             "message": f"{words} words; one concept per file, split it or tighten it ({limit} at most)"})
         return out
 
+    LEGACY_FORMATS = {}  # entry type -> the format of `assets/formats.json` a v6 entry of that type follows
+
+    def legacy(self, entries=None):
+        """The managed entries still in a pre-v6 format: [{entry, path, format, missing}], `missing` being the frontmatter keys
+        and sections the format requires that the file lacks. Only what is absent counts: an invalid value is the checks' business."""
+        out = []
+        for e in self.parse() if entries is None else entries:
+            fmt = self.LEGACY_FORMATS.get(e["type"])
+            if not fmt or not e["managed"]:
+                continue
+            with open(e["abs"], encoding="utf-8") as handle:
+                doc = pilot_checks.parse_document(handle.read())
+            missing = [p.get("key") or p.get("section") for p in pilot_checks.validate_markdown(fmt, doc, pilot_checks.Ctx(root=os.getcwd()))
+                       if p.get("code") in ("missing-frontmatter", "missing-section")]
+            if missing:
+                out.append({"entry": e["id"], "path": e["path"], "format": fmt, "missing": missing})
+        return out
+
+    def _legacy_findings(self, entries):
+        """Warnings, never errors: an entry written before v6 lacks parts of its format; only its workflow's `--edit` can rework it."""
+        return [{"entry": l["entry"], "path": l["path"], "level": "warn", "code": "legacy-format", "format": l["format"], "missing": l["missing"],
+                 "message": f"pre-v6 format, missing {', '.join(l['missing'])}: rework it with its skill's `--edit {l['entry']}`"}
+                for l in self.legacy(entries)]
+
     @staticmethod
     def _report(entries, findings):
         return {"ok": not [f for f in findings if f.get("level") != "warn"], "entries": len(entries), "findings": findings}
@@ -1774,7 +2791,7 @@ class Bundle:
             if current != text:
                 findings.append({"path": self._rel(path), "code": "stale-index",
                                  "message": "run `python3 .pilot/pilot.py wiki reindex`"})
-        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries))
+        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries) + self._legacy_findings(entries))
 
     def snapshot(self, gh):
         """Every managed entry as the dashboard's wiki document: frontmatter fields, derived status and the
@@ -1980,6 +2997,7 @@ class Wiki(Bundle):
     """The functional wiki: statuses proposed / specified / implemented, derived from tickets. A Vision or a Persona
     carries no status."""
     FOLDER_TYPES = {"persona": "Persona", "user-flow": "UserFlow"}
+    LEGACY_FORMATS = {"Behavior": "need-entry", "Persona": "persona", "UserFlow": "user-flow"}
 
     def _removal_refusal(self, entry):
         if entry["type"] == "Vision":
@@ -2008,14 +3026,13 @@ ARCH_OKF_STATUS = {"proposed": "draft", "accepted": "stable", "superseded": "dep
 
 class Architecture(Bundle):
     """The architecture module's bundle: `architecture/overview.md`, `guidelines/<id>.md` (rules to respect),
-    `reference/<id>.md` (how the code is built today: stack and versions, data model, structure; `--verify` checks it, the overview and the accepted
-    guidelines and ADRs against the code, a human arbitrating each divergence), `adr/<NNNN-title>.md` (why a choice was made) and `runbooks/<id>.md`
+    `reference/<id>.md` (how the code is built today: stack and versions, data model, structure), `adr/<NNNN-title>.md` (why a choice was made) and `runbooks/<id>.md`
     (how to operate: deploy, onboard; read on demand, never carried in a prompt).
     Same OKF files, same frontmatter writer, same indexes as the wiki; its own statuses (an ADR is accepted, then
     deprecated or superseded by a later one, and never edited in between), no ticket-driven checks."""
     TITLE = "Architecture"
     ABSENT = "architecture-absent"
-    ABSENT_HINT = "run /pilot-architecture (it turns the architecture module on and creates architecture/)"
+    ABSENT_HINT = "run /pilot-technical-frame (it turns the architecture module on and creates architecture/)"
     PATH_HINT = ("overview.md, guidelines/<id>.md, reference/<id>.md, adr/<NNNN-title>.md or runbooks/<id>.md; for one app of a monorepo, the same under "
                  "apps/<app>/ with its overview named <app>-overview.md (an id is unique across the whole bundle)")
 
@@ -2107,6 +3124,7 @@ class Architecture(Bundle):
     STAMP_STATUS = "accepted"
     OKF_STATUS = ARCH_OKF_STATUS
     DEFAULT_TYPE = "Guideline"
+    LEGACY_FORMATS = {"Guideline": "frame", "ADR": "adr-local"}
     DERIVED_NAMES = ()
     LIVE = ("superseded",)
 
@@ -2114,7 +3132,7 @@ class Architecture(Bundle):
         if entry["id"] == "overview":
             return ("overview-never-removed", "the root overview is edited, never removed")
         if entry["type"] == "ADR" and entry["status"] == "accepted":
-            return ("accepted-adr", "an accepted ADR is retired by a new one that supersedes it (`/pilot-architecture --adr`)")
+            return ("accepted-adr", "an accepted ADR is retired by a new one that supersedes it (the plan workflow writes it)")
         if entry["status"] == "superseded":
             return ("superseded-is-history", "a superseded ADR stays as the history of the decision that replaced it")
         return None
@@ -2204,7 +3222,7 @@ class Architecture(Bundle):
                     current = handle.read()
             if current != text:
                 findings.append({"path": self._rel(path), "code": "stale-index", "message": "run `python3 .pilot/pilot.py arch reindex`"})
-        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries))
+        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries) + self._legacy_findings(entries))
 
     def migrate(self):
         raise Refused({"ok": False, "reason": "not-applicable", "hint": "the architecture bundle has no earlier format"})
@@ -2236,9 +3254,12 @@ def build_parser():
     sub = parser.add_subparsers(dest="cmd", required=True)
     _add = sub.add_parser
     sub.add_parser = lambda *a, **k: _add(*a, parents=[common], **k)
-    phases = sorted(PHASES)
+    try:
+        phases = sorted(w for w, wf in load_workflows().items() if (wf.get("contract") or {}).get("claims"))
+    except Refused:
+        phases = []
     p = sub.add_parser("pool")
-    p.add_argument("phase", choices=[x for x in phases if x != "proto"])
+    p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
     p = sub.add_parser("resolve")
     p.add_argument("phase", choices=phases)
@@ -2248,10 +3269,10 @@ def build_parser():
     p.add_argument("phase", choices=phases)
     p.add_argument("issue", type=int)
     p.add_argument("--mode", required=True,
-                   choices=["fresh", "reclaim", "resume-orphaned", "resume-cleared", "rescope"])
+                   choices=["fresh", "resume-orphaned", "resume-cleared"])
     p = sub.add_parser("set")
     p.add_argument("issue", type=int)
-    p.add_argument("--status", help="a status name (e.g. review-ready) or 'none'")
+    p.add_argument("--status", help="a status name (e.g. building) or 'none'")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--assign-me", action="store_true")
     group.add_argument("--unassign", action="store_true")
@@ -2259,12 +3280,8 @@ def build_parser():
     p.add_argument("--remove", action="append", default=[])
     p.add_argument("--close", action="store_true")
     p.add_argument("--pr", type=int, help="the open PR that closes this ticket, forwarded in the event")
-    p = sub.add_parser("proto")
-    p.add_argument("issue", type=int)
-    p.add_argument("verdict", choices=["accept", "reject", "from-proto"])
-    p.add_argument("--reason", help="why a prototype is rejected (required by reject)")
     p = sub.add_parser("proto-pack")
-    p.add_argument("issue", type=int)
+    p.add_argument("issue", type=int, help="the prototype's run issue")
     p.add_argument("--html", required=True, help="the mockup, one self-contained HTML file")
     p.add_argument("--out", required=True, help="directory for the documents to write to the cockpit")
     p.add_argument("--brief")
@@ -2277,7 +3294,7 @@ def build_parser():
     p.add_argument("--out", help="write the document to this file and print only a summary (with `history_failed`: the tickets whose stage history could not be read)")
     p = sub.add_parser("doctor")
     p.add_argument("--verbose", action="store_true", help="list every check, not only failures")
-    p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (/pilot-wiki repairing a missing wiki/)")
+    p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (a wiki skill repairing a missing wiki/)")
     p = sub.add_parser("flow")
     p.add_argument("action", choices=["doc"], help="doc: the dashboard's `flowRuns` document of a run of a user flow")
     p.add_argument("--in", dest="input", required=True, metavar="FILE", help='{"flow": ID, "personas": [each persona run], "report": the consolidation, "reportUrl": …}')
@@ -2306,13 +3323,91 @@ def build_parser():
         w.add_argument("folder")
         w.add_argument("description")
 
-    p = sub.add_parser("contract", help="a phase's contract (consumes, claims, produces), or all of them and the check that they compose")
-    p.add_argument("phase", nargs="?", choices=sorted(CONTRACTS))
-    p.add_argument("--profile", choices=list(PROFILES), help="the workflow profile (default: the project's, else standard)")
-    p = sub.add_parser("workflow", help="the project's workflow profile: show it, check that every profile composes, or set it")
-    p.add_argument("action", choices=["show", "check", "set"])
-    p.add_argument("name", nargs="?", choices=list(PROFILES))
-    p.add_argument("--ticket", type=int, help="show: one ticket's route (its mode, reviewers, Spec rule); needs GitHub")
+    p = sub.add_parser("contract", help="a workflow's contract (consumes, claims, produces), or all of them and the check that they compose")
+    p.add_argument("workflow", nargs="?")
+    p = sub.add_parser("workflow", help="the workflows as data: list them, show one (or one step), check them")
+    p.add_argument("action", choices=["list", "show", "check"])
+    p.add_argument("id", nargs="?")
+    p.add_argument("--step", help="show: one step, in the form a runner needs (id or number)")
+    p.add_argument("--raw", action="store_true", help="show: the source (pattern, params, own steps) instead of the expanded workflow")
+    p = sub.add_parser("run", help="a run of a workflow: its state is one JSON comment on its issue")
+    rs = p.add_subparsers(dest="run_cmd", required=True)
+    w = rs.add_parser("start", parents=[common])
+    w.add_argument("workflow")
+    w.add_argument("--issue", type=int, help="the ticket it works (default: a new `run` issue)")
+    w.add_argument("--title")
+    w.add_argument("--data", help="JSON object kept in the run (e.g. the executant)")
+    w.add_argument("--session-id", help="overrides the id the environment gives the session")
+    w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    w = rs.add_parser("show", parents=[common])
+    w.add_argument("issue", type=int)
+    w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
+    w.add_argument("issue", type=int)
+    w.add_argument("--assumption")
+    w.add_argument("--data", help="JSON object merged into the run's data")
+    w = rs.add_parser("advance", parents=[common], help="the next step, decided by the workflow's data")
+    w.add_argument("issue", type=int)
+    w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
+    w.add_argument("--note")
+    w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
+    w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
+    w.add_argument("issue", type=int)
+    w.add_argument("--text", required=True)
+    w = rs.add_parser("park", parents=[common], help="commit the run's working tree on pilot-run/<n> and push it")
+    w.add_argument("issue", type=int)
+    w = rs.add_parser("restore", parents=[common], help="bring the parked branch back onto the current branch")
+    w.add_argument("issue", type=int)
+    w = rs.add_parser("resume", parents=[common])
+    w.add_argument("issue", type=int)
+    w.add_argument("--session-id", help="overrides the id the environment gives the session")
+    w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    w = rs.add_parser("end", parents=[common])
+    w.add_argument("issue", type=int)
+    w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
+    w.add_argument("--record", help="a JSON file kept in the run's last comment (a Recette's record)")
+    p = sub.add_parser("ticket", help="create a ticket, or the two human closings of one")
+    ts = p.add_subparsers(dest="ticket_cmd", required=True)
+    w = ts.add_parser("create", parents=[common])
+    w.add_argument("--level", required=True, choices=list(LEVELS))
+    w.add_argument("--type", required=True, choices=["feature", "tech"], dest="kind")
+    w.add_argument("--title", required=True)
+    w.add_argument("--body", default="")
+    w.add_argument("--status", required=True)
+    w.add_argument("--parent", type=int)
+    w.add_argument("--priority", choices=["P0", "P1", "P2"])
+    w.add_argument("--label", action="append", default=[], help="express, fix, gap")
+    for name in ("close-forming", "drop", "merged"):
+        w = ts.add_parser(name, parents=[common])
+        w.add_argument("issue", type=int)
+    p = sub.add_parser("pr", help="open a PR, read its CI verdict, merge it once the CI is green")
+    ps = p.add_subparsers(dest="pr_cmd", required=True)
+    w = ps.add_parser("open", parents=[common])
+    w.add_argument("--branch", required=True)
+    w.add_argument("--title", required=True)
+    w.add_argument("--body", default="")
+    w.add_argument("--base", default="main")
+    w = ps.add_parser("ci", parents=[common])
+    w.add_argument("number", type=int)
+    w = ps.add_parser("merge", parents=[common])
+    w.add_argument("number", type=int)
+    w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
+    p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, language, …)")
+    p.add_argument("action", choices=["get", "set"])
+    p.add_argument("key")
+    p.add_argument("value", nargs="?")
+    p = sub.add_parser("derive", help="a split story's status from its tasks, an epic's from its stories")
+    p.add_argument("issue", type=int)
+    p = sub.add_parser("labels", help="create or update every PILOT label, or move a v5 project's tickets to the v6 labels")
+    p.add_argument("action", choices=["sync", "migrate"])
+    p.add_argument("--apply", action="store_true", help="migrate: write the changes (default: a dry run)")
+    p.add_argument("--dry-run", action="store_true", help="sync: list the labels it would create and update, write nothing")
+    p = sub.add_parser("check", help="run one code check of a workflow step")
+    p.add_argument("id")
+    p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="what the check reads (paths, JSON files, ids)")
+    p.add_argument("--run", type=int, help="the run whose data the check may read")
+    p = sub.add_parser("judge", help="validate a judge's answers: every question answered twice, with a quote, passes agreeing")
+    p.add_argument("id")
+    p.add_argument("--input", required=True, help="the JSON file of the two passes")
     p = sub.add_parser("wiki")
     p.add_argument("--dir", default=WIKI_DIR, help="the wiki directory (default: wiki)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
@@ -2437,41 +3532,117 @@ def run_bundle(args, gh):
 
 
 def run_contract(args):
-    profile = getattr(args, "profile", None) or read_profile()
-    if args.phase:
-        return phase_contract(args.phase, profile)
-    ch = chain(profile)
-    problems = composition_problems(profile)
-    return {"ok": not problems, "profile": profile, "phases": {p: phase_contract(p, profile) for p in sorted(ch["contracts"])},
-            "external": [list(t) for t in ch["external"]], "sinks": list(SINKS), "problems": problems}
+    wfs = load_workflows()
+    if args.workflow:
+        return workflow_contract(wfs, args.workflow)
+    problems = composition_problems(wfs)
+    return {"ok": not problems, "workflows": {w: workflow_contract(wfs, w) for w in sorted(wfs) if (wfs[w].get("contract") or {})},
+            "external": [list(t) for t in EXTERNAL], "sinks": list(SINKS), "problems": problems}
 
 
-def run_workflow(args, gh=None):
-    if args.action == "show" and getattr(args, "ticket", None):
-        raw = gh.get_issue(args.ticket)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": args.ticket})
-        return {"issue": args.ticket, **ticket_route(normalize(raw), STATE_PATH)}
-    if args.action == "set":
-        if not args.name:
-            raise Refused({"ok": False, "reason": "profile-name-required", "expected": list(PROFILES)})
-        return set_workflow(args.name)
+def run_workflow(args):
+    wfs = load_workflows()
+    if args.action == "list":
+        return {"ok": True, "workflows": [{"id": w, "title": wf["title"], "category": wf["category"], "steps": len(wf["steps"])}
+                                          for w, wf in sorted(wfs.items())]}
     if args.action == "check":
-        profiles = {name: {"ready": meta["ready"], "phases": sorted(chain(name)["contracts"]),
-                           "rules": profile_rules(name), "problems": profile_problems(name)}
-                    for name, meta in PROFILES.items()}
-        return {"ok": not any(p["problems"] for p in profiles.values()), "profiles": profiles}
-    current = read_workflow()
-    problems = profile_problems(current["profile"])
-    return {"ok": not problems, **current, "ignored": workflow_ignored(), "ready": PROFILES[current["profile"]]["ready"],
-            "phases": sorted(chain(current["profile"])["contracts"]), "rules": profile_rules(current["profile"]),
-            "problems": problems}
+        problems = workflow_problems(wfs) + pattern_problems(*load_raw())
+        return {"ok": not problems, "workflows": len(wfs), "problems": problems}
+    if args.id not in wfs:
+        raise Refused({"ok": False, "reason": "unknown-workflow", "expected": sorted(wfs)})
+    wf = wfs[args.id]
+    if getattr(args, "raw", False):
+        return {"ok": True, "workflow": args.id, "raw": load_raw()[0][args.id]}
+    if args.step:
+        step = next((s for s in wf["steps"] if args.step in (s["id"], s["n"])), None)
+        if step is None:
+            raise Refused({"ok": False, "reason": "unknown-step", "expected": [s["id"] for s in wf["steps"]]})
+        return {"ok": True, "workflow": args.id, "step": Machine.step_view(step)}
+    return {"ok": True, "workflow": args.id, "title": wf["title"], "category": wf["category"], "contract": wf.get("contract"),
+            "steps": [Machine.step_view(s) for s in wf["steps"]]}
+
+
+def judge_check(wfs, jid, passes):
+    """A judge's answers are valid when both passes answer every question with yes or no and a quote, and agree. The failing
+    questions are those answered the way their `fail_on` says."""
+    step = next((s for wf in wfs.values() for s in wf["steps"] if s.get("judge") == jid), None)
+    if step is None:
+        raise Refused({"ok": False, "reason": "unknown-judge", "expected": sorted(s["judge"] for wf in wfs.values() for s in wf["steps"] if s.get("judge"))})
+    questions, problems = step["questions"], []
+    if not isinstance(passes, list) or len(passes) != 2:
+        raise Refused({"ok": False, "reason": "two-passes-required"})
+    answers = []
+    for n, one in enumerate(passes, 1):
+        by_q = {a.get("q"): a for a in one if isinstance(a, dict)}
+        row = {}
+        for i, q in enumerate(questions):
+            a = by_q.get(i)
+            if a is None:
+                if q.get("when") is None:
+                    problems.append({"code": "unanswered", "pass": n, "q": i})
+                continue
+            if a.get("answer") not in ("yes", "no"):
+                problems.append({"code": "answer-not-yes-or-no", "pass": n, "q": i})
+            elif not str(a.get("quote") or "").strip():
+                problems.append({"code": "no-quote", "pass": n, "q": i})
+            else:
+                row[i] = a["answer"]
+        answers.append(row)
+    for i in sorted(set(answers[0]) & set(answers[1])):
+        if answers[0][i] != answers[1][i]:
+            problems.append({"code": "passes-disagree", "q": i})
+    failing = [{"q": i, "text": questions[i]["q"]} for i in sorted(set(answers[0]) & set(answers[1]))
+               if answers[0][i] == answers[1][i] == questions[i]["fail_on"]]
+    return {"ok": not problems, "judge": jid, "problems": problems, "failing": failing, "passed": not problems and not failing}
+
+
+def run_check(args, gh):
+    """`check <id> --arg key=value … [--run N]`: the problems the check finds (those flagged `info` do not fail it)."""
+    fn = CHECKS.get(args.id)
+    if fn is None:
+        raise Refused({"ok": False, "reason": "unimplemented-check", "check": args.id, "implemented": sorted(CHECKS)})
+    given = dict(a.split("=", 1) for a in args.arg)
+    machine = Machine(gh) if gh else None
+    run = machine.run_show(args.run)["data"] if machine and args.run else {}
+    try:
+        problems = fn(pilot_checks.Ctx(given, ".", run, machine))
+    except KeyError as err:
+        raise Refused({"ok": False, "reason": "missing-arg", "arg": str(err).strip("'\"")})
+    failing = [p for p in problems if not p.get("info")]
+    return {"ok": not failing, "check": args.id, "problems": problems}
+
+
+def run_runs(args, gh):
+    machine = Machine(gh)
+    cmd = args.run_cmd
+    if cmd == "start":
+        return machine.run_start(args.workflow, args.issue, args.title, json.loads(args.data) if args.data else None,
+                                 args.session_id, args.session_url)
+    if cmd == "show":
+        return machine.run_show(args.issue)
+    if cmd == "note":
+        return machine.run_note(args.issue, args.assumption, json.loads(args.data) if args.data else None)
+    if cmd == "advance":
+        return machine.run_advance(args.issue, args.result, args.note, args.question)
+    if cmd == "answer":
+        return machine.run_answer(args.issue, args.text)
+    if cmd == "park":
+        return machine.run_park(args.issue)
+    if cmd == "restore":
+        return machine.run_restore(args.issue)
+    if cmd == "resume":
+        return machine.run_resume(args.issue, args.session_id, args.session_url)
+    record = None
+    if args.record:
+        with open(args.record, encoding="utf-8") as handle:
+            record = json.load(handle)
+    return machine.run_end(args.issue, args.result, record)
 
 
 def needs_github(args):
-    if args.cmd == "workflow":
-        return bool(getattr(args, "ticket", None))
-    if args.cmd in ("module", "contract", "flow"):
+    if args.cmd == "check":
+        return args.id in pilot_checks.NEEDS_GH
+    if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config"):
         return False
     if args.cmd == "arch":
         return False
@@ -2550,6 +3721,12 @@ def run_module(args):
 
 
 def run(args, gh):
+    if args.cmd == "config":
+        if args.action == "get":
+            return {"ok": True, "key": args.key, "value": config_value(args.key)}
+        if args.value is None:
+            raise Refused({"ok": False, "reason": "value-required"})
+        return config_set(args.key, args.value)
     if args.cmd == "module":
         return run_module(args)
     if args.cmd == "contract":
@@ -2557,7 +3734,14 @@ def run(args, gh):
     if args.cmd == "flow":
         return run_flow(args)
     if args.cmd == "workflow":
-        return run_workflow(args, gh)
+        return run_workflow(args)
+    if args.cmd == "judge":
+        with open(args.input, encoding="utf-8") as handle:
+            return judge_check(load_workflows(), args.id, json.load(handle))
+    if args.cmd == "check":
+        return run_check(args, gh)
+    if args.cmd == "run":
+        return run_runs(args, gh)
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
     machine = Machine(gh)
@@ -2570,8 +3754,20 @@ def run(args, gh):
     if args.cmd == "set":
         assign = "me" if args.assign_me else "none" if args.unassign else None
         return machine.set(args.issue, args.status, assign, args.add, args.remove, args.close, args.pr)
-    if args.cmd == "proto":
-        return machine.proto(args.issue, args.verdict, args.reason)
+    if args.cmd == "ticket":
+        if args.ticket_cmd == "create":
+            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label)
+        if args.ticket_cmd == "merged":
+            return machine.ticket_merged(args.issue)
+        return machine.ticket_close_forming(args.issue, drop=args.ticket_cmd == "drop")
+    if args.cmd == "derive":
+        return machine.derive(args.issue)
+    if args.cmd == "pr":
+        if args.pr_cmd == "open":
+            return machine.pr_open(args.branch, args.title, args.body, args.base)
+        return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method)
+    if args.cmd == "labels":
+        return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels(args.dry_run)
     if args.cmd == "proto-pack":
         return machine.proto_pack(args.issue, args.html, args.out, args.brief, args.height)
     if args.cmd == "event":
@@ -2606,7 +3802,7 @@ def main(argv=None):
         print(json.dumps({"error": str(err) or "gh CLI not found"}))
         return 2
     print(json.dumps({"repo": repo, **result} if repo else result, ensure_ascii=False))
-    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow") else 0
+    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge") else 0
 
 
 if __name__ == "__main__":

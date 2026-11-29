@@ -15,7 +15,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SIZE_WARN = {"skill": 26000, "agent": 5000, "doc": 30000}  # bytes: past it, a file loaded on every run deserves a look
-LABEL_RE = re.compile(r"`((?:status|type|level|priority|workflow):[a-z0-9-]+)`")
+LABEL_RE = re.compile(r"`((?:status|type|level|priority|run):[a-z0-9-]+)`")
 DOC_RE = re.compile(r"pilot-(?:task|link)-[a-z0-9-]+\.md")
 NUMBER_WORDS = {w: i for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
@@ -24,6 +24,8 @@ PERSONAS_RE = re.compile(r"\b(%s)\s+personas\b" % "|".join(NUMBER_WORDS), re.I)
 OF_THE_RE = re.compile(r"\bof the (%s)\b" % "|".join(NUMBER_WORDS), re.I)
 DOC_SECTION_RE = re.compile(r"`(?:\.pilot/(pilot-[a-z-]+\.md)|\.claude/skills/([a-z-]+)/SKILL\.md)`(?:\s+§[\d.]+)?\s+\"([^\"\n]{4,})\"")
 COMMAND_RE = re.compile(r"python3 \.pilot/pilot\.py\s+([a-z][a-z-]*)")
+RUN_CALL_RE = re.compile(r"pilot\.py\s+run\s+([a-z][a-z-]*)([^`\n]*)")
+RESULT_RE = re.compile(r"--result\s+([A-Za-z:<>]+)")
 MARKER_RE = re.compile(r"<!-- PILOT:([A-Z_]+):(START|END) -->")
 
 
@@ -32,6 +34,117 @@ def load_pilot(root):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+DONE, WAIT = "<done>", "<wait>"
+
+
+def workflow_edges(steps):
+    """The transitions `Machine.run_advance` makes, read from the data: {(step id, result): {next step id | DONE | WAIT}}.
+    A step opened only by `blocked` is skipped by ok/skip; `answer` is the ask step's exit (`run answer`); both executants of an
+    alternative are walked. `test_pilot.py` checks these against the engine itself."""
+    edges, ids = {}, [s["id"] for s in steps]
+
+    def add(step, result, target):
+        edges.setdefault((step["id"], result), set()).add(target)
+
+    def following(i, executant):
+        j = i + 1
+        if j + 1 < len(steps) and steps[j + 1].get("alt_of") == steps[j]["id"]:
+            return j + 1 if executant == "human" else j
+        if j < len(steps) and steps[j].get("alt_of") == steps[i]["id"]:
+            return j + 1
+        return j
+
+    def opened_by_blocked(i):
+        return i < len(steps) and steps[i]["kind"] == "human-optional" and steps[i].get("open_if") == "blocked"
+
+    def landing(step_id, executant):  # a jump back to the AI alternative lands on the human one when the human is the executant
+        j = ids.index(step_id) + 1 if step_id in ids else len(steps)
+        return steps[j]["id"] if executant == "human" and j < len(steps) and steps[j].get("alt_of") == step_id else step_id
+
+    for i, s in enumerate(steps):
+        for executant in ("ai", "human"):
+            if s.get("loop_to"):
+                add(s, "loop", landing(s["loop_to"], executant))
+            rule = s.get("on_fail")
+            if rule:
+                add(s, "fail", landing(rule["to"], executant))
+            for r in s.get("on_reject", []):
+                add(s, "reject:" + r["label"], landing(r["to"], executant))
+            target = following(i, executant)
+            while opened_by_blocked(target):
+                target = following(target, executant)
+            for result in () if opened_by_blocked(i) else ("ok", "skip"):
+                add(s, result, DONE if s["kind"] == "end" or target >= len(steps) else ids[target])
+        if s.get("ask"):
+            add(s, "blocked", s["ask"])
+        if s["kind"] == "human-optional" and s.get("open_if") == "blocked" and s.get("loop_to"):
+            add(s, "answer", s["loop_to"])
+        rule = s.get("on_fail")
+        if rule:
+            gate = next((x["id"] for x in steps[i + 1:] if x["kind"] == "human-gate"), None)
+            add(s, "fail", (gate or WAIT) if rule.get("then") == "gate" else WAIT)
+    return edges
+
+
+def graph_problems(wfs):
+    """Invariants of every workflow as a graph: findings as (workflow, step, code, message)."""
+    found = []
+    for wid, wf in wfs.items():
+        steps = wf["steps"]
+        by_id = {s["id"]: i for i, s in enumerate(steps)}
+        edges = workflow_edges([s for s in steps])
+
+        def bad(step, code, msg):
+            found.append((wid, step["id"] if step else "", code, msg))
+
+        for i, s in enumerate(steps):
+            if s.get("alt_of") and by_id.get(s["alt_of"]) != i - 1:
+                bad(s, "alt-not-adjacent", f"`{s['id']}` is an alternative of `{s['alt_of']}`, which must be the step just before it")
+            for field, target in [("loop_to", s.get("loop_to")), ("on_fail.to", (s.get("on_fail") or {}).get("to"))] + \
+                    [(f"on_reject[{r['label']}]", r["to"]) for r in s.get("on_reject", [])]:
+                if target in by_id and by_id[target] >= i:
+                    bad(s, "forward-loop", f"{field} -> `{target}` does not go back")
+            rule = s.get("on_fail")
+            if rule and rule.get("then") not in ("gate", "wait"):
+                bad(s, "bad-then", f"on_fail.then is `{rule.get('then')}`: `gate` or `wait`")
+            if rule and rule.get("then") == "gate" and not any(x["kind"] == "human-gate" for x in steps[i + 1:]):
+                bad(s, "gate-missing", "on_fail.then `gate` but no human gate follows: the run would wait with no gate")
+            if s.get("ask"):
+                asked = steps[by_id[s["ask"]]] if s["ask"] in by_id else None
+                producers = {s["id"]} | {x["id"] for x in steps if x.get("alt_of") == s["id"]}
+                if asked is not None and asked.get("loop_to") not in producers:
+                    bad(s, "ask-not-returning", f"`{s['ask']}` loops to `{asked.get('loop_to')}`, not back to `{s['id']}` or its alternative")
+        reached, todo = set(), [steps[0]["id"]]
+        while todo:
+            cur = todo.pop()
+            if cur in reached or cur not in by_id:
+                continue
+            reached.add(cur)
+            todo += [t for (sid, _r), ts in edges.items() if sid == cur for t in ts if t not in (DONE, WAIT)]
+        for s in steps:
+            if s["id"] not in reached:
+                bad(s, "unreachable", "no ok/skip/loop/fail/reject/blocked path from the first step reaches it")
+        ends, grew = {s["id"] for s in steps if (s["id"], "ok") in edges and DONE in edges[(s["id"], "ok")]}, True
+        while grew:  # a step is safe when an ok/skip/answer path leads from it to the end of the run
+            grew = False
+            for (sid, result), ts in edges.items():
+                if sid not in ends and result in ("ok", "skip", "answer") and ts & ends:
+                    ends.add(sid)
+                    grew = True
+        for s in steps:
+            if s["id"] in reached and s["id"] not in ends:
+                bad(s, "no-path-to-end", "no ok path leads from this step to the end of the run")
+    by_judge = {}
+    for wf in wfs.values():
+        for s in wf["steps"]:
+            if s.get("judge"):
+                by_judge.setdefault(s["judge"], []).append(s["questions"])
+    for jid, qs in sorted(by_judge.items()):  # an included step (express runs the build's) shares its judge; the questions must be the same
+        if any(q != qs[0] for q in qs):
+            found.append(("", "", "ambiguous-judge", f"judge id {jid} is used with different questions: `pilot.py judge` finds only the first"))
+    return found
 
 
 def frontmatter(text):
@@ -81,6 +194,10 @@ class Linter:
         existing = {p.name for p in docs}
         consumers = skills + agents + docs
         cited = {}
+        for wf in load_pilot(self.root).load_workflows().values():
+            for step in wf["steps"]:
+                if step.get("task"):
+                    cited.setdefault(f"pilot-task-{step['task']}.md", set()).add(f"workflows/{wf['id']}.json")
         for p in consumers:
             for name in set(DOC_RE.findall(p.read_text())):
                 if name == p.name:
@@ -92,7 +209,7 @@ class Linter:
             if p.name.startswith(("pilot-task-", "pilot-link-")) and p.name not in cited:
                 self.add("error", "orphan-doc", p, "no skill, agent or doc cites it")
 
-    def check_agents(self, agents, docs):
+    def check_agents(self, agents, docs):  # the identity files: what a duties paragraph may and may not hold
         existing = {p.name for p in docs}
         for p in agents:
             body = p.read_text()
@@ -111,9 +228,120 @@ class Linter:
             for name in set(re.findall(r"pilot-task-[a-z0-9-]+\.md", body[:at])):
                 self.add("warning", "agent-duties", p, f"{name} is cited outside the duties paragraph (a persona carries identity only)")
 
+    def check_workflows(self, skills, agents, docs):
+        """The workflow data against the files it names: its own problems, the task docs, the personas and their duty lists, a skill per workflow."""
+        mod = load_pilot(self.root)
+        wfs = mod.load_workflows()
+        for prob in mod.workflow_problems(wfs) + mod.pattern_problems(*mod.load_raw()):
+            self.add("error", "workflow", "assets/workflows", json.dumps(prob, ensure_ascii=False))
+        existing, names = {p.name for p in docs}, {p.stem for p in agents}
+        duties = {}
+        for wid, wf in wfs.items():
+            for step in wf["steps"]:
+                if step.get("task") and f"pilot-task-{step['task']}.md" not in existing:
+                    self.add("error", "workflow", f"assets/workflows/{wid}.json", f"step {step['id']} names task {step['task']}, which has no doc")
+                for agent in step.get("agents", []):
+                    if f"pilot-{agent['persona']}" not in names:
+                        self.add("error", "workflow", f"assets/workflows/{wid}.json", f"step {step['id']} names persona {agent['persona']}, which has no file")
+                    elif step.get("task"):
+                        duties.setdefault(agent["persona"], set()).add(f"pilot-task-{step['task']}.md")
+        for p in agents:
+            persona = p.stem[len("pilot-"):]
+            listed = set(re.findall(r"pilot-task-[a-z0-9-]+\.md", p.read_text()[p.read_text().rfind("Your duties"):]))
+            if listed != duties.get(persona, set()):
+                self.add("error", "agent-duties", p, f"lists {sorted(listed - duties.get(persona, set())) or 'nothing extra'} not given to it by a workflow and misses "
+                         f"{sorted(duties.get(persona, set()) - listed) or 'nothing'}")
+        have = {p.parent.name for p in skills}
+        for wid in wfs:
+            if f"pilot-{wid}" not in have:
+                self.add("error", "workflow", f"assets/workflows/{wid}.json", f"no skill runs it (pilot-{wid})")
+        for name, meta in mod.MODULES.items():
+            for skill in meta["skills"]:
+                if skill not in have:
+                    self.add("error", "module", "scripts/pilot.py", f"module {name} lists skill {skill}, which does not exist")
+        try:
+            json.loads((self.root / "assets/formats.json").read_text())
+        except (OSError, ValueError) as err:
+            self.add("error", "formats", "assets/formats.json", str(err))
+
+    def check_runner_asks_the_human(self, skills):
+        """A run that waits for a human is shown to the human present, never answered elsewhere: the runner doc says how to handle
+        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; the `--resume` session check names the sessions tool and its statuses."""
+        mod = load_pilot(self.root)
+        runner = self.root / "assets/docs/pilot-link-runner.md"
+        text = runner.read_text() if runner.exists() else ""
+        if "ask_human" not in text or not re.search(r"SHOW it", text):
+            self.add("error", "ask-human", runner, "the runner doc must cite `ask_human` and tell to SHOW it to the present human")
+        for kind in ("question", "gate", "input", "discussion", "escalation"):
+            if not re.search(rf"\b{kind}\b", text.split("ask_human", 1)[-1][:700]):
+                self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
+        for word in ("get_session", "ARCHIVED", "RUNNING", "IDLE", "PENDING"):
+            if word not in text:
+                self.add("error", "ask-human", runner, f"the runner's `--resume` session check does not cite `{word}`")
+        if not re.search(r"state unknown: a session may already be running", text) or not re.search(r"only `ARCHIVED` or an explicit session-not-found", text):
+            self.add("error", "ask-human", runner, "the runner's `--resume` session check must go on only on `ARCHIVED` or an explicit session-not-found, and ask on any other error or no sessions tool (\"state unknown: a session may already be running\")")
+        if not re.search(r"CLAUDE_CODE_REMOTE_SESSION_ID", text):
+            self.add("error", "ask-human", runner, "the runner's `--resume` session check must say where this session's own id comes from")
+        for call in ("run answer", "run advance"):
+            if call not in text.split("ask_human", 1)[-1][:1500]:
+                self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")
+        for wid, wf in mod.load_workflows().items():
+            for step in wf["steps"]:
+                if step["kind"].startswith("human-") and step["kind"] not in mod.HUMAN_WAITS:
+                    self.add("error", "ask-human", f"assets/workflows/{wid}.json", f"step {step['id']} is a `{step['kind']}` the engine does not enter as a wait")
+
+    SESSION_KIND_READ = re.compile(r"\b(session|info|got|held|fresh|mine|sess)\w*(\[\"kind\"\]|\.get\(\"kind\"\))")
+
+    def check_engine_is_mode_independent(self):
+        """Only the execution-environment adapter of `pilot.py` (between its ADAPTER markers) may read a session's `kind`."""
+        path = self.root / "scripts/pilot.py"
+        text = path.read_text() if path.exists() else ""
+        outside = re.sub(r"# ---- ADAPTER:START.*?# ---- ADAPTER:END[^\n]*\n", "", text, flags=re.S)
+        if outside == text:
+            self.add("error", "adapter", path, "the session adapter block (ADAPTER:START ... ADAPTER:END) is missing")
+        for n, line in enumerate(outside.splitlines(), 1):
+            if self.SESSION_KIND_READ.search(line):
+                self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
+
+    def check_workflow_graph(self):
+        for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
+            self.add("error", "workflow-graph", f"assets/workflows/{wid}.json" if wid else "assets/workflows", f"[{code}] {step}: {msg}")
+
+    def check_run_calls(self, files):
+        """Every `pilot.py run <sub> …` a doc or skill tells to run names a real subcommand, its real flags, and (advance) a real result."""
+        parser = load_pilot(self.root).build_parser()
+        top = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+        subs = next(a for a in top["run"]._actions if isinstance(a, argparse._SubParsersAction)).choices
+        cited = set()
+        for p in files:
+            for sub, tail in RUN_CALL_RE.findall(p.read_text()):
+                if sub not in subs:
+                    self.add("error", "run-call", p, f"`pilot.py run {sub}` is not a subcommand of `pilot.py run`")
+                    continue
+                cited.add(sub)
+                flags = {o for a in subs[sub]._actions for o in a.option_strings}
+                for flag in re.findall(r"--[a-z][a-z-]*", tail):
+                    if flag not in flags:
+                        self.add("error", "run-call", p, f"`pilot.py run {sub}` has no {flag}")
+                if sub == "advance":
+                    for value in RESULT_RE.findall(tail):
+                        if value not in ("ok", "skip", "loop", "fail", "blocked", "reject:<label>") and not value.startswith("reject:"):
+                            self.add("error", "run-call", p, f"`run advance --result {value}` is not a result of the engine")
+        self.check_claude_run_list(subs)
+        for sub in sorted(set(subs) - cited):
+            self.add("error", "run-call", "assets/docs", f"`pilot.py run {sub}` exists but no skill or doc tells to run it")
+
+    def check_claude_run_list(self, subs):
+        """CLAUDE.md's `run (…)` list of the `pilot.py` paragraph names exactly the subcommands of `pilot.py run`."""
+        text = (self.root / "CLAUDE.md").read_text() if (self.root / "CLAUDE.md").exists() else ""
+        m = re.search(r"`run` \(([a-z, ]+)[:)]", text)
+        listed = set(re.split(r",\s*", m.group(1).strip())) if m else None
+        if listed is not None and listed != set(subs):
+            self.add("error", "run-call", "CLAUDE.md", f"lists the run commands {sorted(listed)} but `pilot.py run` has {sorted(subs)}")
+
     def check_labels(self, files):
         mod = load_pilot(self.root)
-        known = set(mod.REQUIRED_LABELS) | set(getattr(mod, "POC_OPEN", ()))
+        known = set(mod.required_labels())
         for p in files:
             for lab in sorted(set(LABEL_RE.findall(p.read_text()))):
                 if lab not in known:
@@ -146,8 +374,8 @@ class Linter:
         helper = self.root / ".claude/skills/pilot-help/SKILL.md"
         if helper.exists():
             text = helper.read_text()
-            start = text.find("three fixed categories")
-            end = text.find("For each command actually present", start)
+            start = text.find("in these categories")
+            end = text.find("Then the optional modules", start)
             if start >= 0 < end:
                 listed = set(re.findall(r"`(pilot-[a-z-]+)`", text[start:end]))
                 if listed != skill_names:
@@ -222,17 +450,22 @@ class Linter:
 
     def run(self):
         skills, agents, docs = self.files()
-        llm_read = skills + agents + [p for p in docs if "companion" not in p.name]
+        llm_read = skills + agents + docs
         self.check_frontmatter(skills, agents)
         self.check_doc_refs(skills, agents, docs)
         self.check_agents(agents, docs)
+        self.check_workflows(skills, agents, docs)
+        self.check_workflow_graph()
+        self.check_runner_asks_the_human(skills)
         self.check_labels(llm_read)
         self.check_commands(llm_read)
+        self.check_run_calls(llm_read)
         mentions = llm_read + [p for p in (self.root / "CLAUDE.md", self.root / "README.md") if p.exists()]
         self.check_named_lists(skills, agents, mentions)
         self.check_section_refs(llm_read)
         self.check_argument_hints(skills)
         self.check_templates()
+        self.check_engine_is_mode_independent()
         self.check_sizes(skills, agents, docs)
         self.check_claude_md(skills)
         return self.findings

@@ -40,7 +40,7 @@ class LintTests(unittest.TestCase):
         self.assertEqual(lint.Linter(REPO).run() and [f for f in lint.Linter(REPO).run() if f[0] == "error"], [])
 
     def test_missing_doc_reference(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t + "\nSee pilot-task-nope.md\n")
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nSee pilot-task-nope.md\n")
         self.assertTrue(self.errors("doc-ref"))
 
     def test_orphan_doc(self):
@@ -52,8 +52,17 @@ class LintTests(unittest.TestCase):
         self.assertTrue(self.errors("label"))
 
     def test_unknown_pilot_command(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t + "\nRun `python3 .pilot/pilot.py nope --x`.\n")
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nRun `python3 .pilot/pilot.py nope --x`.\n")
         self.assertTrue(self.errors("command"))
+
+    def test_a_pattern_parameter_a_workflow_forgets_or_nothing_uses(self):
+        import json
+        self.edit("assets/workflows/persona.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
+            "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
+        self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
+        for name in ("persona", "need", "express", "technical-frame", "design-system", "functional-frame", "user-flow", "proto"):
+            self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
+        self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 
     def test_a_count_of_personas_that_is_no_longer_true(self):
         self.edit("CLAUDE.md", lambda t: t.replace("the seven personas", "the six personas", 1))
@@ -64,25 +73,25 @@ class LintTests(unittest.TestCase):
         self.assertFalse(self.errors("named-list"))
 
     def test_the_help_lists_every_installed_skill_and_only_those(self):
-        self.edit(".claude/skills/pilot-help/SKILL.md", lambda t: t.replace("`pilot-auto`, `pilot-help`.", "`pilot-help`, `pilot-ghost`.", 1))
+        self.edit(".claude/skills/pilot-help/SKILL.md", lambda t: t.replace("`pilot-dashboard`, `pilot-help`.", "`pilot-dashboard`, `pilot-ghost`.", 1))
         messages = " ".join(f[3] for f in self.errors("named-list"))
         self.assertIn("pilot-ghost", messages)
-        self.assertIn("pilot-auto", messages)
+        self.assertIn("pilot-help", messages)
 
     def test_the_help_count_in_words_matches_its_lists(self):
-        self.edit(".claude/skills/pilot-help/SKILL.md", lambda t: t.replace("the fifteen", "the fourteen", 1))
+        self.edit(".claude/skills/pilot-help/SKILL.md", lambda t: t.replace("the seven personas", "the six personas", 1))
         self.assertTrue(self.errors("named-list"))
 
     def test_a_quoted_section_that_does_not_exist(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t + '\nSee `.pilot/pilot-process.md` §4 "A heading nobody wrote".\n')
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + '\nSee `.pilot/pilot-process.md` §4 "A heading nobody wrote".\n')
         self.assertTrue(self.errors("section-ref"))
 
     def test_a_quoted_section_that_exists_passes(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t + '\nSee `.pilot/pilot-process.md` §4 "Claim Protocol".\n')
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + '\nSee `.pilot/pilot-process.md` §4 "Claim, resume, pool".\n')
         self.assertFalse(self.errors("section-ref"))
 
     def test_a_flag_in_the_hint_that_exists_nowhere(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t.replace("argument-hint: \"", "argument-hint: \"[--nowhere-flag] ", 1))
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t.replace("argument-hint: \"", "argument-hint: \"[--nowhere-flag] ", 1))
         self.assertTrue(self.errors("argument-hint"))
 
     def test_agent_duty_missing(self):
@@ -90,12 +99,100 @@ class LintTests(unittest.TestCase):
         self.assertTrue(self.errors("agent-duties"))
 
     def test_skill_name_mismatch(self):
-        self.edit(".claude/skills/pilot-dev/SKILL.md", lambda t: t.replace("name: pilot-dev", "name: pilot-devx", 1))
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t.replace("name: pilot-build", "name: pilot-builder", 1))
         self.assertTrue(self.errors("frontmatter"))
 
     def test_unbalanced_marker(self):
         self.edit("assets/templates/CLAUDE.md.tmpl", lambda t: t.replace("<!-- PILOT:INTRO:END -->", "", 1))
         self.assertTrue(self.errors("marker"))
+
+    def graph(self, wid, mutate):
+        import json
+        wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
+        mutate(wfs[wid]["steps"])
+        return {f[2] for f in lint.graph_problems(wfs) if f[0] == wid}
+
+    def test_the_shipped_workflows_are_sound_graphs(self):
+        self.assertEqual(lint.graph_problems(lint.load_pilot(REPO).load_workflows()), [])
+
+    def test_an_ask_that_does_not_return_to_its_producer(self):
+        def mutate(steps):
+            next(s for s in steps if s["id"] == "ask")["loop_to"] = "audit"
+        self.assertIn("ask-not-returning", self.graph("need", mutate))
+
+    def test_an_alternative_ask_returns_to_the_producers_alternative(self):
+        self.assertFalse(self.graph("accept", lambda steps: None))  # run-ai asks, `ask` loops to run-human (alt_of run-ai)
+
+    def test_a_step_no_edge_reaches_and_a_step_that_cannot_end(self):
+        def island(steps):
+            next(s for s in steps if s["id"] == "challenge")["open_if"] = "blocked"  # opened only by `blocked`, but nobody asks it
+        self.assertIn("unreachable", self.graph("need", island))
+
+        def stuck(steps):
+            del next(s for s in steps if s["id"] == "ask")["loop_to"]  # a question that can never be answered back to its producer
+        self.assertIn("no-path-to-end", self.graph("need", stuck))
+
+    def test_a_dangling_forward_or_gateless_failure_target(self):
+        def forward(steps):
+            next(s for s in steps if s["id"] == "validate")["on_fail"]["to"] = "gate"
+        self.assertIn("forward-loop", self.graph("need", forward))
+        def gateless(steps):
+            steps[:] = [s for s in steps if s["kind"] != "human-gate"]
+        self.assertIn("gate-missing", self.graph("functional-frame", gateless))
+        def then(steps):
+            next(s for s in steps if s["id"] == "validate")["on_fail"]["then"] = "nowhere"
+        self.assertIn("bad-then", self.graph("need", then))
+
+    def test_a_judge_id_shared_by_different_questions(self):
+        import json
+        wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
+        next(s for s in wfs["express"]["steps"] if s["id"] == "build-judge")["questions"] = []
+        self.assertIn("ambiguous-judge", {f[2] for f in lint.graph_problems(wfs)})
+
+    def test_a_run_call_with_an_unknown_subcommand_flag_or_result(self):
+        for text in ("`python3 .pilot/pilot.py run nope 1`", "`pilot.py run answer <run> --txt X`", "`pilot.py run advance <run> --result maybe`",
+                     "`pilot.py run advance <run> --questio X`"):
+            self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
+            self.assertTrue(self.errors("run-call"), text)
+            shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        for text in ("`pilot.py run advance <run> --result blocked --question TEXT`", "`pilot.py run advance <run> --result reject:<label>`"):
+            self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
+            self.assertFalse(self.errors("run-call"), text)
+
+    def test_the_runner_must_tell_to_show_ask_human_to_the_present_human(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("ask_human", "ask_somebody"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("SHOW it", "Mention it"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`pilot.py run answer <run> --text …` for a question, ", "", 1))
+        self.assertTrue(self.errors("ask-human"))
+
+    def test_the_runner_keeps_the_resume_session_check(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("get_session", "the sessions tool"))
+        self.assertTrue(self.errors("ask-human"))
+
+    def test_the_runner_resume_check_asks_when_the_session_state_is_unknown(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("state unknown: a session may already be running", "go on"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("only `ARCHIVED` or an explicit session-not-found", "`ARCHIVED`, not found or any error"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("CLAUDE_CODE_REMOTE_SESSION_ID", "THE_ID"))
+        self.assertTrue(self.errors("ask-human"))
+
+    def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
+        self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
+        self.assertTrue(self.errors("adapter"))
+
+    def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
+        self.edit("CLAUDE.md", lambda t: t.replace("advance, answer, park, restore, resume", "advance, resume", 1))
+        self.assertTrue(self.errors("run-call"))
+
+    def test_the_repo_has_no_warning_either(self):
+        self.assertEqual(lint.Linter(REPO).run(), [])  # sizes of the LLM-read files, orphans, unlisted skills
 
 
 class HookTests(unittest.TestCase):

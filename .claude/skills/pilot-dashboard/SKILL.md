@@ -1,14 +1,14 @@
 ---
 name: pilot-dashboard
-description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — tickets by phase, each role's queue, the workflow of the tickets with the time spent in each stage, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it, records dashboardUrl in .pilot/state.json and seeds the ticket snapshot; run again to republish at the same address with the data kept (/pilot-update runs it with --refresh); --refresh re-reads tickets, wiki and architecture and prunes obsolete events. Run only when asked: it publishes a page. Needs the Artifact tool."
+description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — tickets by status, each role's queue, the workflow runs of the tickets with the time spent in each stage, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it, records dashboardUrl in .pilot/state.json and seeds the ticket snapshot; run again to republish at the same address with the data kept (/pilot-update runs it with --refresh); --refresh re-reads tickets, wiki and architecture and prunes obsolete events. Run only when asked: it publishes a page. Needs the Artifact tool."
 argument-hint: "[--refresh]"
 disable-model-invocation: true
 ---
 
 # PILOT dashboard — `pilot-dashboard`
 
-Not one of the five phases. One private Artifact per project; `.pilot/state.json` holds its
-address. The phase skills push live events to it (`.pilot/pilot-link-dashboard.md`).
+One private Artifact per project; `.pilot/state.json` holds its
+address. The workflow runs push live events to it (`.pilot/pilot-link-dashboard.md`).
 
 ## Source
 
@@ -44,9 +44,9 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
      read, or the read says the current user can't edit it (only its owner or an editor can
      republish), stop and say so — never create a second artifact for the project.
 
-   Capabilities, always the full set and nothing else (no connector): `db` with rules
+   Capabilities, always the full set and nothing else: `db` with rules
    `snapshots` (read `view`, write `admin`), `design`, `wiki`, `architecture`, `protos`, `protoHtml`, `flowRuns` and `events` (read `view`, write
-   `interact`).
+   `interact`), and `mcp` with `{servers: [{server: "Claude Code Remote", tools: ["get_session"]}]}` (the page asks whether the viewer's own sessions are alive; it works without).
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries each ticket's stage history and the project's

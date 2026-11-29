@@ -1,0 +1,461 @@
+{
+ "id": "accept",
+ "title": "Recette",
+ "category": "run",
+ "contract": {
+  "consumes": [
+   "merged"
+  ],
+  "produces": [
+   "done",
+   "ready"
+  ]
+ },
+ "steps": [
+  {
+   "id": "eligibility",
+   "n": "1",
+   "kind": "check",
+   "title": "Eligibility",
+   "actor": "Script",
+   "check": "accept.eligibility",
+   "in": [
+    [
+     "TICKET",
+     "Ticket input: the merged story (or the technical ticket), with its criteria"
+    ],
+    [
+     "WIKI",
+     "User flow input: the user flow to verify, with its expected steps"
+    ],
+    [
+     "WIKI",
+     "Criteria input: the criteria of a need entry, to reproduce a reported defect"
+    ],
+    [
+     "REPORT",
+     "If the Recette comes from a report: its steps and the version where the defect was seen"
+    ],
+    [
+     "WIKI GLOBAL",
+     "Persona, if any"
+    ],
+    [
+     "CODE",
+     "Environment deployed from main, and its version"
+    ],
+    [
+     "TEXT",
+     "Requested executor: human or AI"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "The deployed version contains the story's merge, tasks included (or, for a report, the version where the defect was seen or a newer one), the environment is healthy, the persona exists, the executor is allowed: human required if a criterion is marked by: human"
+    ],
+    [
+     "RECORD",
+     "Recette open, status in progress"
+    ]
+   ]
+  },
+  {
+   "id": "plan-cases",
+   "n": "2",
+   "kind": "agent",
+   "title": "Plan preparer",
+   "actor": "AI",
+   "agents": [
+    {
+     "persona": "qa"
+    }
+   ],
+   "task": "recipe-plan",
+   "in": [
+    [
+     "CRITERIA",
+     "The ticket's criteria. Or the user flow's expected steps"
+    ],
+    [
+     "WIKI GLOBAL",
+     "Persona, if any"
+    ]
+   ],
+   "out": [
+    [
+     "TEST",
+     "Test plan: one case per criterion or step, with the observable expectation and the persona's own way of playing it"
+    ]
+   ]
+  },
+  {
+   "id": "check",
+   "n": "3",
+   "kind": "check",
+   "title": "Code checks",
+   "actor": "Script",
+   "check": "accept.check",
+   "in": [
+    [
+     "TEST",
+     "Test plan"
+    ],
+    [
+     "CRITERIA",
+     "Criteria or steps"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Each case tied to its source, observable expectation, no case without a source, no criterion without a case"
+    ]
+   ],
+   "on_fail": {
+    "to": "plan-cases",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "judge",
+   "n": "4",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, two fixed questions, citation required",
+   "task": "judge",
+   "judge": "accept.judge",
+   "questions": [
+    {
+     "q": "Does each case express its criterion, no more, no less?",
+     "fail_on": "no"
+    },
+    {
+     "q": "Does the persona change the way of playing without changing the expectation?",
+     "fail_on": "yes"
+    }
+   ],
+   "in": [
+    [
+     "CRITERIA",
+     "Criteria or steps"
+    ],
+    [
+     "TEST",
+     "Test plan"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no: does each case express its criterion, no more, no less? does the persona change the way of playing without changing the expectation?"
+    ]
+   ],
+   "on_fail": {
+    "to": "plan-cases",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "run-ai",
+   "n": "5",
+   "kind": "agent",
+   "title": "AI execution",
+   "actor": "If the executor is the AI: a replayer in a browser, on the environment",
+   "agents": [
+    {
+     "persona": "qa",
+     "when": "in a browser"
+    }
+   ],
+   "task": "recipe-run",
+   "ask": "ask",
+   "in": [
+    [
+     "TEST",
+     "Test plan"
+    ],
+    [
+     "WIKI GLOBAL",
+     "Persona, if any"
+    ],
+    [
+     "CODE",
+     "Environment deployed from main"
+    ]
+   ],
+   "out": [
+    [
+     "PROOF",
+     "Recording or capture per case"
+    ],
+    [
+     "REPORT",
+     "Result per case: ok or ko"
+    ]
+   ]
+  },
+  {
+   "id": "run-human",
+   "n": "5bis",
+   "kind": "human-start",
+   "title": "Guided execution",
+   "actor": "If the executor is human: human F or T, guided by an AI",
+   "agents": [
+    {
+     "persona": "qa",
+     "when": "guides the human case by case"
+    }
+   ],
+   "task": "recipe-guide",
+   "in": [
+    [
+     "TEST",
+     "Test plan, presented case by case"
+    ],
+    [
+     "WIKI GLOBAL",
+     "Persona, if any"
+    ],
+    [
+     "CODE",
+     "Environment deployed from main"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Result per case: ok or ko, with comment"
+    ],
+    [
+     "PROOF",
+     "Optional capture"
+    ],
+    [
+     "VALIDATION",
+     "Its verdict is the validation: it also settles the hypotheses at the end of the session. No gate afterwards"
+    ]
+   ],
+   "alt_of": "run-ai"
+  },
+  {
+   "id": "ask",
+   "n": "6",
+   "kind": "human-optional",
+   "title": "AI executant's question",
+   "actor": "The human running the Recette, only if the AI executant is blocked: they take over from this step with the answer",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options with their effect and cost, the recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, kept in the run. The human executant continues at the next step, on the cases already planned"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "run-human"
+  },
+  {
+   "id": "dossier",
+   "n": "7",
+   "kind": "check",
+   "title": "Case file",
+   "actor": "Script",
+   "check": "accept.dossier",
+   "in": [
+    [
+     "PROOF",
+     "Proofs, or the human executor's comments"
+    ],
+    [
+     "REPORT",
+     "Results"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "One-page case file: a result and a proof or comment per case, tested version, hashes of the reference and of the persona"
+    ]
+   ],
+   "on_fail": {
+    "to": "run-ai",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "judge-2",
+   "n": "8",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI executor only. AI, fixed question, citation required",
+   "task": "judge",
+   "judge": "accept.judge-2",
+   "questions": [
+    {
+     "q": "For each case, does the proof show the described behavior?",
+     "fail_on": "no"
+    }
+   ],
+   "in": [
+    [
+     "CRITERIA",
+     "Criteria or steps"
+    ],
+    [
+     "PROOF",
+     "Proofs"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no: for each case, does the proof show the described behavior?"
+    ]
+   ],
+   "on_fail": {
+    "to": "run-ai",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "gate",
+   "n": "9",
+   "kind": "human-gate",
+   "title": "Gate · Validation",
+   "actor": "AI executor only. Human F (functional ticket, user flow) or human T (technical ticket)",
+   "in": [
+    [
+     "REPORT",
+     "One-page case file"
+    ],
+    [
+     "PROOF",
+     "Proofs"
+    ],
+    [
+     "TEXT",
+     "Hypotheses declared by the Build, read from the ticket"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Validated case file. Each hypothesis is accepted or rejected"
+    ],
+    [
+     "TEXT",
+     "For a user flow: each gap is qualified, bug or wrong expectation"
+    ],
+    [
+     "TEXT",
+     "Or insufficient proof: the Recette is replayed"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "execution",
+     "to": "run-ai"
+    }
+   ]
+  },
+  {
+   "id": "record",
+   "n": "10",
+   "kind": "end",
+   "title": "Record",
+   "in": [
+    [
+     "VALIDATION",
+     "The human's verdict: the executor's, or the gate's"
+    ]
+   ],
+   "out": [
+    [
+     "RECORD",
+     "Appended to the history, never modified: target, version, date, persona (or none), executor, validated_by, result per case, hashes"
+    ],
+    [
+     "TICKET",
+     "If ko or hypothesis rejected: correction tickets created by script, referencing the failed criteria. Dependent tickets are marked \"on dependency in gap\""
+    ],
+    [
+     "TICKET",
+     "If ok: the story is closed by script, and its epic when all its stories are"
+    ],
+    [
+     "WIKI",
+     "Gap qualified as wrong expectation, or user flow bug with no matching criterion: entry to reframe (Need workflow)"
+    ],
+    [
+     "LOG",
+     "Hypothesis accepted: recorded in the entry's log (functional ticket) or in the ADR (technical ticket)"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "A merged story to recette (all its tasks merged), a merged technical ticket, a user flow to verify, or a report qualified \"gap\": launched by hand."
+   ],
+   [
+    "Target",
+    "An environment deployed from main, at a version. For a story, the version must contain the merge of all its tasks. No per-PR preview."
+   ],
+   [
+    "Choice at entry",
+    "The reference (story, technical ticket, user flow, or criteria of a need entry to reproduce a reported defect), an optional persona, and the executor: human or AI. The person who launches the Recette chooses, with a project-level default."
+   ],
+   [
+    "Produces",
+    "A Recette record and, if ko, correction tickets."
+   ],
+   [
+    "Human",
+    "Human F for a functional ticket or a user flow, human T for a technical ticket."
+   ]
+  ],
+  "notes": [
+   [
+    "We test main",
+    "The environment is deployed from main, at the version that contains the merge. A Recette is therefore always after the merge. A failure finds the code already on main: the fix goes forward, through a ticket."
+   ],
+   [
+    "Derived marks",
+    "Recetted: the last record on the criterion is ok and the criterion's hash has not changed. In gap: the last is ko. The date of the last success is read from the history. Nothing is written in the entry."
+   ],
+   [
+    "Human or AI",
+    "With an AI executor, the human gate validates the case file. With a human executor, there is no gate: their verdict is the validation. A criterion marked \"judgment\" requires human execution for that criterion."
+   ],
+   [
+    "The persona steers, it does not change the verdict",
+    "For a ticket, a persona decides how to play the criteria. For a user flow, the flow's personas are played. Personas and user flows are created in the Personas and user flows workflow."
+   ],
+   [
+    "Recette of an express",
+    "Same rules as the others: project default executor, human gate if the executor is the AI."
+   ],
+   [
+    "Sole source of correction tickets",
+    "Every correction ticket is created by a Recette, including for a reported defect. It therefore always has a record behind it: version, executor, proof."
+   ],
+   [
+    "Attributing a failure",
+    "If several tickets are merged before the Recette of one of them, the case file notes the tested version and the correction ticket references the merges concerned."
+   ]
+  ],
+  "lede": "A Recette verifies on main, by a human or an AI, that a merged story, a merged technical ticket or a user flow behaves as described. It leaves a record, from which the \"recetted\" and \"in gap\" marks derive.",
+  "eyebrow": "Run · Recette (QA)"
+ }
+}

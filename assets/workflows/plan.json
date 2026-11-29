@@ -1,0 +1,524 @@
+{
+ "id": "plan",
+ "title": "Plan",
+ "category": "run",
+ "contract": {
+  "consumes": [
+   "to-plan"
+  ],
+  "claims": "planning",
+  "produces": [
+   "planned",
+   "ready"
+  ],
+  "resumable": [
+   "planning"
+  ]
+ },
+ "steps": [
+  {
+   "id": "eligibility",
+   "n": "1",
+   "kind": "check",
+   "title": "Eligibility",
+   "actor": "Script, entry 1 only",
+   "check": "plan.eligibility",
+   "in": [
+    [
+     "TICKET",
+     "Entry 1: the epic or story"
+    ],
+    [
+     "WIKI",
+     "The entries of its stories"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Epic or story ready to design (and all its stories), entries ready, criteria valid, no design in progress on any"
+    ],
+    [
+     "TICKET",
+     "Status of the epic or story: in design"
+    ],
+    [
+     "WIKI",
+     "Status of each entry: in design"
+    ]
+   ]
+  },
+  {
+   "id": "orientation",
+   "n": "2",
+   "kind": "human-start",
+   "title": "Direction",
+   "actor": "Human T",
+   "in": [
+    [
+     "WIKI",
+     "Entry 1: the epic or story, its need entries, intents and criteria"
+    ],
+    [
+     "TEXT",
+     "Entry 2: the technical need, in their words"
+    ],
+    [
+     "REPORT",
+     "Entry 2, if applicable: the drift spotted by monitoring"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Direction: constraints, preferences, leads, or the explicit statement \"no direction\". Human T writes it themselves, no default. Entry 2: adds what must remain true after the change"
+    ]
+   ]
+  },
+  {
+   "id": "audit",
+   "n": "3",
+   "kind": "agent",
+   "title": "Auditor",
+   "actor": "AI: a single auditor, who holds the discussion with the human",
+   "agents": [
+    {
+     "persona": "architect"
+    },
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "audit",
+   "in": [
+    [
+     "WIKI",
+     "Need entries (entry 1)"
+    ],
+    [
+     "TEXT",
+     "Direction"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "Overview and guidelines, plus the ADRs whose scope overlaps the need's. Selected by script, index first"
+    ],
+    [
+     "CODE",
+     "Structure and areas touched"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Delta: overlaps, contradicts, hole, code areas touched, estimated extra cost."
+    ],
+    [
+     "SCOPE",
+     "Proposed technical scope for each ticket (story or task). The functional scope comes from the need entry"
+    ]
+   ]
+  },
+  {
+   "id": "challenge",
+   "n": "4",
+   "kind": "human-optional",
+   "title": "Challenge",
+   "actor": "Human T, opened by script only if the delta is not empty or the extra cost exceeds the threshold",
+   "in": [
+    [
+     "REPORT",
+     "The delta, short and in fixed form"
+    ],
+    [
+     "TEXT",
+     "On request: a question to the auditor about a line of the delta"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Keeps or modifies the direction"
+    ],
+    [
+     "TEXT",
+     "Revised direction, back to the audit"
+    ],
+    [
+     "QUESTION",
+     "If extra cost or impossible criterion: card with costed options for human F, entry at status to reframe"
+    ],
+    [
+     "REPORT",
+     "The auditor's answer, read-only, quoting the entry concerned. It modifies no document: only a revised intent has an effect"
+    ]
+   ],
+   "open_if": "delta-not-empty-or-overcost",
+   "loop_to": "audit"
+  },
+  {
+   "id": "write",
+   "n": "5",
+   "kind": "agent",
+   "title": "Writer",
+   "actor": "AI",
+   "agents": [
+    {
+     "persona": "architect",
+     "when": "the ADRs and the scopes"
+    },
+    {
+     "persona": "techlead",
+     "when": "the split and the tickets"
+    }
+   ],
+   "task": "write-plan",
+   "ask": "ask",
+   "in": [
+    [
+     "WIKI",
+     "Need entries"
+    ],
+    [
+     "TEXT",
+     "Direction"
+    ],
+    [
+     "REPORT",
+     "Delta"
+    ],
+    [
+     "SCOPE",
+     "Proposed technical scope"
+    ],
+    [
+     "TEXT",
+     "In later rounds: human T's answer, or their feedback from the gate"
+    ]
+   ],
+   "out": [
+    [
+     "ADR",
+     "Local ADRs, status proposed, with their scope. Entry 2: also carries the why of the need, lacking a wiki entry"
+    ],
+    [
+     "CRITERIA",
+     "Entry 2 only: technical criteria carried by the tickets (non-regression, verifiable invariant)"
+    ],
+    [
+     "TICKET",
+     "Proposed split: each story as is, or split into tasks only if necessary. For each ticket: criteria, linked decisions, dependencies, scope"
+    ],
+    [
+     "TEXT",
+     "Hypotheses made: each point where it chose a default value (a technical choice, a split, a scope), with the question it would have asked and its default value. It continues with that value"
+    ],
+    [
+     "QUESTION",
+     "Only if a point blocks it: see the next step"
+    ]
+   ]
+  },
+  {
+   "id": "ask",
+   "n": "6",
+   "kind": "human-optional",
+   "title": "Writer's question",
+   "actor": "Human T, only if the writer is blocked: answers its question",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options, the writer's recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the writer: it resumes"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write"
+  },
+  {
+   "id": "validate",
+   "n": "7",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "pm",
+     "when": "entry 1: the criteria are covered, the need is not distorted"
+    },
+    {
+     "persona": "dev",
+     "when": "entry 2: the ADRs are applicable, the tasks autonomous"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "WIKI",
+     "Entry 1: need entries"
+    ],
+    [
+     "TEXT",
+     "Entry 2: the technical need and its why"
+    ],
+    [
+     "ADR",
+     "Local ADRs"
+    ],
+    [
+     "TICKET",
+     "Proposed tickets"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique. Entry 1: are the criteria covered, is the need distorted? Entry 2: are the ADRs applicable, the tasks autonomous?"
+    ]
+   ],
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "check",
+   "n": "8",
+   "kind": "check",
+   "title": "Code checks",
+   "actor": "Script",
+   "check": "plan.check",
+   "in": [
+    [
+     "ADR",
+     "Local ADRs"
+    ],
+    [
+     "TICKET",
+     "Proposed tickets"
+    ],
+    [
+     "WIKI",
+     "Need entries, for their criteria"
+    ],
+    [
+     "CODE",
+     "Code structure, to measure the reading size of each task"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Valid schema, scopes from the vocabulary, each criterion (of each entry of the story, or carried by the task) in exactly one ticket, the story or one of its tasks, dependencies without cycle, cited ADRs exist, no scope overlap with an accepted ADR without \"replaces\". Direction present, or \"no direction\" declared by human T. Each criterion linked to at least one decision. Each task carries at least one verifiable criterion. Two tasks with overlapping scopes are linked by a dependency. The reading size of each task (scope, ADR, criteria) fits under the project threshold. A story is split only if it exceeds this threshold"
+    ]
+   ],
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "judge",
+   "n": "9",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, fixed questions, citation required",
+   "task": "judge",
+   "judge": "plan.judge",
+   "questions": [
+    {
+     "q": "Does a local ADR contradict a criterion?",
+     "fail_on": "yes"
+    },
+    {
+     "q": "Does the decision linked to a criterion really cover it?",
+     "fail_on": "no"
+    },
+    {
+     "q": "Does a visible behavior change?",
+     "fail_on": "yes",
+     "when": "entry-2"
+    }
+   ],
+   "in": [
+    [
+     "WIKI",
+     "Need entries"
+    ],
+    [
+     "TICKET",
+     "Tickets"
+    ],
+    [
+     "ADR",
+     "Local ADRs"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no: does a local ADR contradict a criterion? does the decision linked to a criterion really cover it? Entry 2: does a visible behavior change? If so, switch to the Need workflow"
+    ]
+   ],
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "gate",
+   "n": "10",
+   "kind": "human-gate",
+   "title": "Gate · Review",
+   "actor": "Human T",
+   "in": [
+    [
+     "ADR",
+     "Local ADRs"
+    ],
+    [
+     "TICKET",
+     "Proposed tickets"
+    ],
+    [
+     "SCOPE",
+     "Proposed scopes"
+    ],
+    [
+     "TEXT",
+     "Hypotheses made by the writer, with their default value"
+    ],
+    [
+     "REPORT",
+     "Code checks and judge, all green"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "ADRs at status accepted, tickets and scopes validated, tickets created at status ready"
+    ],
+    [
+     "TEXT",
+     "Or back to the writer if wording, split or a hypothesis must be corrected, or to the direction if the substance"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "execution",
+     "to": "write"
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "n": "11",
+   "kind": "end",
+   "title": "Designed",
+   "in": [
+    [
+     "VALIDATION",
+     "Gate passed"
+    ]
+   ],
+   "out": [
+    [
+     "ADR",
+     "Local ADRs in architecture/"
+    ],
+    [
+     "TICKET",
+     "An unsplit story is built as is. Otherwise its tasks, thin sub-issues: criteria, decisions, dependencies, scope"
+    ],
+    [
+     "TICKET",
+     "Entry 1 only: an unsplit story moves to ready, for the Build. A split story moves to designed, and its tasks are ready. The epic moves to designed when all its stories are. Statuses derived by script"
+    ],
+    [
+     "WIKI",
+     "Entry 1 only: status designed for each entry of the epic or story"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "Entry 1: an epic or a story at status \"ready to design\" (Need workflow). A story groups one or more wiki entries that go together; an epic groups stories. Entry 2: a technical need expressed directly by human T (debt, migration, remediation, drift fix), a report qualified \"technical defect\", or the catch-up of a provisional express decision, without a wiki entry."
+   ],
+   [
+    "Produces",
+    "Accepted local ADRs and ready tickets: each story as is, or its tasks if it was split. For entry 1, the epic or story and its entries move to status designed."
+   ],
+   [
+    "Human",
+    "Human T. Human F is consulted only if a criterion is impossible or too costly, or if a technical need changes a visible behavior."
+   ]
+  ],
+  "notes": [
+   [
+    "When the challenge opens",
+    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+   ],
+   [
+    "What blocks the writer",
+    "A point is blocking when a choice is covered by no decision or guideline, and its options differ in effect or cost. The writer then asks a question, with the options and its recommendation. Everything else becomes a hypothesis made, visible at the gate."
+   ],
+   [
+    "The writer proceeds, the human decides at the gate",
+    "Without a block, the writer continues and the checks chain. Human T is asked before the gate only if a point blocks the writer. At the gate, they can send everything back to the writer. No maximum number of rounds."
+   ],
+   [
+    "Epic, story, task",
+    "Human F decides in Need which entries go together (a story) and which stories group (an epic). Plan takes an already-formed epic or story, and does not re-split it functionally. It creates tasks only if the story does not fit as is. A single gate validates the whole."
+   ],
+   [
+    "When to split a story into tasks",
+    "A task must be verifiable alone, mergeable alone and fit in one working context. It is not a matter of effort, and a script measures it: at least one criterion per task, a dependency between overlapping scopes, a reading size under the threshold. If the story already meets these three conditions, it is built as is. If it cannot be split without breaking functional meaning, that is a question to human F, who can split the story in Need."
+   ],
+   [
+    "Mandatory direction, no default",
+    "The step is not skipped: human T gives a direction, or states themselves that none is needed. Silence does not mean \"no direction\"."
+   ],
+   [
+    "Local ADRs only here",
+    "The technical frame produces only guidelines. A local ADR is born in this design, for a story or an epic, or for a technical need."
+   ],
+   [
+    "One validator per entry",
+    "The PM validates entry 1, the only one with a functional need to protect. The Dev validates entry 2: both leads are of the same technical side, and the dev will implement. What the code measures (size, autonomy, criteria coverage) is not asked again of the validator."
+   ],
+   [
+    "The audit reads the code",
+    "Unlike the technical frame, splitting and dependencies require seeing where the need touches the code."
+   ],
+   [
+    "Entry 2 without wiki",
+    "The local ADR is the trace of the technical need, with its why. No need entry is created, since human T is the source."
+   ],
+   [
+    "Promotion",
+    "A repeated local ADR becomes a candidate for the Technical frame workflow, detected by its monitoring."
+   ],
+   [
+    "Verification of a local ADR",
+    "It is carried by the tests of its tickets' criteria, unlike a cross-cutting ADR that has its own rule."
+   ],
+   [
+    "The only way back to the functional side",
+    "An extra cost or impossible criterion sends the entry back to human F, with the costed options."
+   ]
+  ],
+  "lede": "A need, functional or technical, is translated into local technical decisions and buildable tickets. Splitting into tasks happens here, only if necessary, because it depends on the code.",
+  "eyebrow": "Run · plan, functional or technical need"
+ }
+}

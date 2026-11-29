@@ -1,0 +1,515 @@
+{
+ "id": "design-system",
+ "title": "Design system",
+ "category": "admin",
+ "pattern": "document",
+ "params": {
+  "start_in": [
+   [
+    "TEXT",
+    "The design need, in their words"
+   ],
+   [
+    "REPORT",
+    "If it comes from a prototype: the list of elements outside the design system decided \"to integrate\""
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "Design intent"
+   ]
+  ],
+  "lead": "designer",
+  "audit_in": [
+   [
+    "TEXT",
+    "Design intent"
+   ],
+   [
+    "DESIGN",
+    "Existing design system: named values (tokens), components, usage rules. Selected by script, index first"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Vision, functional guidelines, vocabulary, personas including their accessibility needs"
+   ]
+  ],
+  "audit_out": [
+   [
+    "REPORT",
+    "Delta: overlaps, contradicts, component duplicate, gap with the vision, principles or vocabulary (flagged, never blocking), hole, existing components and screens touched"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+   ]
+  ],
+  "write": "build",
+  "write_title": "Designer",
+  "write_actor": "AI, with its design-system writing instruction",
+  "write_task": "write-design-system",
+  "write_in": [
+   [
+    "TEXT",
+    "Design intent"
+   ],
+   [
+    "REPORT",
+    "Delta"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ]
+  ],
+  "write_out": [
+   [
+    "DESIGN",
+    "Proposed entry in fixed format: named values called tokens (color, typography, spacing, radius), component with its states, or usage rule, with what it replaces"
+   ],
+   [
+    "PROTO",
+    "Demo page: each component in each of its states"
+   ]
+  ],
+  "validator": "architect",
+  "validate_in": [
+   [
+    "TEXT",
+    "Design intent"
+   ],
+   [
+    "DESIGN",
+    "Proposed entry"
+   ]
+  ],
+  "check_in": [
+   [
+    "DESIGN",
+    "Proposed entry"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "Valid schema, scope from the vocabulary, AA contrast computed for each color pair, complete light and dark themes, referenced tokens exist, each component declares all states required by its category, no duplicate name or value, naming respected"
+   ]
+  ],
+  "judge_actor": "AI, fixed question, citation required",
+  "judge_questions": [
+   {
+    "q": "Does the component duplicate, by its function, an existing one?",
+    "fail_on": "yes"
+   }
+  ],
+  "judge_in": [
+   [
+    "TEXT",
+    "Design intent"
+   ],
+   [
+    "DESIGN",
+    "Proposed entry"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no: does the component duplicate, by its function, an existing one?"
+   ]
+  ],
+  "gate_title": "Gate 1 · Review",
+  "gate_in": [
+   [
+    "DESIGN",
+    "Proposed entry"
+   ],
+   [
+    "PROTO",
+    "Demo page"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ],
+   [
+    "REPORT",
+    "Code checks and judge, all green"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Text, demo and scope validated. The entry stays proposed until the code and the rule are merged"
+   ],
+   [
+    "TEXT",
+    "Or changes: back to the intent"
+   ]
+  ]
+ },
+ "steps": [
+  {
+   "id": "theme",
+   "kind": "check",
+   "title": "Theme generation",
+   "actor": "Script",
+   "check": "design-system.theme",
+   "action": true,
+   "in": [
+    [
+     "DESIGN",
+     "Validated entry"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "Theme files generated from the entry: tokens, light and dark themes. Never written or modified by hand"
+    ]
+   ],
+   "on_fail": {
+    "to": "build",
+    "max": 2,
+    "then": "gate"
+   },
+   "after": "gate"
+  },
+  {
+   "id": "implement",
+   "kind": "agent",
+   "title": "Implementer",
+   "actor": "AI",
+   "agents": [
+    {
+     "persona": "dev"
+    }
+   ],
+   "task": "implement-design-system",
+   "ask": "ask",
+   "in": [
+    [
+     "DESIGN",
+     "Validated entry"
+    ],
+    [
+     "CODE",
+     "Generated theme"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "Interface guidelines and tooling: component library, token format"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "Components, per the technical frame's choices, using only the generated theme's tokens"
+    ],
+    [
+     "RULE",
+     "\"Tokens only\": no color, spacing or typography value hard-coded in the screens, limited to the scope"
+    ],
+    [
+     "TEST",
+     "Examples that must pass and that must fail, including a detected hard-coded value"
+    ]
+   ]
+  },
+  {
+   "id": "ask",
+   "kind": "human-optional",
+   "title": "Implementer's question",
+   "actor": "Human F or T, only if the implementer is blocked: answers its question",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options with their effect and cost, the recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, recorded in the design system's documents. Implementation resumes"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "implement"
+  },
+  {
+   "id": "validate-2",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "DESIGN",
+     "Validated entry"
+    ],
+    [
+     "CODE",
+     "Components"
+    ],
+    [
+     "RULE",
+     "The rule"
+    ],
+    [
+     "TEST",
+     "Examples"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique: do the components respect the entry, and does the rule do what it says?"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "check-2",
+   "kind": "check",
+   "title": "Code checks and case file",
+   "actor": "Script",
+   "check": "design-system.check-2",
+   "in": [
+    [
+     "RULE",
+     "The rule"
+    ],
+    [
+     "TEST",
+     "Examples"
+    ],
+    [
+     "CODE",
+     "Current theme, components and screens"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Build green, theme identical to the one the script produces, automatic accessibility, each rule tied to a statement, examples ok, non-empty rule"
+    ],
+    [
+     "REPORT",
+     "One-page case file: existing screens still using hard-coded values, components without a covered state"
+    ],
+    [
+     "PROOF",
+     "Captures of each component, in each theme and each state"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "judge-2",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, fixed question, citation required",
+   "task": "judge",
+   "judge": "design-system.judge-2",
+   "questions": [
+    {
+     "q": "Does each capture show the described component in the announced state?",
+     "fail_on": "no"
+    }
+   ],
+   "in": [
+    [
+     "DESIGN",
+     "Validated entry"
+    ],
+    [
+     "PROOF",
+     "Captures"
+    ],
+    [
+     "RULE",
+     "The rule and its examples"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no: does each capture show the described component in the announced state?"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "pr-ci",
+   "kind": "check",
+   "title": "PR opening and CI",
+   "actor": "Script",
+   "check": "design-system.pr-ci",
+   "action": true,
+   "in": [
+    [
+     "CODE",
+     "Theme, components, rule and examples"
+    ],
+    [
+     "REPORT",
+     "Code checks and judge, all green"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "Pull request opened without agent review: the diff and the reports in the description. The CI runs on it"
+    ],
+    [
+     "REPORT",
+     "CI green on the PR: the script waits for the result. The merge happens only after the gate"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "gate-2",
+   "kind": "human-gate",
+   "title": "Gate 2 · Verification",
+   "actor": "Human F",
+   "in": [
+    [
+     "REPORT",
+     "CI green on the PR"
+    ],
+    [
+     "REPORT",
+     "One-page case file"
+    ],
+    [
+     "PROOF",
+     "Component captures"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Merge: the entry moves to status accepted and the rule becomes active"
+    ],
+    [
+     "CODE",
+     "If gaps are tolerated: frozen baseline list of the existing screens in gap"
+    ],
+    [
+     "TEXT",
+     "If brought into compliance: a request enters the Need workflow"
+    ],
+    [
+     "TEXT",
+     "Or rejection: rule too broad or too narrow, back to the implementer. Wrong decision, back to the intent"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "substance",
+     "to": "start"
+    },
+    {
+     "label": "execution",
+     "to": "implement"
+    }
+   ]
+  },
+  {
+   "id": "end",
+   "kind": "end",
+   "title": "Accepted · merge",
+   "in": [
+    [
+     "VALIDATION",
+     "Gate 2 passed"
+    ]
+   ],
+   "out": [
+    [
+     "DESIGN",
+     "Entry accepted in the design system, with its scope"
+    ],
+    [
+     "CODE",
+     "PR merged by script, after the gate: theme and components"
+    ],
+    [
+     "RULE",
+     "Active in CI"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "A design need: brand to set, missing component, usage rule, or \"to integrate\" elements coming from a prototype accepted at its gate."
+   ],
+   [
+    "Produces",
+    "An accepted design-system entry, its implementation (theme and components) and a rule active in CI."
+   ],
+   [
+    "Human",
+    "Human F, at both gates. A technical choice (component library, token format) remains a Technical frame decision."
+   ]
+  ],
+  "notes": [
+   [
+    "When the challenge opens",
+    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+   ],
+   [
+    "One PR, without agent review",
+    "It only serves to get the CI to run before main, because the rule will block all following PRs. The code was already reviewed by the validator, and the human validates the case file at the gate. The merge happens after the gate."
+   ],
+   [
+    "What is a token?",
+    "A design value that carries a name, for example primary-color or medium-space, defined once. Screens refer to it by name instead of writing the value: the brand changes in one place, and the light and dark themes stay consistent."
+   ],
+   [
+    "A single source",
+    "The design-system document is the source. The theme is generated by script and never modified by hand: a gap between the document and the theme is impossible by construction. Drift can therefore only affect components and screens."
+   ],
+   [
+    "Boundary with the technical frame",
+    "This workflow decides what the design is. A technical choice, such as the component library or the token format, is a Technical frame decision."
+   ],
+   [
+    "Sole producer of the design system",
+    "No other workflow writes it. The Prototype reads its tokens and sends back the elements outside the design system, which human F decides to integrate or keep as a local exception."
+   ],
+   [
+    "The \"tokens only\" rule",
+    "It requires an \"to integrate\" element to go through here before the Build of the need: the CI would otherwise refuse a hard-coded value. This is why the Prototype waits, paused, for this workflow to end."
+   ]
+  ],
+  "lede": "The design system is how the product looks and behaves in shared parts: brand, colors, typography, components, usage rules. A human F decides what the design is. This becomes an accepted design-system entry, translated into a theme and components in the code, with a rule that forbids hard-coded values.",
+  "eyebrow": "Admin · design system"
+ }
+}

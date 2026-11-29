@@ -1,0 +1,461 @@
+{
+ "id": "express",
+ "title": "Express",
+ "category": "run",
+ "pattern": "document",
+ "params": {
+  "human": "Human F or T who requested the express",
+  "start_title": "Express request",
+  "start_in": [
+   [
+    "TEXT",
+    "The need or fix to handle fast (fix, core feature…), in their words, whatever its size"
+   ],
+   [
+    "REPORT",
+    "If the request comes from a report of blocking severity: its validated qualification"
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "Express intent and reason for using express"
+   ]
+  ],
+  "lead": "pm",
+  "audit_in": [
+   [
+    "TEXT",
+    "Express intent"
+   ],
+   [
+    "GLOBAL ARCHITECTURE",
+    "Overview and guidelines, plus the ADRs whose scope overlaps the intent's. Selected by script, index first"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Functional guidelines and vocabulary"
+   ],
+   [
+    "WIKI",
+    "Need entries concerned, with their log"
+   ],
+   [
+    "CODE",
+    "Areas touched"
+   ]
+  ],
+  "audit_out": [
+   [
+    "REPORT",
+    "Delta: criteria concerned, restoring an already-described behavior or changing behavior, contradiction with an accepted ADR or technical guideline. Such a contradiction refuses the express; a gap with the functional frame is only flagged"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+   ]
+  ],
+  "challenge_out": [
+   [
+    "VALIDATION",
+    "Keeps or modifies the express intent"
+   ],
+   [
+    "TEXT",
+    "Revised intent, back to the audit"
+   ],
+   [
+    "REPORT",
+    "The auditor's answer, read-only, quoting the entry concerned. It modifies no document: only a revised intent has an effect"
+   ]
+  ],
+  "write_title": "Provisional documentation writer",
+  "write_task": "write-provisional",
+  "ask": "ask",
+  "write_in": [
+   [
+    "TEXT",
+    "Express intent"
+   ],
+   [
+    "REPORT",
+    "Delta"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ],
+   [
+    "TEXT",
+    "In later rounds: the human's answer"
+   ]
+  ],
+  "write_out": [
+   [
+    "CRITERIA",
+    "New or modified criteria, in the need entry concerned (created if absent), at status provisional. Nothing if the fix restores an already-described behavior"
+   ],
+   [
+    "LOG",
+    "Provisional log line: decision, discarded alternatives, reason"
+   ],
+   [
+    "ADR",
+    "Local ADR at status provisional, only if a technical decision is made"
+   ],
+   [
+    "TEXT",
+    "Hypotheses made: each point where it chose a default value, with the question it would have asked. Recorded on the ticket for the Recette"
+   ],
+   [
+    "QUESTION",
+    "Only if a point blocks it: see the next step"
+   ]
+  ],
+  "validator": "techlead",
+  "validate_in": [
+   [
+    "CRITERIA",
+    "Provisional criteria"
+   ],
+   [
+    "LOG",
+    "Log line"
+   ],
+   [
+    "ADR",
+    "Provisional ADR, if any"
+   ],
+   [
+    "TEXT",
+    "Express intent"
+   ]
+  ],
+  "validate_out": [
+   [
+    "REPORT",
+    "List of defects, free critique: do the criteria carry the intent, are they achievable in the code, is the ADR applicable?"
+   ]
+  ],
+  "check_in": [
+   [
+    "CRITERIA",
+    "Provisional criteria"
+   ],
+   [
+    "LOG",
+    "Log line"
+   ],
+   [
+    "ADR",
+    "Provisional ADR"
+   ],
+   [
+    "TICKET",
+    "Open tickets"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "Schema, scope from the vocabulary, provisional status set, ambiguous words, log format, each modified existing criterion has its log line, no accepted ADR contradicted, no frame (Admin) modified, no open ticket on the criteria concerned"
+   ],
+   [
+    "TICKET",
+    "Express ticket draft, assembled by script: criteria, ADR, scope, lock. A single story, without tasks"
+   ]
+  ],
+  "judge_questions": [
+   {
+    "q": "Is each provisional criterion observable?",
+    "fail_on": "no"
+   },
+   {
+    "q": "Is the log's reason distinct from the decision?",
+    "fail_on": "no"
+   }
+  ],
+  "judge_in": [
+   [
+    "TEXT",
+    "Express intent"
+   ],
+   [
+    "CRITERIA",
+    "Provisional criteria"
+   ],
+   [
+    "LOG",
+    "Log line"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no: is each provisional criterion observable? is the log's reason distinct from the decision?"
+   ]
+  ],
+  "gate_in": [
+   [
+    "TICKET",
+    "Express ticket draft"
+   ],
+   [
+    "WIKI",
+    "Need entry touched, with its provisional criteria"
+   ],
+   [
+    "ADR",
+    "Provisional ADR, if any"
+   ],
+   [
+    "LOG",
+    "Provisional log line"
+   ],
+   [
+    "SCOPE",
+    "Proposed scope"
+   ],
+   [
+    "TEXT",
+    "Hypotheses made by the writer, with their default value"
+   ],
+   [
+    "REPORT",
+    "Code checks and judge, all green"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Provisional documentation, scope and ticket validated"
+   ],
+   [
+    "TEXT",
+    "Or back to the writer if wording or a hypothesis must be corrected, or to the request if the substance"
+   ]
+  ],
+  "reject": [
+   {
+    "label": "substance",
+    "to": "start"
+   },
+   {
+    "label": "wording",
+    "to": "write"
+   }
+  ]
+ },
+ "patch": {
+  "start": {
+   "actor": "Human F or T with the express right"
+  },
+  "audit": {
+   "agents": [
+    {
+     "persona": "pm"
+    },
+    {
+     "persona": "architect",
+     "when": "contradiction with an ADR or a guideline"
+    },
+    {
+     "persona": "techlead",
+     "when": "code areas touched"
+    }
+   ]
+  },
+  "write": {
+   "agents": [
+    {
+     "persona": "pm",
+     "when": "the provisional criteria"
+    },
+    {
+     "persona": "architect",
+     "when": "the provisional ADR, if a technical decision is made"
+    }
+   ]
+  },
+  "check": {
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  "judge": {
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   }
+  }
+ },
+ "steps": [
+  {
+   "id": "ask",
+   "kind": "human-optional",
+   "title": "Writer's question",
+   "actor": "Human who requested the express, only if the writer is blocked: answers its question",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options, the writer's recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the writer: it resumes"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write",
+   "after": "write"
+  },
+  {
+   "id": "lock",
+   "kind": "check",
+   "title": "Ticket and lock",
+   "actor": "Script",
+   "check": "express.lock",
+   "action": true,
+   "in": [
+    [
+     "VALIDATION",
+     "Gate passed"
+    ]
+   ],
+   "out": [
+    [
+     "TICKET",
+     "Created by script, marked express and priority, status in build, lock set: criteria, ADR, scope. No splitting: a single story, whatever the size"
+    ],
+    [
+     "TICKET",
+     "Catch-up: an item created in Need or Plan to confirm, correct or replace the provisional, with a deadline and an alert at expiry"
+    ],
+    [
+     "WIKI",
+     "Provisional criteria of the entry at status in build"
+    ]
+   ],
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   },
+   "after": "gate"
+  },
+  {
+   "include": "build",
+   "ids": [
+    "implement",
+    "ask",
+    "validate",
+    "check",
+    "judge",
+    "review",
+    "decision",
+    "pr-ci",
+    "merge"
+   ],
+   "prefix": "build-",
+   "patch": {
+    "ask": {
+     "actor": "Human who requested the express, only if a choice is covered by nothing: answers right away",
+     "out": [
+      [
+       "TEXT",
+       "Answer, recorded in the log or the provisional ADR. Implementation resumes"
+      ],
+      [
+       "TEXT",
+       "Or impossible criterion, or need to change: back to the Express writer, who fixes the provisional need directly. The review gate replays, then the build resumes at the implementer, who redoes their tests, as the criteria changed"
+      ]
+     ]
+    },
+    "decision": {
+     "out": [
+      [
+       "VALIDATION",
+       "All opinions approve: the diff is approved"
+      ],
+      [
+       "TEXT",
+       "At least one opinion requests changes: routed by defect class. Code: back to the implementer, and the whole chain replays. Test: back to the implementer, who fixes their tests. Impossible or ambiguous criterion: back to the Express writer, who fixes the provisional need directly with the human who requested the express."
+      ]
+     ]
+    }
+   }
+  }
+ ],
+ "contract": {
+  "produces": [
+   "building",
+   "reviewing",
+   "merged"
+  ]
+ },
+ "doc": {
+  "contract": [
+   [
+    "Triggered by",
+    "An express request from a human F or T with the express right, or a blocking report qualified \"gap\"."
+   ],
+   [
+    "Produces",
+    "A single express story, never split into tasks whatever its size, code merged on main, provisional documentation and a catch-up. The Recette is launched by hand afterwards."
+   ],
+   [
+    "Human",
+    "The request, the discussion if the delta or the writer requires it, the review gate, then they remain the contact during the build, which asks them its questions. The Recette is launched by hand and keeps its rules: project default executor, human gate if the executor is the AI."
+   ]
+  ],
+  "notes": [
+   [
+    "When the challenge opens",
+    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+   ],
+   [
+    "The Build is in the workflow",
+    "The Build steps are taken as-is in this workflow, from TDD implementation to the merge, excluding e2e tests. Everything it verifies therefore applies identically. The Recette remains a separate workflow, launched by hand."
+   ],
+   [
+    "Why a single workflow",
+    "The human who requested the express is still there. If the build meets an impossible criterion or an uncovered choice, they answer right away and can change the need without going back through Need: the writer fixes the provisional, the gate replays, then the build resumes at the implementer, who redoes their tests."
+   ],
+   [
+    "No splitting",
+    "Splitting is done by Plan, which the express bypasses. An express need, even a large one, gives a single story, one PR and one Recette. This is where the express saves time, not by lightening the checks."
+   ],
+   [
+    "Provisional, then catch-up",
+    "A criterion or ADR written in express carries status provisional, visible as such. The catch-up is created by script with a deadline, and its alert fires at expiry."
+   ],
+   [
+    "No e2e tests",
+    "The Express does not go through the end-of-build e2e tests: the dev keeps the tests written first, and the Recette verifies the behavior."
+   ],
+   [
+    "What the express never bypasses",
+    "Validation and the review gate, the CI, the technical-frame rules, the dev's tests written before the code, the diff within scope, the lock, the code review, the Recette. It never modifies a frame, and a contradiction with an accepted ADR or guideline refuses it."
+   ],
+   [
+    "The express right",
+    "It is reserved to designated accounts: the platform opens this workflow only to them."
+   ],
+   [
+    "The discussion and the gate",
+    "The requester talks with the auditor and answers the writer if it is blocked. At the gate, they see the provisional ticket, need entry, ADR and log, and can send everything back to the writer. No maximum number of rounds. The provisional is caught up afterwards by Need or Plan, which have their own gate."
+   ],
+   [
+    "What refuses the express",
+    "A modified frame, a contradiction with an accepted ADR or guideline, or a ticket already open on the criteria concerned: the need then goes through the standard workflow."
+   ]
+  ],
+  "lede": "A simplified path to go fast: a fix, a core feature, any need the human chooses not to route through Need and Plan. The workflow writes provisional documentation, creates a single story without tasks and builds it in the same workflow: if a problem appears, the need is changed live. It bypasses neither the CI, nor the rules, nor the tests written first, nor the code review.",
+  "eyebrow": "Run · simplified path, to go fast"
+ }
+}
