@@ -556,10 +556,6 @@
      "Guidelines whose scope overlaps the ticket's"
     ],
     [
-     "TEXT",
-     "The human's question, from the gate"
-    ],
-    [
      "RULE",
      "Applicable technical-frame rules"
     ],
