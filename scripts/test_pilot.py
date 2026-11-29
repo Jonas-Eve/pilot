@@ -4831,6 +4831,9 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(codes(" | waives: g#E1 | waiver: not a screen"), [])
         self.assertEqual(codes(" | waives: g#E1"), [("waiver-without-reason", "0001-x#D1")])
         self.assertIn(("unknown-guideline-ref", "g#E9"), codes(" | applies: g#E1, g#E9"))
+        self.write("architecture/apps/web/guidelines/h.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.assertEqual(codes(" | applies: g#E1"), [("guideline-without-decision", "h#E1")])  # an app guideline is required too
+        self.assertEqual(codes(" | applies: g#E1, h#E1"), [])  # and can be cited
 
     def test_a_plan_ticket_has_a_type_and_auto_merge_needs_automated_criteria(self):
         self.write("wiki/search/f.md", NEED)  # its only criterion is verified by e2e

@@ -458,10 +458,11 @@ def rule_check(ctx):
 
 
 def guideline_problems(ctx, tickets, cited):
-    """Each statement of the guidelines (architecture/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
+    """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
     by a decision the ticket lists; a reference to an unknown guideline statement is a problem."""
     guidelines = {}
-    for path in sorted(glob.glob(os.path.join(ctx.root, "architecture", "guidelines", "*.md"))):
+    for path in sorted(glob.glob(os.path.join(ctx.root, "architecture", "guidelines", "*.md"))
+                       + glob.glob(os.path.join(ctx.root, "architecture", "apps", "*", "guidelines", "*.md"))):
         try:
             doc = read_doc(path)
         except (OSError, ValueError):
