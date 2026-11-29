@@ -4924,6 +4924,10 @@ class ChecksTests(unittest.TestCase):
         self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
         self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
+        ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
         self.assertEqual(pilot_checks.CHECKS["build.check"](ctx), [])
 

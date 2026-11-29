@@ -635,7 +635,7 @@ def test_ref_problem(root, ref):
 @check("build.check")
 def build_check(ctx):
     """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
-    The diff is computed here from git against `base`, never taken from `results` while git works. A test reference names an existing file, and the name after `::` appears in it."""
+    The diff is computed here from git against `base`; `results.diff_paths` is a fallback only when git cannot answer. A test reference names an existing file, and the name after `::` appears in it."""
     res = jsonarg(ctx, "results")
     problems = _results_problems(ctx, (("tests_ok", "tests-failing"), ("rules_ok", "rules-failing"), ("hypotheses_declared", "hypotheses-undeclared")))
     from fnmatch import fnmatch
@@ -643,7 +643,8 @@ def build_check(ctx):
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
     if diff is None:
         diff = res.get("diff_paths", [])
-    own = os.path.normpath(str(ctx.args.get("results", "")))  # the results file this check reads and PILOT's own `.pilot/` files are not the work
+    root = os.path.realpath(ctx.root)
+    own = os.path.relpath(os.path.realpath(os.path.join(root, str(ctx.args.get("results", "")))), root)  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
     diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/")]
     problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})

@@ -26,7 +26,7 @@
   "start_out": [
    [
     "TEXT",
-    "The raw request as the human wrote it, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+    "The request text as the human wrote it, or, for a prototype, a sent-back entry, a flow's candidate request or an uncovered report, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
    ],
    [
     "TEXT",
@@ -218,7 +218,7 @@
    ],
    [
     "TEXT",
-    "The raw request, `data.request` of the run (`run show`), shown beside the coverage view"
+    "The request text, `data.request` of the run (`run show`), shown beside the coverage view"
    ],
    [
     "SCOPE",
