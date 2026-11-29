@@ -71,7 +71,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old
    `status:` and `type:` labels map to the new ones and lists what it cannot map; `--apply` writes. Run the dry run,
    include its output in the report, run `--apply` only if the human agrees, and leave the unmapped tickets to them.
-   Its `attention` list names what no workflow picks up as it is, each with the command (`merged-assigned`, `no-run`, `no-reclaim`, `flag-legacy`: a `needs-human` with no run record). Report them, never decide for the human.
+   Its `attention` list names what no workflow picks up as it is, each with the command (`merged-assigned`, `no-run`, `no-reclaim`, `flag-legacy`: a `needs-human` with no run record). Report them, never decide for the human. A `needs-human` a person set by hand to hold a ticket no longer holds it: tell them to use `on-hold`. A v5 bug in backlog or in spec migrates to `ready` (its criteria are already in the wiki), not to `to-plan`.
    Its `legacy` list names the tickets it cannot migrate (an unmapped label, or any `attention`): `--apply` adds the `legacy` label to them, which takes them out of every
    workflow and of the cockpit; a human handles them by hand (`doctor`'s `legacy-tickets` lists them) and brings one back by removing the label. `--apply` also removes the obsolete `workflow:*` labels
    from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion

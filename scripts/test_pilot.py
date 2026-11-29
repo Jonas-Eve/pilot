@@ -2052,8 +2052,23 @@ class RunQuestionTests(unittest.TestCase):
         gh.patch_issue = broken
         out = m.run_advance(n, "blocked", question="Which rounding?")
         self.assertEqual(out["state"], "waiting-human")
-        self.assertNotIn("signal", m._run_comment(n)[1])  # not mirrored: retried at the next write
+        self.assertFalse(m._run_comment(n)[1].get("signal"))  # not mirrored: retried at the next write
         self.assertEqual(m.run_show(n)["question"]["text"], "Which rounding?")
+
+    def test_a_record_without_signal_adopts_the_label_without_a_second_comment_and_clears_a_stale_one(self):
+        m, gh, n = self.build_run()
+        m.run_advance(n, "blocked", question="Which rounding?")
+        cid, record = m._run_comment(n)
+        del record["signal"]  # written before v7: the label is there, the record does not say so
+        m._run_write(n, cid, record)
+        self.assertEqual(sum(1 for num, t in gh.posted if num == n and "waits at" in t), 1)  # still one comment: not posted again
+        self.assertTrue(m._run_comment(n)[1]["signal"])
+        m.run_answer(n, "Round half up")
+        cid, record = m._run_comment(n)
+        record["state"] = "running"
+        del record["signal"]
+        m._run_write(n, cid, record)
+        self.assertNotIn("needs-human", names(gh.store[n]))  # a stale label of a run that no longer waits is removed
 
     def test_nothing_advances_while_a_question_is_open(self):
         m, gh, n = self.build_run()

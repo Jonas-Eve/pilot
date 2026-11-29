@@ -1387,14 +1387,18 @@ class Machine:
             files.append(path)
         return {"ok": True, "issue": number, "parts": len(parts), "bytes": size, "files": files}
 
-    def _set_signal(self, number, on, comment=None):
+    def _set_signal(self, number, on, comment=None, adopt=False):
         """The `needs-human` label, a GitHub-side signal mirroring a run that waits for a human; nothing reads it back. Best effort:
-        the run record is the truth, so a failure never fails a call. True when it went through (the comment, if any, first)."""
+        the run record is the truth, so a failure never fails a call. True when it went through (the comment, if any, first).
+        With `adopt` (a record that never said what it mirrored, e.g. written before v7) the label already as wanted is kept
+        as it is, without a second comment."""
         try:
             raw = self.gh.get_issue(number)
             if raw is None:
                 return False
             labels = normalize(raw)["labels"]
+            if ("needs-human" in labels) == on:
+                return True  # already as wanted (no second comment for an adopted record)
             if on and comment:
                 self.gh.post_comment(number, comment)
             self._write(number, (labels | {"needs-human"}) if on else (labels - {"needs-human"}))
@@ -1725,10 +1729,11 @@ class Machine:
     def _sync_signal(self, number, record):
         """The signal follows the record: raised when the run waits for a human at a question, a gate or an escalation (with an explanatory
         comment, the GitHub notification, for a question and an escalation only), removed when it does not. `record["signal"]` says
-        what was last mirrored, so a repeated call neither comments twice nor flaps the label; a failure is retried at the next write."""
+        what was last mirrored (absent: unknown, as in a record written before v7, so the label is reconciled once), so a repeated call
+        neither comments twice nor flaps the label; a failure is retried at the next write."""
         was = self.awaiting(record)
         want = was is not None and was["kind"] in ("question", "gate", "escalation")
-        if want == bool(record.get("signal")):
+        if "signal" in record and want == bool(record["signal"]):
             return
         comment = None
         if want and was["kind"] == "escalation":
@@ -1741,11 +1746,8 @@ class Machine:
             comment = (f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
                        f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
                        f"and `run answer {number}` records the answer; the run resumes from its record.")
-        if self._set_signal(number, want, comment):
-            if want:
-                record["signal"] = True
-            else:
-                record.pop("signal", None)
+        if self._set_signal(number, want, comment, adopt="signal" not in record):
+            record["signal"] = want
 
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
