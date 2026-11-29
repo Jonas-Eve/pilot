@@ -6,7 +6,7 @@
   pilot.py pool    <workflow> [--limit N]              # tickets a workflow may take
   pilot.py resolve <workflow> <issue> [--resume]
   pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
-  pilot.py run     start|show|note|advance|answer|park|restore|resume|end   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
+  pilot.py run     start|show|note|advance|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
@@ -3432,6 +3432,7 @@ def build_parser():
     w.add_argument("--data", help="JSON object kept in the run (e.g. the executant)")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    rs.add_parser("session", help="the session this process would record on a run (kind, id, url), read from the environment: no GitHub call")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("issue", type=int)
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
@@ -3718,6 +3719,8 @@ def run_check(args, gh):
 def run_runs(args, gh):
     machine = Machine(gh)
     cmd = args.run_cmd
+    if cmd == "session":  # what the adapter records as `session` for this process: the id a `--resume` compares with the run's
+        return {"ok": True, "session": session_info()}
     if cmd == "start":
         return machine.run_start(args.workflow, args.issue, args.title, json.loads(args.data) if args.data else None,
                                  args.session_id, args.session_url)
@@ -3742,6 +3745,8 @@ def run_runs(args, gh):
 
 
 def needs_github(args):
+    if args.cmd == "run" and args.run_cmd == "session":
+        return False
     if args.cmd == "check":
         return args.id in pilot_checks.NEEDS_GH
     if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config"):

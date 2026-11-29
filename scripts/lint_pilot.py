@@ -282,8 +282,8 @@ class Linter:
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
         if not re.search(r"session\.who", text) or not re.search(r"ask whether to continue", text):
             self.add("error", "ask-human", runner, "the runner's `--resume` step must tell the human who started the run (`session.who`) and ask whether to continue when the recorded session is not the current one")
-        if not re.search(r"CLAUDE_CODE_REMOTE_SESSION_ID", text):
-            self.add("error", "ask-human", runner, "the runner's `--resume` step must say where this session's own id comes from")
+        if not re.search(r"pilot\.py run session", text):
+            self.add("error", "ask-human", runner, "the runner's `--resume` step must say where this session's own id comes from (`pilot.py run session`, never an environment variable)")
         for call in ("run answer", "run advance"):
             if call not in text.split("ask_human", 1)[-1][:1500]:
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")

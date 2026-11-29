@@ -3793,6 +3793,16 @@ class TicketTests(unittest.TestCase):
         self.assertEqual(gh.store[1]["state"], "closed")
 
 
+class MergedTicketTests(unittest.TestCase):
+    def test_a_merged_ticket_is_open_so_the_snapshot_and_the_recette_run_still_see_it(self):
+        m, gh = machine([ticket(1, status="reviewing"), ticket(2, status="merged")])
+        m.set(1, "merged")
+        self.assertEqual({r["n"]: r["l"] for r in m.snapshot()["issues"]}[1], ["level:story", "status:merged", "type:feature"])
+        self.assertEqual(m.run_start("accept", 1)["run"], 1)  # the Recette starts on the open, merged ticket
+        m.set(1, "done")
+        self.assertEqual({r["n"] for r in m.snapshot()["issues"]}, {2})  # `done` closed it: out of the cockpit's open list
+
+
 class PullRequestTests(unittest.TestCase):
     def machine(self, runs):
         m, gh = machine([])
@@ -4710,6 +4720,15 @@ class CheckArgumentTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = pilot.main(list(argv))
         return code, json.loads(out.getvalue())
+
+    def test_run_session_prints_what_the_adapter_records_without_any_github_call(self):
+        env = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_abc"}
+        with unittest.mock.patch.dict(os.environ, env):
+            code, out = self.call("run", "session")
+        self.assertEqual((code, out["session"]["id"], out["session"]["url"]), (0, "cse_abc", "https://claude.ai/code/session_abc"))
+        self.assertEqual(out["session"], pilot.session_info(env))
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "5"}):
+            self.assertEqual(self.call("run", "session")[1]["session"]["id"], "5")  # the CI's own id, not the variable the prose used to name
 
     def test_ctx_json_takes_inline_json_or_a_path(self):
         pathlib.Path("f.json").write_text('{"a": 1}', encoding="utf-8")

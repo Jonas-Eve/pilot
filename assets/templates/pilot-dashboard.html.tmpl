@@ -151,6 +151,8 @@ a.chip.pat{background:var(--accent-soft);color:var(--accent);margin-left:6px}
 .idea textarea{width:100%;min-height:72px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical}
 [hidden]{display:none!important}
 .foot{color:var(--muted);font-size:12px;font-family:var(--mono);text-align:center;padding-top:8px}
+.foot .sync{color:inherit;text-decoration:underline}
+.foot .sync.old{color:var(--warn);font-weight:700}
 .fold{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;padding:0;text-align:left;font-weight:600;text-transform:uppercase;letter-spacing:.06em;font-size:13px;color:var(--muted)}
 .fold .chev{display:inline-block;width:1em;color:var(--accent)}
 .fold .sum{margin-left:auto;text-transform:none;letter-spacing:0;font-weight:400}
@@ -190,7 +192,6 @@ a.btn[aria-disabled="true"]{opacity:.5;pointer-events:none}
       <div class="seg" role="group" aria-label="Rôle" id="roleSeg"></div>
     </div>
   </div>
-  <div class="chips" id="conn" aria-label="État des connecteurs"></div>
   <nav class="tabs" id="tabs"></nav>
   <nav class="tabs sub" id="subtabs" aria-label="Sous-onglets" hidden></nav>
   <div id="banner"></div>
@@ -200,7 +201,7 @@ a.btn[aria-disabled="true"]{opacity:.5;pointer-events:none}
   <section id="protoNew" class="idea" aria-label="Nouveau prototype" hidden></section>
   <section id="designEdit" class="idea" aria-label="Créer ou modifier le design system" hidden></section>
   <main id="view"></main>
-  <footer class="foot" id="version">Cockpit PILOT · v{{PILOT_VERSION}} · déployé le {{DEPLOYED_AT}}</footer>
+  <footer class="foot"><span id="version">Cockpit PILOT · v{{PILOT_VERSION}} · déployé le {{DEPLOYED_AT}}</span><span id="sync"></span></footer>
 </div>
 
 <script>
@@ -227,20 +228,19 @@ var EN={
 "Lancez la mise à jour depuis une session du projet.":"Run the update from a project session.",
 "Filtres ":"Filters ",
 "Sous-tickets (":"Sub-tickets (",
-" appliqué":" applied",
 " au total)":" in total)",
 " avec le designer, en discussion avec vous. La commande est écrite, pas envoyée.":" with the designer, in discussion with you. The command is written, not sent.",
 " en cours":" in progress",
 " la maquette":" the mockup",
 " terminés":" done",
-" tickets ouverts":" open tickets",
-" tickets ouverts · instantané pris ":" open tickets · snapshot taken ",
-" · liste tronquée (":" · list truncated (",
+"Liste tronquée (":"List truncated (",
+"mis à jour ":"updated ",
+"Resynchroniser":"Resync",
+"Aucune donnée pour ":"No data for ",
 " · textes raccourcis":" · shortened texts",
 "(sans titre)":"(untitled)",
 "Accepter":"Accept",
 "Accessibilité":"Accessibility",
-"Actualiser l’instantané":"Refresh the snapshot",
 "Adresse de l’artefact (un des vôtres, une seule page autonome de moins de 1 Mo)":"Artifact address (one of yours, a single self-contained page under 1 MB)",
 "Afficher les ":"Show the ",
 "Aperçu : ":"Preview: ",
@@ -249,7 +249,6 @@ var EN={
 "Architecture · mis à jour ":"Architecture · updated ",
 "Assigné":"Assigned",
 "Aucun design system pour ce projet. Utilisez « Créer ou modifier » ci-dessus pour le lancer.":"No design system for this project. Use “Create or modify” above to start one.",
-"Aucun instantané pour ":"No snapshot for ",
 "Aucun prototype dans cette vue.":"No prototype in this view.",
 "Aucun prototype pour l’instant. Utilisez « Nouveau prototype » ci-dessus pour en lancer un.":"No prototype yet. Use “New prototype” above to start one.",
 "Aucun ticket":"No ticket",
@@ -286,7 +285,6 @@ var EN={
 "dans cette étape depuis ":"in this stage for ",
 "sans mouvement":"no movement",
 "Design · mis à jour ":"Design · updated ",
-"Données d’exemple. ":"Sample data. ",
 "Drapeau":"Flag",
 "Décisions":"Decisions",
 "Décrivez ce que vous voulez créer ou changer (facultatif).":"Describe what you want to create or change (optional).",
@@ -304,8 +302,6 @@ var EN={
 "Famille : ":"Family: ",
 "Importer un artefact":"Import an artifact",
 "Indiquez votre identifiant GitHub (en haut de la page) pour que « moi » désigne vos tickets.":"Enter your GitHub username (top of the page) so that “me” designates your tickets.",
-"Instantané ancien : relancez la mise à jour depuis une session du projet.":"Old snapshot: run the update again from a project session.",
-"Instantané · ":"Snapshot · ",
 "Interroger le wiki":"Query the wiki",
 "Tester en tant que":"Test as",
 "Pas encore livré : ce parcours se teste une fois implémenté.":"Not delivered yet: this flow can be tested once it is implemented.",
@@ -352,9 +348,9 @@ var EN={
 "Reprendre":"Resume",
 "Ouvrir la session":"Open the session",
 "Voir le run":"View the run",
-"Reprendre et répondre":"Resume and answer",
 "Annuler":"Cancel",
-"En attente : design système manquant":"Waiting: design system missing",
+"En attente : ":"Waiting: ",
+"design système manquant":"design system missing",
 "Indiquez votre identifiant GitHub (en haut de la page) pour ouvrir ou reprendre vos propres sessions : sans lui, toute session est traitée comme celle d’un autre.":"Enter your GitHub username (top of the page) to open or resume your own sessions: without it, every session is treated as someone else’s.",
 "réponse enregistrée":"answer recorded",
 "en attente d’une condition":"waiting for a condition",
@@ -383,7 +379,6 @@ var EN={
 "en pause":"paused",
 "général":"general",
 "implémenté":"implemented",
-"lecture…":"reading…",
 "non assigné":"unassigned",
 "proposé":"proposed",
 "prototype accepté":"prototype accepted",
@@ -420,7 +415,6 @@ var EN={
 " sur ":" of ",
 "Mon identifiant GitHub":"My GitHub username",
 "Rôle":"Role",
-"État des connecteurs":"Connectors state",
 "Créer ou modifier le design system":"Create or modify the design system",
 " · déployé le ":" · deployed on ",
 "Texte":"Text",
@@ -437,6 +431,7 @@ var EN={
 "terminé":"done",
 "écarté":"dropped",
 "reprise possible":"can resume",
+"fusion directe":"direct merge",
 "express":"express",
 "correction":"correction",
 "en écart":"in gap",
@@ -557,14 +552,14 @@ var STATUSES=['forming','to-plan','planning','planned','ready','building','revie
 var LEVELS=['epic','story','task'], LEVEL_FR={epic:'epic',story:'story',task:'tâche'};
 var LEVEL_STATUSES={epic:['forming','to-plan','planning','planned','done','wont-do'],story:STATUSES,task:['ready','building','reviewing','merged','done']};
 var STATUS_FR={'forming':'en formation','to-plan':'à planifier','planning':'planification en cours','planned':'planifié','ready':'prêt à construire','building':'construction en cours','reviewing':'relecture en cours','merged':'fusionné, à recetter','done':'terminé','wont-do':'écarté'};
-var FLAG_FR={'needs-human':'attend un humain','on-hold':'en pause','can-resume':'reprise possible','express':'express','fix':'correction','gap':'en écart','none':'sans drapeau'};
+var FLAG_FR={'needs-human':'attend un humain','on-hold':'en pause','can-resume':'reprise possible','express':'express','auto-merge':'fusion directe','fix':'correction','gap':'en écart','none':'sans drapeau'};
 /* the statuses each workflow takes (c), claims (k) and produces (p): the contract `pilot.py contract` prints, kept equal by test_pilot.py; it routes a ticket to the skill that takes it */
 var CONTRACTS={"need":{"c":["status:forming"],"k":null,"p":["status:forming","status:to-plan"]},"plan":{"c":["status:planning","status:to-plan"],"k":"status:planning","p":["status:planned","status:ready"]},"build":{"c":["status:building","status:ready","status:reviewing"],"k":"status:building","p":["status:merged","status:reviewing"]},"accept":{"c":["status:merged"],"k":null,"p":["status:done","status:ready"]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient des entrées de wiki aux critères observables, validées par l’humain F, puis une story (et un epic si la demande est grande).','A request becomes wiki entries with observable criteria, validated by human F, then a story (and an epic if the request is large).'],
   ['plan','/pilot-plan',1,'Conception technique','Technical plan','Un epic ou une story prêt devient des ADR locaux et des tickets prêts à construire ; l’humain T décide à un seul gate.','A ready epic or story becomes local ADRs and tickets ready to build; human T decides at a single gate.'],
-  ['build','/pilot-build',1,'Réalisation','Build','Tests d’abord, puis code ; validateur, contrôles et juge ; relecture du diff local ; tests e2e ; une PR que seule la CI doit passer.','Tests first, then code; validator, checks and judge; review of the local diff; e2e tests; one PR that only has to pass the CI.'],
+  ['build','/pilot-build',1,'Réalisation','Build','Tests d’abord, puis code ; validateur, contrôles et juge ; relecture du diff local ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet ou le ticket l’écarte).','Tests first, then code; validator, checks and judge; review of the local diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project or the ticket waives it).'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, qu’un ticket fusionné ou un parcours fait ce qui est décrit ; un ticket de correction par échec.','Verifies on the deployed main, by a human or an AI, that a merged ticket or a flow behaves as described; one correction ticket per failure.'],
   ['express','/pilot-express',1,'Express','Express','Chemin court (correctif urgent, fonction cœur) : documentation provisoire, une story sans tâches, construite dans le même workflow.','Short path (hotfix, core feature): provisional documentation, one story without tasks, built in the same workflow.'],
   ['report','/pilot-report',1,'Signalement','Report','Un comportement anormal vu hors recette est qualifié et envoyé au bon workflow ; ne crée jamais de ticket de correction.','An abnormal behavior seen outside a recette is qualified and sent to the right workflow; never creates a correction ticket.'],
@@ -675,7 +670,7 @@ function snapId(repo){return String(repo).replace('/','__');}
 function normSnap(i){var t={n:i.n,title:i.t||'(sans titre)',labels:i.l||[],updated:i.u||'',assignee:i.a||'',p:i.p||0,k:i.k||null,r:i.r||0,h:i.h||null};t.status=lab(t,'status:');t.run=lab(t,'run:');return t;}
 function pickSnapshot(){
   var s=S.snaps[snapId(S.repo)];
-  if(!s){S.gh={state:'empty',msg:'Aucun instantané pour '+S.repo+'.',live:[],at:null};return;}
+  if(!s){S.gh={state:'empty',live:[],at:null};return;}
   S.gh={state:'live',msg:'',live:(s.issues||[]).map(normSnap),at:s.at,total:s.total,truncated:!!s.truncated,modules:(s.modules&&typeof s.modules==='object'&&!Array.isArray(s.modules))?s.modules:null,workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:(s.workflowSteps&&typeof s.workflowSteps==='object'&&!Array.isArray(s.workflowSteps))?s.workflowSteps:null,workflowPatterns:(s.workflowPatterns&&typeof s.workflowPatterns==='object'&&!Array.isArray(s.workflowPatterns))?s.workflowPatterns:null,runs:Array.isArray(s.runs)?s.runs:null};
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
 }
@@ -878,22 +873,23 @@ function confirmLaunch(message,cmd){
   var c=box.querySelector('button'); if(c)c.focus();
 }
 function mineMsg(){return L('Êtes-vous sûr qu’aucune session n’est en cours sur ce workflow ?','Are you sure no session is running on this workflow?');}
-function otherMsg(v){return v&&v.s.who?L('Lancé par '+v.s.who+'. Êtes-vous sûr de vouloir reprendre ce workflow ?','Started by '+v.s.who+'. Are you sure you want to resume this workflow?'):L('Aucune session connue pour ce run. Êtes-vous sûr de vouloir reprendre ce workflow ?','No known session for this run. Are you sure you want to resume this workflow?');}
+function otherMsg(v){return v&&v.s.who?L('Lancé par '+v.s.who+'. Êtes-vous sûr de vouloir reprendre ce workflow ?','Started by '+v.s.who+'. Are you sure you want to resume this workflow?'):L('Êtes-vous sûr de vouloir reprendre ce workflow ?','Are you sure you want to resume this workflow?');}
 /* the buttons of a run (the viewer is the one typed in "Mon identifiant GitHub"); "Reprendre" always asks a confirmation first:
    the viewer's own run: "Ouvrir la session" (a link, or disabled when the session is local) and "Reprendre"; someone else's, none recorded, or no identity: "Reprendre" alone;
-   a CI run: "Voir le run" and "Reprendre"; a coded wait whose condition is not met is greyed; a finished run offers nothing */
+   a CI run: "Voir le run" and "Reprendre"; a coded wait the snapshot proves unmet (UNMET: today a design system the project lacks) is greyed, any other wait keeps
+   its "Reprendre" (the engine evaluates the condition at the resume); a finished run offers nothing */
 function runActs(n,run){
   var acts=[], v=sess(run), info=run&&wfInfo(run.wf||run.workflow);
   if(!run||run.state==='done'||!info)return acts;
-  var w=runWait(run), ask=w&&['question','gate','input','discussion'].indexOf(w.kind)>-1, label=ask?'Reprendre et répondre':'Reprendre', cmd=runCmd(n,run), mine=!!(v&&v.mine&&!v.ci);
+  var label='Reprendre', cmd=runCmd(n,run), mine=!!(v&&v.mine&&!v.ci);
   function resume(primary){return h('button',{class:primary?'btn primary':'btn','data-act':'resume',type:'button',onclick:function(){confirmLaunch(mine?mineMsg():otherMsg(v),cmd);}},label);}
   if(v&&v.ci){
     if(v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));
     acts.push(resume(true));
     return acts;
   }
-  if(run.state==='waiting'&&run.reason==='design-system-missing'&&!S.design){
-    acts.push(h('button',{class:'btn ghost','data-act':'blocked',type:'button','aria-disabled':'true'},'En attente : design système manquant'));return acts;
+  if(run.state==='waiting'&&UNMET[run.reason]&&UNMET[run.reason]()){
+    acts.push(h('button',{class:'btn ghost','data-act':'blocked',type:'button','aria-disabled':'true'},'En attente : '+REASON_FR[run.reason][2]));return acts;
   }
   if(!mine){acts.push(resume(true));return acts;}
   acts.push(v.s.url?h('a',{class:'btn primary','data-act':'open-session',href:v.s.url,target:'_blank',rel:'noopener'},'Ouvrir la session')
@@ -947,7 +943,9 @@ function moduleRuns(wids){
   return rs.length?h('section',{class:'list','aria-label':'Runs de ce module'},idBanner(),rs.map(runRow)):null;
 }
 var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
-var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project']};
+var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project','design système manquant']};
+/* the coded waits whose condition the snapshot can tell is still unmet, by reason */
+var UNMET={'design-system-missing':function(){return !S.design;}};
 function runRow(r){
   var t=issueBy(r.n), info=wfInfo(r.wf), st=RUN_STATE[r.state]||['',r.state], loops=0, acts=[];
   var title=t?t.title.replace(/^run:\S+\s*/,''):'', waiting=r.state==='waiting-human';
@@ -1000,7 +998,7 @@ function vWork(){
 function flagChips(t){
   var out=[];
   if(waits(t))out.push(h('span',{class:'chip warn'},h('span',{class:'dot'}),FLAG_FR['needs-human']));
-  ['on-hold','can-resume','express','fix','gap'].forEach(function(f){if(has(t,f))out.push(h('span',{class:'chip'+(f==='gap'?' warn':'')},FLAG_FR[f]));});
+  ['on-hold','can-resume','express','auto-merge','fix','gap'].forEach(function(f){if(has(t,f))out.push(h('span',{class:'chip'+(f==='gap'?' warn':'')},FLAG_FR[f]));});
   return out;
 }
 function actButtons(t,a,full){
@@ -1254,7 +1252,7 @@ function updateSearch(){
       return h('div',{class:'fgrp',role:'group','aria-label':label},h('span',{class:'note'},label),
         h('div',{class:'chips'},ks.map(function(k){return h('button',{class:'tog',type:'button','data-map':mapName,'data-key':k,'aria-pressed':'false',onclick:function(){S[mapName][k]=!S[mapName][k];render();}},filterName(mapName,k));})));
     };
-    f.replaceChildren(grp('Niveau',LEVELS,'levels'),grp('Type',TYPES,'types'),grp('État',keys,'states'),grp('Assigné',akeys,'assignees'),grp('Drapeau',['needs-human','on-hold','can-resume','express','fix','gap','none'],'flags'));
+    f.replaceChildren(grp('Niveau',LEVELS,'levels'),grp('Type',TYPES,'types'),grp('État',keys,'states'),grp('Assigné',akeys,'assignees'),grp('Drapeau',['needs-human','on-hold','can-resume','express','auto-merge','fix','gap','none'],'flags'));
   }
   Array.prototype.forEach.call(f.querySelectorAll('.tog'),function(b){
     b.setAttribute('aria-pressed',String(!!S[b.getAttribute('data-map')][b.getAttribute('data-key')]));
@@ -1718,32 +1716,26 @@ function vArch(){
 var REFRESH_CMD='/pilot-dashboard --refresh';
 function note(kind,text){return h('span',{class:'note '+kind,role:'status'},text);}
 function renderBanner(){
-  var g=S.gh, el=document.getElementById('banner'), n;
+  var g=S.gh, el=document.getElementById('banner'), n=null;
   function copyBtn(e){copyCmd(REFRESH_CMD,e.target);}
   if(g.state==='live'){
-    var hours=(Date.now()-new Date(g.at).getTime())/3600e3;
-    var applied=Object.keys(S.events).filter(function(k){return String(S.events[k].at)>String(g.at);}).length;
-    n=h('div',{class:'banner '+(hours>24?'sample':'live compact')},
-      h('p',{},h('strong',{},S.repo),' · '+tickets().length+' tickets ouverts · instantané pris '+ago(g.at)+
-        (applied?' · '+applied+' changement'+(applied>1?'s':'')+' appliqué'+(applied>1?'s':'')+' depuis':'')+
-        (g.truncated?' · liste tronquée ('+g.total+' au total)':'')+'.'),
-      h('div',{class:'refresh'},hours>24?note('','Instantané ancien : relancez la mise à jour depuis une session du projet.'):null,
-        openLink(REFRESH_CMD,hours>24?'Ouvrir dans Claude Code':'Actualiser l’instantané',hours>24),
-        h('button',{class:'btn ghost',type:'button',onclick:copyBtn},'Copier '+REFRESH_CMD)));
+    if(g.truncated)n=h('div',{class:'banner sample compact'},h('p',{},'Liste tronquée ('+g.total+' au total).'));
   }else if(g.state==='loading'||g.state==='init'){
     n=h('div',{class:'banner sample'},h('p',{},'Lecture des données en cours. Exemples affichés en attendant.'));
   }else{
-    n=h('div',{class:'banner sample'},h('p',{},h('strong',{},'Données d’exemple. '),(g.msg||'')+' Lancez la mise à jour depuis une session du projet.'),
+    n=h('div',{class:'banner sample'},h('p',{},h('strong',{},'Aucune donnée pour '+S.repo+'. '),'Exemples affichés en attendant. Lancez la mise à jour depuis une session du projet.'),
       h('div',{class:'refresh'},openLink(REFRESH_CMD,'Ouvrir dans Claude Code',true),
         h('button',{class:'btn ghost',type:'button',onclick:copyBtn},'Copier '+REFRESH_CMD)));
   }
-  el.replaceChildren(n);
+  el.replaceChildren.apply(el,n?[n]:[]);
 }
-function renderConn(){
-  var g=S.gh, chips=[], age=g.at?(Date.now()-new Date(g.at).getTime())/3600e3:null;
-  if(g.state==='live'){if(age>24)chips.push(h('span',{class:'chip warn'},h('span',{class:'dot'}),'Instantané · '+ago(g.at)));} /* a fresh snapshot is already said by the banner */
-  else chips.push(h('span',{class:'chip '+(g.state==='loading'||g.state==='init'?'':'warn')},h('span',{class:'dot'}),'Instantané · '+(g.state==='loading'||g.state==='init'?'lecture…':'absent')));
-  var c=document.getElementById('conn'); c.replaceChildren.apply(c,chips);
+/* the footer: when the data was last updated, and a low-key way to resynchronise it (emphasised past 24 h); nothing until there is data */
+function renderSync(){
+  var g=S.gh, el=document.getElementById('sync');
+  if(g.state!=='live'){el.replaceChildren();return;}
+  var a=openLink(REFRESH_CMD,'Resynchroniser',false);
+  a.className='sync'+((Date.now()-new Date(g.at).getTime())/3600e3>24?' old':'');
+  el.replaceChildren(h('span',{},' · mis à jour '+ago(g.at)+' · '),a);
 }
 function renderChrome(){
   var dl=document.getElementById('meList'), logins={}; tickets().forEach(function(t){if(t.assignee)logins[t.assignee]=1;});
@@ -1760,7 +1752,7 @@ function render(){
   rebuildRuns();
   S._km=null;S._ix=null;S._all=null;
   if(!tabOn(S.tab)||(S.viewProto&&!tabOn('prototypes'))){S.tab='file';S.viewProto=0;} /* a tab whose module is off falls back to the queue */
-  renderChrome();renderConn();renderBanner();
+  renderChrome();renderBanner();renderSync();
   var H=!!S.viewHelp; /* the reference page replaces everything under the tabs */
   var hl=document.getElementById('helpLink'); if(H)hl.setAttribute('aria-current','page'); else hl.removeAttribute('aria-current');
   document.getElementById('idea').hidden=H||S.tab!=='file';updateIdea();
@@ -1867,7 +1859,7 @@ function askers(){
 function vQuestionsHelp(){
   var a=askers();
   return h('div',{},
-    h('p',{},L('Une étape d’agent dont la donnée du workflow porte « ask » peut poser une question quand un choix n’est couvert par aucune décision : le run s’arrête, le travail est sauvegardé sur une branche pilot-run/<n°>, et la question s’affiche, en lecture seule, sur le run, la carte et la frise. Le cockpit n’enregistre jamais une réponse ni une validation : elles se donnent dans une conversation, celle de la session qui a posé la question si elle est encore là (« Ouvrir la session »), sinon dans une nouvelle session lancée par « Reprendre et répondre ». Sans question, un run en attente est un gate, une saisie, une discussion ou une escalade (un contrôle, un juge ou un validateur sans issue après deux boucles) : « Reprendre » ouvre une session qui vous le présente.','A step whose workflow data carries “ask” can ask a question when a choice is covered by no decision: the run stops, the work is saved on a pilot-run/<n> branch, and the question shows, read-only, on the run, the card and the timeline. The cockpit never records an answer or a validation: they are given in a conversation, that of the session that asked if it is still there (“Open the session”), else in a new session started by “Resume and answer”. With no question, a waiting run is a gate, an input, a discussion or an escalation (a check, a judge or a validator out of options after two loops): “Resume” opens a session that presents it to you.')),
+    h('p',{},L('Une étape d’agent dont la donnée du workflow porte « ask » peut poser une question quand un choix n’est couvert par aucune décision : le run s’arrête, le travail est sauvegardé sur une branche pilot-run/<n°>, et la question s’affiche, en lecture seule, sur le run, la carte et la frise. Le cockpit n’enregistre jamais une réponse ni une validation : elles se donnent dans une conversation, celle de la session qui a posé la question si elle est encore là (« Ouvrir la session »), sinon dans une nouvelle session lancée par « Reprendre ». Sans question, un run en attente est un gate, une saisie, une discussion ou une escalade (un contrôle, un juge ou un validateur sans issue après deux boucles) : « Reprendre » ouvre une session qui vous le présente.','A step whose workflow data carries “ask” can ask a question when a choice is covered by no decision: the run stops, the work is saved on a pilot-run/<n> branch, and the question shows, read-only, on the run, the card and the timeline. The cockpit never records an answer or a validation: they are given in a conversation, that of the session that asked if it is still there (“Open the session”), else in a new session started by “Resume”. With no question, a waiting run is a gate, an input, a discussion or an escalation (a check, a judge or a validator out of options after two loops): “Resume” opens a session that presents it to you.')),
     h('p',{},L('Chaque run non terminé indique qui l’a lancé et depuis quand (« lancé par @qui · depuis 5 min »). La page ne peut pas savoir si la session existe encore. Pour vos propres runs (votre identifiant GitHub, en haut) : « Ouvrir la session » (désactivé pour une session locale) et « Reprendre ». Pour le run d’un autre, sans session connue ou sans identifiant : « Reprendre » seul. « Reprendre » demande toujours confirmation avant de lancer une nouvelle session : Êtes-vous sûr qu’aucune session n’est en cours sur ce workflow ? « Voir le run » pour une exécution CI.','Each unfinished run shows who started it and since when (“started by @who · for 5 min”). The page cannot know whether the session still exists. For your own runs (your GitHub username, at the top): “Open the session” (disabled for a local session) and “Resume”. For someone else’s run, with no known session or with no username: “Resume” alone. “Resume” always asks a confirmation before starting a new session: are you sure no session is running on this workflow? “View the run” for a CI run.')),
     a.length?h('p',{class:'note'},L('Étapes qui peuvent poser une question : ','Steps that can ask: '),a.map(function(x,i){return [i?', ':null,code(x)];})):null);
 }
@@ -1883,7 +1875,7 @@ function vHowTickets(){
       [L('Statut','Status'),h('div',{},['epic','story','task'].map(function(l){return h('div',{},h('strong',{},l+' : '),chain(l));}),h('div',{},L('Un seul à la fois, calculé par le script (jamais à la main, sauf les deux clôtures humaines). forming : prend encore des entrées jusqu’à ce qu’un humain le clôture. merged : attend la recette. done : la recette est passée ; wont-do : jamais construit.','One at a time, computed by the script (never by hand, except the two human closings). forming: still takes entries until a human closes it. merged: awaits the recette. done: the recette passed; wont-do: never built.')))],
       [L('Priorité','Priority'),L('P0 (le plus haut) → P2. Jamais sur un epic. Sans consigne de ticket, une file prend d’abord la priorité la plus haute, puis un ticket qui en bloque un autre, puis le plus ancien.','P0 (highest) → P2. Never on an epic. With no ticket given, a queue takes the highest priority first, then a ticket that blocks another, then the oldest.')],
       [L('Prise en charge','Claim'),L('Un workflow qui travaille un ticket se l’assigne et passe son statut à « en cours » ; personne d’autre ne le prend. Un ticket en pause, en attente d’un humain ou qui dépend d’un ticket ouvert (« Depends on #N » dans le corps) n’est dans aucune file.','A workflow that works a ticket assigns it to itself and moves it to “in progress”; nobody else takes it. A ticket on hold, waiting on a human or depending on an open ticket (“Depends on #N” in the body) is in no queue.')],
-      [L('Drapeaux','Flags'),L('needs-human : signal côté GitHub d’un run qui attend un humain (question, validation, escalade), retiré quand il repart ; le cockpit lit l’état du run, jamais ce libellé. on-hold : en pause pour un chantier plus grand. can-resume : un humain signale qu’un run interrompu peut reprendre. express : fait par le workflow express. fix : ticket de correction créé par une recette. gap : dépend d’un ticket dont la recette est en écart.','needs-human: a GitHub-side signal of a run waiting for a human (question, gate, escalation), removed when it moves on; the cockpit reads the run’s state, never this label. on-hold: paused for something bigger. can-resume: a human’s signal that an interrupted run is safe to continue. express: made by the express workflow. fix: a correction ticket made by a recette. gap: depends on a ticket whose recette is in gap.')]
+      [L('Drapeaux','Flags'),L('needs-human : signal côté GitHub d’un run qui attend un humain (question, validation, escalade), retiré quand il repart ; le cockpit lit l’état du run, jamais ce libellé. on-hold : en pause pour un chantier plus grand. can-resume : un humain signale qu’un run interrompu peut reprendre. express : fait par le workflow express. auto-merge : décidé à la conception, fusionne sans la validation finale d’un humain. fix : ticket de correction créé par une recette. gap : dépend d’un ticket dont la recette est en écart.','needs-human: a GitHub-side signal of a run waiting for a human (question, gate, escalation), removed when it moves on; the cockpit reads the run’s state, never this label. on-hold: paused for something bigger. can-resume: a human’s signal that an interrupted run is safe to continue. express: made by the express workflow. auto-merge: decided at plan time, merges without a human’s final approval. fix: a correction ticket made by a recette. gap: depends on a ticket whose recette is in gap.')]
       ,[L('Questions','Questions'),vQuestionsHelp()]
     ])),
     sec('La commande de chaque statut','The command of each status'),
@@ -1918,7 +1910,7 @@ function vHowModules(){
       return helpCard(x.title,badge,rows);
     })),
     sec('D’où viennent les données du cockpit','Where the cockpit’s data comes from'),
-    para('GitHub reste la vérité. Le cockpit lit un instantané de vos tickets, pris par /pilot-dashboard --refresh, et y ajoute en direct les changements de ticket et les étapes de run que les workflows lui envoient. Ces envois sont faits au mieux : un échec ne bloque jamais un run, et un instantané ancien se rafraîchit. Tant qu’aucun instantané n’existe, des données d’exemple sont affichées.','GitHub remains the truth. The cockpit reads a snapshot of your tickets, taken by /pilot-dashboard --refresh, and adds live the ticket changes and run steps the workflows send it. These pushes are best-effort: a failure never blocks a run, and an old snapshot is refreshed. Until a snapshot exists, sample data is shown.'));
+    para('GitHub reste la vérité. Le cockpit lit les données de vos tickets, mises à jour par /pilot-dashboard --refresh (« Resynchroniser », en pied de page), et y ajoute en direct les changements de ticket et les étapes de run que les workflows lui envoient. Ces envois sont faits au mieux : un échec ne bloque jamais un run, et des données anciennes se resynchronisent. Tant qu’aucune donnée n’existe, des exemples sont affichés.','GitHub remains the truth. The cockpit reads your tickets’ data, updated by /pilot-dashboard --refresh (“Resync”, in the footer), and adds live the ticket changes and run steps the workflows send it. These pushes are best-effort: a failure never blocks a run, and old data is resynchronised. Until data exists, sample data is shown.'));
 }
 function vHelp(){
   var sub=S.sub.aide;
