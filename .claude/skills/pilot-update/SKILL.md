@@ -43,7 +43,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Never copy a `__pycache__` directory; add `.pilot/__pycache__/` to `.gitignore` when the line is missing.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
-   a replacement. Also `.github/workflows/pilot-status-on-merge.yml` is an orphan: flag it, delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
+   a replacement. Also the workflow file `doctor` lists as `legacy-merge-workflow`: delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
 
 3. **Marked blocks.** For `(CLAUDE.md, INTRO)`, `(README.md, INTRO)`, `(CLAUDE.md, MAINTENANCE)`: no
    `<!-- PILOT:<name>:START -->` marker means the file predates the convention: report and skip (unless the

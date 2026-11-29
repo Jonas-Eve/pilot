@@ -4873,6 +4873,19 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         self.assertTrue(check["ok"])
         self.assertEqual(check["prs"], [7])
 
+    def test_doctor_notes_the_removed_merge_workflow_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".github/workflows")
+                pathlib.Path(".github/workflows/pilot-status-on-merge.yml").write_text("name: x\n")
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        self.assertTrue(next(c for c in got["checks"] if c["name"] == "legacy-merge-workflow")["ok"])
+
     def test_doctor_notes_an_old_pr_template_that_closes_the_ticket(self):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()

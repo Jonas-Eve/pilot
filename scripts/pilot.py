@@ -1147,6 +1147,10 @@ class Machine:
         if closes:
             check("pr-template-closes", True, f"{template} still has a `Closes #` line (does not fail): GitHub would close the ticket at "
                   "the merge, before `pr merge` or `reconcile` can mark it `merged`; replace it with `Ticket: #`")
+        legacy_action = ".github/workflows/pilot-status-on-merge.yml"
+        if os.path.exists(legacy_action):
+            check("legacy-merge-workflow", True, f"{legacy_action} still exists (does not fail): the merge is the workflow's now (`pr merge`, `reconcile`); "
+                  "`/pilot-update` deletes it on confirmation")
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
