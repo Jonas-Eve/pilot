@@ -460,7 +460,7 @@ def rule_check(ctx):
 def guideline_problems(ctx, tickets, cited):
     """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
     by a decision the ticket lists; a reference to an unknown guideline statement is a problem."""
-    guidelines = {}
+    guidelines, ambiguous = {}, set()
     for path in sorted(glob.glob(os.path.join(ctx.root, "architecture", "guidelines", "*.md"))
                        + glob.glob(os.path.join(ctx.root, "architecture", "apps", "*", "guidelines", "*.md"))):
         try:
@@ -469,9 +469,12 @@ def guideline_problems(ctx, tickets, cited):
             continue
         scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
         gid = os.path.splitext(os.path.basename(path))[0]
+        if gid in guidelines:  # an id is unique across the whole bundle: two files with one stem make a reference ambiguous
+            ambiguous.add(gid)
         guidelines[gid] = (scope, [s["id"] for s in doc["sections"].get("Statements", [])])
     known = {f"{g}#{e}" for g, (_, ids) in guidelines.items() for e in ids}
-    problems = [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
+    problems = [problem("guideline-id-ambiguous", id=g) for g in sorted(ambiguous)]
+    problems += [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
     for t in tickets:
         done = {r for d in t.get("decisions", []) for r in cited.get(d, [])}
         problems += [problem("guideline-without-decision", ticket=t["id"], id=f"{g}#{e}") for g, (scope, ids) in guidelines.items()
