@@ -46,7 +46,7 @@ def tickets():
     add(101, "Itinéraire sans escalier entre deux correspondances", ["type:feature", "level:story", "status:planned", "priority:P1"], 6, 100, [1, 3])
     add(111, "Calcul de l'itinéraire sans escalier", ["type:feature", "level:task", "status:building", "priority:P1"], 2, 101, None, "alice")
     add(112, "Écran de choix des contraintes", ["type:feature", "level:task", "status:reviewing", "priority:P1"], 5, 101, None, None, 61)
-    add(113, "Test e2e de l'itinéraire sans escalier", ["type:feature", "level:task", "status:ready", "priority:P1"], 8, 101)
+    add(113, "Test e2e de l'itinéraire sans escalier", ["type:feature", "level:task", "status:ready", "priority:P1", "auto-merge"], 8, 101)
     add(102, "Alerte ascenseur en panne sur le trajet", ["type:feature", "level:story", "status:to-plan", "priority:P0"], 20, 100)
     add(103, "Profil voyageur senior", ["type:feature", "level:story", "status:merged", "priority:P1"], 40, 100)
     add(104, "Notification de relais humain", ["type:feature", "level:story", "status:forming", "priority:P2"], 3, 100, None, "carol")

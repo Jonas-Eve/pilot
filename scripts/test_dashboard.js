@@ -883,7 +883,7 @@ const STUB = (opts) => `
     const tk = await get('tickets');
     check('help: tickets give the statuses per level and the command of each status', /epic : forming → to-plan → planning → planned → done → wont-do/.test(tk) && /task : ready → building → reviewing → merged → done/.test(tk) && /merged\s+\/pilot-accept <n°>/.test(tk) && /ready\s+\/pilot-build <n°>/.test(tk) && /reviewing\s+\/pilot-build --resume <n°>/.test(tk), tk.slice(0, 600));
     check('help: questions: which steps can ask (from the workflow data), the answer given in a conversation never in the cockpit, the branch, the escalation', /Questions/.test(tk) && !/run answer/.test(tk) && /n’enregistre jamais une réponse/.test(tk) && /Reprendre/.test(tk) && /pilot-run\/<n°>/.test(tk) && /escalade/.test(tk) && /build\.implement/.test(tk) && /plan\.write/.test(tk) && /proto\.build/.test(tk) && /accept\.run-ai/.test(tk) && !/build\.ask/.test(tk), tk.slice(tk.indexOf('Questions'), tk.indexOf('Questions') + 1200));
-    check('help: the flags are explained', ['needs-human', 'on-hold', 'can-resume', 'express', 'fix', 'gap'].every((f) => tk.includes(f)));
+    check('help: the flags are explained', ['needs-human', 'on-hold', 'can-resume', 'express', 'auto-merge', 'fix', 'gap'].every((f) => tk.includes(f)));
     const md = await get('modules');
     check('help: modules describe the five tabs, the runs and where the data comes from', ['Travail', 'Prototypes', 'Design', 'Wiki', 'Architecture'].every((t) => md.includes(t)) && /étapes de run/.test(md));
     const ag = await get('agents');
