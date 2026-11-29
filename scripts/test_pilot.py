@@ -1725,6 +1725,13 @@ class PoolTests(unittest.TestCase):
         with self.assertRaises(pilot.Refused):
             m.ticket_create("task", None, "t", "b", "ready")  # no parent, no type
 
+    def test_reconcile_marks_merged_and_reopens_a_ticket_github_closed_at_the_merge(self):
+        m, gh = machine([ticket(5, status="reviewing", state="closed")])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual(out["tickets"], [5])
+        self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+
     def test_a_story_set_done_closes_its_merged_tasks_with_it(self):
         gh_issues = [ticket(1, status="merged"), ticket(2, status="merged", level="task"), ticket(3, status="building", level="task")]
         m, gh = machine(gh_issues, subs={1: [2, 3]})

@@ -2146,11 +2146,18 @@ class Machine:
 
     def reconcile(self):
         """A PR merged by hand on GitHub: every ticket in `building` or `reviewing` that the body (`Ticket: #N`) of a recently closed, merged PR names
-        is marked `merged` (the last 200 closed PRs). Idempotent."""
+        is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`) is marked `merged` and reopened:
+        it stays open until its Recette. Idempotent."""
         open_now = {normalize(r)["number"] for r in self.gh.open_issues()
                     if status_of(normalize(r)["labels"]) in ("status:building", "status:reviewing")}
-        found = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in TICKET_RE.findall(pr.get("body") or "")} & open_now
-        return {"ok": True, **self._mark_merged(found)}
+        shut = {r["number"] for label in ("status:building", "status:reviewing") for r in self.gh.closed_with_label(label)}
+        named = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in TICKET_RE.findall(pr.get("body") or "")}
+        out = self._mark_merged(named & (open_now | shut))
+        for number in sorted(set(out["tickets"]) & shut):  # reopen what GitHub closed
+            raw = self.gh.get_issue(number)
+            if raw and normalize(raw)["state"] == "closed":
+                self._write(number, set(normalize(raw)["labels"]), None, {"state": "open"})
+        return {"ok": True, **out}
 
     def migrate_labels(self, apply=False):
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
