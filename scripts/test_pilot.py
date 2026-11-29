@@ -3191,7 +3191,7 @@ class SessionTests(unittest.TestCase):
         n = m.run_start("build", 1)["run"]
         m.run_advance(n, "ok")
         self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"})  # the same user, another session
-        out = m.run_resume(n)  # no liveness check in the engine: the skills ask the sessions tool, the human decides
+        out = m.run_resume(n)  # the engine does not judge the recorded session: the skills ask the human
         self.assertEqual(out["state"], "running")
         got = m._run_comment(n)[1]["session"]
         self.assertEqual((got["id"], got["who"], got["url"]), ("cse_second", "alice", "https://claude.ai/code/session_second"))

@@ -166,6 +166,7 @@ const STUB = (opts) => `
     ticket(30, ['run:proto'], { t: 'run:proto Mon proto' }),
     ticket(31, ['run:technical-frame', 'needs-human'], { t: 'run:technical-frame Une règle' }),
   ], 120);
+  V6.runs = [{ n: 19, workflow: 'build', step: 'ask', state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, at: iso(60) }]; // the run, not the label, makes ticket 19 blocked
   V6.workflows = ['accept', 'build', 'express', 'need', 'plan', 'proto', 'report'];
   V6.workflowSteps = WFSTEPS; V6.workflowPatterns = WFPATS;
   page = await open({ preload: [V6] });
@@ -179,7 +180,7 @@ const STUB = (opts) => `
   check('building and reviewing: /pilot-build --resume <n>', (await cmd(16)).includes('/pilot-build --resume 16') && (await cmd(17)).includes('/pilot-build --resume 17'), JSON.stringify([await cmd(16), await cmd(17)]));
   check('merged: /pilot-accept <n>', (await cmd(18)).includes('/pilot-accept 18'), JSON.stringify(await cmd(18)));
   check('planned (a container) and an epic: no command, only GitHub', (await cmd(14)).every((c) => !/\/pilot-/.test(c)) && (await cmd(10)).every((c) => !/\/pilot-/.test(c)), JSON.stringify([await cmd(14), await cmd(10)]));
-  check('needs-human with no run question: a look on GitHub, no command; on-hold: only a look on GitHub', /Voir sur GitHub/.test((await rowCmds(page, 19)).join()) && !/Répondre/.test((await rowCmds(page, 19)).join()) && !(await cmd(19)).some((c) => /\/pilot-/.test(c)) && !(await cmd(20)).some((c) => /\/pilot-/.test(c)) && /Voir sur GitHub/.test((await rowCmds(page, 20)).join()));
+  check('a run waiting at a gate (its snapshot run, not the label): resumed in a new session, no GitHub answer; on-hold: only a look on GitHub', (await cmd(19)).includes('/pilot-build --resume 19') && !/Répondre sur GitHub/.test((await rowCmds(page, 19)).join()) && !(await cmd(20)).some((c) => /\/pilot-/.test(c)) && /Voir sur GitHub/.test((await rowCmds(page, 20)).join()));
   const rowText = (n) => page.locator('#view .row', { hasText: '#' + n + ' ' }).first().textContent();
   check('flags are chips: needs-human, on-hold, can-resume, fix, gap, express', /attend un humain/.test(await rowText(19)) && /en pause/.test(await rowText(20)) && /reprise possible/.test(await rowText(13)) && /correction/.test(await rowText(21)) && /en écart/.test(await rowText(21)) && /express/.test(await rowText(21)));
   check('the command is shown on its row, with the status in words', /\/pilot-build 15/.test(await rowText(15)) && /prêt à construire/.test(await rowText(15)));
@@ -226,7 +227,7 @@ const STUB = (opts) => `
     const rr = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' }).first();
     const rc = (n) => launches(pg, rr(n));
     const s = await sec();
-    check('runs: only the ticket workflows, the ones not done; no admin workflow (proto, technical-frame, design-system)', /Runs en cours · 4/.test(s) && !/#42 /.test(s) && !/#30 |#31 |#43 /.test(s) && !/Prototype|Cadre technique|Design system/.test(s), s.slice(0, 300));
+    check('runs: only the ticket workflows, the ones not done; no admin workflow (proto, technical-frame, design-system)', /Runs en cours · 5/.test(s) && /#19 /.test(s) && !/#42 /.test(s) && !/#30 |#31 |#43 /.test(s) && !/Prototype|Cadre technique|Design system/.test(s), s.slice(0, 300));
     check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /attend un humain/.test(await rr(41).textContent()));
     check('runs: the title is the ticket\'s, else the workflow\'s', /Tâche en cours/.test(await rr(16).textContent()) && /Besoin/.test(await rr(40).textContent()));
     check('runs: a run with no session recorded counts as inactive: it resumes in a new session, with the workflow\'s own command', (await rc(16)).some((c) => c.startsWith('/pilot-build --resume 16|Reprendre')) && (await rr(16).locator('[data-act=resume]').count()) === 1, JSON.stringify(await rc(16)));
@@ -421,6 +422,7 @@ const STUB = (opts) => `
     ticket(15, ['type:feature', 'level:story', 'status:planned', 'fix'], { t: 'Story déjà découpée' }),
     ticket(16, ['type:tech', 'level:task', 'status:scoping'], { t: 'Statut hors processus' }),
   ], 120);
+  SEARCH.runs = [{ n: 13, workflow: 'build', step: 'gate', state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, at: iso(60) }];
   page = await open({ preload: [SEARCH] });
   await tab(page, 'Travail');
   const names = () => page.$$eval('#view > .list > .row > .main > .t', (e) => e.map((x) => x.textContent.trim().split(' ')[0]).sort());
@@ -955,7 +957,7 @@ const STUB = (opts) => `
     check('admin runs: absent from the board', !/Thème contraste|Persona Léa|Parcours Léa|Vocabulaire|Mon second proto|Cadre technique/.test(await text(pg, '#view .board')) && (await pg.locator('#view .board .card').count()) === 12);
     await pg.click('#view .seg button:has-text("Liste")'); await pg.waitForTimeout(150);
     const wk = await text(pg, '#view');
-    check('admin runs: absent from the Work tab (list and "Runs en cours"); the build run stays', !/Thème contraste|Persona Léa|Vocabulaire|Mon second proto/.test(wk) && /Runs en cours · 1\b/.test(wk) && (await pg.locator('#view section[aria-label="Runs en cours"] .row').count()) === 1);
+    check('admin runs: absent from the Work tab (list and "Runs en cours"); the build run stays', !/Thème contraste|Persona Léa|Vocabulaire|Mon second proto/.test(wk) && /Runs en cours · 2\b/.test(wk) && (await pg.locator('#view section[aria-label="Runs en cours"] .row').count()) === 2);
     const rowsOf = (n) => pg.locator(`#view ${ARUNS} .row`, { hasText: '#' + n + ' ' }).first();
     const cmdsOf = (n) => launches(pg, rowsOf(n));
     // Architecture
@@ -1054,7 +1056,7 @@ const STUB = (opts) => `
     await go(pg, 'file');
     const runsSel = '#view section[aria-label="Runs en cours"]';
     const hr = await infos(pg, runsSel);
-    check('workflow links: each row of "Runs en cours" has the "i" of its workflow', (await pg.locator(runsSel + ' .row').count()) === 2 && hr.length === 2 && wellFormed(hr) && hr.some((a) => a.href === docs.build) && hr.some((a) => a.href === docs.need), JSON.stringify(hr));
+    check('workflow links: each row of "Runs en cours" has the "i" of its workflow', (await pg.locator(runsSel + ' .row').count()) === 3 && hr.length === 3 && wellFormed(hr) && hr.some((a) => a.href === docs.build) && hr.some((a) => a.href === docs.need), JSON.stringify(hr));
     await pg.locator(runsSel + ' .row', { hasText: '#16 ' }).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(120);
     const th = await infos(pg, '#view .tlhead');
     check('workflow links: the timeline header names the workflow with its "i"', th.length === 1 && wellFormed(th) && th[0].href === docs.build && /Réalisation/.test(await pg.locator('#view .tlhead').textContent()), JSON.stringify(th));
@@ -1327,7 +1329,39 @@ const STUB = (opts) => `
       const helpEn = await text(pg, '#view');
       check('sessions (en): the help explains who started a run and that the cockpit never answers, in English, with no connector', /cannot know whether the session still exists/.test(helpEn) && /never records an answer or a validation/.test(helpEn) && !/Claude Code Remote|session en cours|n’enregistre jamais|Forc/.test(helpEn), helpEn.slice(0, 300)); }
     check('sessions (en): no page errors', pg.errors.length === 0, pg.errors.join('|'));
-    await pg.close(); }
+    await pg.close();
+    // the runs of the snapshot alone (the events collection is empty, as after a refresh that pruned it): the same buttons per the table
+    { const RUNS = CASES.map(([n, o]) => ({ n, workflow: 'build', step: o.step || (o.awaiting && o.awaiting.step) || 'implement', state: o.state, ...(o.awaiting ? { awaiting: o.awaiting } : {}), ...(o.question ? { question: o.question } : {}), ...(o.session ? { session: o.session } : {}) }));
+      pg = await open({ preload: [SNAP({ runs: RUNS })], events: [], design: [DESIGN_DOC] });
+      await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+      await verify(pg, 'alice', 'snapshot runs, no events');
+      const row = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' });
+      check('snapshot runs: the in-progress runs are listed, the question shown read-only, the chip says who and since when', (await row(53).count()) === 1 && /Question : Par parcours/.test(await row(53).first().textContent()) && /lancé par @alice · depuis 2 h/.test(await row(53).first().textContent()) && (await row(99).count()) === 0);
+      // a newer event overrides a row, a done event removes it; an event older than the snapshot is ignored
+      await pg.evaluate(([a, b, c]) => { window.__push('events', 'e1', a); window.__push('events', 'e2', b); window.__push('events', 'e3', c); },
+        [run({ n: 50, state: 'done', step: 'end', at: iso(0.5), session: ses('alice', 'a50', 30) }), run({ n: 51, state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, at: iso(0.5), session: ses('bob', 'b51', 45) }),
+         run({ n: 69, state: 'running', at: iso(600) })]);
+      await settle(pg, 300);
+      check('snapshot runs: a newer done event removes the row, a newer event overrides it, an older one changes nothing', (await row(50).count()) === 0 && /Reprendre et répondre/.test(await row(51).first().textContent()) && (await row(69).first().locator('[data-act]').allTextContents()).join() === 'Reprendre');
+      check('snapshot runs: no page errors', pg.errors.length === 0, pg.errors.join('|'));
+      await pg.close();
+      // a snapshot with no `runs` (an older one): the runs come from the events alone
+      pg = await open(OPEN({ preload: [SNAP()] }));
+      await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+      await verify(pg, 'alice', 'older snapshot, events only');
+      await pg.close();
+      // the needs-human label decides nothing: a ticket carrying it with no run is an ordinary ticket; the same ticket with a waiting run is blocked
+      const LAB = snapshot([ticket(901, ['type:tech', 'level:task', 'status:ready', 'needs-human'], { t: 'Étiquette seule' }), ticket(902, ['type:tech', 'level:task', 'status:ready'], { t: 'Run en attente' })], 5);
+      LAB.workflows = WF; LAB.workflowSteps = WFSTEPS; LAB.runs = [{ n: 902, workflow: 'build', step: 'ask', state: 'waiting-human', awaiting: { kind: 'question', step: 'ask', text: Q }, question: Q, at: iso(90) }];
+      pg = await open({ preload: [LAB], events: [] });
+      await tab(pg, 'Travail'); await settle(pg);
+      const tiles = await pg.$$eval('#view .tile', (x) => x.map((e) => e.textContent));
+      const rowText = async (n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().textContent();
+      check('needs-human is a signal: the label alone changes nothing (an ordinary ready ticket, launched with its command), the waiting run makes the other one blocked (one tile)', JSON.stringify(tiles.filter((x) => /bloqués/.test(x))) === '["1bloqués"]' && /\/pilot-build 901/.test(await rowText(901)) && !/\/pilot-build 902/.test(await rowText(902)), JSON.stringify(tiles));
+      const humanGroup = await pg.$$eval('#view > .list > h2', (h) => h.map((x) => x.textContent));
+      check('needs-human: the waiting run shows its question and puts its ticket in the human group (1), the label-only ticket does not', /Question : Par parcours/.test(await rowText(902)) && !/Question/.test(await rowText(901)) && humanGroup.some((g) => /^Action humaine attendue · 1/.test(g)), JSON.stringify(humanGroup));
+      await pg.close(); }
+    }
 
   // ---- renderer: the project name is HTML-escaped ----
   const escaped = render('A<b>"x"&y', 'o/r', path.join(TMP, 'escaped.html'));
