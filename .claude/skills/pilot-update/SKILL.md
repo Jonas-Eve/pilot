@@ -64,7 +64,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    repairs it; with entries in the earlier format (`wiki lint` reporting `no-frontmatter`), offer
    `python3 .pilot/pilot.py wiki migrate`. The content of the `PILOT:ARCHITECTURE` block stays and keeps working.
    For each of `commands` (test, rules, e2e, mutation, coverage, build, a11y, render, version) the project has and `state.json` lacks, ask the human
-   (hints: CI files, package manifests, the tests directory), then `python3 .pilot/pilot.py config set commands.<key> "<cmd>"`
+   (hints: CI files, package manifests, the tests directory; `mutation` and `coverage` are optional, each exits non-zero when mutants survive or changed lines are uncovered), then `python3 .pilot/pilot.py config set commands.<key> "<cmd>"`
    (same for `threshold`).
    Tell the human that the build's final gate (`gate.build`) defaults to `always`: `pilot.py config set gate.build never|features` to change.
 
