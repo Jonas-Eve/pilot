@@ -1718,6 +1718,13 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(reasons, {2: "on-hold", 3: "assigned", 4: "depends-on-open"})
         self.assertEqual(sorted(c["number"] for c in found["candidates"]), [1, 9])
 
+    def test_a_task_created_without_a_type_takes_its_parents(self):
+        m, gh = machine([issue(1, ["level:story", "type:tech", "status:planned"])])
+        made = m.ticket_create("task", None, "t", "b", "ready", parent=1)
+        self.assertIn("type:tech", made["labels"])
+        with self.assertRaises(pilot.Refused):
+            m.ticket_create("task", None, "t", "b", "ready")  # no parent, no type
+
     def test_a_story_set_done_closes_its_merged_tasks_with_it(self):
         gh_issues = [ticket(1, status="merged"), ticket(2, status="merged", level="task"), ticket(3, status="building", level="task")]
         m, gh = machine(gh_issues, subs={1: [2, 3]})
@@ -3547,6 +3554,14 @@ class FinalGateTests(unittest.TestCase):
         self.assertEqual([(a["from"], a["text"]) for a in out["step"]["answers"]], [("final-gate", "Rename the filter label")])
         m, n = self.at("final-gate")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")  # an approval carries no remark
+
+    def test_a_second_remark_to_the_same_step_replaces_the_first(self):
+        m, n = self.at("final-gate")
+        m.run_advance(n, "reject:review", note="pm: is the copy right?")
+        m.run_advance(n, "ok")
+        m.run_advance(n, "ok")
+        out = m.run_advance(n, "reject:review", note="architect: is it reversible?")
+        self.assertEqual([a["text"] for a in out["step"]["answers"]], ["architect: is it reversible?"])
 
     def test_an_extra_review_returns_to_the_dossier_then_the_gate(self):
         m, n = self.at("final-gate")

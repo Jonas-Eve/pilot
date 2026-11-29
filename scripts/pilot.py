@@ -1747,7 +1747,8 @@ class Machine:
                                "expected": [r["label"] for r in cur.get("on_reject", [])]})
             target = jump(rule["to"])
             if (note or "").strip():  # the human's remark goes with the work, to the step it returns to
-                record["answers"] = record.get("answers", []) + [{"step": rule["to"], "to": rule["to"], "from": cur["id"], "text": note.strip(), "at": now_iso()}]
+                kept = [a for a in record.get("answers", []) if (a.get("to"), a.get("from")) != (rule["to"], cur["id"])]  # the latest remark replaces the earlier one for the same return
+                record["answers"] = kept + [{"step": rule["to"], "to": rule["to"], "from": cur["id"], "text": note.strip(), "at": now_iso()}]
         else:
             raise Refused({"ok": False, "reason": "unknown-result", "expected": ["ok", "skip", "loop", "fail", "blocked", "reject:<label>"]})
         if record["state"] == "running" and target is not None:
@@ -2029,6 +2030,9 @@ class Machine:
     def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=()):
         """Create an epic, story or task as a GitHub issue (a story points to its entries in its body; nothing is copied), under `parent`
         as a native sub-issue. The status must exist for the level."""
+        if kind is None and parent:  # a task defaults to its parent's type
+            raw_parent = self.gh.get_issue(parent)
+            kind = next((l[5:] for l in sorted(normalize(raw_parent)["labels"]) if l in ("type:feature", "type:tech")), None) if raw_parent else None
         if level not in LEVELS or kind not in ("feature", "tech"):
             raise Refused({"ok": False, "reason": "bad-level-or-type", "levels": list(LEVELS), "types": ["feature", "tech"]})
         if status not in LEVEL_STATUSES[level]:
@@ -3498,7 +3502,7 @@ def build_parser():
     ts = p.add_subparsers(dest="ticket_cmd", required=True)
     w = ts.add_parser("create", parents=[common])
     w.add_argument("--level", required=True, choices=list(LEVELS))
-    w.add_argument("--type", required=True, choices=["feature", "tech"], dest="kind")
+    w.add_argument("--type", default=None, choices=["feature", "tech"], dest="kind", help="default: the parent's type")
     w.add_argument("--title", required=True)
     w.add_argument("--body", default="")
     w.add_argument("--status", required=True)
