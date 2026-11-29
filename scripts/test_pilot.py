@@ -76,7 +76,10 @@ class FakeGh:
 
     def is_open(self, number):
         found = self.store.get(number)
-        return None if found is None else found["state"] == "open"
+        if found is None:
+            return None
+        names = {l["name"] if isinstance(l, dict) else l for l in found.get("labels", [])}
+        return found["state"] == "open" and not names & {"status:merged", "status:done", "status:wont-do"}
 
     def comments(self, number):
         return self.comment_map.get(number, [])
@@ -1714,6 +1717,14 @@ class PoolTests(unittest.TestCase):
         reasons = {e["number"]: e["reason"] for e in found["excluded"]}
         self.assertEqual(reasons, {2: "on-hold", 3: "assigned", 4: "depends-on-open"})
         self.assertEqual(sorted(c["number"] for c in found["candidates"]), [1, 9])
+
+    def test_a_dependency_on_a_merged_ticket_is_resolved_though_the_issue_is_still_open(self):
+        m, _ = machine([ticket(4, body="Depends on #9"), issue(9, ["status:merged", "level:story"]),
+                        ticket(5, body="Depends on #8"), issue(8, ["status:building", "level:story"])])
+        found = m.pool("build", 5)
+        reasons = {e["number"]: e["reason"] for e in found["excluded"]}
+        self.assertEqual(reasons.get(5), "depends-on-open")
+        self.assertNotIn(4, reasons)
 
     def test_a_resumable_ticket_needs_can_resume(self):
         m, _ = machine([ticket(1, status="building", assignees=["x"], labels=["can-resume"]),

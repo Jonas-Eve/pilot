@@ -1,6 +1,6 @@
 ---
 name: pilot-update
-description: "Re-syncs everything PILOT-owned in a project from a fresh clone of github.com/Jonas-Eve/pilot — skills, agents, .pilot/ scripts, formats.json, workflows and docs, the merge workflow, the PILOT:* marked blocks of CLAUDE.md/README.md, the GitHub labels, and the dashboard artifact when the project has one. Diffs and confirms before overwriting each file (no merge: local edits are lost), flags and removes what no longer exists upstream, and for a major release tells how to migrate existing tickets. Use periodically, or when PILOT may have changed upstream."
+description: "Re-syncs everything PILOT-owned in a project from a fresh clone of github.com/Jonas-Eve/pilot — skills, agents, .pilot/ scripts, formats.json, workflows and docs, the PILOT:* marked blocks of CLAUDE.md/README.md, the GitHub labels, and the dashboard artifact when the project has one. Diffs and confirms before overwriting each file (no merge: local edits are lost), flags and removes what no longer exists upstream, and for a major release tells how to migrate existing tickets. Use periodically, or when PILOT may have changed upstream."
 disable-model-invocation: true
 ---
 

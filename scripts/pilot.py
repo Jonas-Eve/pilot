@@ -638,12 +638,16 @@ class GhClient:
             raise
 
     def is_open(self, number):
-        """True/False, or None when the issue can't be read."""
+        """True while the issue still blocks what depends on it, False once it is closed or merged/done/wont-do (a merged ticket stays
+        open until its Recette), None when it can't be read."""
         try:
             issue = self.get_issue(number)
         except (GhError, ValueError):
             return None
-        return None if issue is None else issue.get("state") == "open"
+        if issue is None:
+            return None
+        names = {l["name"] if isinstance(l, dict) else l for l in issue.get("labels", [])}
+        return issue.get("state") == "open" and not names & {"status:merged", "status:done", "status:wont-do"}
 
     def comments(self, number):
         return [c.get("body") or "" for c in self._pages(f"repos/{self.repo}/issues/{number}/comments")]
