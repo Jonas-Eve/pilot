@@ -1700,6 +1700,10 @@ def ticket(number, status="ready", level="story", labels=(), **kw):
     return issue(number, [f"status:{status}", f"level:{level}", "type:feature", *labels], **kw)
 
 
+def normalize_assignees(raw):
+    return [a["login"] for a in raw.get("assignees", [])]
+
+
 class PoolTests(unittest.TestCase):
     def test_fresh_unassigned_tickets_in_priority_then_age_order(self):
         m, _ = machine([ticket(1, labels=["priority:P1"], created="2026-01-01T00:00:00Z"),
@@ -1732,11 +1736,89 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(out["tickets"], [5])
         self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
 
+    def test_a_merged_ticket_is_unassigned_so_the_recette_pool_takes_it(self):
+        for how in ("merge", "reconcile"):
+            m, gh = machine([ticket(5, status="reviewing", assignees=["bot"])])
+            if how == "merge":
+                gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Ticket: #5"}
+                gh.check_runs = lambda sha: []
+                gh.merge_pull = lambda n, method: {"merged": True, "sha": "d"}
+                m.pr_merge(9)
+            else:
+                gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+                m.reconcile()
+            self.assertEqual(normalize_assignees(gh.store[5]), [])  # the Recette takes unassigned tickets only
+
+    def test_a_ticket_closed_at_the_merge_while_already_merged_is_reopened(self):
+        m, gh = machine([ticket(5, status="merged", state="closed")])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        self.assertEqual(m.reconcile()["tickets"], [5])
+        self.assertEqual(gh.store[5]["state"], "open")
+        m, gh = machine([ticket(5, status="reviewing")])  # `Ticket: #N` next to `Closes #N`: GitHub closes it after the script marked it merged
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Ticket: #5\nCloses #5"}
+        gh.check_runs = lambda sha: []
+        gh.merge_pull = lambda n, method: gh.store[5].update(state="closed") or {"merged": True, "sha": "d"}
+        m.pr_merge(9)
+        self.assertEqual(gh.store[5]["state"], "open")  # reopened at once when GitHub had closed it before the marking
+        gh.store[5]["state"] = "closed"  # ... or closed right after it
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5\nCloses #5"}]
+        m.reconcile()
+        self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+
+    def test_reconcile_ends_the_open_build_run_of_a_ticket_merged_by_hand(self):
+        m, gh = machine([ticket(5, status="reviewing"), ticket(6, status="reviewing")])
+        for n in (5, 6):
+            m.run_start("build", n)
+            c, r = m._run_comment(n)  # waiting at the final gate, the signal raised
+            r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"})
+            m._run_write(n, c, r)
+        self.assertIn("needs-human", names(gh.store[5]))
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5\nTicket: #6"}]
+        _cid, rec = m._run_comment(6)
+        rec["question"] = {"step": rec["step"], "text": "Q?", "at": "x"}
+        m._run_write(6, _cid, rec)
+        out = m.reconcile()
+        self.assertEqual((out["runs_ended"], out["runs_open"]), ([5], [6]))
+        self.assertEqual(m._run_comment(5)[1]["result"], "merged-by-hand")
+        self.assertNotIn("needs-human", names(gh.store[5]))
+        self.assertEqual(m.reconcile()["runs_ended"], [])
+
+    def test_a_legacy_ticket_is_left_by_the_merge_and_reconcile(self):
+        m, gh = machine([ticket(5, status="reviewing", labels=["legacy"])])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual((out["tickets"], out["left"]), ([], [{"issue": 5, "reason": "legacy"}]))
+        self.assertIn("status:reviewing", names(gh.store[5]))
+        with self.assertRaises(pilot.Refused):
+            m.ticket_merged(5)
+
+    def test_ticket_create_with_a_run_records_the_story_in_the_run(self):
+        m, gh = machine([issue(1, ["run:express"])])
+        m.run_start("express", 1)
+        out = m.ticket_create("story", "feature", "S", "b", "building", labels=["express"], run=1)
+        self.assertEqual(m._run_comment(1)[1]["data"]["ticket"], out["issue"])
+        with self.assertRaises(pilot.Refused):
+            m.ticket_create("story", "feature", "S", "b", "building", run=77)
+        self.assertEqual(len(gh.store), 2)  # refused before anything was created
+
+    def test_the_final_gate_refuses_a_reject_without_a_remark(self):
+        m, gh = machine([ticket(5, status="reviewing")])
+        m.run_start("build", 5)
+        cid, rec = m._run_comment(5)
+        rec["step"] = "final-gate"
+        m._run_write(5, cid, rec)
+        for label in ("review", "modification"):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.run_advance(5, "reject:" + label, note="  ")
+            self.assertEqual(caught.exception.payload["reason"], "note-required")
+        self.assertEqual(m.run_advance(5, "reject:review", note="ask the architect")["step"]["id"], "extra-review")
+
     def test_a_story_set_done_closes_its_merged_tasks_with_it(self):
         gh_issues = [ticket(1, status="merged"), ticket(2, status="merged", level="task"), ticket(3, status="building", level="task")]
         m, gh = machine(gh_issues, subs={1: [2, 3]})
         out = m.set(1, "done")
         self.assertEqual(out["tasks_done"], [2])
+        self.assertEqual([e["n"] for e in out["tasks_done_events"]], [2])
         self.assertEqual((gh.store[1]["state"], gh.store[2]["state"], gh.store[3]["state"]), ("closed", "closed", "open"))
         self.assertIn("status:done", names(gh.store[2]))
         m, gh = machine([ticket(1, status="merged"), ticket(2, status="merged", level="task", labels=["type:tech"])], subs={1: [2]})
@@ -2538,7 +2620,7 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                                 got = {first, last}
                             else:
                                 n = self.land(m, wid, s["id"], data)
-                                args = {"question": "Q?"} if result == "blocked" else {}
+                                args = {"question": "Q?"} if result == "blocked" else {"note": "remark"} if result.startswith("reject:") else {}
                                 got = {self.outcome(m.run_advance(n, result, **args))}
                             self.assertLessEqual(got, edges[(s["id"], result)])
                 # the graph offers no transition the engine would refuse, and no result goes unmodelled
@@ -3529,6 +3611,11 @@ class FinalGateTests(unittest.TestCase):
                 pilot.config_set(key, value)
             self.assertEqual(caught.exception.payload["reason"], "bad-value")
 
+    def test_gate_never_is_honoured_even_when_the_ticket_cannot_be_read(self):
+        pilot.config_set("gate.build", "never")
+        m, _ = machine([issue(99, ["run:express"])])
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 404, {"data": {}})], ["gate-not-required"])
+
     def test_an_unreadable_ticket_keeps_the_gate_instead_of_skipping_it(self):
         pilot.config_set("gate.build", "features")
         m, n = self.at("pr-ci", ["type:tech"], "build", "features")
@@ -3589,7 +3676,7 @@ class FinalGateTests(unittest.TestCase):
         m, n, out, p = self.after_ci(workflow="express")
         self.assertEqual(out["step"]["id"], "build-report")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-final-gate")
-        out = m.run_advance(n, "reject:review")
+        out = m.run_advance(n, "reject:review", note="pm: copy?")
         self.assertEqual(out["step"]["id"], "build-extra-review")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-report")
         self.assertEqual(self.after_ci(["auto-merge"], workflow="express")[2]["step"]["id"], "build-merge")

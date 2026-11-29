@@ -65,6 +65,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    For each of `commands` (test, rules, e2e, build, a11y, render, version) the project has and `state.json` lacks, ask the human
    (hints: CI files, package manifests, the tests directory), then `python3 .pilot/pilot.py config set commands.<key> "<cmd>"`
    (same for `threshold`).
+   Tell the human that the build's final gate (`gate.build`) defaults to `always`: `pilot.py config set gate.build never|features` to change.
 
 6. **Migrate existing tickets** (when `labels migrate` reports tickets to move).
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old

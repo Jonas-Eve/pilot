@@ -8,6 +8,6 @@ argument-hint: "[<ticket issue>] | --resume <issue>"
 
 Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `build`. No human is needed unless a question is raised or the final gate applies.
 
-**Target.** The number given, else `pilot.py pool build`: a story left unsplit or a task, `ready`, no open "Depends on #N". `resolve`, then `claim build <issue> --mode …` before any work.
+**Target.** First `pilot.py reconcile` (a dependency merged by hand otherwise leaves its dependents `depends-on-open`; push its `events`). The number given, else `pilot.py pool build`: a story left unsplit or a task, `ready`, no open "Depends on #N". `resolve`, then `claim build <issue> --mode …` before any work.
 
 **Specific.** The checks read the project's results: run its commands (`pilot.py config get commands.test|rules|e2e`) and write the JSON the checks list. The e2e tests run locally by script, never in CI. Before the PR, flip each entry whose last open criterion this ticket completes to `implemented` (`pilot.py wiki set <id> --status implemented`). Open the PR only after the review, the e2e tests and every check have passed (`pilot.py pr open`, its body carrying a `Ticket: #<issue>` line; a PR already open is reused with its body unchanged); wait for the CI (`pilot.py pr ci`). Then `pr merge <n> --require-ticket`, the only merge: it marks the ticket `merged` (open until the Recette) and derives its parent; push the `events` it returns.

@@ -637,21 +637,23 @@
     ],
     [
      "TEXT",
-     "Or a modification request: back to the implementer with the human's remark, and the whole chain replays"
+     "Or a modification request: back to the implementer with the human's remark (required), and the whole chain replays"
     ],
     [
      "TEXT",
-     "Or an extra review by another persona: the dossier is rewritten with its opinion and the gate comes back"
+     "Or an extra review by another persona, the question to ask it being the required remark: the dossier is rewritten with its opinion and the gate comes back"
     ]
    ],
    "on_reject": [
     {
      "label": "modification",
-     "to": "implement"
+     "to": "implement",
+     "note": true
     },
     {
      "label": "review",
-     "to": "extra-review"
+     "to": "extra-review",
+     "note": true
     }
    ],
    "n": "15"
@@ -749,7 +751,7 @@
    ],
    [
     "Recette on the complete story",
-    "The Recette covers a story whose tasks are all merged, never a single task."
+    "The Recette covers a story whose tasks are all merged, or a merged technical ticket; a feature task alone has none."
    ],
    [
     "Hypotheses",

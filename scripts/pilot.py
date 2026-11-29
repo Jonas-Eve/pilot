@@ -1378,11 +1378,12 @@ class Machine:
                   "labels": sorted(after["labels"]), "assignees": after["assignees"],
                   "state": after["state"], "event": self._event(after, "set", pr=pr)}
         if result["status"] == "status:done" and "level:story" in after["labels"]:  # the Recette of a story passes for its merged tasks too: they close with it
-            closed = [self.set(c["number"], "done")["issue"] for c in (normalize(c) for c in self.gh.sub_issues(number))
+            closed = [self.set(c["number"], "done") for c in (normalize(c) for c in self.gh.sub_issues(number))
                       if status_of(c["labels"]) == "status:merged" and c["state"] == "open"
                       and ("type:tech" in c["labels"]) == ("type:tech" in after["labels"])]  # a tech task of a feature story keeps its own Recette (human T)
             if closed:
-                result["tasks_done"] = closed
+                result["tasks_done"] = [c["issue"] for c in closed]
+                result["tasks_done_events"] = [c["event"] for c in closed]
         if not transition_allowed(self.wfs, before, result["status"]):
             result["warning"] = {"code": "unexpected-transition", "from": before, "to": result["status"],
                                  "hint": "no workflow contract (`pilot.py contract`) takes a ticket from one to the other"}
@@ -1745,6 +1746,9 @@ class Machine:
             if not rule:
                 raise Refused({"ok": False, "reason": "unknown-reject", "step": cur["id"],
                                "expected": [r["label"] for r in cur.get("on_reject", [])]})
+            if rule.get("note") and not (note or "").strip():
+                raise Refused({"ok": False, "reason": "note-required", "step": cur["id"], "label": label,
+                               "hint": "`--note` carries the human's remark to the step it returns to"})
             target = jump(rule["to"])
             if (note or "").strip():  # the human's remark goes with the work, to the step it returns to
                 kept = [a for a in record.get("answers", []) if (a.get("to"), a.get("from")) != (rule["to"], cur["id"])]  # the latest remark replaces the earlier one for the same return
@@ -2027,9 +2031,12 @@ class Machine:
         return {"ok": True, "run": number, "result": result, "event": self._run_event(number, record, "end")}
 
     # ---- tickets: the two human closings, and the statuses derived from the children --------------------------
-    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=()):
+    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=(), run=None):
         """Create an epic, story or task as a GitHub issue (a story points to its entries in its body; nothing is copied), under `parent`
-        as a native sub-issue. The status must exist for the level."""
+        as a native sub-issue. The status must exist for the level. With `run`, the new ticket is recorded as that run's `data.ticket`
+        (an express run's story: the coded conditions of the build steps read it)."""
+        if run is not None:
+            self._run_comment(run)  # refused (`no-run`) before anything is created
         if kind is None and parent:  # a task defaults to its parent's type
             raw_parent = self.gh.get_issue(parent)
             kind = next((l[5:] for l in sorted(normalize(raw_parent)["labels"]) if l in ("type:feature", "type:tech")), None) if raw_parent else None
@@ -2042,19 +2049,26 @@ class Machine:
         if parent:
             self.gh.add_sub_issue(parent, made["id"])
         issue = normalize(made)
-        return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created")}
+        if run is not None:
+            self.run_note(run, data={"ticket": issue["number"]})
+        return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created"),
+                **({"run": run} if run is not None else {})}
 
     def ticket_merged(self, number):
-        """A ticket whose PR merged: `merged` (a ticket still `building` or `reviewing`), then its parent derived. Idempotent. The ticket stays
-        open until `done`."""
+        """A ticket whose PR merged: `merged` and unassigned (the Recette takes unassigned tickets only), a ticket still `building` or `reviewing`,
+        then its parent derived. Idempotent. The ticket stays open until `done`: one GitHub closed at the merge is reopened. A `legacy` ticket is refused."""
         raw = self.gh.get_issue(number)
         if raw is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
         issue = normalize(raw)
         status = status_of(issue["labels"])
+        if "legacy" in issue["labels"]:
+            raise Refused({"ok": False, "reason": "legacy", "issue": number, "hint": LEGACY_HINT})
         if status not in ("status:building", "status:reviewing", "status:merged"):
             raise Refused({"ok": False, "reason": "wrong-status", "issue": number, "status": status})
-        out = self.set(number, "merged", None, (), ()) if status != "status:merged" else {"ok": True, "issue": number, "status": status}
+        out = self.set(number, "merged", "none", (), ()) if status != "status:merged" else {"ok": True, "issue": number, "status": status}
+        if issue["state"] == "closed":
+            self._write(number, set(normalize(self.gh.get_issue(number))["labels"]), None, {"state": "open"})
         if issue.get("parent"):
             out["parent"] = self.derive(issue["parent"])
         return out
@@ -2146,18 +2160,28 @@ class Machine:
 
     def reconcile(self):
         """A PR merged by hand on GitHub: every ticket in `building` or `reviewing` that the body (`Ticket: #N`) of a recently closed, merged PR names
-        is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`) is marked `merged` and reopened:
-        it stays open until its Recette. Idempotent."""
+        is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`), whether still `building`/`reviewing`
+        or already `merged`, is reopened: it stays open until its Recette. A ticket's open build run is ended `merged-by-hand` (`runs_ended`;
+        `runs_open` when a question blocks it). Idempotent."""
         open_now = {normalize(r)["number"] for r in self.gh.open_issues()
                     if status_of(normalize(r)["labels"]) in ("status:building", "status:reviewing")}
-        shut = {r["number"] for label in ("status:building", "status:reviewing") for r in self.gh.closed_with_label(label)}
+        shut = {r["number"] for label in ("status:building", "status:reviewing", "status:merged") for r in self.gh.closed_with_label(label)}
         named = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in TICKET_RE.findall(pr.get("body") or "")}
         out = self._mark_merged(named & (open_now | shut))
-        for number in sorted(set(out["tickets"]) & shut):  # reopen what GitHub closed
-            raw = self.gh.get_issue(number)
-            if raw and normalize(raw)["state"] == "closed":
-                self._write(number, set(normalize(raw)["labels"]), None, {"state": "open"})
-        return {"ok": True, **out}
+        ended, still_open = [], []
+        for number in out["tickets"]:
+            try:
+                _cid, record = self._run_comment(number)
+            except Refused:
+                continue
+            if record["workflow"] != "build" or record["state"] == "done":
+                continue
+            try:
+                out["events"].append(self.run_end(number, "merged-by-hand")["event"])
+                ended.append(number)
+            except Refused:
+                still_open.append(number)
+        return {"ok": True, **out, "runs_ended": ended, "runs_open": still_open}
 
     def migrate_labels(self, apply=False):
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
@@ -3516,6 +3540,7 @@ def build_parser():
     w.add_argument("--parent", type=int)
     w.add_argument("--priority", choices=["P0", "P1", "P2"])
     w.add_argument("--label", action="append", default=[], help="express, fix, gap, auto-merge")
+    w.add_argument("--run", type=int, help="record the new ticket as this run's `data.ticket` (the express's story)")
     for name in ("close-forming", "drop", "merged"):
         w = ts.add_parser(name, parents=[common])
         w.add_argument("issue", type=int)
@@ -3908,7 +3933,7 @@ def run(args, gh):
         return machine.set(args.issue, args.status, assign, args.add, args.remove, args.close, args.pr)
     if args.cmd == "ticket":
         if args.ticket_cmd == "create":
-            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label)
+            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label, args.run)
         if args.ticket_cmd == "merged":
             return machine.ticket_merged(args.issue)
         return machine.ticket_close_forming(args.issue, drop=args.ticket_cmd == "drop")
