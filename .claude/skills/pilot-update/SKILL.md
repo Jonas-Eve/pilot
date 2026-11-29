@@ -53,7 +53,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    between its `PILOT:<name>:START`/`END` markers that PILOT wrote: always replaced). Any other `PILOT:<name>` marker the templates gain is treated the same way.
 
 4. **Labels.** `python3 .pilot/pilot.py labels sync --dry-run` (lists what it would create and update), then
-   `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; stamps `lastLabelsSyncAt`).
+   `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; writes nothing to `state.json`).
    If `gh` is unavailable, give the human the commands and go on.
 
 5. **Modules and config.** `python3 .pilot/pilot.py module list`. A `state.json` with no `modules` predates them:
@@ -82,8 +82,8 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks
    the rest. Without one, mention that `/pilot-dashboard` can create it.
 
-8. **State.** Set `pilotVersion` to `$PILOT_SRC/VERSION` and `modules` (step 5, only when absent) in
-   `.pilot/state.json`; leave every other field alone.
+8. **State.** Write only `pilotVersion` (`$PILOT_SRC/VERSION`) and `modules` (step 5, only when absent) in
+   `.pilot/state.json`; leave every other field alone, no sync timestamp.
 
 9. **Report.** Version from and to; run `python3 .pilot/pilot.py doctor` and include its result (a failed
    labels check, whose `missing` lists every label, means step 4 did not complete). Its non-failing `legacy-tickets` check lists the tickets labelled `legacy` (tell the human they are theirs to handle by hand). Its non-failing `legacy-documents` check counts

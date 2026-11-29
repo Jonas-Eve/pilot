@@ -28,14 +28,12 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
   "repo": "<owner>/<repo>",
   "language": "en",
   "modules": {"wiki": <bool>, "architecture": <bool>, "dashboard": <bool>, "design": <bool>, "proto": <bool>},
-  "commands": {},
-  "lastLabelsSyncAt": "<ISO8601>"
+  "commands": {}
 }
 ```
 
 `commands`, `threshold`, `language`, `projectName` and `dashboardUrl` are written with
-`python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl`,
-`dashboardHash` and `dashboardSyncedAt`.
+`python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl` only.
 
 ## Steps
 
@@ -79,7 +77,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    touches it.
 
 8. **State and labels.** Write `.pilot/state.json` (schema above; set the commands and threshold with
-   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels, stamps `lastLabelsSyncAt`).
+   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels; writes nothing to `state.json`).
    If `gh` is unavailable, give the human the command and go on.
 
 9. **Wiki** (module on). If there is no `wiki/`, `python3 .pilot/pilot.py wiki reindex`, then

@@ -4026,6 +4026,20 @@ class LabelsTests(unittest.TestCase):
         self.assertIn("run:need", created)
         self.assertEqual(len(pilot.required_labels(m.wfs)), len(pilot.LABELS) + 12)
 
+    def test_sync_leaves_the_state_file_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state.json")
+            before = json.dumps({"pilotVersion": "6.0.1", "lastLabelsSyncAt": "old"})
+            with open(path, "w") as f:
+                f.write(before)
+            m, gh = machine([])
+            m.state_path = path
+            gh.label_names = lambda: set()
+            gh.upsert_label = lambda *a: None
+            m.sync_labels()
+            with open(path) as f:
+                self.assertEqual(f.read(), before)
+
     def test_every_status_has_a_label_and_no_old_one_remains(self):
         for status in pilot.STATUSES:
             self.assertIn(f"status:{status}", pilot.LABELS)
@@ -4078,7 +4092,7 @@ class DoctorStateKeysTests(unittest.TestCase):
             try:
                 os.makedirs(".pilot")
                 with open(".pilot/state.json", "w") as f:
-                    json.dump({"pilotVersion": "6.0.0", "repo": "o/r", "dashboardHash": "h", "dashboardSyncedAt": "t", "executant": "ai",
+                    json.dump({"pilotVersion": "6.0.0", "repo": "o/r", "executant": "ai",
                                "apps": [], "archInitialized": True}, f)
                 m, _gh = machine([])
                 got = m.doctor(modules={})
@@ -4087,6 +4101,23 @@ class DoctorStateKeysTests(unittest.TestCase):
         detail = got["failed"][0]["detail"]
         self.assertIn("apps, archInitialized", detail)
         self.assertNotIn("repo", detail.split(": ", 1)[1])
+
+
+    def test_the_six_volatile_stamps_are_reported_as_obsolete_keys(self):
+        stamps = ["lastLabelsSyncAt", "lastProcessDocSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt", "dashboardSyncedAt", "dashboardHash"]
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".pilot")
+                with open(".pilot/state.json", "w") as f:
+                    json.dump({"pilotVersion": "6.0.1", "repo": "o/r", "dashboardUrl": "u", **{k: "x" for k in stamps}}, f)
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        detail = got["failed"][0]["detail"].split(": ", 1)[1]
+        self.assertEqual(sorted(detail.split(", ")), sorted(stamps))
 
 
 class DashboardPayloadTests(unittest.TestCase):

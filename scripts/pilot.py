@@ -455,8 +455,7 @@ LANG_WORDS = {
 
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
-              "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
-              "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
+              "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
 CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
@@ -2122,7 +2121,7 @@ class Machine:
         return out
 
     def sync_labels(self, dry_run=False):
-        """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists.
+        """Create or update every PILOT label (idempotent); never touches .pilot/state.json.
         A dry run lists what it would create and update and writes nothing."""
         names = required_labels(self.wfs)
         have = self.gh.label_names()
@@ -2131,14 +2130,6 @@ class Machine:
         for name in sorted(names):
             color, description = LABELS.get(name, ("EDEDED", f"PILOT: a run of the {name.split(':', 1)[-1]} workflow"))
             self.gh.upsert_label(name, color, description, name in have)
-        if os.path.exists(self.state_path):
-            with open(self.state_path, encoding="utf-8") as handle:
-                state = json.load(handle)
-            if "lastLabelsSyncAt" in state:
-                state["lastLabelsSyncAt"] = now_iso()
-                with open(self.state_path, "w", encoding="utf-8") as handle:
-                    json.dump(state, handle, ensure_ascii=False, indent=2)
-                    handle.write("\n")
         return {"ok": True, "labels": len(names)}
 
 
