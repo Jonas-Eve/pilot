@@ -795,6 +795,18 @@ def review_decision(ctx):
             for r in jsonarg(ctx, "reviews", []) for d in r.get("defects", []) if d.get("blocking")]
 
 
+@check("express.lock", gh=True)
+def express_lock(ctx):
+    """--arg ticket=N: the story the express created is a `level:story` at `status:ready` labelled `express`, and its body stores a `Scope:` (the build reads its scope from it)."""
+    raw = ctx.ticket(ctx.need("ticket")) or {}
+    labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
+    if not any(l.startswith("level:") for l in labels):
+        return [problem("ticket-unreadable", ticket=ctx.need("ticket"))]
+    problems = [problem(code) for code, ok in (("not-a-story", "level:story" in labels), ("not-ready", "status:ready" in labels),
+                                               ("not-express", "express" in labels)) if not ok]
+    return problems + ([] if ticket_scope(raw.get("body")).get("scope") else [problem("scope-not-stored")])
+
+
 @check("express.check")
 def express_check(ctx):
     """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]

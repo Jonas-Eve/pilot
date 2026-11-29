@@ -4983,6 +4983,18 @@ class ChecksTests(unittest.TestCase):
         self.commands(rules="exit 0")
         self.assertEqual(self.build_codes(scope="search"), [])
 
+    def test_the_express_lock_needs_a_ready_express_story_that_stores_its_scope(self):
+        def codes(labels, body):
+            ctx = pilot_checks.Ctx({"ticket": "7"}, self.root)
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in labels], "body": body}
+            return [p["code"] for p in pilot_checks.CHECKS["express.lock"](ctx)]
+        good = ["level:story", "status:ready", "express"]
+        self.assertEqual(codes(good, "Scope: search"), [])
+        self.assertEqual(codes(good, "Entries: f"), ["scope-not-stored"])
+        self.assertEqual(codes(["level:task", "status:forming"], "Scope: search"), ["not-a-story", "not-ready", "not-express"])
+        self.assertEqual(codes([], ""), ["ticket-unreadable"])
+        self.assertIn("express.lock", pilot_checks.NEEDS_GH)
+
     def test_the_build_reads_its_scope_from_the_ticket(self):
         body = {"body": "Entries: f\nScope: search\nGlobs: web/*, t.js"}
         self.guideline("naming", "search", [("no console log", "rule")])
