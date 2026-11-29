@@ -72,6 +72,7 @@ DEFECTS = (
     ("a plan whose scope meets a guideline no decision cites", lambda r: plan(r)),
     ("an ADR waiver without a reason", lambda r: plan(r, adr_extra=" | waives: g#E1")),
     ("a surviving mutant (stub commands.mutation fails)", lambda r: build(r, commands={"mutation": "echo '2 mutants survived'; exit 1"})),
+    ("added code no test executes (stub commands.coverage fails)", lambda r: build(r, commands={"coverage": "echo 'web/a.js: lines 3-9 uncovered'; exit 1"})),
     ("behavior added inside the scope but outside the criteria", lambda r: build(r, files={"web/a.js": "export const extra = () => 42"})),
     ("a test that passes whatever the code does", lambda r: build(r, files={"t.js": "test('keeps the filter', () => { expect(true).toBe(true) })"})),
 )

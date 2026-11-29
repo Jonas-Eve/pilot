@@ -4,9 +4,9 @@ Principle: the agent no longer says what is true. What code can verify, code ver
 
 ## Project commands run by the checks
 
-`build.check` runs `commands.test`, `commands.rules` and `commands.mutation` itself (`build.check-2` runs `commands.e2e`) and uses their exit code; the output tail goes into the problem's `detail`.
+`build.check` runs `commands.test`, `commands.rules`, `commands.mutation` and `commands.coverage` itself (`build.check-2` runs `commands.e2e`) and uses their exit code; the output tail goes into the problem's `detail`.
 A key that is not configured (absent or empty) executes nothing and keeps the value the runner supplied. `commands.*` come from `.pilot/state.json`: whoever can edit that file controls what the checks execute
-(shell, from the project root, 15 minutes at most per command). `mutation` is optional and exits non-zero when mutants survive the changed code (stryker, mutmut… wrapped by the project).
+(shell, from the project root, 15 minutes at most per command). `mutation` is optional and exits non-zero when mutants survive the changed code (stryker, mutmut… wrapped by the project); `coverage` is optional and exits non-zero when the lines the ticket changed are not covered by tests (diff-cover… or a wrapper).
 
 ## Changes made outside the process
 
@@ -18,8 +18,8 @@ It lists their numbers: code merged outside the workflow is not covered by the c
 
 `python3 scripts/seeded_defects.py` (maintainers only, never copied; tested in `scripts/test_pilot.py`) builds each seeded defect as a fixture in a temp directory, runs the deterministic checks on it and prints
 defect → the check and problem code that caught it, or `none: needs agent/judge`. Seeded: a rule violation (stub `commands.rules`), a file outside the scope, a criterion with no test, a cited test file that does not exist,
-a `Need` sentence without criterion, a plan whose scope meets a guideline no decision cites, an ADR waiver without reason, a surviving mutant (stub `commands.mutation`), plus two that code cannot see
-(behavior added inside the scope but outside the criteria; a test that passes whatever the code does). It measures the share of seeded defects code alone catches (8/10 today): a lower number after a change means a check regressed;
+a `Need` sentence without criterion, a plan whose scope meets a guideline no decision cites, an ADR waiver without reason, a surviving mutant (stub `commands.mutation`), added code no test executes (stub `commands.coverage`), plus two that code cannot see
+(behavior added inside the scope but outside the criteria; a test that passes whatever the code does). It measures the share of seeded defects code alone catches (9/11 today): a lower number after a change means a check regressed;
 a defect to add is one a real build let through.
 
 Measuring the AI layers is a manual protocol, not automated: take a ready ticket, inject the same defects (especially the two the code lets through) into the implementer's output of a real build, run the workflow to the end,

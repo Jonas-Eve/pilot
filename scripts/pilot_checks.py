@@ -722,10 +722,10 @@ def build_guidelines(ctx):
 def build_check(ctx):
     """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
     The diff is computed here from git against `base`; `results.diff_paths` is a fallback only when git cannot answer. A test reference names an existing file, and the name after `::` appears in it.
-    The project's `commands.test`, `commands.rules` and `commands.mutation` (`mutants-survived`), when configured, are run here and replace `tests_ok` / `rules_ok`; one that is not configured keeps the supplied value.
+    The project's `commands.test`, `commands.rules` and `commands.mutation` (`mutants-survived`) and `commands.coverage` (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; one that is not configured keeps the supplied value.
     [--arg scope=<csv of the ticket's scope terms>]: adds `guideline-rule-unconfigured` (see `build.guidelines`)."""
     res = jsonarg(ctx, "results")
-    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived")))
+    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")))
     supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
     problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("hypotheses_declared", "hypotheses-undeclared"),))
     if "scope" in ctx.args:

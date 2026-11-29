@@ -4971,6 +4971,16 @@ class ChecksTests(unittest.TestCase):
         self.commands(mutation="exit 0")
         self.assertEqual(self.build_codes(), [])
 
+    def test_uncovered_changed_lines_fail_build_check_with_the_output_tail(self):
+        self.commands(coverage="echo 'a.js: 3-9 uncovered'; exit 1")
+        found = self.build_codes()
+        self.assertEqual([p["code"] for p in found], ["changed-lines-uncovered"])
+        self.assertIn("a.js: 3-9 uncovered", found[0]["detail"])
+        self.commands(coverage="exit 0")
+        self.assertEqual(self.build_codes(), [])
+        self.commands(coverage="")  # not configured: nothing runs
+        self.assertEqual(self.build_codes(), [])
+
     def test_build_check_2_runs_the_e2e_command_when_configured(self):
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": [], "e2e_refs": {}})
         self.commands(e2e="exit 1")
@@ -5160,7 +5170,7 @@ class SeededDefectsTests(unittest.TestCase):
     def test_each_seeded_defect_is_caught_by_the_expected_code_or_left_to_the_agents(self):
         expected = {"a rule violation": "rules-failing", "outside the ticket's scope": "outside-scope", "a criterion with no test": "criterion-without-test",
                     "does not exist": "test-ref-missing", "no criterion": "need-sentence-without-criterion", "no decision cites": "guideline-without-decision",
-                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived"}
+                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived", "no test executes": "changed-lines-uncovered"}
         rows = self.sd.measure()
         for name, cid, codes in rows:
             want = next((c for k, c in expected.items() if k in name), None)
@@ -5172,14 +5182,14 @@ class SeededDefectsTests(unittest.TestCase):
 
     def test_a_clean_build_is_not_flagged(self):
         with tempfile.TemporaryDirectory() as root:
-            self.assertEqual(self.sd.build(root, commands={"test": "exit 0", "rules": "exit 0", "mutation": "exit 0"})[1], [])
+            self.assertEqual(self.sd.build(root, commands={"test": "exit 0", "rules": "exit 0", "mutation": "exit 0", "coverage": "exit 0"})[1], [])
 
     def test_the_table_is_printed(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.sd.main([])
         self.assertIn("none: needs agent/judge", out.getvalue())
-        self.assertIn("caught by code: 8/10", out.getvalue())
+        self.assertIn("caught by code: 9/11", out.getvalue())
 
 
 class FormatsTests(unittest.TestCase):

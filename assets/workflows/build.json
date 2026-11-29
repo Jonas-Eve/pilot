@@ -215,7 +215,7 @@
    "out": [
     [
      "REPORT",
-     "Tests, frame rules and, when configured, mutation testing green, run by the script itself from the project's commands (`commands.test|rules|mutation`; supplied booleans only for a command not configured) before any PR, a statement verified by rules with no `commands.rules` reported (`guideline-rule-unconfigured`), diff within the ticket's declared scope (computed by the check from git against `--arg base=origin/main`, never from the dev's list; the dev's `diff_paths` is a fallback only when git cannot answer), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
+     "Tests, frame rules and, when configured, mutation testing and changed-line coverage green, run by the script itself from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured) before any PR, a statement verified by rules with no `commands.rules` reported (`guideline-rule-unconfigured`), diff within the ticket's declared scope (computed by the check from git against `--arg base=origin/main`, never from the dev's list; the dev's `diff_paths` is a fallback only when git cannot answer), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
     ],
     [
      "TICKET",
