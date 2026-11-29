@@ -1718,6 +1718,14 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(reasons, {2: "on-hold", 3: "assigned", 4: "depends-on-open"})
         self.assertEqual(sorted(c["number"] for c in found["candidates"]), [1, 9])
 
+    def test_a_story_set_done_closes_its_merged_tasks_with_it(self):
+        gh_issues = [ticket(1, status="merged"), ticket(2, status="merged", level="task"), ticket(3, status="building", level="task")]
+        m, gh = machine(gh_issues, subs={1: [2, 3]})
+        out = m.set(1, "done")
+        self.assertEqual(out["tasks_done"], [2])
+        self.assertEqual((gh.store[1]["state"], gh.store[2]["state"], gh.store[3]["state"]), ("closed", "closed", "open"))
+        self.assertIn("status:done", names(gh.store[2]))
+
     def test_a_dependency_on_a_merged_ticket_is_resolved_though_the_issue_is_still_open(self):
         m, _ = machine([ticket(4, body="Depends on #9"), issue(9, ["status:merged", "level:story"]),
                         ticket(5, body="Depends on #8"), issue(8, ["status:building", "level:story"])])

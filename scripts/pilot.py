@@ -1377,6 +1377,11 @@ class Machine:
         result = {"ok": True, "issue": number, "status": status_of(after["labels"]),
                   "labels": sorted(after["labels"]), "assignees": after["assignees"],
                   "state": after["state"], "event": self._event(after, "set", pr=pr)}
+        if result["status"] == "status:done" and "level:story" in after["labels"]:  # the Recette of a story passes for its merged tasks too: they close with it
+            closed = [self.set(c["number"], "done")["issue"] for c in (normalize(c) for c in self.gh.sub_issues(number))
+                      if status_of(c["labels"]) == "status:merged" and c["state"] == "open"]
+            if closed:
+                result["tasks_done"] = closed
         if not transition_allowed(self.wfs, before, result["status"]):
             result["warning"] = {"code": "unexpected-transition", "from": before, "to": result["status"],
                                  "hint": "no workflow contract (`pilot.py contract`) takes a ticket from one to the other"}
