@@ -18,7 +18,7 @@ JSON: `pilot.py` serves one step at a time.
 ## The loop
 
 For the step returned: `pilot.py workflow show <workflow> --step <id>` if you need it again. Run it by its `kind`, then `pilot.py run advance <run> --result …`, which returns the next
-step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is signalled `needs-human`; a later `pilot.py run resume <run>` shows it. Landing on a human step is a wait too (`waiting.kind` `gate|input|discussion`): the human's result is the next advance. The engine saves the work (`checkpoint`) at every advance; `pilot.py run park <run>` only to save by hand when no advance follows. Push every `event` a `pilot.py` call returns to the cockpit (`.pilot/pilot-link-dashboard.md`).
+step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is a wait too. The `needs-human` label is only a GitHub-side signal the engine sets while a run waits at a question, a gate or an escalation, and removes when it moves on; a later `pilot.py run resume <run>` shows the wait. Landing on a human step is a wait too (`waiting.kind` `gate|input|discussion`): the human's result is the next advance. The engine saves the work (`checkpoint`) at every advance; `pilot.py run park <run>` only to save by hand when no advance follows. Push every `event` a `pilot.py` call returns to the cockpit (`.pilot/pilot-link-dashboard.md`).
 
 | kind | what you do | result to advance with |
 |---|---|---|

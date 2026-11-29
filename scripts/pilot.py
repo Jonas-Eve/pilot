@@ -27,7 +27,7 @@ Every command takes `--repo owner/repo` (default: the git remote of the current 
 prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
 (JSON says why), 2 GitHub or usage failure.
 
-claim/set/flag/unflag and `run` commands also return an `event`, the ready-made payload the skills forward to the
+claim/set and `run` commands also return an `event`, the ready-made payload the skills forward to the
 project's dashboard (pilot-link-dashboard.md).
 
 Judgment never lives here: which agent to call and what a document says stay with the skills.
@@ -1060,7 +1060,7 @@ class Machine:
                 check("repo-write-permission", perms.get("push") or perms.get("admin"),
                       "the account can push (a session may still restrict writes)"
                       if perms.get("push") or perms.get("admin")
-                      else "read-only access: claim/set/flag would be refused")
+                      else "read-only access: claim/set would be refused")
                 missing = sorted(required_labels(self.wfs) - self.gh.label_names())
                 check("pilot-labels", not missing,
                       "all present" if not missing else

@@ -301,6 +301,20 @@ class Linter:
                 self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
 
     SIGNAL_READERS = {"_set_signal", "migrate_labels"}
+    SIGNAL_TABLES = {"LABELS"}
+    NEEDS_HUMAN_DECIDES = re.compile(
+        r"needs-human[^.\n]{0,80}\b(?:out of (?:the )?pools?|excluded|exclude[sd]?|blocks?|blocked|refus\w*|stops?)\b"
+        r"|\b(?:pools?|resolve|claim|resume)\b[^.\n]{0,60}\b(?:exclude\w*|refus\w*|skip\w*)\b[^.\n]{0,40}needs-human", re.I)
+    REMOVED_COMMAND_RE = re.compile(r"pilot\.py\s+(?:flag|unflag)\b")
+
+    def check_needs_human_is_not_a_gate_in_docs(self, files):
+        """A doc or skill never says `needs-human` takes a ticket out of the pools or blocks resolve/claim/resume (it is a signal), nor cites the removed `pilot.py flag|unflag`."""
+        for p in files:
+            for n, line in enumerate(p.read_text().splitlines(), 1):
+                if self.NEEDS_HUMAN_DECIDES.search(line):
+                    self.add("error", "needs-human", p, f"line {n}: `needs-human` decides nothing (pools, resolve, claim, resume ignore it): {line.strip()[:90]}")
+                if self.REMOVED_COMMAND_RE.search(line):
+                    self.add("error", "removed-command", p, f"line {n}: `pilot.py flag`/`unflag` no longer exist: {line.strip()[:90]}")
 
     def check_needs_human_is_a_signal(self):
         """`needs-human` mirrors a waiting run on GitHub: no decision of `pilot.py` or `pilot_checks.py` reads it, only the signal helper
@@ -311,6 +325,13 @@ class Linter:
             if not path.exists():
                 continue
             tree = ast.parse(path.read_text())
+            for stmt in tree.body:  # module level: only the label taxonomy (LABELS) may name it
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+                if not targets or any(isinstance(t, ast.Name) and t.id in self.SIGNAL_TABLES for t in targets):
+                    continue
+                for node in ast.walk(stmt):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "needs-human" in node.value:
+                        self.add("error", "needs-human", path, f"line {node.lineno}, at module level: `needs-human` is a signal, no decision input (FLAGS, a pool filter…) may name it")
             for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
                 if fn.name in self.SIGNAL_READERS:
                     continue
@@ -483,6 +504,7 @@ class Linter:
         self.check_templates()
         self.check_engine_is_mode_independent()
         self.check_needs_human_is_a_signal()
+        self.check_needs_human_is_not_a_gate_in_docs(mentions + sorted((self.root / "assets/templates").glob("*")))
         self.check_sizes(skills, agents, docs)
         self.check_claude_md(skills)
         return self.findings

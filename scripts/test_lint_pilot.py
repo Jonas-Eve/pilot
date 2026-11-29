@@ -184,6 +184,25 @@ class LintTests(unittest.TestCase):
         self.edit("scripts/pilot.py", lambda t: t.replace('        flags = {f for f in FLAGS if f in labels}\n', '        flags = {f for f in FLAGS if f in labels} | ({"needs-human"} & set(labels))\n', 1))
         self.assertTrue(self.errors("needs-human"))
 
+    def test_a_module_level_decision_input_naming_needs_human_fails(self):
+        self.edit("scripts/pilot.py", lambda t: t.replace('FLAGS = ("on-hold",)', 'FLAGS = ("on-hold", "needs-human")', 1))
+        self.assertTrue(self.errors("needs-human"))
+        self.edit("scripts/pilot_checks.py", lambda t: t + '\nBLOCKING = ("needs-human",)\n')
+        self.assertTrue([f for f in self.errors("needs-human") if "pilot_checks" in str(f[2])])
+
+    def test_a_doc_saying_needs_human_blocks_the_pools_fails(self):
+        self.assertFalse(self.errors("needs-human"))
+        self.edit("assets/docs/pilot-process.md", lambda t: t + "\nA ticket with `needs-human` is excluded from the pools.\n")
+        self.assertTrue(self.errors("needs-human"))
+        shutil.copy(REPO / "assets/docs/pilot-process.md", self.root / "assets/docs/pilot-process.md")
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nThe `needs-human` label blocks claim and resume.\n")
+        self.assertTrue(self.errors("needs-human"))
+
+    def test_a_doc_citing_the_removed_flag_commands_fails(self):
+        self.assertFalse(self.errors("removed-command"))
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nRun `python3 .pilot/pilot.py unflag 3`.\n")
+        self.assertTrue(self.errors("removed-command"))
+
     def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
         self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
         self.assertTrue(self.errors("adapter"))

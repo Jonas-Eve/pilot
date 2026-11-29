@@ -4047,7 +4047,7 @@ class LabelsTests(unittest.TestCase):
     def test_sync_leaves_the_state_file_untouched(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "state.json")
-            before = json.dumps({"pilotVersion": "6.0.1", "lastLabelsSyncAt": "old"})
+            before = json.dumps({"pilotVersion": "7.0.0", "lastLabelsSyncAt": "old"})
             with open(path, "w") as f:
                 f.write(before)
             m, gh = machine([])
@@ -4129,13 +4129,24 @@ class DoctorStateKeysTests(unittest.TestCase):
             try:
                 os.makedirs(".pilot")
                 with open(".pilot/state.json", "w") as f:
-                    json.dump({"pilotVersion": "6.0.1", "repo": "o/r", "dashboardUrl": "u", **{k: "x" for k in stamps}}, f)
+                    json.dump({"pilotVersion": "7.0.0", "repo": "o/r", "dashboardUrl": "u", **{k: "x" for k in stamps}}, f)
                 m, _gh = machine([])
                 got = m.doctor(modules={})
             finally:
                 os.chdir(old)
         detail = got["failed"][0]["detail"].split(": ", 1)[1]
         self.assertEqual(sorted(detail.split(", ")), sorted(stamps))
+
+
+class NoStampDocsTests(unittest.TestCase):
+    def test_init_and_update_docs_write_no_stamp_into_state_json(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        stamps = ["lastLabelsSyncAt", "lastProcessDocSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt", "dashboardSyncedAt", "dashboardHash"]
+        files = list((root / ".claude/skills").glob("*/SKILL.md")) + list((root / "assets/docs").glob("pilot-*.md")) + list((root / "assets/templates").glob("*"))
+        for p in files:
+            text = p.read_text(encoding="utf-8")
+            for key in stamps:
+                self.assertNotIn(key, text, f"{p.name} names the obsolete state.json stamp {key}")
 
 
 class DashboardPayloadTests(unittest.TestCase):
