@@ -10,7 +10,7 @@
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, `merged` by hand
+  pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)

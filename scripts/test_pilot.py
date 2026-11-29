@@ -5012,9 +5012,10 @@ class ChecksTests(unittest.TestCase):
         ctx = pilot_checks.Ctx({"ticket": "7"}, self.root)
         ctx.ticket = lambda n: body
         self.assertEqual([p["statements"] for p in pilot_checks.CHECKS["build.guidelines"](ctx) if p["code"] == "guidelines-by-rule"], [["naming#E1"]])
-        ctx.ticket = lambda n: {"body": "none"}
-        with self.assertRaises(KeyError):
-            pilot_checks.CHECKS["build.guidelines"](ctx)
+        ctx.ticket = lambda n: {"body": "none"}  # an old ticket: no raise, `scope-not-stored` and no guideline list
+        self.assertEqual([(p["code"], p["missing"]) for p in pilot_checks.CHECKS["build.guidelines"](ctx)], [("scope-not-stored", ["scope", "globs"])])
+        ctx.args["scope"] = "search"  # the runner's fallback is still honoured
+        self.assertEqual(sorted(p["code"] for p in pilot_checks.CHECKS["build.guidelines"](ctx)), ["guideline-rule-unconfigured", "guidelines-by-rule", "scope-not-stored"])
 
     def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
         self.write("t.js", "test('keeps the filter', () => {})")

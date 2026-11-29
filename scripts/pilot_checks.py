@@ -738,9 +738,7 @@ def guidelines_report(ctx, scope=None):
 def build_guidelines(ctx):
     """--arg ticket=N (its stored scope terms; `--arg scope=<csv>` only when the ticket stores none, see `build_scope`): see `guidelines_report`."""
     terms, _, problems = build_scope(ctx)
-    if not terms:
-        ctx.need("scope")  # nothing stored in the ticket, nothing supplied
-    return guidelines_report(ctx, terms) + [p for p in problems if "scope" in p["missing"]]
+    return (guidelines_report(ctx, terms) if terms else []) + [p for p in problems if "scope" in p["missing"]]  # nothing stored, nothing supplied: `scope-not-stored`, no list
 
 
 @check("build.check", gh=True)
@@ -810,7 +808,7 @@ def express_lock(ctx):
 @check("express.check")
 def express_check(ctx):
     """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]
-    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story, and `plan.check` runs on it
+    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a non-empty `scope` (`plan-scope-empty`), and `plan.check` runs on it
     (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
     entry, problems = ctx.args.get("entry"), []
     if entry:
@@ -833,6 +831,8 @@ def express_check(ctx):
     tickets = plan.get("tickets") if isinstance(plan, dict) else None
     if isinstance(tickets, list) and (len(tickets) != 1 or any(not isinstance(t, dict) or t.get("level") != "story" for t in tickets)):
         problems.append(problem("not-one-story"))
+    elif isinstance(tickets, list) and not tickets[0].get("scope"):
+        problems.append(problem("plan-scope-empty"))  # `express.lock` stores the story's scope: checked before anything is created
     sub = Ctx({"plan": ctx.args["plan"], "entries": entry or "", "adrs": ctx.args["adr"], "orientation": "express"}, ctx.root, ctx.run, ctx.machine)
     return problems + plan_check(sub)
 
