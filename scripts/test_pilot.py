@@ -4867,7 +4867,7 @@ class ChecksTests(unittest.TestCase):
         self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: accepted\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n")  # an ADR already accepted: not held to the rule
         ctx = pilot_checks.Ctx(dict(ok), self.root)
         found = [(p["code"], bool(p.get("info"))) for p in pilot_checks.CHECKS["plan.check"](ctx)]
-        self.assertEqual(found, [("guideline-unchecked", True), ("guideline-unchecked", True)])  # reported, never failing  # two files named g: the reference cannot say which
+        self.assertEqual(found, [("guideline-unchecked", True), ("guideline-unchecked", True)])  # reported, never failing
 
     def test_a_plan_ticket_has_a_type_and_auto_merge_needs_automated_criteria(self):
         self.write("wiki/search/f.md", NEED)  # its only criterion is verified by e2e
