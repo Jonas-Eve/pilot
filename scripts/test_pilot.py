@@ -5106,7 +5106,7 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.run_check("accept.dossier", record="rc.json", plan="pl.json"), [])
 
     EXPRESS_ADR = "---\npilot:\n  status: provisional\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: use a filter | covers: f#C1 | reason: simplest\n"
-    EXPRESS_PLAN = {"tickets": [{"id": "T1", "title": "a", "level": "story", "criteria": ["f#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]}
+    EXPRESS_PLAN = {"tickets": [{"id": "T1", "title": "a", "level": "story", "type": "feature", "criteria": ["f#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]}
 
     def express(self, entry="wiki/search/f.md", **extra):
         args = dict(adr="architecture/adr/0001-x.md", plan="p.json", **extra)
@@ -5132,6 +5132,8 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.express(), ["criterion-in-no-ticket"])
         self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "level": "task"}, {**self.EXPRESS_PLAN["tickets"][0], "id": "T2", "criteria": []}]})
         self.assertIn("not-one-story", self.express())
+        self.write("p.json", {"tickets": [{k: v for k, v in {**self.EXPRESS_PLAN["tickets"][0]}.items() if k != "type"}]})
+        self.assertEqual(self.express(), ["plan-type-missing"])  # the story has no parent to inherit a type from
 
     def test_an_express_adr_binds_the_guidelines_like_a_proposed_one(self):
         self.write("wiki/search/f.md", NEED.replace("status: proposed", "status: provisional"))
