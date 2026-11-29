@@ -166,6 +166,61 @@ def names(raw):
     return sorted(l["name"] for l in raw["labels"])
 
 
+class WikiCoverageTests(unittest.TestCase):
+    ENTRY = """---
+type: Behavior
+title: Filter
+description: d
+status: draft
+pilot:
+  status: proposed
+  tickets: []
+---
+
+## Need
+- S1 | text: The user filters by access.
+- S2 | text: The user sorts by distance.
+
+## Criteria
+- C1 | when: I tick the filter | then: I see step-free places | by: e2e | source: S1
+- C2 | when: I sort | then: nearest first | by: test | source: S9
+"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.top = pathlib.Path(self._tmp.name)
+        (self.top / "wiki" / "search").mkdir(parents=True)
+        self.file = self.top / "wiki" / "search" / "filter.md"
+        self.file.write_text(self.ENTRY)
+        self.wiki = pilot.Wiki(str(self.top / "wiki"))
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *args], cwd=self.top, check=True, capture_output=True)
+
+    def test_each_sentence_lists_its_criteria_and_the_gaps_are_named(self):
+        out = self.wiki.coverage("filter")
+        self.assertEqual([c["id"] for c in out["sentences"][0]["criteria"]], ["C1"])
+        self.assertEqual(out["uncovered"], ["S2"])
+        self.assertEqual([c["id"] for c in out["orphans"]], ["C2"])
+        self.assertEqual(self.wiki.coverage("search/filter.md")["entry"], "filter")
+        self.assertNotIn("previous", out)
+        with self.assertRaises(pilot.Refused):
+            self.wiki.coverage("nope")
+
+    def test_the_criteria_added_removed_and_changed_since_a_ref_are_listed(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "i")
+        self.file.write_text(self.ENTRY.replace("step-free places", "only step-free places").replace(
+            "- C2 |", "- C3 | when: w | then: t | by: test | source: S2\n- C2x |"))
+        out = self.wiki.coverage("filter", "HEAD")["previous"]
+        self.assertEqual([c["id"] for c in out["added"]], ["C3", "C2x"])
+        self.assertEqual([c["id"] for c in out["changed"]], ["C1"])
+        self.assertEqual([c["id"] for c in out["removed"]], ["C2"])
+        self.assertFalse(self.wiki.coverage("filter", "no-such-ref")["previous"]["exists"])
+
+
 class WikiTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

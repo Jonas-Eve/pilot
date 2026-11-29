@@ -26,6 +26,10 @@
   "start_out": [
    [
     "TEXT",
+    "The raw request as the human wrote it, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+   ],
+   [
+    "TEXT",
     "Need: who, problem, why, non-goals"
    ]
   ],
@@ -210,7 +214,11 @@
    ],
    [
     "CRITERIA",
-    "Criteria"
+    "Coverage view, `pilot.py wiki coverage <entry> --previous-ref origin/main`: each sentence of the need with the criteria citing it, and what changed since main"
+   ],
+   [
+    "TEXT",
+    "The raw request, `data.request` of the run (`run show`), shown beside the coverage view"
    ],
    [
     "SCOPE",
