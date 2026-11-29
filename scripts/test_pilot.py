@@ -3548,6 +3548,14 @@ class FinalGateTests(unittest.TestCase):
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-report")
         self.assertEqual(self.after_ci(["auto-merge"], workflow="express")[2]["step"]["id"], "build-merge")
 
+    def test_an_express_run_reads_the_labels_of_its_story_not_of_its_run_issue(self):
+        pilot.config_set("gate.build", "features")
+        m, _ = machine([ticket(1, labels=["type:feature"]), issue(99, ["run:express"])])
+        by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
+        by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
+        self.assertEqual(by_story, [])  # the story is a feature: the gate applies
+        self.assertEqual([p["code"] for p in by_run], ["gate-not-required"])  # the run issue carries no type
+
     def test_the_workflow_data_is_coherent_about_the_gate(self):
         wfs = pilot.load_workflows()
         self.assertEqual(pilot.workflow_problems(wfs), [])

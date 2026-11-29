@@ -36,6 +36,7 @@ Requires the `gh` CLI and Python 3.
 """
 import argparse
 import concurrent.futures
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -1136,7 +1137,9 @@ class Machine:
             check("pycache-tracked", True, ".pilot/__pycache__ is tracked by git (does not fail): `git rm -r --cached .pilot/__pycache__` "
                   "and add `.pilot/__pycache__/` to .gitignore")
         template = next((p for p in (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md") if os.path.exists(p)), None)
-        if template and re.search(r"^\s*Closes\s+#", open(template, encoding="utf-8").read(), re.M | re.I):
+        with open(template, encoding="utf-8") if template else contextlib.nullcontext() as handle:
+            closes = bool(handle and re.search(r"^\s*Closes\s+#", handle.read(), re.M | re.I))
+        if closes:
             check("pr-template-closes", True, f"{template} still has a `Closes #` line (does not fail): GitHub would close the ticket at "
                   "the merge, before `pr merge` or `reconcile` can mark it `merged`; replace it with `Ticket: #`")
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
@@ -1535,7 +1538,8 @@ class Machine:
         fn = pilot_checks.CONDITIONS.get(condition)
         if fn is None:
             return []
-        ctx = pilot_checks.Ctx({"ticket": str(number)}, ".", record.get("data"), self)
+        ticket = (record.get("data") or {}).get("ticket") or number  # an express run's story is not its run issue
+        ctx = pilot_checks.Ctx({"ticket": str(ticket)}, ".", record.get("data"), self)
         return [p for p in fn(ctx) if not p.get("info")]
 
     def _wait_condition(self, step, number, record):
