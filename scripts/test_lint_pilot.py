@@ -150,7 +150,8 @@ class LintTests(unittest.TestCase):
     def test_a_judge_id_shared_by_different_questions(self):
         import json
         wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
-        next(s for s in wfs["express"]["steps"] if s["id"] == "build-judge")["questions"] = []
+        wfs["express"]["steps"][7]["judge"] = wfs["need"]["steps"][7]["judge"]  # two workflows sharing one judge id, with different questions
+        wfs["express"]["steps"][7]["questions"] = []
         self.assertIn("ambiguous-judge", {f[2] for f in lint.graph_problems(wfs)})
 
     def test_a_run_call_with_an_unknown_subcommand_flag_or_result(self):

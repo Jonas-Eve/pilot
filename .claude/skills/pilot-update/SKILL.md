@@ -35,6 +35,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
 ## Steps
 
 1. **Preconditions.** `.pilot/state.json` must exist with `pilotInitialized: true`, else point at `/pilot-init`.
+   An express run still open before v10 ended mid-build in the old model: finish or abandon it before updating (`pilot.py doctor` lists such runs as `express-runs-obsolete` afterwards).
    Note the current `pilotVersion` for the report; when it equals `$PILOT_SRC/VERSION`, say so and only re-sync what differs.
 
 2. **Sync files.** For every PILOT-owned path of the table (each glob is its own set, however many files exist):

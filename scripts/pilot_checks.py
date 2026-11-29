@@ -485,7 +485,7 @@ def load_guidelines(root):
 
 def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
     """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
-    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`)
+    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`, or `provisional` for an express)
     is held to it: a ticket that cites only ADRs already accepted is not, and its uncovered statements are reported as the `info` problem `guideline-unchecked`."""
     guidelines, ambiguous = load_guidelines(ctx.root)
     known = {f"{g}#{e}" for g, info in guidelines.items() for e in (x["id"] for x in info["statements"])}
@@ -522,7 +522,7 @@ def plan_check(ctx):
     for rel in csv(ctx, "adrs"):
         adr = read_doc(os.path.join(ctx.root, rel))
         aid = os.path.splitext(os.path.basename(rel))[0]
-        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() == "proposed"
+        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() in ("proposed", "provisional")
         problems += validate_markdown("adr-local", adr, ctx)
         for d in adr["sections"].get("Decisions", []):
             decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
@@ -593,7 +593,7 @@ def gate_required(ctx):
         return [problem("gate-not-required", reason="gate.build is never")]
     raw = ctx.ticket(ctx.need("ticket")) or {}
     labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
-    if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket (an express run issue before its story is recorded): the gate stays
+    if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket: the gate stays
         return [problem("ticket-unreadable", ticket=ctx.need("ticket"), info=True)]  # `info`: not a reason to skip the gate
     if "auto-merge" in labels:
         return [problem("gate-not-required", reason="the ticket is auto-merge")]
@@ -608,7 +608,7 @@ def build_claim(ctx):
     raw = ctx.ticket(ctx.need("ticket"))
     labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
     problems = []
-    if raw is None or not labels & {"status:ready", "status:building"} and "express" not in labels:  # claimed first: already `building`
+    if raw is None or not labels & {"status:ready", "status:building"}:  # claimed first: already `building`
         problems.append(problem("not-ready"))
     okay = {"specified", "provisional"} if "fix" not in labels else {"specified", "implemented", "provisional"}
     for rel in csv(ctx, "entries"):
@@ -770,19 +770,32 @@ def review_decision(ctx):
 
 @check("express.check")
 def express_check(ctx):
-    """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json or path to a JSON file>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
-    doc, problems = ctx.doc("entry"), []
-    problems += validate_markdown("need-entry", doc, ctx)
-    problems += uncited_need_problems(doc)
-    if front_value(doc["front"], "pilot.status") != "provisional":
-        problems.append(problem("not-provisional"))
-    problems += journal_problems(doc, ctx.previous("entry"))
-    problems += no_undeclared_overlap(doc, ctx)
+    """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]
+    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story, and `plan.check` runs on it
+    (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
+    entry, problems = ctx.args.get("entry"), []
+    if entry:
+        doc = ctx.doc("entry")
+        problems += validate_markdown("need-entry", doc, ctx)
+        problems += uncited_need_problems(doc)
+        if front_value(doc["front"], "pilot.status") != "provisional":
+            problems.append(problem("not-provisional"))
+        problems += journal_problems(doc, ctx.previous("entry"))
+        problems += no_undeclared_overlap(doc, ctx)
+        problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [entry])]
+    adr = read_doc(ctx.path("adr"))
+    if (front_value(adr["front"], "pilot.status") or "").strip() != "provisional":
+        problems.append(problem("adr-not-provisional"))
+    if not entry and not adr["sections"].get("Criteria"):
+        problems.append(problem("nothing-to-verify"))  # no entry and no criterion of its own in the ADR
     frames = ("architecture/guidelines/", "architecture/overview", "architecture/scopes", "wiki/vocabulary", "design/")
-    changed = jsonarg(ctx, "changed_paths", [])
-    problems += [problem("frame-modified", path=p) for p in changed if p.startswith(frames)]
-    problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [ctx.need("entry")])]
-    return problems
+    problems += [problem("frame-modified", path=p) for p in jsonarg(ctx, "changed_paths", []) if p.startswith(frames)]
+    plan = jsonarg(ctx, "plan")
+    tickets = plan.get("tickets") if isinstance(plan, dict) else None
+    if isinstance(tickets, list) and (len(tickets) != 1 or any(not isinstance(t, dict) or t.get("level") != "story" for t in tickets)):
+        problems.append(problem("not-one-story"))
+    sub = Ctx({"plan": ctx.args["plan"], "entries": entry or "", "adrs": ctx.args["adr"], "orientation": "express"}, ctx.root, ctx.run, ctx.machine)
+    return problems + plan_check(sub)
 
 
 @check("persona.check")
