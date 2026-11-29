@@ -558,6 +558,14 @@
     [
      "TEXT",
      "The human's question, from the gate"
+    ],
+    [
+     "RULE",
+     "Applicable technical-frame rules"
+    ],
+    [
+     "TICKET",
+     "The ticket's type and scope"
     ]
    ],
    "out": [
