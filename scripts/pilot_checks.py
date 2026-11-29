@@ -642,6 +642,8 @@ def build_check(ctx):
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
     if diff is None:
         diff = res.get("diff_paths", [])
+    own = os.path.normpath(str(ctx.args.get("results", "")))  # the results file this check reads and PILOT's own `.pilot/` files are not the work
+    diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/")]
     problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})
     problems += [problem("criterion-without-test", id=c) for c in res.get("criteria", []) if not refs.get(c)]

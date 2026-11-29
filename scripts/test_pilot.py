@@ -4916,8 +4916,9 @@ class ChecksTests(unittest.TestCase):
         git("commit", "-qm", "in scope")
         self.write("api/x.py", "3")  # untracked, outside the scope
         self.write("t.js", "test('x')")
-        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js", "r.json"],
+        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js"],
                               "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
+        self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
         self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
