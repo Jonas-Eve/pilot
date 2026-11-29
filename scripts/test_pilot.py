@@ -4608,6 +4608,9 @@ class ChecksTests(unittest.TestCase):
         self.write("wiki/search/f.md", NEED.replace("by: e2e", "by: human"))
         self.write("p.json", {"tickets": [{**ticket, "auto_merge": True}]})
         self.assertEqual(self.run_check("plan.check", **ok), ["auto-merge-needs-automated-criteria"])
+        self.write("wiki/search/f.md", NEED)
+        self.write("p.json", {"tickets": [{**ticket, "criteria": [], "auto_merge": True}]})
+        self.assertIn("auto-merge-needs-automated-criteria", self.run_check("plan.check", **ok))  # no criterion, nothing automated to rely on
 
     def test_the_final_gate_applies_from_the_config_the_type_and_the_auto_merge_label(self):
         def required(mode, labels):

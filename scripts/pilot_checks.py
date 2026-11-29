@@ -488,7 +488,7 @@ def plan_check(ctx):
     if has_cycle(deps):
         problems.append(problem("dependency-cycle"))
     problems += [problem("auto-merge-needs-automated-criteria", ticket=t["id"]) for t in tickets
-                 if t.get("auto_merge") and not all(crit.get(c, {}).get("by") in ("test", "e2e") for c in t["criteria"])]
+                 if t.get("auto_merge") and not (t["criteria"] and all(crit.get(c, {}).get("by") in ("test", "e2e") for c in t["criteria"]))]
     tasks = [t for t in tickets if t["level"] == "task"]
     for t in tasks:
         if not any(crit.get(c, {}).get("by") not in (None, "judgment") for c in t["criteria"]):
