@@ -458,13 +458,16 @@ def rule_check(ctx):
 
 
 def load_guidelines(root):
-    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
+    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, not `superseded`; no `pilot.status` counts as in force)
+    in architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
     guidelines, ambiguous = {}, set()
     for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md"))
                        + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md"))):
         try:
             doc = read_doc(path)
         except (OSError, ValueError):
+            continue
+        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
             continue
         scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
         gid = os.path.splitext(os.path.basename(path))[0]
