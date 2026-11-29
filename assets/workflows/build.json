@@ -496,7 +496,7 @@
    "out": [
     [
      "CODE",
-     "Pull request opened on the ticket's branch (one already open is updated by pushing): the diff, a `Ticket: #N` line and the reports in the description. It only serves to get the CI to run, without the e2e"
+     "Pull request opened on the ticket's branch (one already open is reused as it is, its body unchanged: the `Ticket: #N` line must already be in it): the diff, a `Ticket: #N` line and the reports in the description. It only serves to get the CI to run, without the e2e"
     ],
     [
      "REPORT",

@@ -19,7 +19,7 @@ Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets an
 ## 2. Labels
 
 - `run:<workflow>` marks a run issue. `level:epic|story|task`, set at creation, never recomputed; a story's tasks and an epic's stories are native GitHub sub-issues. Depth stops at three levels.
-- `type:feature|tech`: who validates and reviews, and who runs the Recette (human F for feature, human T for tech). Never inherited.
+- `type:feature|tech`: who validates and reviews, and who runs the Recette (human F for feature, human T for tech). Plan writes it per task.
 - `status:`, one at a time, derived by script from the children, the entries and the merge — never set by hand except the two human closings (`pilot.py ticket close-forming`):
 
 | Level | Statuses, in order |

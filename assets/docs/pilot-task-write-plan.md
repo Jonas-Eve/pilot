@@ -17,7 +17,7 @@ Architect:
 Tech lead:
 - Write the plan in the `plan` format (JSON). Default: one story ticket carrying every criterion. Split into task tickets only when the code says it does not
   fit: not verifiable alone, not mergeable alone, or larger than one context reads (scope, ADRs, criteria). Measure with the code structure; say which test failed.
-- Each ticket has a `type`, `feature` or `tech`, by default its story's (usually `feature`): `tech` only for what the story needs as a technical base (a migration, a refactor, an infrastructure piece). Order tickets only with `depends`; a `tech` task need not come first.
+- Each ticket has a `type`, `feature` or `tech`, written for each task, `feature` unless the story needs a technical base: `tech` only for what the story needs as a technical base (a migration, a refactor, an infrastructure piece). Order tickets only with `depends`; a `tech` task need not come first.
 - `auto_merge: true` only when every criterion of the ticket is verified by `test` or `e2e` and a wrong merge is cheap to undo (no data, security or interface change): the build then merges without its final human gate. Default: absent.
 - Each criterion appears in exactly one ticket; each ticket lists the decisions it applies (`decisions`) and its `reads`; `scope` uses vocabulary terms.
 - Every task carries at least one criterion whose `by` is not `judgment`. Two tasks whose scopes overlap are linked by `depends`; dependencies never cycle.

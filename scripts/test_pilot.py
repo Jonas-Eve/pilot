@@ -3497,6 +3497,12 @@ class FinalGateTests(unittest.TestCase):
         self.assertEqual(out["event"]["awaiting"], {"kind": "gate", "step": "final-gate"})
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")
 
+    def test_the_config_refuses_a_gate_value_or_key_it_does_not_know(self):
+        for key, value in (("gate.build", "sometimes"), ("gate.other", "always")):
+            with self.subTest(key=key), self.assertRaises(pilot.Refused) as caught:
+                pilot.config_set(key, value)
+            self.assertEqual(caught.exception.payload["reason"], "bad-value")
+
     def test_an_unreadable_ticket_keeps_the_gate_instead_of_skipping_it(self):
         pilot.config_set("gate.build", "features")
         m, n = self.at("pr-ci", ["type:tech"], "build", "features")
@@ -3556,10 +3562,10 @@ class FinalGateTests(unittest.TestCase):
 
     def test_an_express_run_reads_the_labels_of_its_story_not_of_its_run_issue(self):
         pilot.config_set("gate.build", "features")
-        m, _ = machine([ticket(1, labels=["type:feature"]), ticket(2, labels=["type:tech"]), issue(99, ["run:express"])])
+        m, _ = machine([issue(1, ["status:reviewing", "level:story", "type:feature"]), issue(2, ["status:reviewing", "level:story", "type:tech"]), issue(99, ["run:express"])])
         by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
         by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
-        self.assertEqual(by_story, [])  # the story is a feature: the gate applies
+        self.assertEqual(by_story, [])  # the story is a feature: the gate applies (and the tech story below is waived, so the labels are read)
         self.assertEqual(by_run, [])  # the run issue is no ticket: nothing says to skip, the gate stays
         tech_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 2}})
         self.assertEqual([p["code"] for p in tech_story], ["gate-not-required"])  # the story's own labels decide
