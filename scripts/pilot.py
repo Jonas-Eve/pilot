@@ -625,6 +625,10 @@ class GhClient:
         """The last 200 closed PRs (a merged one carries `merged_at`)."""
         return self._pages(f"repos/{self.repo}/pulls", {"state": "closed", "sort": "updated", "direction": "desc"}, max_pages=2)
 
+    def pull_files(self, number):
+        """The paths a PR changes (the first 300)."""
+        return [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{number}/files", max_pages=3)]
+
     def closed_with_label(self, label):
         items = self._pages(f"repos/{self.repo}/issues", {"state": "closed", "labels": label})
         return [i for i in items if "pull_request" not in i]
@@ -733,6 +737,8 @@ def stage_history(events, labels):
 
 
 LEGACY_CLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#(\d+)", re.I)  # read by `reconcile` only: a PR open before the `Ticket:` line replaced `Closes #N`
+UNTICKETED_LIMIT = 10  # merged PRs `doctor` looks at for code merged outside the workflow
+DOC_PATHS = ("wiki/", "architecture/", "docs/", ".pilot/", ".claude/skills/pilot-", ".claude/agents/pilot-")  # a PR changing only these (or any .md) is documentation
 TICKET_RE = re.compile(r"^[ \t]*Ticket:[ \t]*#(\d+)", re.M)  # the PR body line that names its ticket; never a GitHub closing keyword: the ticket closes at `done`
 
 
@@ -1055,6 +1061,23 @@ class Machine:
         return {"action": "stop", "reason": "wrong-status", **base}
 
     # ---- preflight -----------------------------------------------------------------------
+    def unticketed_merges(self, default_branch=None, limit=UNTICKETED_LIMIT):
+        """The last `limit` PRs merged into the default branch with no `Ticket: #N` line and that change more than documentation (`DOC_PATHS`):
+        code that reached the default branch outside the workflow. A PR whose files cannot be read is listed."""
+        merged = sorted((pr for pr in self.gh.closed_pulls() if pr.get("merged_at") and not TICKET_RE.search(pr.get("body") or "")
+                         and not LEGACY_CLOSE_RE.search(pr.get("body") or "")
+                         and (not default_branch or (pr.get("base") or {}).get("ref", default_branch) == default_branch)),
+                        key=lambda pr: pr["merged_at"], reverse=True)[:limit]
+        found = []
+        for pr in merged:
+            try:
+                files = self.gh.pull_files(pr["number"])
+            except (GhError, ValueError):
+                files = None
+            if files is None or not all(f.startswith(DOC_PATHS) or f.endswith(".md") for f in files):
+                found.append(pr["number"])
+        return sorted(found)
+
     def doctor(self, wiki_dir=WIKI_DIR, modules=None):
         """Cheap checks that the other commands can work here; changes nothing.
 
@@ -1104,6 +1127,11 @@ class Machine:
                       f"{len(closing)} open PRs still carry a `Closes #N` line (does not fail): " + ", ".join(f"#{n}" for n in closing[:20])
                       + "; GitHub would close the ticket at the merge, before `pr merge` marks it `merged`: edit each body to `Ticket: #N`")
                 checks[-1].update(count=len(closing), prs=closing[:20])
+                outside = self.unticketed_merges(info.get("default_branch"))
+                check("unticketed-merges", True, "none" if not outside else
+                      f"{len(outside)} of the last {UNTICKETED_LIMIT} merged PRs with no `Ticket: #N` line change more than documentation (does not fail): "
+                      + ", ".join(f"#{n}" for n in outside) + "; code merged outside the workflow is not covered by the criteria")
+                checks[-1].update(count=len(outside), prs=outside)
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:

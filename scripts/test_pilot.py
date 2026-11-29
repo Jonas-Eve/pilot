@@ -106,6 +106,12 @@ class FakeGh:
     def closed_pulls(self):
         return copy.deepcopy(getattr(self, "closed", []))
 
+    def pull_files(self, number):
+        files = getattr(self, "files", {}).get(number)
+        if files is None:
+            raise pilot.GhError("no files")
+        return list(files)
+
     def closed_with_label(self, label):
         return [copy.deepcopy(i) for i in self.store.values()
                 if i["state"] == "closed" and "pull_request" not in i and label in [l["name"] for l in i["labels"]]]
@@ -4557,6 +4563,23 @@ class DoctorTests(unittest.TestCase):
 
 
 class DoctorStateKeysTests(unittest.TestCase):
+    def test_unticketed_merges_lists_code_merged_outside_the_workflow(self):
+        m, gh = machine([])
+
+        def pr(n, body, day, base="main"):
+            return {"number": n, "body": body, "merged_at": f"2026-01-{day:02d}T00:00:00Z", "base": {"ref": base}}
+        gh.closed = [pr(1, "Ticket: #5", 1), pr(2, "hotfix", 2), pr(3, "docs", 3), pr(4, "wiki", 4), pr(5, "elsewhere", 5, base="dev"),
+                     pr(6, "unreadable", 6), {"number": 7, "body": "", "merged_at": None, "base": {"ref": "main"}}, pr(8, "Closes #3", 8)]
+        gh.files = {2: ["api/x.py"], 3: ["README.md", "docs/a.txt"], 4: ["wiki/f.md", "architecture/adr/1.md"], 5: ["api/y.py"]}
+        self.assertEqual(m.unticketed_merges("main"), [2, 6])  # 1 and 8 name a ticket, 3 and 4 are documentation, 5 is another branch, 7 is not merged
+        self.assertEqual(m.unticketed_merges("main", limit=1), [6])  # the newest candidates only
+        self.assertEqual(m.unticketed_merges(None), [2, 5, 6])
+        got = m.doctor(modules={})
+        note = next(c for c in got["checks"] if c["name"] == "unticketed-merges")
+        self.assertTrue(note["ok"])
+        self.assertIn("not covered by the criteria", note["detail"])
+        self.assertEqual(note["prs"], [2, 5, 6])
+
     def test_an_obsolete_state_key_is_reported(self):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()
