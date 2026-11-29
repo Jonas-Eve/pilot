@@ -3020,15 +3020,15 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual(self.sh(self.remote, "rev-parse", parked["branch"]), parked["commit"])  # the parked work is intact for a manual merge
 
     # ---- resolve: how a new session meets the ticket --------------------------------------------------------------
-    def test_a_new_session_sees_a_flagged_ticket_until_the_answer_then_asks_before_resuming(self):
+    def test_a_new_session_asks_before_resuming_whatever_the_label_says(self):
         s1 = self.session()
         n = self.build_until_question(s1)
         s1.ok("park", n)
         self.end(s1)
         s2 = self.session()
-        self.assertEqual(s2.cli("resolve", "build", 1)["reason"], "flagged")
+        self.assertEqual(s2.cli("resolve", "build", 1)["action"], "ask-resume")  # the label decides nothing
         s2.ok("answer", n, "--text", "Half up")
-        # the answer cleared the flag; an in-progress claim is never taken over silently: a human decides (`ask-resume` or `--resume`)
+        # an in-progress claim is never taken over silently: a human decides (`ask-resume` or `--resume`)
         self.assertEqual(s2.cli("resolve", "build", 1)["action"], "ask-resume")
         self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")
         self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
@@ -3496,6 +3496,114 @@ class RunLifecycleTests(unittest.TestCase):
         wfs = pilot.load_workflows()
         wfs["build"]["steps"][3]["on_fail"]["then"] = "ask"
         self.assertIn("bad-on-fail-then", {p["code"] for p in pilot.workflow_problems(wfs)})
+
+
+class SnapshotRunsTests(unittest.TestCase):
+    """The snapshot carries the runs in progress (read from the run comments), so a refresh that prunes older events never hides one."""
+
+    def setup(self):
+        m, gh = machine([ticket(1, status="building", level="task"), ticket(2, status="building", level="task"),
+                         ticket(3, status="building", level="task"), ticket(4, status="ready", level="task"), ticket(5, status="planned")])
+        gh.issue_events = lambda n: []
+        return m, gh
+
+    def test_in_progress_runs_are_compact_rows_without_the_token_and_done_ones_are_left_out(self):
+        m, gh = self.setup()
+        a = m.run_start("build", 1, session_url="https://claude.ai/code/session_x")["run"]
+        m.run_advance(a, "ok")
+        m.run_advance(a, "blocked", question="Q" * 500)
+        b = m.run_start("build", 2)["run"]
+        c = m.run_start("build", 3)["run"]
+        m.run_end(c, "ok")
+        free = m.run_start("need", title="x")["run"]
+        doc = m.snapshot()
+        rows = {r["n"]: r for r in doc["runs"]}
+        self.assertEqual(sorted(rows), sorted([a, b, free]))  # c is done; 4 and 5 have no run comment (skipped, not failed)
+        self.assertEqual(m.runs_failed, 0)
+        r = rows[a]
+        self.assertEqual((r["workflow"], r["state"], r["awaiting"]["kind"], r["awaiting"]["step"]), ("build", "waiting-human", "question", "ask"))
+        self.assertEqual((len(r["question"]), len(r["awaiting"]["text"])), (pilot.RUN_TEXT_MAX, pilot.RUN_TEXT_MAX))
+        self.assertEqual(set(r["session"]), {"kind", "who", "url", "started"})
+        self.assertEqual(r["session"]["url"], "https://claude.ai/code/session_x")
+        self.assertIn("at", r)
+        self.assertNotIn("token", json.dumps(doc["runs"]))
+        self.assertEqual(rows[b]["state"], "running")
+
+    def test_an_escalation_row_carries_its_failures(self):
+        m, gh = self.setup()
+        n = m.run_start("build", 1)["run"]
+        cid, record = m._run_comment(n)
+        record["state"] = "waiting-human"
+        record["data"]["escalated"] = {"from": "check", "failures": 3}
+        m._run_write(n, cid, record)
+        row = m.snapshot()["runs"][0]
+        self.assertEqual((row["awaiting"], row["escalated"]), ({"kind": "escalation", "step": record["step"]}, {"from": "check", "failures": 3}))
+
+    def test_a_run_comment_that_cannot_be_read_is_counted_and_never_fails_the_snapshot(self):
+        m, gh = self.setup()
+        good = m.run_start("build", 1)["run"]
+        m.run_start("build", 2)
+        real = gh.comment_items
+        def flaky(number):
+            if number == 2:
+                raise pilot.GhError("gh: throttled")
+            if number == 3:
+                return [{"id": 9, "body": m.RUN_MARK + "\n```json\nnot json\n```"}]
+            return real(number)
+        gh.comment_items = flaky
+        doc = m.snapshot()
+        self.assertEqual([r["n"] for r in doc["runs"]], [good])
+        self.assertEqual(m.runs_failed, 2)  # 2 (throttled) and 3 (unreadable)
+
+    def test_the_size_limit_shrinks_the_runs_with_the_tickets(self):
+        m, gh = self.setup()
+        for n in (1, 2, 3):
+            m.run_start("build", n)
+        full = m.snapshot()
+        size = len(json.dumps(full, ensure_ascii=False).encode())
+        with unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", size - 50):
+            doc = m.snapshot()
+        self.assertTrue(doc["truncated"])
+        self.assertLess(len(doc["issues"]), len(full["issues"]))
+        self.assertLessEqual(len(json.dumps(doc, ensure_ascii=False).encode()), size - 50)
+        kept = {r["n"] for r in doc["issues"]}
+        self.assertTrue({r["n"] for r in doc["runs"]} <= kept)
+
+
+class SignalKindsTests(unittest.TestCase):
+    def wait(self, m, n, kind):
+        cid, record = m._run_comment(n)
+        record["state"], record["awaiting"] = "waiting-human", {"kind": kind, "step": record["step"]}
+        m._run_write(n, cid, record)
+
+    def test_a_gate_sets_the_label_without_a_comment_and_leaving_the_wait_removes_it(self):
+        m, gh = machine([ticket(1, status="building", level="task")])
+        n = m.run_start("build", 1)["run"]
+        self.wait(m, n, "gate")
+        self.assertIn("needs-human", names(gh.store[1]))
+        self.assertFalse([1 for _n, text in gh.posted if "pilot:run" not in text])  # a gate needs no notification comment
+        cid, record = m._run_comment(n)
+        record["state"] = "running"
+        record.pop("awaiting")
+        m._run_write(n, cid, record)
+        self.assertNotIn("needs-human", names(gh.store[1]))
+
+    def test_an_input_or_a_discussion_sets_no_label(self):
+        for kind in ("input", "discussion"):
+            m, gh = machine([ticket(1, status="building", level="task")])
+            n = m.run_start("build", 1)["run"]
+            self.wait(m, n, kind)
+            self.assertNotIn("needs-human", names(gh.store[1]), kind)
+
+    def test_ending_a_run_removes_the_signal(self):
+        m, gh = machine([ticket(1, status="building", level="task")])
+        n = m.run_start("build", 1)["run"]
+        self.wait(m, n, "gate")
+        cid, record = m._run_comment(n)
+        record.pop("awaiting")
+        m._run_write(n, cid, record)
+        self.assertEqual(m.run_end(n, "ok")["event"]["state"], "done")
+        self.assertNotIn("needs-human", names(gh.store[1]))
 
 
 class TicketTests(unittest.TestCase):
