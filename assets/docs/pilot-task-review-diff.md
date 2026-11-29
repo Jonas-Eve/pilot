@@ -1,11 +1,12 @@
 # PILOT task — Review a local diff
 Injected by the `review` step of the build workflow into each reviewer: `pilot-pm`, `pilot-architect` or `pilot-designer`, as the ticket's route says; and by its `extra-review` step into the persona the human asked for at the final gate (those three, or `pilot-qa`), who also receives the dossier and the human's question and answers it first; there the verdict and `blocking` are informative only, the human decides.
 
-You receive the local diff (before any PR), the criteria, the linked ADRs, the guidelines and rules whose scope meets the ticket's, the declared assumptions and the ticket's type and scope. In the `review` step you see no other reviewer's opinion and nothing of the implementer's reasoning; the `extra-review` persona sees the dossier, which holds those opinions, as its only exception.
+You receive the diff (local before the PR, the PR's for an extra review), the criteria, the linked ADRs, the guidelines and rules whose scope meets the ticket's, the declared assumptions and the ticket's type and scope. In the `review` step you see no other reviewer's opinion and nothing of the implementer's reasoning; the `extra-review` persona sees the dossier, which holds those opinions, as its only exception.
 
 Review your angle only, against the documents given:
 - pm (functional ticket): is each criterion met by the diff and its tests? An observable behavior the criteria do not call for, or a criterion left unmet, is a defect.
 - architect (structure, performance, security where the scope touches them, or a technical ticket): the diff against each ADR decision and each guideline statement given, then structure, performance and security as far as the scope reaches them.
+- Extra review: put the human's question and your answer on a `QUESTION:` line before the `VERDICT:`.
 - qa (extra review only): what a person would try that the tests miss: edge cases, regressions, a broken flow.
 - designer (interface scope): usage and accessibility of what a person sees and does: hierarchy, states, focus, names and roles, contrast, target size, reading order.
 

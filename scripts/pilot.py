@@ -1379,7 +1379,8 @@ class Machine:
                   "state": after["state"], "event": self._event(after, "set", pr=pr)}
         if result["status"] == "status:done" and "level:story" in after["labels"]:  # the Recette of a story passes for its merged tasks too: they close with it
             closed = [self.set(c["number"], "done")["issue"] for c in (normalize(c) for c in self.gh.sub_issues(number))
-                      if status_of(c["labels"]) == "status:merged" and c["state"] == "open"]
+                      if status_of(c["labels"]) == "status:merged" and c["state"] == "open"
+                      and ("type:tech" in c["labels"]) == ("type:tech" in after["labels"])]  # a tech task of a feature story keeps its own Recette (human T)
             if closed:
                 result["tasks_done"] = closed
         if not transition_allowed(self.wfs, before, result["status"]):

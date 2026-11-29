@@ -1725,6 +1725,10 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(out["tasks_done"], [2])
         self.assertEqual((gh.store[1]["state"], gh.store[2]["state"], gh.store[3]["state"]), ("closed", "closed", "open"))
         self.assertIn("status:done", names(gh.store[2]))
+        m, gh = machine([ticket(1, status="merged"), ticket(2, status="merged", level="task", labels=["type:tech"])], subs={1: [2]})
+        m.gh.store[2]["labels"] = [l for l in m.gh.store[2]["labels"] if l["name"] != "type:feature"]
+        self.assertNotIn("tasks_done", m.set(1, "done"))  # a tech task of a feature story waits for human T's own Recette
+        self.assertEqual(gh.store[2]["state"], "open")
 
     def test_a_dependency_on_a_merged_ticket_is_resolved_though_the_issue_is_still_open(self):
         m, _ = machine([ticket(4, body="Depends on #9"), issue(9, ["status:merged", "level:story"]),
