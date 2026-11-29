@@ -140,7 +140,7 @@ WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", 
 
 
 def live_documents():
-    """The events a workflow would have pushed, as `events` documents: tickets (`pilot.py claim|set|flag`) and run steps (`pilot.py run`)."""
+    """The events a workflow would have pushed, as `events` documents: tickets (`pilot.py claim|set`) and run steps (`pilot.py run`)."""
     def run(n, workflow, step, state, hours, action="advance:ok", loops=None, **extra):
         if extra.get("session"):
             extra["session"] = {**extra["session"], "started": iso(hours + 0.5)}
