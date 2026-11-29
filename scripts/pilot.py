@@ -10,7 +10,6 @@
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py flag|unflag <issue> --comment TEXT           # needs-human and its mandatory comment
   pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, the merge workflow's call
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green
@@ -28,7 +27,7 @@ Every command takes `--repo owner/repo` (default: the git remote of the current 
 prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
 (JSON says why), 2 GitHub or usage failure.
 
-claim/set/flag/unflag and `run` commands also return an `event`, the ready-made payload the skills forward to the
+claim/set and `run` commands also return an `event`, the ready-made payload the skills forward to the
 project's dashboard (pilot-link-dashboard.md).
 
 Judgment never lives here: which agent to call and what a document says stay with the skills.
@@ -382,7 +381,7 @@ LABELS = {
     "status:merged": ("0E8A16", "PILOT: merged on main, waits for the Recette"),
     "status:done": ("0E8A16", "PILOT: the Recette passed"),
     "status:wont-do": ("E4E669", "PILOT: decided not to build it"),
-    "needs-human": ("B60205", "PILOT: an open question for a human (a signal: the answer is given in a session); status: stays where it was"),
+    "needs-human": ("B60205", "PILOT: a run waits for a human (a GitHub-side signal mirroring its record: the answer is given in a session)"),
     "on-hold": ("C2C2C2", "PILOT: deliberately paused; in no pool"),
     "can-resume": ("0E8A16", "PILOT: a human's signal that an interrupted run is safe to continue"),
     "express": ("D93F0B", "PILOT: made by the express workflow; provisional documents await their catch-up"),
@@ -393,7 +392,7 @@ LABELS = {
 
 PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
-FLAGS = ("needs-human", "on-hold")
+FLAGS = ("on-hold",)
 LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
@@ -416,6 +415,7 @@ MODULES = {
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 WIKI_SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
+RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
 WIKI_STATUSES = ("proposed", "specified", "implemented", "provisional")  # the only ones a file holds
 OKF_VERSION = "0.2"  # the Open Knowledge Format the wiki follows (https://github.com/GoogleCloudPlatform/open-knowledge-format)
 WIKI_RESERVED = ("index.md", "log.md")  # OKF: never concept files
@@ -455,8 +455,7 @@ LANG_WORDS = {
 
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
-              "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
-              "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
+              "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
 CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
@@ -695,9 +694,8 @@ class GhClient:
 
 def stage_history(events, labels):
     """What the dashboard's work view needs of a ticket's label events: `h`, the statuses it went through
-    with the time it entered each (`[[status, at], ...]`, a repeated status dropped), and `nh`, since when
-    `needs-human` stands (only while the ticket carries it)."""
-    history, flagged = [], ""
+    with the time it entered each (`[[status, at], ...]`, a repeated status dropped)."""
+    history = []
     for e in sorted(events, key=lambda e: str(e.get("created_at", ""))):
         name = str((e.get("label") or {}).get("name", ""))
         at = str(e.get("created_at", ""))
@@ -705,15 +703,11 @@ def stage_history(events, labels):
             status = name[len("status:"):]
             if not history or history[-1][0] != status:
                 history.append([status, at])
-        elif name == "needs-human":
-            flagged = at if e.get("event") == "labeled" else ""
     out = {}
     current = next((l[len("status:"):] for l in labels if l.startswith("status:")), "")
     if not history or history[-1][0] != current:  # a history that does not end on the current status is incomplete (events cap): nothing of it is trusted
         return out
     out["h"] = history
-    if flagged and "needs-human" in labels:
-        out["nh"] = flagged
     return out
 
 
@@ -838,9 +832,6 @@ def git_identity():
     if git_out("config", "user.email"):
         return {}
     return {"GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
-
-
-SESSION_STATES = {"waiting-human": "waiting", "waiting": "waiting", "done": "ended"}  # run state -> session state (else `active`)
 
 
 def step_following(record, steps, i):
@@ -984,18 +975,7 @@ class Machine:
 
     def resolve(self, phase, number, resume=False):
         self._cfg(phase)
-        raw = self.gh.get_issue(number)
-        if resume and raw is not None and self._own_flag(number):  # `--resume` of a run that waits on its question: its own flag is no obstacle
-            raw = {**raw, "labels": [l for l in raw.get("labels", []) if (l.get("name") if isinstance(l, dict) else l) != "needs-human"]}
-        return self.resolve_raw(phase, number, resume, raw)
-
-    def _own_flag(self, number):
-        """True when the `needs-human` on this ticket is its run's own: the run waits on a question or an escalation."""
-        try:
-            _cid, record = self._run_comment(number)
-        except (Refused, GhError, ValueError):
-            return False
-        return (self.awaiting(record) or {}).get("kind") in ("question", "escalation")
+        return self.resolve_raw(phase, number, resume, self.gh.get_issue(number))
 
     def resolve_raw(self, phase, number, resume, raw):
         return self._resolve(phase, number, resume, raw)
@@ -1080,7 +1060,7 @@ class Machine:
                 check("repo-write-permission", perms.get("push") or perms.get("admin"),
                       "the account can push (a session may still restrict writes)"
                       if perms.get("push") or perms.get("admin")
-                      else "read-only access: claim/set/flag would be refused")
+                      else "read-only access: claim/set would be refused")
                 missing = sorted(required_labels(self.wfs) - self.gh.label_names())
                 check("pilot-labels", not missing,
                       "all present" if not missing else
@@ -1116,6 +1096,20 @@ class Machine:
                   f"{len(legacy)} entries in a pre-v6 format (does not fail): rework each with `--edit <id>` of /pilot-functional-frame, "
                   "/pilot-technical-frame, /pilot-persona or /pilot-user-flow; `wiki lint`/`arch lint` list the missing parts")
             checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
+        if modules.get("wiki") or modules.get("architecture"):
+            absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
+                      if modules.get(name) and not os.path.exists(path)]
+            check("scope-vocabulary", True, "present" if not absent else
+                  "missing (does not fail): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
+                  "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
+            checks[-1]["missing"] = absent
+        try:
+            tracked = subprocess.run(["git", "ls-files", ".pilot/__pycache__"], capture_output=True, text=True, timeout=10).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            tracked = []
+        if tracked:
+            check("pycache-tracked", True, ".pilot/__pycache__ is tracked by git (does not fail): `git rm -r --cached .pilot/__pycache__` "
+                  "and add `.pilot/__pycache__/` to .gitignore")
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
@@ -1175,9 +1169,10 @@ class Machine:
                 if row["k"][1] <= 0:
                     del row["k"]
         self._add_history(rows)
+        runs = self._run_rows(rows)
         rows.sort(key=lambda r: r["u"], reverse=True)
         doc = {"repo": self.gh.repo, "at": now_iso(), "source": "pilot.py", "total": len(rows),
-               "truncated": False, "issues": rows}
+               "truncated": False, "issues": rows, "runs": runs}
         modules = state_modules()
         if modules is not None:
             doc["modules"] = modules  # the dashboard's tabs follow the modules a project has on
@@ -1185,13 +1180,72 @@ class Machine:
         doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
         doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
         doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
-        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
-            del rows[max(1, len(rows) * 9 // 10):]
+        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and (rows or runs):
+            if len(rows) > 1:
+                del rows[max(1, len(rows) * 9 // 10):]
+                kept = {r["n"] for r in rows}
+                runs[:] = [r for r in runs if r["n"] in kept]
+            else:
+                del runs[len(runs) * 9 // 10:]
+                if not runs:
+                    break
             doc["truncated"] = True
         return doc
 
+    @staticmethod
+    def _run_row(number, record):
+        """A run in progress as the cockpit needs it (compact, never the private session `token`); None for a finished run."""
+        if record.get("state") in (None, "done"):
+            return None
+        cut = lambda s: str(s or "")[:RUN_TEXT_MAX]
+        row = {"n": number, "workflow": record.get("workflow"), "step": record.get("step"), "state": record["state"]}
+        history = record.get("history") or []
+        if history and history[-1].get("at"):
+            row["at"] = history[-1]["at"]  # when the run last moved: "waiting since"
+        asked = (record.get("question") or {}).get("text")
+        awaiting = Machine.awaiting(record)
+        if awaiting:
+            row["awaiting"] = {"kind": awaiting["kind"], "step": awaiting["step"]}
+            if asked:
+                row["awaiting"]["text"] = cut(asked)
+        if asked:
+            row["question"] = cut(asked)
+        escalated = (record.get("data") or {}).get("escalated")
+        if escalated:
+            row["escalated"] = {k: escalated[k] for k in ("from", "failures") if k in escalated}
+        session = record.get("session")
+        if session:
+            row["session"] = {k: session.get(k) for k in ("kind", "who", "url", "started")}
+        if record.get("branch"):
+            row["branch"] = cut(record["branch"])
+        if record.get("loops"):
+            row["loops"] = record["loops"]
+        if record.get("wait"):
+            row["reason"] = cut(record["wait"].get("reason"))
+        return row
+
+    def _run_rows(self, rows):
+        """Best effort: the runs in progress of the open tickets (those with no status or `planned` are skipped unless they carry a `run:*` label)
+        and of the open `run:*` issues, read from their run comments (a ticket with none is skipped); `runs_failed` counts the comments that could not be read."""
+        failed = []
+        def read(row):
+            status = next((l[len("status:"):] for l in row["l"] if l.startswith("status:")), "")
+            if not any(l.startswith("run:") for l in row["l"]) and (not status or status == "planned"):
+                return None
+            try:
+                return self._run_row(row["n"], self._run_comment(row["n"])[1])
+            except Refused:
+                return None
+            except (GhError, ValueError, AttributeError, TypeError, KeyError):
+                failed.append(row["n"])
+                return None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            out = [r for r in pool.map(read, rows) if r]
+        self.runs_failed = len(failed)
+        return sorted(out, key=lambda r: r["n"])
+
     def _add_history(self, rows):
-        """Best effort: the work view's `h`/`nh` for every ticket in a status that is worked on (an Epic or
+        """Best effort: the work view's `h` for every ticket in a status that is worked on (an Epic or
         a split story only holds sub-issues). A ticket whose events cannot be read has no history; `history_failed`
         counts them so that a throttled run is reported, not published as complete."""
         failed = []
@@ -1247,8 +1301,6 @@ class Machine:
         else:
             refuse("unknown-mode")
         flags = {f for f in FLAGS if f in labels}
-        if mode == "resume-orphaned" and "needs-human" in flags and self._own_flag(number):
-            flags.discard("needs-human")  # the run's own flag stays until its question is answered or its escalation is lifted
         if flags:
             refuse("flagged", flags=sorted(flags))
         labels.discard("can-resume")
@@ -1335,27 +1387,24 @@ class Machine:
             files.append(path)
         return {"ok": True, "issue": number, "parts": len(parts), "bytes": size, "files": files}
 
-    def flag(self, number, comment):
-        if not comment.strip():
-            raise Refused({"ok": False, "reason": "comment-required"})
-        raw = self.gh.get_issue(number)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        labels = normalize(raw)["labels"]
-        self.gh.post_comment(number, comment)  # comment first: a flag never exists without one
-        after = self._write(number, labels | {"needs-human"})
-        return {"ok": True, "issue": number, "flagged": True, "event": self._event(after, "flag")}
-
-    def unflag(self, number, comment):
-        if not comment.strip():
-            raise Refused({"ok": False, "reason": "comment-required"})
-        raw = self.gh.get_issue(number)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        labels = normalize(raw)["labels"]
-        self.gh.post_comment(number, comment)  # the resolution is always on the record first
-        after = self._write(number, labels - {"needs-human"})
-        return {"ok": True, "issue": number, "flagged": False, "event": self._event(after, "unflag")}
+    def _set_signal(self, number, on, comment=None, adopt=False):
+        """The `needs-human` label, a GitHub-side signal mirroring a run that waits for a human; nothing reads it back. Best effort:
+        the run record is the truth, so a failure never fails a call. True when it went through (the comment, if any, first).
+        With `adopt` (a record that never said what it mirrored, e.g. written before v7) the label already as wanted is kept
+        as it is, without a second comment."""
+        try:
+            raw = self.gh.get_issue(number)
+            if raw is None:
+                return False
+            labels = normalize(raw)["labels"]
+            if ("needs-human" in labels) == on:
+                return True  # already as wanted (no second comment for an adopted record)
+            if on and comment:
+                self.gh.post_comment(number, comment)
+            self._write(number, (labels | {"needs-human"}) if on else (labels - {"needs-human"}))
+            return True
+        except (Refused, GhError, ValueError):
+            return False
 
     # ---- runs: one JSON comment on the run's issue, advanced by the workflow's own data -------------------------
     RUN_MARK = "<!-- pilot:run -->"
@@ -1372,10 +1421,12 @@ class Machine:
                 found = item
         if found is None:
             raise Refused({"ok": False, "reason": "no-run", "issue": number})
-        body = found["body"][len(self.RUN_MARK):].strip()
-        return found["id"], json.loads(body.removeprefix("```json").removesuffix("```").strip())
+        body = found["body"][len(self.RUN_MARK):]
+        fence = re.search(r"```json\s*(.*?)\s*```", body, re.S)  # a footer or a signature after the fence (added by a bot or a harness) is not part of the record
+        return found["id"], json.loads(fence.group(1) if fence else body.strip())
 
     def _run_write(self, number, comment_id, record):
+        self._sync_signal(number, record)
         text = self.RUN_MARK + "\n```json\n" + json.dumps(record, ensure_ascii=False, indent=1) + "\n```"
         if comment_id is None:
             self.gh.post_comment(number, text)
@@ -1399,7 +1450,7 @@ class Machine:
             event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
         session = record.get("session")
         if session:  # who is on the run, for the cockpit: never more than these fields
-            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "state")}
+            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "started")}
             if session.get("answered_by"):
                 event["session"]["answered_by"] = session["answered_by"].get("who")
         return event
@@ -1441,16 +1492,12 @@ class Machine:
             login = None
         now = now_iso()
         return {**info, "who": info["who"] or login,
-                "started": now, "state": "active", "token": secrets.token_hex(8)}
+                "started": now, "token": secrets.token_hex(8)}
 
     def _touch(self, record, fresh=None):
-        """The session block follows the run: the state its run implies. `fresh` replaces the
-        block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
-        session = record.get("session")
-        if fresh is not None or not session:
-            session = record["session"] = fresh or self._new_session()
-        if record["state"] != "answered":  # an answer does not own the run: its session stays as it was until someone resumes
-            session["state"] = SESSION_STATES.get(record["state"], "active")
+        """`fresh` replaces the session block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
+        if fresh is not None or not record.get("session"):
+            record["session"] = fresh or self._new_session()
 
     def _wait_condition(self, step):
         """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
@@ -1579,7 +1626,6 @@ class Machine:
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
-        lift = record["state"] == "waiting-human" and not record.get("awaiting")  # an escalation: its signal is lifted unless it escalates again
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:
             record["history"][-1]["escalated"] = escalated
@@ -1651,9 +1697,9 @@ class Machine:
             self._enter(record, steps[target])
             if record.get("question"):
                 record["awaiting"] = {"kind": "question", "step": record["step"]}
-        return self._advance_out(number, cid, record, steps, cur, result, target, held, lift)
+        return self._advance_out(number, cid, record, steps, cur, result, target, held)
 
-    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None, lift=False):
+    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None):
         """Write the run after an advance (session, checkpoint) and build the call's answer."""
         if held is not None:  # `target` is the index of the wait step the run holds at
             target = next(i for i, s in enumerate(steps) if s["id"] == held["step"])
@@ -1670,39 +1716,38 @@ class Machine:
         elif (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values() and target is not None:  # a human step: the run waits there
             out["step"] = self.step_out(record, steps[target])
             out["waiting"] = dict(record["awaiting"])
-        if lift and record["state"] != "waiting-human":
-            self._signal(number, record, False, "continued by a human")
         if record["state"] == "waiting-human" and not (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values():
             if record.get("question"):
                 out["question"] = record["question"]
                 out["step"] = self.step_view(steps[target])
                 out["waiting"] = {"kind": "question", "step": record["step"], "from": cur["id"], "text": record["question"]["text"]}
-                out["signal"] = self._signal(number, record, True)
             else:
                 out["escalated"] = record["data"].get("escalated")
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
-                out["signal"] = self._signal(number, record, True)
         return out
 
-    def _signal(self, number, record, raised, answer=None):
-        """The `needs-human` label with its comment, as a visible signal of an open question (or its removal once answered).
-        Best effort: the record is the truth, so a failure to label never fails the call. True when it went through."""
-        try:
-            if raised and not record.get("question"):
-                e = record["data"].get("escalated") or {}
-                self.flag(number, f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
-                                  f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
-                                  f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
-            elif raised:
-                q = record["question"]
-                self.flag(number, f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
-                                  f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
-                                  f"and `run answer {number}` records the answer; the run resumes from its record.")
-            else:
-                self.unflag(number, f"Answered, the run continues: {answer}")
-            return True
-        except (Refused, GhError):
-            return False
+    def _sync_signal(self, number, record):
+        """The signal follows the record: raised when the run waits for a human at a question, a gate or an escalation (with an explanatory
+        comment, the GitHub notification, for a question and an escalation only), removed when it does not. `record["signal"]` says
+        what was last mirrored (absent: unknown, as in a record written before v7, so the label is reconciled once), so a repeated call
+        neither comments twice nor flaps the label; a failure is retried at the next write."""
+        was = self.awaiting(record)
+        want = was is not None and was["kind"] in ("question", "gate", "escalation")
+        if "signal" in record and want == bool(record["signal"]):
+            return
+        comment = None
+        if want and was["kind"] == "escalation":
+            e = record["data"].get("escalated") or {}
+            comment = (f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
+                       f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                       f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
+        elif want and was["kind"] == "question":
+            q = record["question"]
+            comment = (f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
+                       f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
+                       f"and `run answer {number}` records the answer; the run resumes from its record.")
+        if self._set_signal(number, want, comment, adopt="signal" not in record):
+            record["signal"] = want
 
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
@@ -1738,7 +1783,7 @@ class Machine:
             session["answered_by"] = {"who": None, "at": now_iso()}
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
-                "signal": self._signal(number, record, False, text.strip()), "event": self._run_event(number, record, "answer")}
+                "event": self._run_event(number, record, "answer")}
 
     def _save_work(self, number, record, step, always_push=True):
         """Save the working tree of a run: one commit on `pilot-run/<n>` (built from the whole working tree without touching the
@@ -1853,25 +1898,16 @@ class Machine:
     def run_resume(self, number, session_id=None, session_url=None):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
         session takes the run, refused (`session-race`) when another session wrote its own right after (whether the
-        session on the run is still alive is the skills' and the cockpit's check, not the engine's). A ticket carrying a `needs-human` that is not the run's own refuses.
+        session on the run is still alive is the skills' and the cockpit's check, not the engine's).
         A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
         returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
         A run held by a coded wait condition stays `waiting` with its reason until it is met."""
-        raw = self.gh.get_issue(number)
-        if raw is None:
+        if self.gh.get_issue(number) is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        issue = normalize(raw)
-        try:
-            cid, record = self._run_comment(number)
-        except Refused as err:
-            if err.payload.get("reason") != "no-run" or "needs-human" not in issue["labels"]:
-                raise
-            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        cid, record = self._run_comment(number)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
-        was = self.awaiting(record)  # a question and an escalation carry the run's own flag, a gate or an input does not
-        if "needs-human" in issue["labels"] and (was is None or was["kind"] in HUMAN_WAITS.values()):
-            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        was = self.awaiting(record)
         fresh = self._new_session(session_id, session_url)
         steps = self._wf(record["workflow"])["steps"]
         index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
@@ -2037,8 +2073,8 @@ class Machine:
                     self._run_comment(raw["number"])
                 except Refused:
                     attention.append({"issue": raw["number"], "code": "flag-legacy",
-                                      "do": f"a flag with no run record: a human decides, then `pilot.py unflag {raw['number']} --comment …`, then restart with "
-                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign` (`set --status` does not clear the flag)"})
+                                      "do": f"a flag with no run record: a human decides, removes the `needs-human` label, then restarts with "
+                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign`"})
             for label in sorted(labels):
                 if label.startswith("status:"):
                     name = label[len("status:"):]
@@ -2046,7 +2082,9 @@ class Machine:
                         continue
                     if name in STATUS_MIGRATION:
                         remove.add(label)
-                        add.add(f"status:{STATUS_MIGRATION[name]}")
+                        # a v5 bug waiting for its spec has its criteria in the wiki already: the fix goes straight to the build
+                        target = "ready" if "type:bug" in labels and name in ("backlog", "in-spec") else STATUS_MIGRATION[name]
+                        add.add(f"status:{target}")
                     else:
                         stuck.append(label)
                 elif label in TYPE_MIGRATION:
@@ -2102,7 +2140,7 @@ class Machine:
         return out
 
     def sync_labels(self, dry_run=False):
-        """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists.
+        """Create or update every PILOT label (idempotent); never touches .pilot/state.json.
         A dry run lists what it would create and update and writes nothing."""
         names = required_labels(self.wfs)
         have = self.gh.label_names()
@@ -2111,14 +2149,6 @@ class Machine:
         for name in sorted(names):
             color, description = LABELS.get(name, ("EDEDED", f"PILOT: a run of the {name.split(':', 1)[-1]} workflow"))
             self.gh.upsert_label(name, color, description, name in have)
-        if os.path.exists(self.state_path):
-            with open(self.state_path, encoding="utf-8") as handle:
-                state = json.load(handle)
-            if "lastLabelsSyncAt" in state:
-                state["lastLabelsSyncAt"] = now_iso()
-                with open(self.state_path, "w", encoding="utf-8") as handle:
-                    json.dump(state, handle, ensure_ascii=False, indent=2)
-                    handle.write("\n")
         return {"ok": True, "labels": len(names)}
 
 
@@ -3291,7 +3321,7 @@ def build_parser():
     p.add_argument("--action", required=True, help="what happened, e.g. created or approved")
     p.add_argument("--phase", help="e.g. discovery")
     p = sub.add_parser("snapshot")
-    p.add_argument("--out", help="write the document to this file and print only a summary (with `history_failed`: the tickets whose stage history could not be read)")
+    p.add_argument("--out", help="write the document to this file and print only a summary (with `history_failed` and `runs_failed`: the tickets whose stage history or run comment could not be read)")
     p = sub.add_parser("doctor")
     p.add_argument("--verbose", action="store_true", help="list every check, not only failures")
     p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (a wiki skill repairing a missing wiki/)")
@@ -3482,10 +3512,6 @@ def build_parser():
     w = ws.add_parser("supersede", help="an accepted ADR is replaced by a new one")
     w.add_argument("new")
     w.add_argument("old")
-    for name in ("flag", "unflag"):
-        p = sub.add_parser(name)
-        p.add_argument("issue", type=int)
-        p.add_argument("--comment", required=True)
     return parser
 
 
@@ -3596,11 +3622,22 @@ def judge_check(wfs, jid, passes):
     return {"ok": not problems, "judge": jid, "problems": problems, "failing": failing, "passed": not problems and not failing}
 
 
+def read_json_arg(path, arg):
+    """The JSON file a CLI argument names, or a `bad-arg` refusal."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as err:
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": arg, "detail": str(err)[:200]})
+
+
 def run_check(args, gh):
     """`check <id> --arg key=value … [--run N]`: the problems the check finds (those flagged `info` do not fail it)."""
     fn = CHECKS.get(args.id)
     if fn is None:
         raise Refused({"ok": False, "reason": "unimplemented-check", "check": args.id, "implemented": sorted(CHECKS)})
+    if any("=" not in a for a in args.arg):
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": next(a for a in args.arg if "=" not in a), "detail": "expected key=value"})
     given = dict(a.split("=", 1) for a in args.arg)
     machine = Machine(gh) if gh else None
     run = machine.run_show(args.run)["data"] if machine and args.run else {}
@@ -3608,6 +3645,8 @@ def run_check(args, gh):
         problems = fn(pilot_checks.Ctx(given, ".", run, machine))
     except KeyError as err:
         raise Refused({"ok": False, "reason": "missing-arg", "arg": str(err).strip("'\"")})
+    except pilot_checks.BadArg as err:
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": err.arg, "detail": err.detail})
     failing = [p for p in problems if not p.get("info")]
     return {"ok": not failing, "check": args.id, "problems": problems}
 
@@ -3634,8 +3673,7 @@ def run_runs(args, gh):
         return machine.run_resume(args.issue, args.session_id, args.session_url)
     record = None
     if args.record:
-        with open(args.record, encoding="utf-8") as handle:
-            record = json.load(handle)
+        record = read_json_arg(args.record, "record")
     return machine.run_end(args.issue, args.result, record)
 
 
@@ -3702,8 +3740,7 @@ def flow_run_doc(wiki, repo, data):
 
 
 def run_flow(args):
-    with open(args.input, encoding="utf-8") as handle:
-        data = json.load(handle)
+    data = read_json_arg(args.input, "input")
     doc = flow_run_doc(Wiki(args.dir), args.repo or resolve_repo(), data)
     if not args.out:
         return doc
@@ -3736,8 +3773,7 @@ def run(args, gh):
     if args.cmd == "workflow":
         return run_workflow(args)
     if args.cmd == "judge":
-        with open(args.input, encoding="utf-8") as handle:
-            return judge_check(load_workflows(), args.id, json.load(handle))
+        return judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"))
     if args.cmd == "check":
         return run_check(args, gh)
     if args.cmd == "run":
@@ -3779,15 +3815,13 @@ def run(args, gh):
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
         return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"],
-                "history_failed": machine.history_failed}
+                "history_failed": machine.history_failed, "runs_failed": machine.runs_failed}
     if args.cmd == "doctor":
         report = machine.doctor(WIKI_DIR, {} if args.no_wiki else None)
         if not args.verbose:
             report.pop("checks")
         return report
-    if args.cmd == "flag":
-        return machine.flag(args.issue, args.comment)
-    return machine.unflag(args.issue, args.comment)
+    raise SystemExit(f"unknown command {args.cmd}")
 
 
 def main(argv=None):
@@ -3801,6 +3835,9 @@ def main(argv=None):
     except (GhError, FileNotFoundError, ValueError) as err:
         print(json.dumps({"error": str(err) or "gh CLI not found"}))
         return 2
+    except OSError as err:  # an unreadable or unwritable path given on the command line
+        print(json.dumps({"ok": False, "reason": "bad-arg", "detail": str(err)[:200]}))
+        return 1
     print(json.dumps({"repo": repo, **result} if repo else result, ensure_ascii=False))
     return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge") else 0
 

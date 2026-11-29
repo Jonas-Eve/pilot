@@ -266,7 +266,7 @@ class Linter:
 
     def check_runner_asks_the_human(self, skills):
         """A run that waits for a human is shown to the human present, never answered elsewhere: the runner doc says how to handle
-        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; the `--resume` session check names the sessions tool and its statuses."""
+        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; a `--resume` from another session asks the human."""
         mod = load_pilot(self.root)
         runner = self.root / "assets/docs/pilot-link-runner.md"
         text = runner.read_text() if runner.exists() else ""
@@ -275,13 +275,10 @@ class Linter:
         for kind in ("question", "gate", "input", "discussion", "escalation"):
             if not re.search(rf"\b{kind}\b", text.split("ask_human", 1)[-1][:700]):
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
-        for word in ("get_session", "ARCHIVED", "RUNNING", "IDLE", "PENDING"):
-            if word not in text:
-                self.add("error", "ask-human", runner, f"the runner's `--resume` session check does not cite `{word}`")
-        if not re.search(r"state unknown: a session may already be running", text) or not re.search(r"only `ARCHIVED` or an explicit session-not-found", text):
-            self.add("error", "ask-human", runner, "the runner's `--resume` session check must go on only on `ARCHIVED` or an explicit session-not-found, and ask on any other error or no sessions tool (\"state unknown: a session may already be running\")")
+        if not re.search(r"session\.who", text) or not re.search(r"ask whether to continue", text):
+            self.add("error", "ask-human", runner, "the runner's `--resume` step must tell the human who started the run (`session.who`) and ask whether to continue when the recorded session is not the current one")
         if not re.search(r"CLAUDE_CODE_REMOTE_SESSION_ID", text):
-            self.add("error", "ask-human", runner, "the runner's `--resume` session check must say where this session's own id comes from")
+            self.add("error", "ask-human", runner, "the runner's `--resume` step must say where this session's own id comes from")
         for call in ("run answer", "run advance"):
             if call not in text.split("ask_human", 1)[-1][:1500]:
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")
@@ -302,6 +299,46 @@ class Linter:
         for n, line in enumerate(outside.splitlines(), 1):
             if self.SESSION_KIND_READ.search(line):
                 self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
+
+    SIGNAL_READERS = {"_set_signal", "migrate_labels"}
+    SIGNAL_TABLES = {"LABELS"}
+    NEEDS_HUMAN_DECIDES = re.compile(
+        r"needs-human[^.\n]{0,80}\b(?:out of (?:the )?pools?|excluded|exclude[sd]?|blocks?|blocked|refus\w*|stops?)\b"
+        r"|\b(?:pools?|resolve|claim|resume)\b[^.\n]{0,60}\b(?:exclude\w*|refus\w*|skip\w*)\b[^.\n]{0,40}needs-human", re.I)
+    REMOVED_COMMAND_RE = re.compile(r"pilot\.py\s+(?:flag|unflag)\b")
+
+    def check_needs_human_is_not_a_gate_in_docs(self, files):
+        """A doc or skill never says `needs-human` takes a ticket out of the pools or blocks resolve/claim/resume (it is a signal), nor cites the removed `pilot.py flag|unflag`."""
+        for p in files:
+            for n, line in enumerate(p.read_text().splitlines(), 1):
+                if self.NEEDS_HUMAN_DECIDES.search(line):
+                    self.add("error", "needs-human", p, f"line {n}: `needs-human` decides nothing (pools, resolve, claim, resume ignore it): {line.strip()[:90]}")
+                if self.REMOVED_COMMAND_RE.search(line):
+                    self.add("error", "removed-command", p, f"line {n}: `pilot.py flag`/`unflag` no longer exist: {line.strip()[:90]}")
+
+    def check_needs_human_is_a_signal(self):
+        """`needs-human` mirrors a waiting run on GitHub: no decision of `pilot.py` or `pilot_checks.py` reads it, only the signal helper
+        (which writes it) and the label migration (a flag with no run record goes to `legacy`) name it in code."""
+        import ast
+        for name in ("pilot.py", "pilot_checks.py"):
+            path = self.root / "scripts" / name
+            if not path.exists():
+                continue
+            tree = ast.parse(path.read_text())
+            for stmt in tree.body:  # module level: only the label taxonomy (LABELS) may name it
+                targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+                if not targets or any(isinstance(t, ast.Name) and t.id in self.SIGNAL_TABLES for t in targets):
+                    continue
+                for node in ast.walk(stmt):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "needs-human" in node.value:
+                        self.add("error", "needs-human", path, f"line {node.lineno}, at module level: `needs-human` is a signal, no decision input (FLAGS, a pool filter…) may name it")
+            for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+                if fn.name in self.SIGNAL_READERS:
+                    continue
+                doc = ast.get_docstring(fn, clean=False)
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "needs-human" in node.value and node.value != doc:
+                        self.add("error", "needs-human", path, f"line {node.lineno}, in `{fn.name}`: `needs-human` is a signal, no decision may name it (only `_set_signal` and `migrate_labels`)")
 
     def check_workflow_graph(self):
         for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
@@ -466,6 +503,8 @@ class Linter:
         self.check_argument_hints(skills)
         self.check_templates()
         self.check_engine_is_mode_independent()
+        self.check_needs_human_is_a_signal()
+        self.check_needs_human_is_not_a_gate_in_docs(mentions + sorted((self.root / "assets/templates").glob("*")))
         self.check_sizes(skills, agents, docs)
         self.check_claude_md(skills)
         return self.findings

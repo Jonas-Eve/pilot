@@ -1544,7 +1544,7 @@ class DemoSnapshotTests(unittest.TestCase):
         self.assertNotIn("sessionWaitingMinutes", self.doc)
         for d in runs:
             if d.get("session"):
-                self.assertLessEqual(set(d["session"]), {"kind", "who", "url", "state", "answered_by"})
+                self.assertLessEqual(set(d["session"]), {"kind", "who", "url", "started", "answered_by"})
         def wait(d):
             if d["state"] != "waiting-human":
                 return d["state"]
@@ -1563,7 +1563,7 @@ class DemoSnapshotTests(unittest.TestCase):
         self.assertIn(("discussion", "carol"), cases)   # a persona run waiting at its challenge
         self.assertIn(("answered", "alice"), cases)
         self.assertTrue(any(d["state"] == "waiting" and d["reason"] == "design-system-missing" for d in runs))
-        self.assertTrue(any(d["state"] == "done" and d["session"]["state"] == "ended" for d in runs if d.get("session")))
+        self.assertTrue(any(d["state"] == "done" for d in runs if d.get("session")))
         self.assertTrue(any(d["session"]["kind"] == "ci" and d["session"]["url"].startswith("https://github.com/") for d in runs if d.get("session")))
         persona = [d for d in runs if d["workflow"] == "persona" and d["state"] == "waiting-human"]
         self.assertEqual([(d["step"], d["awaiting"]["kind"]) for d in persona], [("challenge", "discussion")])
@@ -1700,13 +1700,13 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(found["pick"]["action"], "claim-fresh")
 
     def test_flags_dependencies_assignees_and_unrelated_statuses_are_excluded(self):
-        m, _ = machine([ticket(1, labels=["needs-human"]), ticket(2, labels=["on-hold"]), ticket(3, assignees=["x"]),
+        m, _ = machine([ticket(1, labels=["needs-human"]), ticket(2, labels=["on-hold"]), ticket(3, assignees=["x"]),  # the signal label decides nothing
                         ticket(4, body="Depends on #9"), issue(9, ["status:ready", "level:story"]), ticket(5, status="done"),
                         ticket(6, status="merged")])
         found = m.pool("build", 5)
         reasons = {e["number"]: e["reason"] for e in found["excluded"]}
-        self.assertEqual(reasons, {1: "needs-human", 2: "on-hold", 3: "assigned", 4: "depends-on-open"})
-        self.assertEqual([c["number"] for c in found["candidates"]], [9])
+        self.assertEqual(reasons, {2: "on-hold", 3: "assigned", 4: "depends-on-open"})
+        self.assertEqual(sorted(c["number"] for c in found["candidates"]), [1, 9])
 
     def test_a_resumable_ticket_needs_can_resume(self):
         m, _ = machine([ticket(1, status="building", assignees=["x"], labels=["can-resume"]),
@@ -1724,7 +1724,7 @@ class PoolTests(unittest.TestCase):
 
 class ResolveTests(unittest.TestCase):
     def test_stop_reasons(self):
-        m, _ = machine([ticket(1, state="closed"), ticket(2, labels=["needs-human"]), ticket(3, status="merged"),
+        m, _ = machine([ticket(1, state="closed"), ticket(2, labels=["on-hold"]), ticket(3, status="merged"),
                         issue(4, ["status:ready"], pr=True), ticket(5, assignees=["x"])])
         self.assertEqual(m.resolve("build", 99)["reason"], "not-found")
         self.assertEqual(m.resolve("build", 1)["reason"], "closed")
@@ -1761,7 +1761,7 @@ class ClaimTests(unittest.TestCase):
         self.assertEqual(len([c for c in gh.calls if c[0] == "patch"]), 1)
 
     def test_refusals(self):
-        m, _ = machine([ticket(1, assignees=["x"]), ticket(2, labels=["needs-human"]), ticket(3, status="merged"), ticket(4, state="closed")])
+        m, _ = machine([ticket(1, assignees=["x"]), ticket(2, labels=["on-hold"]), ticket(3, status="merged"), ticket(4, state="closed")])
         for number, reason in ((1, "not-claimable"), (2, "flagged"), (3, "not-claimable"), (4, "closed"), (9, "not-found")):
             with self.assertRaises(pilot.Refused) as caught:
                 m.claim("build", number, "fresh")
@@ -1802,16 +1802,25 @@ class SetTests(unittest.TestCase):
         self.assertEqual(gh.store[1]["assignees"], [{"login": "x"}])
 
 
-class FlagTests(unittest.TestCase):
-    def test_a_flag_never_exists_without_its_comment(self):
+class SignalTests(unittest.TestCase):
+    def test_the_signal_helper_comments_first_and_sets_or_clears_the_label(self):
         m, gh = machine([ticket(1)])
-        with self.assertRaises(pilot.Refused):
-            m.flag(1, "  ")
-        m.flag(1, "why and what is needed")
+        self.assertTrue(m._set_signal(1, True, "why and what is needed"))
         self.assertEqual([c[0] for c in gh.calls], ["comment", "patch"])  # comment first
         self.assertIn("needs-human", names(gh.store[1]))
-        m.unflag(1, "answered")
+        self.assertTrue(m._set_signal(1, False))
         self.assertNotIn("needs-human", names(gh.store[1]))
+        self.assertFalse(m._set_signal(99, True, "no such issue"))  # best effort: never raises
+
+    def test_flag_and_unflag_are_not_commands(self):
+        for cmd in ("flag", "unflag"):
+            with self.assertRaises(SystemExit):
+                pilot.build_parser().parse_args([cmd, "1", "--comment", "x"])
+
+    def test_a_ticket_with_the_label_and_no_run_is_an_ordinary_ticket(self):
+        m, _ = machine([ticket(1, labels=["needs-human"])])
+        self.assertEqual(m.resolve("build", 1)["action"], "claim-fresh")
+        self.assertEqual(m.claim("build", 1, "fresh")["claimed"], True)
 
 
 class RunTests(unittest.TestCase):
@@ -1829,7 +1838,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual((shown["state"], shown["current"]["id"]), ("waiting-human", "start"))  # a human step: the run waits there
         self.assertEqual((shown["awaiting"], out["waiting"]), ({"kind": "input", "step": "start"},) * 2)
         self.assertEqual((out["event"]["state"], out["event"]["awaiting"]), ("waiting-human", {"kind": "input", "step": "start"}))
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         self.assertEqual(m.run_advance(n, "ok")["state"], "running")  # the human's result: the run leaves the wait
         self.assertNotIn("awaiting", m.run_show(n))
 
@@ -1913,14 +1921,9 @@ class RunTests(unittest.TestCase):
         with self.assertRaises(pilot.Refused):
             m2.run_advance(1, "ok")
 
-    def test_resume_is_refused_while_a_human_question_is_open(self):
+    def test_a_stray_needs_human_label_does_not_refuse_a_resume(self):
         m, gh = machine([ticket(1, labels=["needs-human"])])
-        gh.store[1]["labels"]
         m.run_start("plan", 1)
-        with self.assertRaises(pilot.Refused) as caught:
-            m.run_resume(1)
-        self.assertEqual(caught.exception.payload["reason"], "needs-human")
-        gh.store[1]["labels"] = [l for l in gh.store[1]["labels"] if l["name"] != "needs-human"]
         self.assertEqual(m.run_resume(1)["state"], "running")
 
     def test_an_assumption_and_data_are_kept(self):
@@ -2014,9 +2017,8 @@ class RunQuestionTests(unittest.TestCase):
     def test_blocked_records_the_question_waits_and_signals(self):
         m, gh, n = self.build_run()
         out = m.run_advance(n, "blocked", question="Which currency rounding?")
-        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("waiting-human", "ask", True))
+        self.assertEqual((out["state"], out["step"]["id"]), ("waiting-human", "ask"))
         self.assertEqual(out["checkpoint"], "nothing-to-park")  # no repository here: the engine saves nothing and says so
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         self.assertEqual(out["waiting"], {"kind": "question", "step": "ask", "from": "implement", "text": "Which currency rounding?"})
         shown = m.run_show(n)
         self.assertEqual((shown["state"], shown["step"]), ("waiting-human", "ask"))
@@ -2049,8 +2051,24 @@ class RunQuestionTests(unittest.TestCase):
             raise pilot.GhError("gh: label denied")
         gh.patch_issue = broken
         out = m.run_advance(n, "blocked", question="Which rounding?")
-        self.assertEqual((out["state"], out["signal"]), ("waiting-human", False))
+        self.assertEqual(out["state"], "waiting-human")
+        self.assertFalse(m._run_comment(n)[1].get("signal"))  # not mirrored: retried at the next write
         self.assertEqual(m.run_show(n)["question"]["text"], "Which rounding?")
+
+    def test_a_record_without_signal_adopts_the_label_without_a_second_comment_and_clears_a_stale_one(self):
+        m, gh, n = self.build_run()
+        m.run_advance(n, "blocked", question="Which rounding?")
+        cid, record = m._run_comment(n)
+        del record["signal"]  # written before v7: the label is there, the record does not say so
+        m._run_write(n, cid, record)
+        self.assertEqual(sum(1 for num, t in gh.posted if num == n and "waits at" in t), 1)  # still one comment: not posted again
+        self.assertTrue(m._run_comment(n)[1]["signal"])
+        m.run_answer(n, "Round half up")
+        cid, record = m._run_comment(n)
+        record["state"] = "running"
+        del record["signal"]
+        m._run_write(n, cid, record)
+        self.assertNotIn("needs-human", names(gh.store[n]))  # a stale label of a run that no longer waits is removed
 
     def test_nothing_advances_while_a_question_is_open(self):
         m, gh, n = self.build_run()
@@ -2068,7 +2086,6 @@ class RunQuestionTests(unittest.TestCase):
             out = m.run_resume(n)
             self.assertEqual(out["state"], "waiting-human")
             self.assertEqual(out["ask_human"], {"kind": "question", "step": "ask", "text": "Which rounding?"})
-            self.assertEqual(out["session"]["state"], "waiting")
             with self.assertRaises(pilot.Refused) as caught:
                 m.run_advance(n, "ok")
             self.assertEqual(caught.exception.payload["reason"], "question-open")
@@ -2077,23 +2094,36 @@ class RunQuestionTests(unittest.TestCase):
             self.assertEqual(caught.exception.payload["reason"], "question-open")
         self.assertEqual(m.run_show(n)["state"], "waiting-human")
 
-    def test_a_flag_that_is_not_a_run_question_still_stops_a_resume(self):
+    def test_a_label_added_or_removed_by_hand_changes_nothing(self):
         m, gh, n = self.build_run()
-        m.flag(1, "paused by a human for another reason")
-        with self.assertRaises(pilot.Refused) as caught:
-            m.run_resume(1)
-        self.assertEqual(caught.exception.payload["reason"], "needs-human")
-        m.unflag(1, "fine")
-        self.assertEqual(m.run_resume(1)["state"], "running")  # the run's own session still looks alive
+        m.run_advance(n, "blocked", question="Which rounding?")
+        gh.store[1]["labels"] = [l for l in gh.store[1]["labels"] if l["name"] != "needs-human"]
+        self.assertEqual(m.run_resume(n)["state"], "waiting-human")  # the record is the truth
+        self.assertNotIn("needs-human", names(gh.store[1]))  # and a resume that moves nothing does not touch the label
+        m.run_answer(n, "Half up")
+        gh.store[1]["labels"].append({"name": "needs-human"})  # a stray label on a run that is not waiting
+        self.assertEqual(m.run_resume(n)["state"], "running")
+
+    def test_the_signal_is_idempotent_one_comment_and_no_flapping(self):
+        m, gh, n = self.build_run()
+        m.run_advance(n, "blocked", question="Which rounding?")
+        comments = sum(1 for _n, text in gh.posted if "pilot:run" not in text)
+        patches = sum(1 for c in gh.calls if c[0] == "patch")
+        for _ in range(3):
+            m.run_resume(n)
+            m.run_note(n, assumption="- a | question: b | default: c")
+        self.assertEqual(comments, sum(1 for _n, text in gh.posted if "pilot:run" not in text))
+        self.assertEqual(patches, sum(1 for c in gh.calls if c[0] == "patch"))
+        self.assertIn("needs-human", names(gh.store[1]))
 
     def test_the_answer_lives_in_the_run_and_the_producer_reruns_with_it(self):
         m, gh, n = self.build_run()
         m.run_advance(n, "blocked", question="Which rounding?")
         out = m.run_answer(n, "Round half up")
-        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("answered", "implement", True))
+        self.assertEqual((out["state"], out["step"]["id"]), ("answered", "implement"))
         self.assertEqual([(a["step"], a["question"], a["answer"]) for a in out["step"]["answers"]], [("implement", "Which rounding?", "Round half up")])
         self.assertNotIn("needs-human", names(gh.store[1]))
-        self.assertTrue(any("Round half up" in text for _n, text in gh.posted if "pilot:run" not in text))  # the resolution comment
+        self.assertFalse(any("Round half up" in text for _n, text in gh.posted if "pilot:run" not in text))  # the removal adds no comment
         shown = m.run_show(n)
         self.assertNotIn("question", shown)
         self.assertEqual(shown["current"]["answers"][0]["answer"], "Round half up")
@@ -2113,7 +2143,7 @@ class RunQuestionTests(unittest.TestCase):
             m.run_answer(n, " ")
         self.assertEqual(caught.exception.payload["reason"], "text-required")
 
-    def test_the_answer_survives_a_failure_to_unlabel(self):
+    def test_the_answer_survives_a_failure_to_unlabel_and_the_next_write_retries(self):
         m, gh, n = self.build_run()
         m.run_advance(n, "blocked", question="Which rounding?")
 
@@ -2121,7 +2151,8 @@ class RunQuestionTests(unittest.TestCase):
             raise pilot.GhError("gh: denied")
         gh.patch_issue = broken
         out = m.run_answer(n, "Half up")
-        self.assertEqual((out["state"], out["signal"]), ("answered", False))
+        self.assertEqual(out["state"], "answered")
+        self.assertTrue(m._run_comment(n)[1]["signal"])  # still mirrored: retried at the next write
         self.assertEqual(m.run_show(n)["answers"][0]["answer"], "Half up")
 
     def test_a_run_without_a_ticket_signals_on_its_own_issue(self):
@@ -2600,7 +2631,8 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.ok("note", n, "--assumption", "- keep the legacy field | question: drop it? | default: keep")
         self.drafted(s)
         out = s.ok("advance", n, "--result", "blocked", "--question", "Which rounding for amounts: half up or banker's?")
-        self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("waiting-human", "ask", True))
+        self.assertEqual((out["state"], out["step"]["id"]), ("waiting-human", "ask"))
+        self.assertIn("needs-human", self.labels())
         self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))  # the draft is saved by the advance itself
         return n
 
@@ -2622,12 +2654,11 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual((shown["state"], shown["step"], shown["question"]["step"]), ("waiting-human", "ask", "implement"))
         self.assertEqual(shown["question"]["text"], "Which rounding for amounts: half up or banker's?")
         self.assertIn("needs-human", self.labels())
-        flagged = s2.cli("resolve", "build", 1)
-        self.assertEqual((flagged["action"], flagged["reason"]), ("stop", "flagged"))
-        self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")  # the run's own flag is no obstacle to `--resume`
+        self.assertNotEqual(s2.cli("resolve", "build", 1).get("reason"), "flagged")  # the label decides nothing
+        self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")
         self.assertTrue(s2.cli("claim", "build", 1, "--mode", "resume-orphaned")["claimed"])
         asked = s2.asked("question", 1, "ask")  # a resume is not refused: it shows the question to the human present
-        self.assertEqual((asked["ask_human"]["text"], asked["session"]["state"]), (shown["question"]["text"], "waiting"))
+        self.assertEqual((asked["ask_human"]["text"],), (shown["question"]["text"],))
         self.assertEqual((asked["restore"], asked["branch"]), (f"python3 .pilot/pilot.py run restore {n}", f"pilot-run/{n}"))
         s2.refused("question-open", "advance", n, "--result", "ok")  # nothing moves until the answer
 
@@ -2805,7 +2836,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         real = self.gh.patch_issue
         self.gh.patch_issue = lambda *a, **k: (_ for _ in ()).throw(pilot.GhError("gh: label denied"))
         out = s1.ok("advance", n, "--result", "blocked", "--question", "Which rounding?")
-        self.assertEqual((out["state"], out["signal"]), ("waiting-human", False))
+        self.assertEqual(out["state"], "waiting-human")
         self.gh.patch_issue = real
         s1.ok("park", n)
         self.end(s1)
@@ -2816,16 +2847,14 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2.asked("question", 1)
         self.assertEqual(s2.ok("answer", n, "--text", "Half up")["step"]["id"], "implement")
 
-    def test_a_flag_that_is_not_a_run_question_still_blocks_the_resume_in_a_new_session(self):
+    def test_a_label_put_by_hand_blocks_no_resume_in_a_new_session(self):
         s1 = self.session()
         n = s1.ok("start", "build", "--issue", 1)["run"]
         s1.advance(n, ("ok", "implement"))
-        s1.cli("flag", 1, "--comment", "a human pauses this for another reason")
+        self.gh.store[1]["labels"].append({"name": "needs-human"})  # nothing but a human's stray label
         self.end(s1)
         s2 = self.session()
-        s2.refused("needs-human", "resume", 1)
-        self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["reason"], "resume-mismatch")  # a human's flag is still theirs to remove
-        s2.cli("unflag", 1, "--comment", "fine")
+        self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")
         self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
 
     # ---- d. escalation: no question, a failure beyond its loops -----------------------------------------------------
@@ -2839,7 +2868,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
         self.assertEqual((out["state"], out["checkpoint"]["pushed"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
         self.assertNotIn("question", out)
-        self.assertTrue(out["signal"])  # no gate: the stop is signalled like a question, naming the way back
+        # no gate: the stop is signalled like a question, naming the way back
         self.assertIn("needs-human", self.labels())
         self.assertTrue(any(f"run resume {n}" in text for _n, text in self.gh.posted if "pilot:run" not in text))
         self.assertEqual(s1.ok("park", n)["parked"], True)  # an explicit park after the checkpoint changes nothing
@@ -3006,15 +3035,15 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual(self.sh(self.remote, "rev-parse", parked["branch"]), parked["commit"])  # the parked work is intact for a manual merge
 
     # ---- resolve: how a new session meets the ticket --------------------------------------------------------------
-    def test_a_new_session_sees_a_flagged_ticket_until_the_answer_then_asks_before_resuming(self):
+    def test_a_new_session_asks_before_resuming_whatever_the_label_says(self):
         s1 = self.session()
         n = self.build_until_question(s1)
         s1.ok("park", n)
         self.end(s1)
         s2 = self.session()
-        self.assertEqual(s2.cli("resolve", "build", 1)["reason"], "flagged")
+        self.assertEqual(s2.cli("resolve", "build", 1)["action"], "ask-resume")  # the label decides nothing
         s2.ok("answer", n, "--text", "Half up")
-        # the answer cleared the flag; an in-progress claim is never taken over silently: a human decides (`ask-resume` or `--resume`)
+        # an in-progress claim is never taken over silently: a human decides (`ask-resume` or `--resume`)
         self.assertEqual(s2.cli("resolve", "build", 1)["action"], "ask-resume")
         self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")
         self.assertEqual(s2.ok("resume", 1)["current"]["id"], "implement")
@@ -3103,11 +3132,11 @@ class SessionTests(unittest.TestCase):
         m, gh = self.mk(env={**self.REMOTE, "CLAUDE_CODE_USER_EMAIL": "a@b.c", "CLAUDE_CODE_ORGANIZATION_UUID": "org-1"})
         out = m.run_start("build", 1)
         session = m._run_comment(1)[1]["session"]
-        self.assertEqual(set(session), {"kind", "who", "id", "url", "started", "state", "token"})
-        self.assertEqual((session["kind"], session["who"], session["id"], session["url"], session["state"]),
-                         ("session", "alice", "cse_abc123", "https://claude.ai/code/session_abc123", "active"))
+        self.assertEqual(set(session), {"kind", "who", "id", "url", "started", "token"})
+        self.assertEqual((session["kind"], session["who"], session["id"], session["url"]),
+                         ("session", "alice", "cse_abc123", "https://claude.ai/code/session_abc123"))
         self.assertNotIn("a@b.c", json.dumps(m._run_comment(1)[1]))
-        self.assertEqual(out["event"]["session"], {k: session[k] for k in ("kind", "who", "url", "state")})
+        self.assertEqual(out["event"]["session"], {k: session[k] for k in ("kind", "who", "url", "started")})
         self.assertNotIn("token", out["event"]["session"])
 
     def test_ci_has_its_actor_and_the_runs_url_and_explicit_flags_win(self):
@@ -3126,16 +3155,13 @@ class SessionTests(unittest.TestCase):
         started = m._run_comment(n)[1]["session"]["started"]
         m.run_advance(n, "ok")
         s = m._run_comment(n)[1]["session"]
-        self.assertEqual((s["state"], s["started"], "last_seen" in s), ("active", started, False))  # nothing but the state moves
+        self.assertEqual((s["started"], "state" in s, "last_seen" in s), (started, False, False))  # nothing moves it but a resume
         m.run_note(n, assumption="- a | question: b | default: c")
-        self.assertNotIn("last_seen", m._run_comment(n)[1]["session"])
         out = m.run_advance(n, "blocked", question="Which?")
-        self.assertEqual((out["event"]["session"]["state"], out["event"]["state"]), ("waiting", "waiting-human"))
+        self.assertEqual(out["event"]["state"], "waiting-human")
         m.run_answer(n, "A")
         m.run_advance(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "active")
         m.run_end(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
 
     def test_an_answer_records_who_answered_and_does_not_take_the_run(self):
         m, gh = self.mk()
@@ -3146,7 +3172,7 @@ class SessionTests(unittest.TestCase):
         out = m.run_answer(n, "A")
         record = m._run_comment(n)[1]
         self.assertEqual((record["state"], out["state"]), ("answered", "answered"))
-        self.assertEqual((record["session"]["id"], record["session"]["who"], record["session"]["state"]), ("cse_abc123", "alice", "waiting"))
+        self.assertEqual((record["session"]["id"], record["session"]["who"]), ("cse_abc123", "alice"))
         self.assertEqual(record["session"]["answered_by"]["who"], "bob")
         self.assertEqual(out["event"]["session"]["answered_by"], "bob")
         self.assertEqual(out["event"]["state"], "answered")
@@ -3165,7 +3191,7 @@ class SessionTests(unittest.TestCase):
         resumed = m.run_resume(n)  # the engine never judges the asking session: whoever answered, a resume takes the run
         self.assertEqual(resumed["state"], "running")
         s = m._run_comment(n)[1]["session"]
-        self.assertEqual((s["id"], s["who"], s["state"]), ("cse_other", "bob", "active"))
+        self.assertEqual((s["id"], s["who"]), ("cse_other", "bob"))
         self.assertNotIn("answered_by", s)  # a new session block
         m.run_end(n, "ok")  # an answered run can also be ended
         m2, _ = self.mk()
@@ -3180,7 +3206,7 @@ class SessionTests(unittest.TestCase):
         n = m.run_start("build", 1)["run"]
         m.run_advance(n, "ok")
         self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"})  # the same user, another session
-        out = m.run_resume(n)  # no liveness check in the engine: the skills ask the sessions tool, the human decides
+        out = m.run_resume(n)  # the engine does not judge the recorded session: the skills ask the human
         self.assertEqual(out["state"], "running")
         got = m._run_comment(n)[1]["session"]
         self.assertEqual((got["id"], got["who"], got["url"]), ("cse_second", "alice", "https://claude.ai/code/session_second"))
@@ -3190,7 +3216,6 @@ class SessionTests(unittest.TestCase):
         self.as_session(m, dict(self.REMOTE), me="alice")  # the first one comes back
         self.assertEqual(m.run_resume(n)["state"], "running")
         m.run_end(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
 
     def test_a_waiting_run_resumed_by_another_session_registers_it_and_shows_the_question(self):
         m, gh = self.mk()
@@ -3199,7 +3224,7 @@ class SessionTests(unittest.TestCase):
         m.run_advance(n, "blocked", question="Which?")  # the session waits for its human
         self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"}, me="bob")
         out = m.run_resume(n)
-        self.assertEqual((out["state"], out["ask_human"]["kind"], out["session"]["who"], out["session"]["state"]), ("waiting-human", "question", "bob", "waiting"))
+        self.assertEqual((out["state"], out["ask_human"]["kind"], out["session"]["who"]), ("waiting-human", "question", "bob"))
 
     def test_the_session_thresholds_are_gone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3211,6 +3236,19 @@ class SessionTests(unittest.TestCase):
             m, _gh = self.mk()
             snapshot = m.snapshot()
             self.assertFalse({"sessionStaleMinutes", "sessionWaitingMinutes"} & set(snapshot))
+
+    def test_a_footer_added_to_the_run_comment_does_not_break_its_reading(self):
+        """A bot or a harness may append a signature after the record's fence: the record still reads, writes and advances."""
+        m, gh = self.mk()
+        footer = "\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"
+        real_post, real_patch = gh.post_comment, gh.patch_comment
+        gh.post_comment = lambda number, text: real_post(number, text + footer)
+        gh.patch_comment = lambda cid, text: real_patch(cid, text + footer)
+        n = m.run_start("build", 1)["run"]
+        before = m.run_show(n)["step"]
+        m.run_advance(n, "ok")
+        self.assertNotEqual(m.run_show(n)["step"], before)
+        self.assertIn("Generated by", next(iter(gh.run_comments.values()))[0]["body"])  # the footer is really there
 
     def test_a_resume_that_loses_the_race_for_the_session_is_refused(self):
         m, gh = self.mk()
@@ -3285,7 +3323,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((out["state"], out["step"]["id"]), ("running", "audit"))
         out = m.run_advance(n, "ok")  # challenge: a discussion (the runner skips it when the delta is empty)
         self.assertEqual((out["state"], out["waiting"]), ("waiting-human", {"kind": "discussion", "step": "challenge"}))
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         again = m.run_resume(n)
         self.assertEqual(again["ask_human"], {"kind": "discussion", "step": "challenge"})
         self.assertEqual(m.run_advance(n, "skip")["state"], "running")  # a skipped optional step is not a wait
@@ -3372,7 +3409,6 @@ class WaitConditionTests(unittest.TestCase):
         self.assertNotIn("step", out)
         self.assertEqual(out["event"]["reason"], "design-system-missing")
         self.assertEqual((self.m.run_show(n)["state"], self.m.run_show(n)["step"]), ("waiting", "wait-design-system"))
-        self.assertEqual(self.m._run_comment(n)[1]["session"]["state"], "waiting")
         again = self.m.run_advance(n, "ok")  # the runner cannot skip it: the engine evaluates
         self.assertEqual((again["state"], again["waiting"]["reason"]), ("waiting", "design-system-missing"))
         self.assertEqual([h["step"] for h in self.m._run_comment(n)[1]["history"]].count("wait-design-system"), 0)
@@ -3471,7 +3507,7 @@ class RunLifecycleTests(unittest.TestCase):
             m.run_advance(n, "fail")
         m.run_advance(n, "ok")
         out = m.run_advance(n, "fail")
-        self.assertEqual((out["state"], out["waiting"]["kind"], out["signal"]), ("waiting-human", "escalation", True))
+        self.assertEqual((out["state"], out["waiting"]["kind"]), ("waiting-human", "escalation"))
         self.assertIn("needs-human", names(gh.store[1]))
         with self.assertRaises(pilot.Refused) as caught:
             m.run_answer(n, "x")
@@ -3482,14 +3518,120 @@ class RunLifecycleTests(unittest.TestCase):
         out = m.run_advance(n, "ok")  # the human decided: the run goes on and the signal is lifted
         self.assertEqual((out["state"], "escalated" in m.run_show(n)["data"]), ("running", False))
         self.assertNotIn("needs-human", names(gh.store[1]))
-        m.flag(1, "paused by a human")  # a human's own flag still stops a resume
-        with self.assertRaises(pilot.Refused):
-            m.run_resume(n)
+        self.assertEqual(m.run_resume(n)["state"], "running")
 
     def test_the_failure_rule_names_gate_or_wait_only(self):
         wfs = pilot.load_workflows()
         wfs["build"]["steps"][3]["on_fail"]["then"] = "ask"
         self.assertIn("bad-on-fail-then", {p["code"] for p in pilot.workflow_problems(wfs)})
+
+
+class SnapshotRunsTests(unittest.TestCase):
+    """The snapshot carries the runs in progress (read from the run comments), so a refresh that prunes older events never hides one."""
+
+    def setup(self):
+        m, gh = machine([ticket(1, status="building", level="task"), ticket(2, status="building", level="task"),
+                         ticket(3, status="building", level="task"), ticket(4, status="ready", level="task"), ticket(5, status="planned")])
+        gh.issue_events = lambda n: []
+        return m, gh
+
+    def test_in_progress_runs_are_compact_rows_without_the_token_and_done_ones_are_left_out(self):
+        m, gh = self.setup()
+        a = m.run_start("build", 1, session_url="https://claude.ai/code/session_x")["run"]
+        m.run_advance(a, "ok")
+        m.run_advance(a, "blocked", question="Q" * 500)
+        b = m.run_start("build", 2)["run"]
+        c = m.run_start("build", 3)["run"]
+        m.run_end(c, "ok")
+        free = m.run_start("need", title="x")["run"]
+        doc = m.snapshot()
+        rows = {r["n"]: r for r in doc["runs"]}
+        self.assertEqual(sorted(rows), sorted([a, b, free]))  # c is done; 4 and 5 have no run comment (skipped, not failed)
+        self.assertEqual(m.runs_failed, 0)
+        r = rows[a]
+        self.assertEqual((r["workflow"], r["state"], r["awaiting"]["kind"], r["awaiting"]["step"]), ("build", "waiting-human", "question", "ask"))
+        self.assertEqual((len(r["question"]), len(r["awaiting"]["text"])), (pilot.RUN_TEXT_MAX, pilot.RUN_TEXT_MAX))
+        self.assertEqual(set(r["session"]), {"kind", "who", "url", "started"})
+        self.assertEqual(r["session"]["url"], "https://claude.ai/code/session_x")
+        self.assertIn("at", r)
+        self.assertNotIn("token", json.dumps(doc["runs"]))
+        self.assertEqual(rows[b]["state"], "running")
+
+    def test_an_escalation_row_carries_its_failures(self):
+        m, gh = self.setup()
+        n = m.run_start("build", 1)["run"]
+        cid, record = m._run_comment(n)
+        record["state"] = "waiting-human"
+        record["data"]["escalated"] = {"from": "check", "failures": 3}
+        m._run_write(n, cid, record)
+        row = m.snapshot()["runs"][0]
+        self.assertEqual((row["awaiting"], row["escalated"]), ({"kind": "escalation", "step": record["step"]}, {"from": "check", "failures": 3}))
+
+    def test_a_run_comment_that_cannot_be_read_is_counted_and_never_fails_the_snapshot(self):
+        m, gh = self.setup()
+        good = m.run_start("build", 1)["run"]
+        m.run_start("build", 2)
+        real = gh.comment_items
+        def flaky(number):
+            if number == 2:
+                raise pilot.GhError("gh: throttled")
+            if number == 3:
+                return [{"id": 9, "body": m.RUN_MARK + "\n```json\nnot json\n```"}]
+            return real(number)
+        gh.comment_items = flaky
+        doc = m.snapshot()
+        self.assertEqual([r["n"] for r in doc["runs"]], [good])
+        self.assertEqual(m.runs_failed, 2)  # 2 (throttled) and 3 (unreadable)
+
+    def test_the_size_limit_shrinks_the_runs_with_the_tickets(self):
+        m, gh = self.setup()
+        for n in (1, 2, 3):
+            m.run_start("build", n)
+        full = m.snapshot()
+        size = len(json.dumps(full, ensure_ascii=False).encode())
+        with unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", size - 50):
+            doc = m.snapshot()
+        self.assertTrue(doc["truncated"])
+        self.assertLess(len(doc["issues"]), len(full["issues"]))
+        self.assertLessEqual(len(json.dumps(doc, ensure_ascii=False).encode()), size - 50)
+        kept = {r["n"] for r in doc["issues"]}
+        self.assertTrue({r["n"] for r in doc["runs"]} <= kept)
+
+
+class SignalKindsTests(unittest.TestCase):
+    def wait(self, m, n, kind):
+        cid, record = m._run_comment(n)
+        record["state"], record["awaiting"] = "waiting-human", {"kind": kind, "step": record["step"]}
+        m._run_write(n, cid, record)
+
+    def test_a_gate_sets_the_label_without_a_comment_and_leaving_the_wait_removes_it(self):
+        m, gh = machine([ticket(1, status="building", level="task")])
+        n = m.run_start("build", 1)["run"]
+        self.wait(m, n, "gate")
+        self.assertIn("needs-human", names(gh.store[1]))
+        self.assertFalse([1 for _n, text in gh.posted if "pilot:run" not in text])  # a gate needs no notification comment
+        cid, record = m._run_comment(n)
+        record["state"] = "running"
+        record.pop("awaiting")
+        m._run_write(n, cid, record)
+        self.assertNotIn("needs-human", names(gh.store[1]))
+
+    def test_an_input_or_a_discussion_sets_no_label(self):
+        for kind in ("input", "discussion"):
+            m, gh = machine([ticket(1, status="building", level="task")])
+            n = m.run_start("build", 1)["run"]
+            self.wait(m, n, kind)
+            self.assertNotIn("needs-human", names(gh.store[1]), kind)
+
+    def test_ending_a_run_removes_the_signal(self):
+        m, gh = machine([ticket(1, status="building", level="task")])
+        n = m.run_start("build", 1)["run"]
+        self.wait(m, n, "gate")
+        cid, record = m._run_comment(n)
+        record.pop("awaiting")
+        m._run_write(n, cid, record)
+        self.assertEqual(m.run_end(n, "ok")["event"]["state"], "done")
+        self.assertNotIn("needs-human", names(gh.store[1]))
 
 
 class TicketTests(unittest.TestCase):
@@ -3584,6 +3726,11 @@ class LabelMigrationTests(unittest.TestCase):
         self.assertEqual(by[1]["add"], ["status:ready"])
         self.assertEqual((by[2]["add"], by[2]["remove"]), (["fix", "status:reviewing", "type:tech"], ["status:in-review", "type:bug"]))
         self.assertEqual(by[3]["add"], ["status:planned"])
+        m2, _ = machine([issue(8, ["status:backlog", "type:bug", "level:task"]), issue(9, ["status:in-spec", "type:bug", "level:task"]),
+                         issue(10, ["status:backlog", "type:feature", "level:story"])])
+        got = {c["issue"]: c["add"] for c in m2.migrate_labels()["changes"]}
+        self.assertEqual((got[8], got[9]), (["fix", "status:ready", "type:tech"], ["fix", "status:ready", "type:tech"]))  # a bug goes straight to the build
+        self.assertEqual(got[10], ["status:to-plan"])  # a story still waits for its plan
         self.assertNotIn(5, by)  # already v6
         self.assertEqual(sorted(dry["unmapped"][0]["labels"]), ["status:poc-review", "type:poc"])
         self.assertIn("status:dev-ready", names(gh.store[1]))  # a dry run writes nothing
@@ -3765,9 +3912,8 @@ class LegacyLabelTests(unittest.TestCase):
         dry = m.migrate_labels()
         legacy = [a for a in dry["attention"] if a["code"] == "flag-legacy"]
         self.assertEqual([a["issue"] for a in legacy], [1])
-        self.assertIn("unflag 1 --comment", legacy[0]["do"])
+        self.assertIn("removes the `needs-human` label", legacy[0]["do"])
         self.assertIn("set 1 --status ready|to-plan --unassign", legacy[0]["do"])
-        self.assertIn("does not clear the flag", legacy[0]["do"])
         self.assertEqual(dry["changes"], [])  # a flag alone changes nothing
 
     def test_workflow_labels_are_listed_and_removed_on_apply_only(self):
@@ -3913,6 +4059,20 @@ class LabelsTests(unittest.TestCase):
         self.assertIn("run:need", created)
         self.assertEqual(len(pilot.required_labels(m.wfs)), len(pilot.LABELS) + 12)
 
+    def test_sync_leaves_the_state_file_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "state.json")
+            before = json.dumps({"pilotVersion": "7.0.0", "lastLabelsSyncAt": "old"})
+            with open(path, "w") as f:
+                f.write(before)
+            m, gh = machine([])
+            m.state_path = path
+            gh.label_names = lambda: set()
+            gh.upsert_label = lambda *a: None
+            m.sync_labels()
+            with open(path) as f:
+                self.assertEqual(f.read(), before)
+
     def test_every_status_has_a_label_and_no_old_one_remains(self):
         for status in pilot.STATUSES:
             self.assertIn(f"status:{status}", pilot.LABELS)
@@ -3965,7 +4125,7 @@ class DoctorStateKeysTests(unittest.TestCase):
             try:
                 os.makedirs(".pilot")
                 with open(".pilot/state.json", "w") as f:
-                    json.dump({"pilotVersion": "6.0.0", "repo": "o/r", "dashboardHash": "h", "dashboardSyncedAt": "t", "executant": "ai",
+                    json.dump({"pilotVersion": "6.0.0", "repo": "o/r", "executant": "ai",
                                "apps": [], "archInitialized": True}, f)
                 m, _gh = machine([])
                 got = m.doctor(modules={})
@@ -3974,6 +4134,34 @@ class DoctorStateKeysTests(unittest.TestCase):
         detail = got["failed"][0]["detail"]
         self.assertIn("apps, archInitialized", detail)
         self.assertNotIn("repo", detail.split(": ", 1)[1])
+
+
+    def test_the_six_volatile_stamps_are_reported_as_obsolete_keys(self):
+        stamps = ["lastLabelsSyncAt", "lastProcessDocSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt", "dashboardSyncedAt", "dashboardHash"]
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".pilot")
+                with open(".pilot/state.json", "w") as f:
+                    json.dump({"pilotVersion": "7.0.0", "repo": "o/r", "dashboardUrl": "u", **{k: "x" for k in stamps}}, f)
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        detail = got["failed"][0]["detail"].split(": ", 1)[1]
+        self.assertEqual(sorted(detail.split(", ")), sorted(stamps))
+
+
+class NoStampDocsTests(unittest.TestCase):
+    def test_init_and_update_docs_write_no_stamp_into_state_json(self):
+        root = pathlib.Path(__file__).resolve().parent.parent
+        stamps = ["lastLabelsSyncAt", "lastProcessDocSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt", "dashboardSyncedAt", "dashboardHash"]
+        files = list((root / ".claude/skills").glob("*/SKILL.md")) + list((root / "assets/docs").glob("pilot-*.md")) + list((root / "assets/templates").glob("*"))
+        for p in files:
+            text = p.read_text(encoding="utf-8")
+            for key in stamps:
+                self.assertNotIn(key, text, f"{p.name} names the obsolete state.json stamp {key}")
 
 
 class DashboardPayloadTests(unittest.TestCase):
@@ -4109,6 +4297,21 @@ class ChecksTests(unittest.TestCase):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
         return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+
+    def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
+        """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
+        def codes(cid, status, **args):
+            ctx = pilot_checks.Ctx({"ticket": "1", **args}, self.root)
+            ctx.previous = lambda key, ref="origin/main": None
+            ctx.ticket = lambda n: {"labels": [{"name": status}, {"name": "level:story"}]}
+            ctx.open_tickets = lambda *a, **k: []
+            return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+        for status in ("status:to-plan", "status:planning"):
+            self.assertNotIn("not-to-plan", codes("plan.eligibility", status, entries=""))
+        self.assertIn("not-to-plan", codes("plan.eligibility", "status:ready", entries=""))
+        for status in ("status:ready", "status:building"):
+            self.assertNotIn("not-ready", codes("build.claim", status, entries="", adrs=""))
+        self.assertIn("not-ready", codes("build.claim", "status:merged", entries="", adrs=""))
 
     def test_a_well_formed_need_entry_passes_and_its_faults_are_named(self):
         self.write("wiki/search/f.md", NEED)
@@ -4285,3 +4488,96 @@ class FormatsTests(unittest.TestCase):
     def test_there_is_no_cycle_in_a_chain_and_there_is_one_in_a_loop(self):
         self.assertFalse(pilot_checks.has_cycle({"a": ["b"], "b": []}))
         self.assertTrue(pilot_checks.has_cycle({"a": ["b"], "b": ["a"]}))
+
+
+class CheckArgumentTests(unittest.TestCase):
+    """A check or judge argument is inline JSON or a file; a bad one is a refusal, never a traceback."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.old = os.getcwd()
+        os.chdir(self.dir.name)
+        self.addCleanup(os.chdir, self.old)
+
+    def call(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = pilot.main(list(argv))
+        return code, json.loads(out.getvalue())
+
+    def test_ctx_json_takes_inline_json_or_a_path(self):
+        pathlib.Path("f.json").write_text('{"a": 1}', encoding="utf-8")
+        self.assertEqual(pilot_checks.Ctx({"x": ' {"a": 2}'}, ".").json("x"), {"a": 2})
+        self.assertEqual(pilot_checks.Ctx({"x": "[1]"}, ".").json("x"), [1])
+        self.assertEqual(pilot_checks.Ctx({"x": "f.json"}, ".").json("x"), {"a": 1})
+
+    def test_an_inline_json_form_does_not_crash(self):
+        code, out = self.call("check", "report.check", "--arg", "form=" + json.dumps({"title": "x" * 5000}))
+        self.assertNotIn("error", out)
+        self.assertIn("problems", out)
+
+    def test_a_bad_check_argument_is_a_bad_arg_refusal(self):
+        pathlib.Path("bad.json").write_text("{nope", encoding="utf-8")
+        for value in ("missing.json", "bad.json", "{nope", "x" * 5000):
+            code, out = self.call("check", "report.check", "--arg", "form=" + value)
+            self.assertEqual((code, out["ok"], out["reason"], out["arg"]), (1, False, "bad-arg", "form"), value)
+            self.assertTrue(out["detail"])
+        code, out = self.call("check", "report.check", "--arg", "noequals")
+        self.assertEqual((code, out["reason"]), (1, "bad-arg"))
+
+    def test_a_bad_judge_input_is_a_bad_arg_refusal(self):
+        code, out = self.call("judge", "need.judge", "--input", "missing.json")
+        self.assertEqual((code, out["reason"], out["arg"]), (1, "bad-arg", "input"))
+        pathlib.Path("bad.json").write_text("{nope", encoding="utf-8")
+        code, out = self.call("judge", "need.judge", "--input", "bad.json")
+        self.assertEqual((code, out["reason"]), (1, "bad-arg"))
+
+
+class DoctorScopeVocabularyTests(unittest.TestCase):
+    def doctor(self, modules, files=()):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs("wiki")
+                os.makedirs("architecture")
+                for rel in files:
+                    pathlib.Path(rel).write_text("## Terms\n", encoding="utf-8")
+                m, _gh = machine([])
+                return m.doctor(modules=modules)
+            finally:
+                os.chdir(old)
+
+    def test_missing_files_are_listed_without_failing(self):
+        got = self.doctor({"wiki": True, "architecture": True})
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["missing"], ["wiki/vocabulary.md", "architecture/scopes.md"])
+        self.assertIn("/pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it", check["detail"])
+        self.assertTrue(got["ok"], got)
+
+    def test_present_files_and_modules_off(self):
+        got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertEqual((check["missing"], check["detail"]), ([], "present"))
+        got = self.doctor({"wiki": True}, [])
+        self.assertEqual(next(c for c in got["checks"] if c["name"] == "scope-vocabulary")["missing"], ["wiki/vocabulary.md"])
+        self.assertNotIn("scope-vocabulary", [c["name"] for c in self.doctor({})["checks"]])
+
+    def test_a_tracked_pycache_is_noted_without_failing(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                subprocess.run(["git", "init", "-q"], check=True)
+                os.makedirs(".pilot/__pycache__")
+                pathlib.Path(".pilot/__pycache__/x.pyc").write_text("x")
+                subprocess.run(["git", "add", "-f", ".pilot/__pycache__/x.pyc"], check=True)
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        check = next(c for c in got["checks"] if c["name"] == "pycache-tracked")
+        self.assertTrue(check["ok"])
+        self.assertTrue(got["ok"], got)

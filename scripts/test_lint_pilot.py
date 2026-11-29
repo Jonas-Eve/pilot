@@ -169,19 +169,39 @@ class LintTests(unittest.TestCase):
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`pilot.py run answer <run> --text …` for a question, ", "", 1))
         self.assertTrue(self.errors("ask-human"))
 
-    def test_the_runner_keeps_the_resume_session_check(self):
-        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("get_session", "the sessions tool"))
-        self.assertTrue(self.errors("ask-human"))
-
-    def test_the_runner_resume_check_asks_when_the_session_state_is_unknown(self):
-        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("state unknown: a session may already be running", "go on"))
+    def test_the_runner_resume_asks_the_human_about_another_sessions_run(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("ask whether to continue", "go on"))
         self.assertTrue(self.errors("ask-human"))
         shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
-        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("only `ARCHIVED` or an explicit session-not-found", "`ARCHIVED`, not found or any error"))
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`session.who`", "the author"))
         self.assertTrue(self.errors("ask-human"))
         shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("CLAUDE_CODE_REMOTE_SESSION_ID", "THE_ID"))
         self.assertTrue(self.errors("ask-human"))
+
+    def test_no_decision_of_the_engine_reads_needs_human(self):
+        self.assertFalse(self.errors("needs-human"))
+        self.edit("scripts/pilot.py", lambda t: t.replace('        flags = {f for f in FLAGS if f in labels}\n', '        flags = {f for f in FLAGS if f in labels} | ({"needs-human"} & set(labels))\n', 1))
+        self.assertTrue(self.errors("needs-human"))
+
+    def test_a_module_level_decision_input_naming_needs_human_fails(self):
+        self.edit("scripts/pilot.py", lambda t: t.replace('FLAGS = ("on-hold",)', 'FLAGS = ("on-hold", "needs-human")', 1))
+        self.assertTrue(self.errors("needs-human"))
+        self.edit("scripts/pilot_checks.py", lambda t: t + '\nBLOCKING = ("needs-human",)\n')
+        self.assertTrue([f for f in self.errors("needs-human") if "pilot_checks" in str(f[2])])
+
+    def test_a_doc_saying_needs_human_blocks_the_pools_fails(self):
+        self.assertFalse(self.errors("needs-human"))
+        self.edit("assets/docs/pilot-process.md", lambda t: t + "\nA ticket with `needs-human` is excluded from the pools.\n")
+        self.assertTrue(self.errors("needs-human"))
+        shutil.copy(REPO / "assets/docs/pilot-process.md", self.root / "assets/docs/pilot-process.md")
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nThe `needs-human` label blocks claim and resume.\n")
+        self.assertTrue(self.errors("needs-human"))
+
+    def test_a_doc_citing_the_removed_flag_commands_fails(self):
+        self.assertFalse(self.errors("removed-command"))
+        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nRun `python3 .pilot/pilot.py unflag 3`.\n")
+        self.assertTrue(self.errors("removed-command"))
 
     def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
         self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))

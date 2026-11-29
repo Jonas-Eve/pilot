@@ -28,14 +28,12 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
   "repo": "<owner>/<repo>",
   "language": "en",
   "modules": {"wiki": <bool>, "architecture": <bool>, "dashboard": <bool>, "design": <bool>, "proto": <bool>},
-  "commands": {},
-  "lastLabelsSyncAt": "<ISO8601>"
+  "commands": {}
 }
 ```
 
 `commands`, `threshold`, `language`, `projectName` and `dashboardUrl` are written with
-`python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl`,
-`dashboardHash` and `dashboardSyncedAt`.
+`python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl` only.
 
 ## Steps
 
@@ -71,6 +69,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    Then `$PILOT_SRC/assets/github/workflows/pilot-status-on-merge.yml` to `.github/workflows/` (it calls
    `pilot.py ticket merged`; without it merged PRs never close their tickets). If a file of that name exists
    and differs, show the diff and ask first.
+   Add `.pilot/__pycache__/` to the project's `.gitignore` (create it, or append the line once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
    `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md` exists, copy
@@ -79,7 +78,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    touches it.
 
 8. **State and labels.** Write `.pilot/state.json` (schema above; set the commands and threshold with
-   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels, stamps `lastLabelsSyncAt`).
+   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels; writes nothing to `state.json`).
    If `gh` is unavailable, give the human the command and go on.
 
 9. **Wiki** (module on). If there is no `wiki/`, `python3 .pilot/pilot.py wiki reindex`, then

@@ -41,6 +41,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
 2. **Sync files.** For every PILOT-owned path of the table (each glob is its own set, however many files exist):
    missing locally: copy it, report it as new (`chmod +x` the scripts); different: show the diff and ask before
    overwriting; identical: nothing. A decline never blocks another file or step.
+   Never copy a `__pycache__` directory; add `.pilot/__pycache__/` to `.gitignore` when the line is missing.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
    a replacement. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
@@ -53,7 +54,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    between its `PILOT:<name>:START`/`END` markers that PILOT wrote: always replaced). Any other `PILOT:<name>` marker the templates gain is treated the same way.
 
 4. **Labels.** `python3 .pilot/pilot.py labels sync --dry-run` (lists what it would create and update), then
-   `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; stamps `lastLabelsSyncAt`).
+   `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; writes nothing to `state.json`).
    If `gh` is unavailable, give the human the commands and go on.
 
 5. **Modules and config.** `python3 .pilot/pilot.py module list`. A `state.json` with no `modules` predates them:
@@ -70,7 +71,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old
    `status:` and `type:` labels map to the new ones and lists what it cannot map; `--apply` writes. Run the dry run,
    include its output in the report, run `--apply` only if the human agrees, and leave the unmapped tickets to them.
-   Its `attention` list names what no workflow picks up as it is, each with the command (`merged-assigned`, `no-run`, `no-reclaim`, `flag-legacy`: a `needs-human` with no run record). Report them, never decide for the human.
+   Its `attention` list names what no workflow picks up as it is, each with the command (`merged-assigned`, `no-run`, `no-reclaim`, `flag-legacy`: a `needs-human` with no run record). Report them, never decide for the human. A `needs-human` a person set by hand to hold a ticket no longer holds it: tell them to use `on-hold`. A v5 bug in backlog or in spec migrates to `ready` (its criteria are already in the wiki), not to `to-plan`.
    Its `legacy` list names the tickets it cannot migrate (an unmapped label, or any `attention`): `--apply` adds the `legacy` label to them, which takes them out of every
    workflow and of the cockpit; a human handles them by hand (`doctor`'s `legacy-tickets` lists them) and brings one back by removing the label. `--apply` also removes the obsolete `workflow:*` labels
    from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion
@@ -82,11 +83,12 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks
    the rest. Without one, mention that `/pilot-dashboard` can create it.
 
-8. **State.** Set `pilotVersion` to `$PILOT_SRC/VERSION` and `modules` (step 5, only when absent) in
-   `.pilot/state.json`; leave every other field alone.
+8. **State.** Write only `pilotVersion` (`$PILOT_SRC/VERSION`) and `modules` (step 5, only when absent) in
+   `.pilot/state.json`; leave every other field alone, no sync timestamp.
 
 9. **Report.** Version from and to; run `python3 .pilot/pilot.py doctor` and include its result (a failed
    labels check, whose `missing` lists every label, means step 4 did not complete). Its non-failing `legacy-tickets` check lists the tickets labelled `legacy` (tell the human they are theirs to handle by hand). Its non-failing `legacy-documents` check counts
    the wiki and architecture entries still in a pre-v6 format (`wiki lint`/`arch lint` give each one's missing parts as `legacy-format`):
    tell the human to rework them, never convert them yourself, with `--edit <id>` of `/pilot-functional-frame`, `/pilot-technical-frame`,
-   `/pilot-persona` or `/pilot-user-flow`. Then what was added, updated, orphaned (removed or not), declined, and the migration status.
+   `/pilot-persona` or `/pilot-user-flow`. Its non-failing `scope-vocabulary` check lists the missing `wiki/vocabulary.md` / `architecture/scopes.md` (a v3/v5 project has neither):
+   tell the human to create them through `/pilot-functional-frame` and `/pilot-technical-frame`, the audits propose scopes from them. A non-failing `pycache-tracked` note means `.pilot/__pycache__` is committed: `git rm -r --cached` it. Then what was added, updated, orphaned (removed or not), declined, and the migration status.

@@ -9,14 +9,13 @@ Usage:
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  #111 and #404 her runs running, #301 her question, #714 her gate, #702 her answered run (the viewer's own sessions)
+  alice  #111 and #404 her runs running, #301 her question, #714 her gate, #702 her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
   bob    #701 his run, #302 his escalation, #716 a coded wait on the design system
   carol  #403 her question, #711 her design-system run, #712 her discussion
-  none   every session counts as someone else's, and a banner asks for an identity
-#713 is a CI run (Voir le run only). #716 resumes since the demo has a design system: delete design.json to see it greyed.
-The alice, bob and carol sessions are fictitious: with a real connector the cockpit's live check of the viewer's session returns
-"not found", so every run of the viewer shows as dead here (Reprendre), and any other user's as someone else's. The live states
-(alive, idle, unknown) are what the dashboard test covers with a stub of the sessions tool; a viewer without the connector sees "état non vérifié".
+  none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
+#713 is a CI run (Voir le run and Reprendre). #716 resumes since the demo has a design system: delete design.json to see it greyed.
+The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
+whether a session still exists).
 """
 import argparse
 import datetime
@@ -112,29 +111,44 @@ def snapshot():
             row["k"] = k
         if pr:
             row["r"] = pr
-        if history(labels, hours):  # as `pilot.py snapshot`: no history, no flag time either
+        if history(labels, hours):  # as `pilot.py snapshot`: no history
             row["h"] = history(labels, hours)
-            if "needs-human" in labels:
-                row["nh"] = iso(hours)
         rows.append(row)
     rows.sort(key=lambda r: r["u"], reverse=True)
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
             "language": "fr", "workflows": WORKFLOWS, "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
+            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows()), "runs": runs_in_progress()}
+
+
+def runs_in_progress():
+    """The `runs` of the snapshot: the unfinished runs of the demo events, as `pilot.py snapshot` reads them from the run comments."""
+    out = []
+    for d in live_documents().values():
+        if d["kind"] != "run" or d["state"] == "done":
+            continue
+        row = {k: d[k] for k in ("n", "workflow", "step", "state", "awaiting", "question", "escalated", "branch", "reason") if k in d}
+        if d.get("loops"):
+            row["loops"] = d["loops"]
+        if d.get("session"):
+            row["session"] = {k: d["session"].get(k) for k in ("kind", "who", "url", "started")}
+        out.append(row)
+    return sorted(out, key=lambda r: r["n"])
 
 
 WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", "need", "persona", "plan", "proto", "report", "technical-frame", "user-flow"]
 
 
 def live_documents():
-    """The events a workflow would have pushed, as `events` documents: tickets (`pilot.py claim|set|flag`) and run steps (`pilot.py run`)."""
+    """The events a workflow would have pushed, as `events` documents: tickets (`pilot.py claim|set`) and run steps (`pilot.py run`)."""
     def run(n, workflow, step, state, hours, action="advance:ok", loops=None, **extra):
+        if extra.get("session"):
+            extra["session"] = {**extra["session"], "started": iso(hours + 0.5)}
         return {"kind": "run", "n": n, "workflow": workflow, "step": step, "state": state, "loops": loops or {}, "action": action,
                 "by": "alice", "at": iso(hours), **extra}
-    def session(state, who, kind="session", url="", answered_by=None):
-        """What `run` events carry of the session on a run (kind, who, url, state): a web session of Claude Code, or a CI run."""
-        out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}", "state": state}
+    def session(who, kind="session", url="", answered_by=None):
+        """What `run` events carry of the session on a run (kind, who, url, started): a web session of Claude Code, or a CI run (fictitious)."""
+        out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}"}
         if answered_by:
             out["answered_by"] = answered_by
         return out
@@ -152,33 +166,33 @@ def live_documents():
                       "assignees": ["alice"], "state": "open", "action": "claim:fresh", "phase": "build",
                       "by": "alice", "at": iso(0.4)},
         # running: alice's live session (hers to open), bob's live one (busy for the others), an old one of alice and a stale one of carol (to resume)
-        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("active", "alice")),
-        "run-404": run(404, "build", "validate", "running", 0.9, session=session("active", "alice")),
-        "run-701": run(701, "proto", "build", "running", 0.3, session=session("active", "bob")),
-        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("active", "carol")),
+        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("alice")),
+        "run-404": run(404, "build", "validate", "running", 0.9, session=session("alice")),
+        "run-701": run(701, "proto", "build", "running", 0.3, session=session("bob")),
+        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("carol")),
         # a question: alice's session still waits for her (live), carol's was left hours ago (to resume and answer)
         "run-301": run(301, "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, awaiting={"kind": "question", "step": "ask"},
                        question="Découper l'epic par parcours (réserver, annuler) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-                       branch="pilot-run/301", session=session("waiting", "alice")),
+                       branch="pilot-run/301", session=session("alice")),
         "run-403": run(403, "build", "ask", "waiting-human", 3.5, "advance:blocked", awaiting={"kind": "question", "step": "ask"},
                        question="Faut-il couper le flux dès qu'un message part, ou finir la réponse en cours avant ? Couper est immédiat, finir évite une réponse tronquée.",
-                       branch="pilot-run/403", session=session("waiting", "carol")),
+                       branch="pilot-run/403", session=session("carol")),
         # an escalation held by bob's live session, a gate left by alice (to resume and answer), a discussion waiting in carol's live session
         "run-302": run(302, "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2},
-                       escalated={"from": "check", "failures": 3}, session=session("waiting", "bob")),
+                       escalated={"from": "check", "failures": 3}, session=session("bob")),
         "run-714": run(714, "functional-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"},
-                       session=session("waiting", "alice")),
+                       session=session("alice")),
         "run-712": run(712, "persona", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"},
-                       session=session("waiting", "carol")),
+                       session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run
         "run-710": run(710, "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         "run-702": run(702, "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/702",
-                       session=session("waiting", "alice", answered_by="carol")),
-        "run-716": run(716, "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("waiting", "bob")),
+                       session=session("alice", answered_by="carol")),
+        "run-716": run(716, "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
         "run-713": run(713, "user-flow", "write", "running", 0.5,
-                       session=session("active", "github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+                       session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
         # finished runs: no button
-        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("ended", "alice")),
+        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
         "run-704": run(704, "proto", "end", "done", 40, "end", result="accepted"),
         "run-705": run(705, "proto", "end", "done", 150, "end", result="accepted"),
         "run-706": run(706, "proto", "end", "done", 260, "end", result="rejected"),
