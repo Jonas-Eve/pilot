@@ -673,7 +673,9 @@ def test_ref_problem(root, ref):
         return "test-ref-missing"
     if name:
         with open(full, encoding="utf-8", errors="replace") as handle:
-            if name not in handle.read():
+            text = handle.read()
+        for part in name.split("::"):  # `Class::test`, and a parametrised id `test[a-b]` is its base name
+            if part.split("[", 1)[0] not in text:
                 return "test-name-not-found"
     return None
 
@@ -720,8 +722,10 @@ def build_check(ctx):
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
     if diff is None:
         diff = res.get("diff_paths", [])
+        problems.append(problem("diff-from-supplied-paths", info=True))  # git could not answer: the diff below is the dev's own list
     root = os.path.realpath(ctx.root)
-    own = os.path.relpath(os.path.realpath(os.path.join(root, str(ctx.args.get("results", "")))), root)  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
+    results_arg = str(ctx.args.get("results", ""))
+    own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
     diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/")]
     problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})

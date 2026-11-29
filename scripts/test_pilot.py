@@ -4773,7 +4773,7 @@ class ChecksTests(unittest.TestCase):
     def run_check(self, cid, **args):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
-        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] != "diff-from-supplied-paths"]  # the info note: the tests have no git base
 
     def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
         """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
@@ -4925,7 +4925,7 @@ class ChecksTests(unittest.TestCase):
         good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True}
         self.write("r.json", {**good, **(results or {})})
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", **args}, self.root)
-        return pilot_checks.CHECKS["build.check"](ctx)
+        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
 
     def test_build_check_runs_the_projects_test_and_rules_commands_itself(self):
         self.commands(test="echo boom >&2; exit 3", rules="exit 0")
@@ -5009,6 +5009,10 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(codes("t.js"), [])
         self.assertEqual(codes("t.js::keeps the filter"), [])
         self.assertEqual(codes("t.js::other"), ["test-name-not-found"])
+        self.write("test_x.py", "class TestFoo:\n    def test_bar(self): pass\n")
+        self.assertEqual(codes("test_x.py::TestFoo::test_bar"), [])  # a class-qualified id
+        self.assertEqual(codes("test_x.py::TestFoo::test_bar[a-b]"), [])  # a parametrised id
+        self.assertEqual(codes("test_x.py::TestFoo::test_baz"), ["test-name-not-found"])
         self.assertEqual(codes("nope.js"), ["test-ref-missing"])
         self.assertEqual(codes("../t.js"), ["test-ref-missing"])
 
@@ -5035,7 +5039,8 @@ class ChecksTests(unittest.TestCase):
         ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
         self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
-        self.assertEqual(pilot_checks.CHECKS["build.check"](ctx), [])
+        self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
+        self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so
 
     def test_the_review_decision_lists_blocking_defects_by_class(self):
         self.write("rv.json", [{"persona": "pm", "verdict": "changes", "defects": [{"class": "criterion", "blocking": True, "text": "x"},
