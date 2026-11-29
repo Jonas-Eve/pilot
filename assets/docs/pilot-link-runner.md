@@ -49,5 +49,5 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 ## Project commands
 
 A check that reads the project's results (tests, rules, e2e, build, accessibility, a prototype's render, the deployed version) takes them from the commands of `.pilot/state.json`
-(`pilot.py config get commands.test`; keys `test`, `rules`, `e2e`, `mutation` (optional: exits non-zero when mutants survive), `build`, `a11y`, `render`, `version`). Run the command, write the JSON its check lists. `build.check` runs `test`, `rules` and `mutation`, `build.check-2` runs `e2e`, when declared, and uses their exit code. A command the project has not
+(`pilot.py config get commands.test`; keys `test`, `rules`, `e2e`, `mutation` (optional: exits non-zero when mutants survive), `build`, `a11y`, `render`, `version`). Run the command and write the JSON its check lists, except for `test`, `rules`, `mutation` and `e2e` when declared: `build.check` and `build.check-2` run them and ignore the supplied booleans. A command the project has not
 declared: ask the human once, then `pilot.py config set commands.<key> "<command>"`. A check never guesses a result it could not obtain: it fails with the missing command named.
