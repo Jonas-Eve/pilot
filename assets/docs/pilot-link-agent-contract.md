@@ -12,6 +12,6 @@ Return, in this order, and nothing else:
    your recommendation. Then stop: write nothing that depends on the answer. Without `may_ask: true` in your call, that choice is an `ASSUMPTION:` with its default.
    **`ANSWERS`** in your inputs are the human's replies to your earlier questions: they are decisions, apply them, unless your task doc says an entry is a question to answer.
 4. A validator returns `DEFECT:` lines (`- the defect | source: what you cite`), or `NO DEFECT`. A defect without a source is dropped. No score, no global "looks fine".
-   A reviewer returns `VERDICT: approve|changes`, then `DEFECT:` lines classified `class=code|test|criterion` and `blocking=yes|no`.
+   A reviewer returns (first an `ANSWER:` line when its task doc asks for one) `VERDICT: approve|changes`, then `DEFECT:` lines classified `class=code|test|criterion` and `blocking=yes|no`.
 
 Cite a source for every claim about the existing (a path, an entry id, an ADR number). Never invent one; say that you did not check.

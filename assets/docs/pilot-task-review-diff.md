@@ -18,4 +18,4 @@ Rules:
 
 Return `VERDICT: approve` only with no `blocking=yes` defect, else `VERDICT: changes`. Then the `DEFECT:` lines.
 
-In an extra review, add one `ANSWER:` line before the `VERDICT:` with your answer to the human's question (the one addition to the contract's reviewer format).
+In an extra review, add one `ANSWER:` line before the `VERDICT:` with your answer to the human's question.
