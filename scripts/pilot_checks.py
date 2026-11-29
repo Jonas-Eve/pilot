@@ -200,6 +200,14 @@ def validate_json(data, schema, path="$"):
 
 
 # ---- context -------------------------------------------------------------------------------------------
+class BadArg(Exception):
+    """A check argument that cannot be read or parsed: `run_check` turns it into a `bad-arg` refusal."""
+
+    def __init__(self, arg, detail):
+        super().__init__(arg, detail)
+        self.arg, self.detail = arg, detail
+
+
 class Ctx:
     """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data (when given)."""
 
@@ -216,7 +224,10 @@ class Ctx:
         return os.path.join(self.root, self.need(key))
 
     def doc(self, key):
-        return read_doc(self.path(key))
+        try:
+            return read_doc(self.path(key))
+        except (OSError, ValueError) as err:
+            raise BadArg(key, str(err)[:200])
 
     def previous(self, key, ref="origin/main"):
         """The parsed document as `ref` has it, or None when it did not exist there."""
@@ -224,8 +235,15 @@ class Ctx:
         return parse_document(out.stdout) if out.returncode == 0 else None
 
     def json(self, key):
-        with open(self.path(key), encoding="utf-8") as handle:
-            return json.load(handle)
+        """A JSON argument: inline JSON when it starts with `{` or `[`, else the path of a JSON file."""
+        value = self.need(key)
+        try:
+            if value.lstrip().startswith(("{", "[")):
+                return json.loads(value)
+            with open(self.path(key), encoding="utf-8") as handle:
+                return json.load(handle)
+        except (OSError, ValueError) as err:
+            raise BadArg(key, str(err)[:200])
 
     def scopes(self):
         if self._scopes is None:
@@ -339,7 +357,7 @@ def csv(ctx, key, default=""):
 
 
 def jsonarg(ctx, key, default=None):
-    """An argument holding a JSON file's path, read."""
+    """A JSON argument (inline or the path of a JSON file), parsed."""
     return ctx.json(key) if key in ctx.args else default
 
 
@@ -437,7 +455,7 @@ def rule_check(ctx):
 
 @check("plan.check")
 def plan_check(ctx):
-    """--arg plan=<json> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json> --arg threshold=N]"""
+    """--arg plan=<json or path to a JSON file> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json or path to a JSON file> --arg threshold=N]"""
     plan = jsonarg(ctx, "plan")
     problems = validate_json(plan, formats()["formats"]["plan"]["json"])
     if problems:
@@ -563,7 +581,7 @@ def review_decision(ctx):
 
 @check("express.check")
 def express_check(ctx):
-    """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
+    """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json or path to a JSON file>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
     doc, problems = ctx.doc("entry"), []
     problems += validate_markdown("need-entry", doc, ctx)
     if front_value(doc["front"], "pilot.status") != "provisional":
@@ -600,7 +618,7 @@ def user_flow_check(ctx):
 
 @check("report.check")
 def report_check(ctx):
-    """--arg form=<json> [--arg known_versions=<json list>]"""
+    """--arg form=<json or path to a JSON file> [--arg known_versions=<json list>]"""
     form = jsonarg(ctx, "form")
     problems = validate_json(form, formats()["formats"]["report-form"]["json"])
     known = jsonarg(ctx, "known_versions", None)
@@ -646,7 +664,7 @@ def accept_eligibility(ctx):
 
 @check("accept.check")
 def accept_plan_check(ctx):
-    """--arg plan=<json> --arg criteria=<json list of the ids or steps the plan must cover>"""
+    """--arg plan=<json or path to a JSON file> --arg criteria=<json list of the ids or steps the plan must cover>"""
     plan = jsonarg(ctx, "plan")
     problems = validate_json(plan, formats()["formats"]["recipe-plan"]["json"])
     if problems:
@@ -659,7 +677,7 @@ def accept_plan_check(ctx):
 
 @check("accept.dossier")
 def accept_dossier(ctx):
-    """--arg record=<json> --arg plan=<json>"""
+    """--arg record=<json or path to a JSON file> --arg plan=<json or path to a JSON file>"""
     rec, plan = jsonarg(ctx, "record"), jsonarg(ctx, "plan")
     problems = validate_json(rec, formats()["formats"]["recipe-record"]["json"])
     if problems:

@@ -69,6 +69,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    Then `$PILOT_SRC/assets/github/workflows/pilot-status-on-merge.yml` to `.github/workflows/` (it calls
    `pilot.py ticket merged`; without it merged PRs never close their tickets). If a file of that name exists
    and differs, show the diff and ask first.
+   Add `.pilot/__pycache__/` to the project's `.gitignore` (create it, or append the line once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
    `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md` exists, copy

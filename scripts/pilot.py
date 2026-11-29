@@ -1096,6 +1096,20 @@ class Machine:
                   f"{len(legacy)} entries in a pre-v6 format (does not fail): rework each with `--edit <id>` of /pilot-functional-frame, "
                   "/pilot-technical-frame, /pilot-persona or /pilot-user-flow; `wiki lint`/`arch lint` list the missing parts")
             checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
+        if modules.get("wiki") or modules.get("architecture"):
+            absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
+                      if modules.get(name) and not os.path.exists(path)]
+            check("scope-vocabulary", True, "present" if not absent else
+                  "missing (does not fail): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
+                  "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
+            checks[-1]["missing"] = absent
+        try:
+            tracked = subprocess.run(["git", "ls-files", ".pilot/__pycache__"], capture_output=True, text=True, timeout=10).stdout.split()
+        except (OSError, subprocess.SubprocessError):
+            tracked = []
+        if tracked:
+            check("pycache-tracked", True, ".pilot/__pycache__ is tracked by git (does not fail): `git rm -r --cached .pilot/__pycache__` "
+                  "and add `.pilot/__pycache__/` to .gitignore")
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
@@ -3606,11 +3620,22 @@ def judge_check(wfs, jid, passes):
     return {"ok": not problems, "judge": jid, "problems": problems, "failing": failing, "passed": not problems and not failing}
 
 
+def read_json_arg(path, arg):
+    """The JSON file a CLI argument names, or a `bad-arg` refusal."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as err:
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": arg, "detail": str(err)[:200]})
+
+
 def run_check(args, gh):
     """`check <id> --arg key=value … [--run N]`: the problems the check finds (those flagged `info` do not fail it)."""
     fn = CHECKS.get(args.id)
     if fn is None:
         raise Refused({"ok": False, "reason": "unimplemented-check", "check": args.id, "implemented": sorted(CHECKS)})
+    if any("=" not in a for a in args.arg):
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": next(a for a in args.arg if "=" not in a), "detail": "expected key=value"})
     given = dict(a.split("=", 1) for a in args.arg)
     machine = Machine(gh) if gh else None
     run = machine.run_show(args.run)["data"] if machine and args.run else {}
@@ -3618,6 +3643,8 @@ def run_check(args, gh):
         problems = fn(pilot_checks.Ctx(given, ".", run, machine))
     except KeyError as err:
         raise Refused({"ok": False, "reason": "missing-arg", "arg": str(err).strip("'\"")})
+    except pilot_checks.BadArg as err:
+        raise Refused({"ok": False, "reason": "bad-arg", "arg": err.arg, "detail": err.detail})
     failing = [p for p in problems if not p.get("info")]
     return {"ok": not failing, "check": args.id, "problems": problems}
 
@@ -3644,8 +3671,7 @@ def run_runs(args, gh):
         return machine.run_resume(args.issue, args.session_id, args.session_url)
     record = None
     if args.record:
-        with open(args.record, encoding="utf-8") as handle:
-            record = json.load(handle)
+        record = read_json_arg(args.record, "record")
     return machine.run_end(args.issue, args.result, record)
 
 
@@ -3712,8 +3738,7 @@ def flow_run_doc(wiki, repo, data):
 
 
 def run_flow(args):
-    with open(args.input, encoding="utf-8") as handle:
-        data = json.load(handle)
+    data = read_json_arg(args.input, "input")
     doc = flow_run_doc(Wiki(args.dir), args.repo or resolve_repo(), data)
     if not args.out:
         return doc
@@ -3746,8 +3771,7 @@ def run(args, gh):
     if args.cmd == "workflow":
         return run_workflow(args)
     if args.cmd == "judge":
-        with open(args.input, encoding="utf-8") as handle:
-            return judge_check(load_workflows(), args.id, json.load(handle))
+        return judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"))
     if args.cmd == "check":
         return run_check(args, gh)
     if args.cmd == "run":
@@ -3809,6 +3833,9 @@ def main(argv=None):
     except (GhError, FileNotFoundError, ValueError) as err:
         print(json.dumps({"error": str(err) or "gh CLI not found"}))
         return 2
+    except OSError as err:  # an unreadable or unwritable path given on the command line
+        print(json.dumps({"ok": False, "reason": "bad-arg", "detail": str(err)[:200]}))
+        return 1
     print(json.dumps({"repo": repo, **result} if repo else result, ensure_ascii=False))
     return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge") else 0
 

@@ -4462,3 +4462,96 @@ class FormatsTests(unittest.TestCase):
     def test_there_is_no_cycle_in_a_chain_and_there_is_one_in_a_loop(self):
         self.assertFalse(pilot_checks.has_cycle({"a": ["b"], "b": []}))
         self.assertTrue(pilot_checks.has_cycle({"a": ["b"], "b": ["a"]}))
+
+
+class CheckArgumentTests(unittest.TestCase):
+    """A check or judge argument is inline JSON or a file; a bad one is a refusal, never a traceback."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.old = os.getcwd()
+        os.chdir(self.dir.name)
+        self.addCleanup(os.chdir, self.old)
+
+    def call(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = pilot.main(list(argv))
+        return code, json.loads(out.getvalue())
+
+    def test_ctx_json_takes_inline_json_or_a_path(self):
+        pathlib.Path("f.json").write_text('{"a": 1}', encoding="utf-8")
+        self.assertEqual(pilot_checks.Ctx({"x": ' {"a": 2}'}, ".").json("x"), {"a": 2})
+        self.assertEqual(pilot_checks.Ctx({"x": "[1]"}, ".").json("x"), [1])
+        self.assertEqual(pilot_checks.Ctx({"x": "f.json"}, ".").json("x"), {"a": 1})
+
+    def test_an_inline_json_form_does_not_crash(self):
+        code, out = self.call("check", "report.check", "--arg", "form=" + json.dumps({"title": "x" * 5000}))
+        self.assertNotIn("error", out)
+        self.assertIn("problems", out)
+
+    def test_a_bad_check_argument_is_a_bad_arg_refusal(self):
+        pathlib.Path("bad.json").write_text("{nope", encoding="utf-8")
+        for value in ("missing.json", "bad.json", "{nope", "x" * 5000):
+            code, out = self.call("check", "report.check", "--arg", "form=" + value)
+            self.assertEqual((code, out["ok"], out["reason"], out["arg"]), (1, False, "bad-arg", "form"), value)
+            self.assertTrue(out["detail"])
+        code, out = self.call("check", "report.check", "--arg", "noequals")
+        self.assertEqual((code, out["reason"]), (1, "bad-arg"))
+
+    def test_a_bad_judge_input_is_a_bad_arg_refusal(self):
+        code, out = self.call("judge", "need.judge", "--input", "missing.json")
+        self.assertEqual((code, out["reason"], out["arg"]), (1, "bad-arg", "input"))
+        pathlib.Path("bad.json").write_text("{nope", encoding="utf-8")
+        code, out = self.call("judge", "need.judge", "--input", "bad.json")
+        self.assertEqual((code, out["reason"]), (1, "bad-arg"))
+
+
+class DoctorScopeVocabularyTests(unittest.TestCase):
+    def doctor(self, modules, files=()):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs("wiki")
+                os.makedirs("architecture")
+                for rel in files:
+                    pathlib.Path(rel).write_text("## Terms\n", encoding="utf-8")
+                m, _gh = machine([])
+                return m.doctor(modules=modules)
+            finally:
+                os.chdir(old)
+
+    def test_missing_files_are_listed_without_failing(self):
+        got = self.doctor({"wiki": True, "architecture": True})
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["missing"], ["wiki/vocabulary.md", "architecture/scopes.md"])
+        self.assertIn("/pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it", check["detail"])
+        self.assertTrue(got["ok"], got)
+
+    def test_present_files_and_modules_off(self):
+        got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertEqual((check["missing"], check["detail"]), ([], "present"))
+        got = self.doctor({"wiki": True}, [])
+        self.assertEqual(next(c for c in got["checks"] if c["name"] == "scope-vocabulary")["missing"], ["wiki/vocabulary.md"])
+        self.assertNotIn("scope-vocabulary", [c["name"] for c in self.doctor({})["checks"]])
+
+    def test_a_tracked_pycache_is_noted_without_failing(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                subprocess.run(["git", "init", "-q"], check=True)
+                os.makedirs(".pilot/__pycache__")
+                pathlib.Path(".pilot/__pycache__/x.pyc").write_text("x")
+                subprocess.run(["git", "add", "-f", ".pilot/__pycache__/x.pyc"], check=True)
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        check = next(c for c in got["checks"] if c["name"] == "pycache-tracked")
+        self.assertTrue(check["ok"])
+        self.assertTrue(got["ok"], got)
