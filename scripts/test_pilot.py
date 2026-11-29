@@ -4895,6 +4895,87 @@ class ChecksTests(unittest.TestCase):
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
 
+    def commands(self, **cmds):
+        self.write(".pilot/state.json", {"commands": cmds})
+
+    def build_codes(self, results=None, **args):
+        good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True}
+        self.write("r.json", {**good, **(results or {})})
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", **args}, self.root)
+        return pilot_checks.CHECKS["build.check"](ctx)
+
+    def test_build_check_runs_the_projects_test_and_rules_commands_itself(self):
+        self.commands(test="echo boom >&2; exit 3", rules="exit 0")
+        found = self.build_codes()  # the supplied booleans are true: the command's exit code decides
+        self.assertEqual([p["code"] for p in found], ["tests-failing"])
+        self.assertIn("exit 3: boom", found[0]["detail"])
+        self.commands(test="exit 0", rules="exit 1")
+        self.assertEqual([p["code"] for p in self.build_codes({"tests_ok": False})], ["rules-failing"])  # a passing command overrides a supplied false
+        self.commands(test="exit 0", rules="exit 0")
+        self.assertEqual(self.build_codes({"tests_ok": False, "rules_ok": False}), [])
+
+    def test_a_command_that_is_not_configured_keeps_the_supplied_value_and_nothing_runs(self):
+        marker = os.path.join(self.root, "ran")
+        self.commands(test="", rules="   ", mutation=f"touch {marker}; exit 1")
+        self.assertEqual([p["code"] for p in self.build_codes({"tests_ok": False, "rules_ok": False})], ["mutants-survived", "tests-failing", "rules-failing"])
+        self.assertEqual([p["code"] for p in self.build_codes()], ["mutants-survived"])  # the mutation command is the only one configured
+        self.assertTrue(os.path.exists(marker))
+        os.remove(marker)
+        self.commands(mutation="")
+        self.assertEqual(self.build_codes(), [])
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_command_that_hangs_fails_the_check_after_the_timeout(self):
+        self.commands(test="sleep 5")
+        with unittest.mock.patch.object(pilot_checks, "COMMAND_TIMEOUT", 0.3):
+            found = self.build_codes()
+        self.assertEqual([(p["code"], p["detail"].startswith("exit timeout")) for p in found], [("tests-failing", True)])
+
+    def test_surviving_mutants_fail_build_check_with_the_output_tail(self):
+        self.commands(mutation="echo '3 mutants survived'; exit 1")
+        found = self.build_codes()
+        self.assertEqual([p["code"] for p in found], ["mutants-survived"])
+        self.assertIn("3 mutants survived", found[0]["detail"])
+        self.commands(mutation="exit 0")
+        self.assertEqual(self.build_codes(), [])
+
+    def test_build_check_2_runs_the_e2e_command_when_configured(self):
+        self.write("e.json", {"e2e_ok": True, "criteria_e2e": [], "e2e_refs": {}})
+        self.commands(e2e="exit 1")
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), ["e2e-failing"])
+        self.write("e.json", {"e2e_ok": False, "criteria_e2e": [], "e2e_refs": {}})
+        self.commands(e2e="exit 0")
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), [])
+        self.commands()
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), ["e2e-failing"])
+
+    def guideline(self, name, scope, statements, app=None):
+        rows = "".join(f"- E{i} | says: {says} | source: S1 | by: {by}\n" for i, (says, by) in enumerate(statements, 1))
+        base = f"architecture/apps/{app}/guidelines" if app else "architecture/guidelines"
+        self.write(f"{base}/{name}.md", f"---\npilot:\n  scope: [{scope}]\n---\n\n## Source\n- S1 | text: team\n\n## Statements\n{rows}")
+
+    def test_build_guidelines_lists_the_statements_by_how_they_are_verified(self):
+        self.guideline("naming", "search", [("names are plain", "judgment"), ("no console log", "rule")])
+        self.guideline("layers", "search", [("domain imports nothing", "rule")], app="web")
+        self.guideline("other", "export", [("never listed", "judgment")])
+        self.commands(rules="exit 0")
+        ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
+        found = {p["code"]: p for p in pilot_checks.CHECKS["build.guidelines"](ctx)}
+        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge"])
+        self.assertEqual(found["guidelines-by-rule"]["statements"], ["layers#E1", "naming#E2"])
+        self.assertEqual(found["guidelines-to-judge"]["statements"], [{"id": "naming#E1", "says": "names are plain"}])
+        self.assertTrue(all(p["info"] for p in found.values()))
+
+    def test_a_statement_verified_by_rules_needs_the_rules_command(self):
+        self.guideline("naming", "search", [("no console log", "rule"), ("names are plain", "judgment")])
+        ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
+        found = pilot_checks.CHECKS["build.guidelines"](ctx)
+        self.assertIn(("guideline-rule-unconfigured", None), [(p["code"], p.get("info")) for p in found])
+        self.assertEqual([p["code"] for p in self.build_codes(scope="search")], ["guideline-rule-unconfigured"])
+        self.assertEqual(self.build_codes(), [])  # without a scope, build.check asks nothing about guidelines
+        self.commands(rules="exit 0")
+        self.assertEqual(self.build_codes(scope="search"), [])
+
     def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
         self.write("t.js", "test('keeps the filter', () => {})")
         base = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "criteria": ["f#C1"]}

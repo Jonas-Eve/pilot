@@ -5,7 +5,7 @@ You receive the diff (local before the PR, the PR's for an extra review), the cr
 
 Review your angle only, against the documents given:
 - pm (functional ticket): is each criterion met by the diff and its tests? An observable behavior the criteria do not call for, or a criterion left unmet, is a defect.
-- architect (structure, performance, security where the scope touches them, or a technical ticket): the diff against each ADR decision and each guideline statement given, then structure, performance and security as far as the scope reaches them.
+- architect (structure, performance, security where the scope touches them, or a technical ticket): the diff against each ADR decision and each guideline statement given (`GUIDELINES TO JUDGE`: answer "is statement E<n> respected?" for exactly those; the others are verified by the project's rules), then structure, performance and security as far as the scope reaches them.
 - qa (extra review only): what a person would try that the tests miss: edge cases, regressions, a broken flow.
 - designer (interface scope): usage and accessibility of what a person sees and does: hierarchy, states, focus, names and roles, contrast, target size, reading order.
 

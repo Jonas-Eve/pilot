@@ -43,6 +43,10 @@ class LintTests(unittest.TestCase):
         self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nSee pilot-task-nope.md\n")
         self.assertTrue(self.errors("doc-ref"))
 
+    def test_a_commands_key_missing_from_a_listing(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`mutation`", "`mutant`"))
+        self.assertTrue(self.errors("command-keys"))
+
     def test_orphan_doc(self):
         (self.root / "assets/docs/pilot-link-lonely.md").write_text("x")
         self.assertTrue(self.errors("orphan-doc"))
