@@ -492,7 +492,7 @@ def plan_eligibility(ctx):
     """--arg ticket=N --arg entries=<paths>: the ticket is to-plan, its entries are proposed and valid, none is being planned"""
     raw, problems = ctx.ticket(ctx.need("ticket")), []
     labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
-    if raw is None or "status:to-plan" not in labels:
+    if raw is None or not labels & {"status:to-plan", "status:planning"}:  # the skill claims first: the check meets the ticket already `planning`
         problems.append(problem("not-to-plan"))
     for rel in csv(ctx, "entries"):
         doc = read_doc(os.path.join(ctx.root, rel))
@@ -509,7 +509,7 @@ def build_claim(ctx):
     raw = ctx.ticket(ctx.need("ticket"))
     labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
     problems = []
-    if raw is None or "status:ready" not in labels and "express" not in labels:
+    if raw is None or not labels & {"status:ready", "status:building"} and "express" not in labels:  # claimed first: already `building`
         problems.append(problem("not-ready"))
     okay = {"specified", "provisional"} if "fix" not in labels else {"specified", "implemented", "provisional"}
     for rel in csv(ctx, "entries"):

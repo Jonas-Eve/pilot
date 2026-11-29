@@ -3711,6 +3711,11 @@ class LabelMigrationTests(unittest.TestCase):
         self.assertEqual(by[1]["add"], ["status:ready"])
         self.assertEqual((by[2]["add"], by[2]["remove"]), (["fix", "status:reviewing", "type:tech"], ["status:in-review", "type:bug"]))
         self.assertEqual(by[3]["add"], ["status:planned"])
+        m2, _ = machine([issue(8, ["status:backlog", "type:bug", "level:task"]), issue(9, ["status:in-spec", "type:bug", "level:task"]),
+                         issue(10, ["status:backlog", "type:feature", "level:story"])])
+        got = {c["issue"]: c["add"] for c in m2.migrate_labels()["changes"]}
+        self.assertEqual((got[8], got[9]), (["fix", "status:ready", "type:tech"], ["fix", "status:ready", "type:tech"]))  # a bug goes straight to the build
+        self.assertEqual(got[10], ["status:to-plan"])  # a story still waits for its plan
         self.assertNotIn(5, by)  # already v6
         self.assertEqual(sorted(dry["unmapped"][0]["labels"]), ["status:poc-review", "type:poc"])
         self.assertIn("status:dev-ready", names(gh.store[1]))  # a dry run writes nothing
@@ -4266,6 +4271,21 @@ class ChecksTests(unittest.TestCase):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
         return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+
+    def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
+        """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
+        def codes(cid, status, **args):
+            ctx = pilot_checks.Ctx({"ticket": "1", **args}, self.root)
+            ctx.previous = lambda key, ref="origin/main": None
+            ctx.ticket = lambda n: {"labels": [{"name": status}, {"name": "level:story"}]}
+            ctx.open_tickets = lambda *a, **k: []
+            return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+        for status in ("status:to-plan", "status:planning"):
+            self.assertNotIn("not-to-plan", codes("plan.eligibility", status, entries=""))
+        self.assertIn("not-to-plan", codes("plan.eligibility", "status:ready", entries=""))
+        for status in ("status:ready", "status:building"):
+            self.assertNotIn("not-ready", codes("build.claim", status, entries="", adrs=""))
+        self.assertIn("not-ready", codes("build.claim", "status:merged", entries="", adrs=""))
 
     def test_a_well_formed_need_entry_passes_and_its_faults_are_named(self):
         self.write("wiki/search/f.md", NEED)

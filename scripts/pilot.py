@@ -2066,7 +2066,9 @@ class Machine:
                         continue
                     if name in STATUS_MIGRATION:
                         remove.add(label)
-                        add.add(f"status:{STATUS_MIGRATION[name]}")
+                        # a v5 bug waiting for its spec has its criteria in the wiki already: the fix goes straight to the build
+                        target = "ready" if "type:bug" in labels and name in ("backlog", "in-spec") else STATUS_MIGRATION[name]
+                        add.add(f"status:{target}")
                     else:
                         stuck.append(label)
                 elif label in TYPE_MIGRATION:
