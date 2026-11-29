@@ -4816,3 +4816,18 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         check = next(c for c in got["checks"] if c["name"] == "pycache-tracked")
         self.assertTrue(check["ok"])
         self.assertTrue(got["ok"], got)
+
+    def test_doctor_notes_an_old_pr_template_that_closes_the_ticket(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".github")
+                pathlib.Path(".github/pull_request_template.md").write_text("## PILOT ticket\n\nCloses #\n")
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        check = next(c for c in got["checks"] if c["name"] == "pr-template-closes")
+        self.assertTrue(check["ok"])  # a note, never a failure
+        self.assertIn("Ticket: #", check["detail"] if "detail" in check else str(check))

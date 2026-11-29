@@ -1135,6 +1135,10 @@ class Machine:
         if tracked:
             check("pycache-tracked", True, ".pilot/__pycache__ is tracked by git (does not fail): `git rm -r --cached .pilot/__pycache__` "
                   "and add `.pilot/__pycache__/` to .gitignore")
+        template = next((p for p in (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md") if os.path.exists(p)), None)
+        if template and re.search(r"^\s*Closes\s+#", open(template, encoding="utf-8").read(), re.M | re.I):
+            check("pr-template-closes", True, f"{template} still has a `Closes #` line (does not fail): GitHub would close the ticket at "
+                  "the merge, before `pr merge` or `reconcile` can mark it `merged`; replace it with `Ticket: #`")
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
