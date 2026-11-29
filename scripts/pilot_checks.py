@@ -539,7 +539,7 @@ def gate_required(ctx):
     raw = ctx.ticket(ctx.need("ticket")) or {}
     labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
     if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket (an express run issue before its story is recorded): the gate stays
-        return [problem("ticket-unreadable", ticket=ctx.need("ticket"))]
+        return [problem("ticket-unreadable", ticket=ctx.need("ticket"), info=True)]  # `info`: not a reason to skip the gate
     if mode == "never":
         return [problem("gate-not-required", reason="gate.build is never")]
     if "auto-merge" in labels:

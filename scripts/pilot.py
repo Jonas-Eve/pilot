@@ -2101,14 +2101,14 @@ class Machine:
         verdict = "red" if failed else "pending" if waiting else "green"
         return {"ok": True, "pr": number, "ci": verdict, "failed": failed, "waiting": waiting}
 
-    def pr_merge(self, number, method="squash"):
+    def pr_merge(self, number, method="squash", require_ticket=False):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one), then mark the
-        tickets its body names (`Ticket: #N`, required: refused before merging without it) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
+        tickets its body names (`Ticket: #N`; with `require_ticket`, the build's, refused before merging without one) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
         verdict = self.pr_ci(number)
         if verdict["ci"] != "green":
             raise Refused({"ok": False, "reason": "ci-not-green", **verdict})
         body = self.gh.get_pull(number).get("body") or ""
-        if not TICKET_RE.search(body):
+        if require_ticket and not TICKET_RE.search(body):
             raise Refused({"ok": False, "reason": "no-ticket-line", "pr": number,
                            "hint": "the PR body needs a `Ticket: #N` line, which is how its ticket becomes `merged`; add it, then merge"})
         done = self.gh.merge_pull(number, method)
@@ -3510,6 +3510,7 @@ def build_parser():
     w = ps.add_parser("merge", parents=[common])
     w.add_argument("number", type=int)
     w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
+    w.add_argument("--require-ticket", action="store_true", help="refuse before merging when the PR body has no `Ticket: #N` line (the build's merge)")
     p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, language, …)")
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
@@ -3897,7 +3898,7 @@ def run(args, gh):
     if args.cmd == "pr":
         if args.pr_cmd == "open":
             return machine.pr_open(args.branch, args.title, args.body, args.base)
-        return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method)
+        return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method, args.require_ticket)
     if args.cmd == "labels":
         return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels(args.dry_run)
     if args.cmd == "proto-pack":

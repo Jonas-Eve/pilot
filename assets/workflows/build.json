@@ -605,7 +605,7 @@
    "out": [
     [
      "REPORT",
-     "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run, shown at the gate"
+     "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
     ]
    ],
    "n": "14"
@@ -670,7 +670,7 @@
    "out": [
     [
      "CODE",
-     "PR merged on main by the script (`pr merge`), after the green CI and, when the final gate applies, its approval"
+     "PR merged on main by the script (`pr merge <n> --require-ticket`: refused while the PR body has no `Ticket: #N` line), after the green CI and, when the final gate applies, its approval"
     ],
     [
      "TICKET",

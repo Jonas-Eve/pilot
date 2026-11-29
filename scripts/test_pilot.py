@@ -3497,6 +3497,12 @@ class FinalGateTests(unittest.TestCase):
         self.assertEqual(out["event"]["awaiting"], {"kind": "gate", "step": "final-gate"})
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")
 
+    def test_an_unreadable_ticket_keeps_the_gate_instead_of_skipping_it(self):
+        pilot.config_set("gate.build", "features")
+        m, n = self.at("pr-ci", ["type:tech"], "build", "features")
+        m.gh.store[n]["labels"] = [l for l in m.gh.store[n]["labels"] if not l["name"].startswith("level:")]  # not a ticket any more
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "report")
+
     def test_the_dossier_is_recorded_in_the_run_for_the_gate(self):
         m, n, _out, _p = self.after_ci()
         m.run_note(n, data={"dossier": "## Change\nA filter."})
@@ -3550,17 +3556,19 @@ class FinalGateTests(unittest.TestCase):
 
     def test_an_express_run_reads_the_labels_of_its_story_not_of_its_run_issue(self):
         pilot.config_set("gate.build", "features")
-        m, _ = machine([ticket(1, labels=["type:feature"]), issue(99, ["run:express"])])
+        m, _ = machine([ticket(1, labels=["type:feature"]), ticket(2, labels=["type:tech"]), issue(99, ["run:express"])])
         by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
         by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
         self.assertEqual(by_story, [])  # the story is a feature: the gate applies
-        self.assertEqual([p["code"] for p in by_run], ["ticket-unreadable"])  # the run issue is no ticket: the gate stays
+        self.assertEqual(by_run, [])  # the run issue is no ticket: nothing says to skip, the gate stays
+        tech_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 2}})
+        self.assertEqual([p["code"] for p in tech_story], ["gate-not-required"])  # the story's own labels decide
 
     def test_the_gate_stays_when_the_ticket_cannot_be_read_or_is_a_run_issue(self):
         pilot.config_set("gate.build", "features")
         m, _ = machine([issue(99, ["run:express"])])
-        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 99, {"data": {}})], ["ticket-unreadable"])
-        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 404, {"data": {}})], ["ticket-unreadable"])
+        self.assertEqual(m._condition_problems("build.gate-required", 99, {"data": {}}), [])  # no problem to act on: the step is not skipped
+        self.assertEqual(m._condition_problems("build.gate-required", 404, {"data": {}}), [])
 
     def test_the_workflow_data_is_coherent_about_the_gate(self):
         wfs = pilot.load_workflows()
@@ -3850,9 +3858,10 @@ class PullRequestTests(unittest.TestCase):
         merged = []
         m.gh.merge_pull = lambda n, method: merged.append(n) or {"merged": True, "sha": "d"}
         with self.assertRaises(pilot.Refused) as caught:
-            m.pr_merge(7)
+            m.pr_merge(7, require_ticket=True)
         self.assertEqual(caught.exception.payload["reason"], "no-ticket-line")
         self.assertEqual(merged, [])
+        self.assertTrue(m.pr_merge(7)["merged"])  # a docs PR names no ticket: it merges
 
     def test_the_ci_verdict_is_green_pending_or_red(self):
         done = {"name": "t", "status": "completed", "conclusion": "success"}
