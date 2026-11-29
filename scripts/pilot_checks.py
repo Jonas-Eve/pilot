@@ -395,6 +395,12 @@ def criteria_of(ctx, paths):
 
 
 # ---- documents of the need, frame and plan workflows ---------------------------------------------------
+def uncited_need_problems(doc):
+    """`need-sentence-without-criterion` for each Need sentence no criterion's `source` cites."""
+    cited = {x.strip() for c in doc["sections"].get("Criteria", []) for x in (c["fields"].get("source") or "").split(",")}
+    return [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
+
+
 @check("need.check")
 def need_check(ctx):
     """--arg entry=<path> [--arg parcours=a,b] [--arg previous_ref=origin/main]"""
@@ -402,8 +408,7 @@ def need_check(ctx):
     problems = validate_markdown("need-entry", doc, ctx)
     problems += journal_problems(doc, ctx.previous("entry", ctx.args.get("previous_ref", "origin/main")))
     criteria = doc["sections"].get("Criteria", [])
-    cited = {x.strip() for c in criteria for x in (c["fields"].get("source") or "").split(",")}
-    problems += [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
+    problems += uncited_need_problems(doc)
     flows = {c["fields"].get("flow") for c in criteria}
     problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p not in flows]
     return problems
@@ -768,6 +773,7 @@ def express_check(ctx):
     """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json or path to a JSON file>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
     doc, problems = ctx.doc("entry"), []
     problems += validate_markdown("need-entry", doc, ctx)
+    problems += uncited_need_problems(doc)
     if front_value(doc["front"], "pilot.status") != "provisional":
         problems.append(problem("not-provisional"))
     problems += journal_problems(doc, ctx.previous("entry"))

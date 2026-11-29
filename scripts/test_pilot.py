@@ -5102,6 +5102,14 @@ class ChecksTests(unittest.TestCase):
         codes = self.run_check("express.check", entry="wiki/search/f.md", changed_paths="ch.json")
         self.assertEqual(codes, ["frame-modified"])
 
+    def test_an_express_need_sentence_no_criterion_cites_is_a_failure(self):
+        prov = NEED.replace("status: proposed", "status: provisional")
+        two = prov.replace("## Criteria", "- S2 | text: the places come with their distance\n\n## Criteria", 1)
+        self.write("wiki/search/f.md", two)
+        self.assertEqual(self.run_check("express.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
+        self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
+        self.assertEqual(self.run_check("express.check", entry="wiki/search/g.md"), [])
+
     def test_a_frame_may_not_overlap_an_accepted_entry_without_replacing_it(self):
         text = ("---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: from the human\n\n## Statements\n- E1 | says: filters exist | source: S1 | by: judgment\n")
         self.write("wiki/search/fr.md", text)
