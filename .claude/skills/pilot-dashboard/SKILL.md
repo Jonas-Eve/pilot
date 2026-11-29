@@ -46,7 +46,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
 
    Capabilities, always the full set and nothing else: `db` with rules
    `snapshots` (read `view`, write `admin`), `design`, `wiki`, `architecture`, `protos`, `protoHtml`, `flowRuns` and `events` (read `view`, write
-   `interact`), and `mcp` with `{servers: [{server: "Claude Code Remote", tools: ["get_session"]}]}` (the page asks whether the viewer's own sessions are alive; it works without).
+   `interact`).
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries each ticket's stage history and the project's

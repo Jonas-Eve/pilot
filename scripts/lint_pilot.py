@@ -266,7 +266,7 @@ class Linter:
 
     def check_runner_asks_the_human(self, skills):
         """A run that waits for a human is shown to the human present, never answered elsewhere: the runner doc says how to handle
-        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; the `--resume` session check names the sessions tool and its statuses."""
+        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; a `--resume` from another session asks the human."""
         mod = load_pilot(self.root)
         runner = self.root / "assets/docs/pilot-link-runner.md"
         text = runner.read_text() if runner.exists() else ""
@@ -275,13 +275,10 @@ class Linter:
         for kind in ("question", "gate", "input", "discussion", "escalation"):
             if not re.search(rf"\b{kind}\b", text.split("ask_human", 1)[-1][:700]):
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
-        for word in ("get_session", "ARCHIVED", "RUNNING", "IDLE", "PENDING"):
-            if word not in text:
-                self.add("error", "ask-human", runner, f"the runner's `--resume` session check does not cite `{word}`")
-        if not re.search(r"state unknown: a session may already be running", text) or not re.search(r"only `ARCHIVED` or an explicit session-not-found", text):
-            self.add("error", "ask-human", runner, "the runner's `--resume` session check must go on only on `ARCHIVED` or an explicit session-not-found, and ask on any other error or no sessions tool (\"state unknown: a session may already be running\")")
+        if not re.search(r"session\.who", text) or not re.search(r"ask whether to continue", text):
+            self.add("error", "ask-human", runner, "the runner's `--resume` step must tell the human who started the run (`session.who`) and ask whether to continue when the recorded session is not the current one")
         if not re.search(r"CLAUDE_CODE_REMOTE_SESSION_ID", text):
-            self.add("error", "ask-human", runner, "the runner's `--resume` session check must say where this session's own id comes from")
+            self.add("error", "ask-human", runner, "the runner's `--resume` step must say where this session's own id comes from")
         for call in ("run answer", "run advance"):
             if call not in text.split("ask_human", 1)[-1][:1500]:
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")

@@ -840,9 +840,6 @@ def git_identity():
     return {"GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
 
 
-SESSION_STATES = {"waiting-human": "waiting", "waiting": "waiting", "done": "ended"}  # run state -> session state (else `active`)
-
-
 def step_following(record, steps, i):
     """The index of the step after `i` (an alternative the executant does not take is skipped; a human-optional step that only a
     `blocked` result opens is skipped too)."""
@@ -1399,7 +1396,7 @@ class Machine:
             event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
         session = record.get("session")
         if session:  # who is on the run, for the cockpit: never more than these fields
-            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "state")}
+            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "started")}
             if session.get("answered_by"):
                 event["session"]["answered_by"] = session["answered_by"].get("who")
         return event
@@ -1441,16 +1438,12 @@ class Machine:
             login = None
         now = now_iso()
         return {**info, "who": info["who"] or login,
-                "started": now, "state": "active", "token": secrets.token_hex(8)}
+                "started": now, "token": secrets.token_hex(8)}
 
     def _touch(self, record, fresh=None):
-        """The session block follows the run: the state its run implies. `fresh` replaces the
-        block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
-        session = record.get("session")
-        if fresh is not None or not session:
-            session = record["session"] = fresh or self._new_session()
-        if record["state"] != "answered":  # an answer does not own the run: its session stays as it was until someone resumes
-            session["state"] = SESSION_STATES.get(record["state"], "active")
+        """`fresh` replaces the session block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
+        if fresh is not None or not record.get("session"):
+            record["session"] = fresh or self._new_session()
 
     def _wait_condition(self, step):
         """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
