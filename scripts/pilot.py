@@ -1098,6 +1098,11 @@ class Machine:
                       f"{len(shut)} tickets `merged` closed by GitHub (does not fail): " + ", ".join(f"#{n}" for n in shut[:20])
                       + ("…" if len(shut) > 20 else "") + "; a `merged` ticket stays open until its Recette: `gh issue reopen <n>`")
                 checks[-1].update(count=len(shut), issues=shut[:20])
+                closing = sorted(p["number"] for p in self.gh.open_pulls() if re.search(r"^\s*Closes\s+#\d", p.get("body") or "", re.M | re.I))
+                check("open-pr-closes", True, "none" if not closing else
+                      f"{len(closing)} open PRs still carry a `Closes #N` line (does not fail): " + ", ".join(f"#{n}" for n in closing[:20])
+                      + "; GitHub would close the ticket at the merge, before `pr merge` marks it `merged`: edit each body to `Ticket: #N`")
+                checks[-1].update(count=len(closing), prs=closing[:20])
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:

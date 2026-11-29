@@ -38,8 +38,6 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 
 - **Assumptions** (`ASSUMPTION:` lines): `pilot.py run note <run> --assumption TEXT`; the gate shows them.
 - **A QUESTION**: `pilot.py run advance <run> --result blocked --question TEXT` (the card: point, options with effect and cost, recommendation). Ask the human now when one is live: `run answer` with the reply, then go on with the step it returns (the next advance makes the run `running` again). No human present → stop, the engine already saved the work; `needs-human` signals the question, and a later session `run resume`s, which shows it (`ask_human`). A refusal `no-ask-here`: the step cannot ask, record the choice as an assumption.
-- **The story of an express run** (a ticket other than the run's issue, known once `lock` has created it): `pilot.py run note <run> --data '{"ticket": N}'`; the coded conditions read that ticket.
-- **A dossier** (the build's `report`): `pilot.py run note <run> --data '{"dossier": TEXT}'`; the final gate shows `data.dossier` of `run show`.
 - **A defect list or a verdict**: a validator's or reviewer's defects go back to the producer (`fail`); the producer corrects or contests with arguments, and a contested defect goes to the gate (or to the human where there is none).
 - Outputs are files in the working tree; a document workflow ends by one docs PR (`pilot.py pr open`, then `pr merge` once the gate has passed; a docs-only PR has no CI).
 

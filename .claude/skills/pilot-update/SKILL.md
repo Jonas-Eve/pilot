@@ -43,7 +43,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Never copy a `__pycache__` directory; add `.pilot/__pycache__/` to `.gitignore` when the line is missing.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
-   a replacement. Also `.github/workflows/pilot-status-on-merge.yml` (no longer exists upstream): flag it, delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
+   a replacement. Also `.github/workflows/pilot-status-on-merge.yml` is an orphan: flag it, delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
 
 3. **Marked blocks.** For `(CLAUDE.md, INTRO)`, `(README.md, INTRO)`, `(CLAUDE.md, MAINTENANCE)`: no
    `<!-- PILOT:<name>:START -->` marker means the file predates the convention: report and skip (unless the
@@ -76,7 +76,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion
    (`gh label delete <name>`) to the human; the tool never deletes one.
    Also remind them to exclude the docs-only paths (`wiki/`, `architecture/`) from the project's CI and never to run the e2e tests in
-   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md` (`doctor`'s `pr-template-closes` flags a leftover `Closes #` line: offer to replace it with `Ticket: #`).
+   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md` (`doctor`'s `pr-template-closes` and `open-pr-closes` flag a leftover `Closes #` line in the template or in an open PR's body: offer to replace it with `Ticket: #`).
 
 7. **Dashboard.** Only with a `dashboardUrl`: after asking, run `/pilot-dashboard --refresh` (reusing
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks

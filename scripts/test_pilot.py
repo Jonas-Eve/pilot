@@ -4825,6 +4825,13 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         self.assertTrue(check["ok"])
         self.assertTrue(got["ok"], got)
 
+    def test_doctor_notes_an_open_pr_that_still_closes_its_ticket(self):
+        m, _gh = machine([issue(7, ["x"], body="Summary\n\nCloses #2", pr=True), issue(8, ["x"], body="Ticket: #3", pr=True)])
+        got = m.doctor(modules={})
+        check = next(c for c in got["checks"] if c["name"] == "open-pr-closes")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["prs"], [7])
+
     def test_doctor_notes_an_old_pr_template_that_closes_the_ticket(self):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()
