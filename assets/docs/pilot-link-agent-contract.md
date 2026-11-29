@@ -10,7 +10,7 @@ Return, in this order, and nothing else:
 2. **`ASSUMPTION:` lines**, one per choice no document covers whose options do not differ in effect or cost: `- what you chose | question: what you would have asked | default: the value you took`.
 3. **`QUESTION:`** only when your call carries `may_ask: true`, and a choice no decision or guideline covers has options that differ in effect or cost: the point, the options with their effect and cost,
    your recommendation. Then stop: write nothing that depends on the answer. Without `may_ask: true` in your call, that choice is an `ASSUMPTION:` with its default.
-   **`ANSWERS`** in your inputs are the human's replies to your earlier questions: they are decisions, apply them.
+   **`ANSWERS`** in your inputs are the human's replies to your earlier questions: they are decisions, apply them, unless your task doc says an entry is a question to answer.
 4. A validator returns `DEFECT:` lines (`- the defect | source: what you cite`), or `NO DEFECT`. A defect without a source is dropped. No score, no global "looks fine".
    A reviewer returns `VERDICT: approve|changes`, then `DEFECT:` lines classified `class=code|test|criterion` and `blocking=yes|no`.
 

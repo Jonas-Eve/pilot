@@ -567,7 +567,7 @@
    "out": [
     [
      "REPORT",
-     "The persona's opinion on the question, in the review format. It blocks nothing: the dossier is rewritten with it and the human decides at the gate"
+     "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
     ]
    ],
    "n": "13"
