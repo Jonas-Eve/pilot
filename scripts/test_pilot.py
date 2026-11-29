@@ -5126,6 +5126,40 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.run_check("proto.check", html="p.html", parcours="p1", render="rd.json", tokens="t.md"), ["outside-design-system"])
 
 
+class SeededDefectsTests(unittest.TestCase):
+    """scripts/seeded_defects.py (maintainers' measurement harness): each seeded defect is caught by the expected code, and a clean build is not flagged."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("seeded_defects", pathlib.Path(__file__).resolve().parent / "seeded_defects.py")
+        cls.sd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.sd)
+
+    def test_each_seeded_defect_is_caught_by_the_expected_code_or_left_to_the_agents(self):
+        expected = {"a rule violation": "rules-failing", "outside the ticket's scope": "outside-scope", "a criterion with no test": "criterion-without-test",
+                    "does not exist": "test-ref-missing", "no criterion": "need-sentence-without-criterion", "no decision cites": "guideline-without-decision",
+                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived"}
+        rows = self.sd.measure()
+        for name, cid, codes in rows:
+            want = next((c for k, c in expected.items() if k in name), None)
+            if want:
+                self.assertEqual(codes, [want], name)
+            else:
+                self.assertEqual(codes, [], name)  # only an agent or a judge can see it
+        self.assertEqual(sum(1 for _, _, codes in rows if codes), len(expected))
+
+    def test_a_clean_build_is_not_flagged(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(self.sd.build(root, commands={"test": "exit 0", "rules": "exit 0", "mutation": "exit 0"})[1], [])
+
+    def test_the_table_is_printed(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.sd.main([])
+        self.assertIn("none: needs agent/judge", out.getvalue())
+        self.assertIn("caught by code: 8/10", out.getvalue())
+
+
 class FormatsTests(unittest.TestCase):
     def test_every_format_is_well_formed(self):
         for fid, fmt in pilot_checks.formats()["formats"].items():
