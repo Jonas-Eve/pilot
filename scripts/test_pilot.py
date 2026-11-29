@@ -1783,6 +1783,31 @@ class PoolTests(unittest.TestCase):
         self.assertNotIn("needs-human", names(gh.store[5]))
         self.assertEqual(m.reconcile()["runs_ended"], [])
 
+    def test_reconcile_ends_the_express_run_of_a_story_merged_by_hand(self):
+        m, gh = machine([issue(1, ["run:express"]), ticket(5, status="building")])
+        m.run_start("express", 1)
+        c, r = m._run_comment(1)
+        r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"}, data={"ticket": 5})
+        m._run_write(1, c, r)
+        self.assertIn("needs-human", names(gh.store[1]))
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual(out["runs_ended"], [1])
+        self.assertEqual(m._run_comment(1)[1]["result"], "merged-by-hand")
+        self.assertNotIn("needs-human", names(gh.store[1]))
+
+    def test_reconcile_reads_a_legacy_closing_keyword_but_pr_merge_does_not(self):
+        for state in ("open", "closed"):
+            m, gh = machine([ticket(5, status="building", state=state)])
+            gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "closes #5"}]
+            self.assertEqual(m.reconcile()["tickets"], [5])
+            self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+        m, gh = machine([ticket(5, status="building")])
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Closes #5"}
+        gh.check_runs = lambda sha: []
+        with self.assertRaises(pilot.Refused):
+            m.pr_merge(9, require_ticket=True)
+
     def test_a_legacy_ticket_is_left_by_the_merge_and_reconcile(self):
         m, gh = machine([ticket(5, status="reviewing", labels=["legacy"])])
         gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]

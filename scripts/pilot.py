@@ -732,6 +732,7 @@ def stage_history(events, labels):
     return out
 
 
+LEGACY_CLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#(\d+)", re.I)  # read by `reconcile` only: a PR open before the `Ticket:` line replaced `Closes #N`
 TICKET_RE = re.compile(r"^[ \t]*Ticket:[ \t]*#(\d+)", re.M)  # the PR body line that names its ticket; never a GitHub closing keyword: the ticket closes at `done`
 
 
@@ -2160,21 +2161,28 @@ class Machine:
 
     def reconcile(self):
         """A PR merged by hand on GitHub: every ticket in `building` or `reviewing` that the body (`Ticket: #N`) of a recently closed, merged PR names
-        is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`), whether still `building`/`reviewing`
-        or already `merged`, is reopened: it stays open until its Recette. A ticket's open build run is ended `merged-by-hand` (`runs_ended`;
-        `runs_open` when a question blocks it). Idempotent."""
+        (or a legacy `Closes|Fixes|Resolves #N`, here only) is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`), whether still `building`/`reviewing`
+        or already `merged`, is reopened: it stays open until its Recette. A ticket's open build run, and an open run issue whose `data.ticket`
+        is that ticket (an express run), are ended `merged-by-hand` (`runs_ended`; `runs_open` when a question blocks it). Idempotent."""
         open_now = {normalize(r)["number"] for r in self.gh.open_issues()
                     if status_of(normalize(r)["labels"]) in ("status:building", "status:reviewing")}
         shut = {r["number"] for label in ("status:building", "status:reviewing", "status:merged") for r in self.gh.closed_with_label(label)}
-        named = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in TICKET_RE.findall(pr.get("body") or "")}
+        named = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in (*TICKET_RE.findall(pr.get("body") or ""), *LEGACY_CLOSE_RE.findall(pr.get("body") or ""))}
         out = self._mark_merged(named & (open_now | shut))
         ended, still_open = [], []
-        for number in out["tickets"]:
+        runs = [(n, "build") for n in out["tickets"]]
+        for raw in self.gh.open_issues():
+            t = normalize(raw)
+            if t["number"] not in out["tickets"] and any(l.startswith("run:") for l in t["labels"]):
+                runs.append((t["number"], None))
+        for number, only in runs:
             try:
                 _cid, record = self._run_comment(number)
             except Refused:
                 continue
-            if record["workflow"] != "build" or record["state"] == "done":
+            if record["state"] == "done" or (only and record["workflow"] != only):
+                continue
+            if not only and (record.get("data") or {}).get("ticket") not in out["tickets"]:
                 continue
             try:
                 out["events"].append(self.run_end(number, "merged-by-hand")["event"])
