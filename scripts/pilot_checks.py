@@ -693,10 +693,33 @@ def test_ref_problem(root, ref):
     return None
 
 
-def guidelines_report(ctx):
+SCOPE_LINE_RE = re.compile(r"^(Scope|Globs): *(.*?) *$", re.M)
+
+
+def scope_lines(scope=(), globs=()):
+    """The ticket body lines that store a ticket's scope terms and path globs (`Scope: a, b`, `Globs: web/*, api/x.py`); read back by `ticket_scope`."""
+    return "\n".join(f"{key}: {', '.join(v)}" for key, v in (("Scope", scope), ("Globs", globs)) if v)
+
+
+def ticket_scope(body):
+    """{"scope": [terms], "globs": [globs]} stored in a ticket body by `scope_lines`: a key is present only when its line is."""
+    return {k.lower(): [x.strip() for x in v.split(",") if x.strip()] for k, v in SCOPE_LINE_RE.findall(body or "")}
+
+
+def build_scope(ctx, results=None):
+    """(scope terms, path globs, problems) of the build: from the ticket (`--arg ticket=N`) where its body stores them, the dev's `scope_globs` of the results
+    and the runner's `--arg scope=<csv>` only for what it does not (`scope-not-stored`, `info`)."""
+    stored = ticket_scope((ctx.ticket(ctx.args["ticket"]) or {}).get("body")) if "ticket" in ctx.args else {}
+    terms = stored.get("scope", csv(ctx, "scope"))
+    globs = stored.get("globs", (results or {}).get("scope_globs", []))
+    missing = [k for k in ("scope", "globs") if k not in stored]
+    return terms, globs, [problem("scope-not-stored", info=True, missing=missing)] if missing else []
+
+
+def guidelines_report(ctx, scope=None):
     """The statements of the guidelines whose scope overlaps `--arg scope=<csv>`, by how each is verified: `guidelines-by-rule` (satisfied when `commands.rules` passes: no question)
     and `guidelines-to-judge` (the exact list the architect reviews), both `info`; `guideline-rule-unconfigured` fails when a statement is verified by `rules` and `commands.rules` is not configured."""
-    scope, found = csv(ctx, "scope"), {"rule": [], "judgment": []}
+    scope, found = csv(ctx, "scope") if scope is None else scope, {"rule": [], "judgment": []}
     for gid, info in sorted(load_guidelines(ctx.root)[0].items()):
         if overlaps(info["scope"], scope):
             for st in info["statements"]:
@@ -711,27 +734,31 @@ def guidelines_report(ctx):
     return problems
 
 
-@check("build.guidelines")
+@check("build.guidelines", gh=True)
 def build_guidelines(ctx):
-    """--arg scope=<csv of the ticket's scope terms>: see `guidelines_report`."""
-    ctx.need("scope")
-    return guidelines_report(ctx)
+    """--arg ticket=N (its stored scope terms; `--arg scope=<csv>` only when the ticket stores none, see `build_scope`): see `guidelines_report`."""
+    terms, _, problems = build_scope(ctx)
+    if not terms:
+        ctx.need("scope")  # nothing stored in the ticket, nothing supplied
+    return guidelines_report(ctx, terms) + [p for p in problems if "scope" in p["missing"]]
 
 
-@check("build.check")
+@check("build.check", gh=True)
 def build_check(ctx):
-    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
+    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs (fallback only), criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
     The diff is computed here from git against `base`; `results.diff_paths` is a fallback only when git cannot answer. A test reference names an existing file, and the name after `::` appears in it.
     The project's `commands.test`, `commands.rules` and `commands.mutation` (`mutants-survived`) and `commands.coverage` (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; one that is not configured keeps the supplied value.
-    [--arg scope=<csv of the ticket's scope terms>]: adds `guideline-rule-unconfigured` (see `build.guidelines`)."""
+    --arg ticket=N: the scope terms (`guideline-rule-unconfigured`, see `build.guidelines`) and the path globs the diff must stay within are those stored in the ticket body; the dev's `scope_globs` and
+    `--arg scope=<csv>` serve only for what the ticket does not store (`scope-not-stored`, `info`); the ticket's globs win over a wider dev list."""
     res = jsonarg(ctx, "results")
     problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")))
     supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
     problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("hypotheses_declared", "hypotheses-undeclared"),))
-    if "scope" in ctx.args:
-        problems += [p for p in guidelines_report(ctx) if p["code"] == "guideline-rule-unconfigured"]
+    terms, globs, scope_problems = build_scope(ctx, res)
+    problems += scope_problems
+    if terms:
+        problems += [p for p in guidelines_report(ctx, terms) if p["code"] == "guideline-rule-unconfigured"]
     from fnmatch import fnmatch
-    globs = res.get("scope_globs", [])
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
     if diff is None:
         diff = res.get("diff_paths", [])

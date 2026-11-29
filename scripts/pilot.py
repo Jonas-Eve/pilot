@@ -381,6 +381,10 @@ PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
 FLAGS = ("on-hold",)
 LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
+def split_csv(text):
+    return [x.strip() for x in text.split(",") if x.strip()]
+
+
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
 PROTO_MAX_BYTES = 1_000_000   # one mockup, all parts together
@@ -2052,9 +2056,10 @@ class Machine:
         return {"ok": True, "run": number, "result": result, "event": self._run_event(number, record, "end")}
 
     # ---- tickets: the two human closings, and the statuses derived from the children --------------------------
-    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=()):
+    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=(), scope=(), globs=()):
         """Create an epic, story or task as a GitHub issue (a story points to its entries in its body; nothing is copied), under `parent`
-        as a native sub-issue. The status must exist for the level."""
+        as a native sub-issue. The status must exist for the level. `scope` (vocabulary terms) and `globs` (paths the build may change) are stored
+        in the body as `Scope:` / `Globs:` lines (`pilot_checks.scope_lines`): the build reads its scope from them."""
         if kind is None and parent:  # a task defaults to its parent's type
             raw_parent = self.gh.get_issue(parent)
             kind = next((l[5:] for l in sorted(normalize(raw_parent)["labels"]) if l in ("type:feature", "type:tech")), None) if raw_parent else None
@@ -2063,11 +2068,21 @@ class Machine:
         if status not in LEVEL_STATUSES[level]:
             raise Refused({"ok": False, "reason": "status-not-for-level", "level": level, "allowed": list(LEVEL_STATUSES[level])})
         names = [f"level:{level}", f"type:{kind}", f"status:{status}", *labels] + ([f"priority:{priority}"] if priority else [])
+        body = "\n".join(x for x in (body, pilot_checks.scope_lines(scope, globs)) if x)
         made = self.gh.create_issue(title, body, names, [])
         if parent:
             self.gh.add_sub_issue(parent, made["id"])
         issue = normalize(made)
         return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created")}
+
+    def ticket_scope(self, number, scope, globs):
+        """Store a scope and globs in an existing ticket's body (the lines `ticket create` writes), replacing the ones it already holds: an unsplit story at planning."""
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        kept = pilot_checks.SCOPE_LINE_RE.sub("", raw.get("body") or "").rstrip()
+        self.gh.patch_issue(number, {"body": "\n".join(x for x in (kept, pilot_checks.scope_lines(scope, globs)) if x)})
+        return {"ok": True, "issue": number, "scope": list(scope), "globs": list(globs)}
 
     def ticket_merged(self, number):
         """A ticket whose PR merged: `merged` and unassigned (the Recette takes unassigned tickets only), a ticket still `building` or `reviewing`,
@@ -3595,6 +3610,12 @@ def build_parser():
     w.add_argument("--parent", type=int)
     w.add_argument("--priority", choices=["P0", "P1", "P2"])
     w.add_argument("--label", action="append", default=[], help="express, fix, gap, auto-merge")
+    w.add_argument("--scope", default="", help="csv of the ticket's scope terms, stored in the body for the build")
+    w.add_argument("--globs", default="", help="csv of the path globs the build may change, stored in the body")
+    w = ts.add_parser("scope", parents=[common], help="store a scope and globs in an existing ticket's body")
+    w.add_argument("issue", type=int)
+    w.add_argument("--scope", default="")
+    w.add_argument("--globs", default="")
     for name in ("close-forming", "drop", "merged"):
         w = ts.add_parser(name, parents=[common])
         w.add_argument("issue", type=int)
@@ -3992,7 +4013,10 @@ def run(args, gh):
         return machine.set(args.issue, args.status, assign, args.add, args.remove, args.close, args.pr)
     if args.cmd == "ticket":
         if args.ticket_cmd == "create":
-            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label)
+            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label,
+                                         split_csv(args.scope), split_csv(args.globs))
+        if args.ticket_cmd == "scope":
+            return machine.ticket_scope(args.issue, split_csv(args.scope), split_csv(args.globs))
         if args.ticket_cmd == "merged":
             return machine.ticket_merged(args.issue)
         return machine.ticket_close_forming(args.issue, drop=args.ticket_cmd == "drop")

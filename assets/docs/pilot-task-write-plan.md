@@ -20,7 +20,7 @@ Tech lead:
   fit: not verifiable alone, not mergeable alone, or larger than one context reads (scope, ADRs, criteria). Measure with the code structure; say which test failed.
 - A task may carry a `type`, `feature` or `tech`; absent, it is its story's: `tech` only for what the story needs as a technical base (a migration, a refactor, an infrastructure piece). Order tickets only with `depends`; a `tech` task need not come first.
 - `auto_merge: true` only when a wrong merge is cheap to undo (no data, security or interface change): the build then merges without its final human gate. Default: absent.
-- Each criterion appears in exactly one ticket; each ticket lists the decisions it applies (`decisions`) and its `reads`; `scope` uses vocabulary terms.
+- Each criterion appears in exactly one ticket; each ticket lists the decisions it applies (`decisions`) and its `reads`; `scope` uses vocabulary terms; `globs` (optional, the techlead's) lists the path globs the build may change, the diff check's bound.
 - Every task carries at least one criterion whose `by` is not `judgment`. Two tasks whose scopes overlap are linked by `depends`; dependencies never cycle.
 - Where the split puts the same files in two tasks, merge them or order them; never leave both parallel.
 - Challenge the architect's decisions against the real code: a decision the code contradicts is returned to the architect as a defect with the path, not rewritten.

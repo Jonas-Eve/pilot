@@ -130,6 +130,8 @@ class FakeGh:
             target["assignees"] = [{"login": a} for a in body["assignees"]]
         if "state" in body:
             target["state"] = body["state"]
+        if "body" in body:
+            target["body"] = body["body"]
         self.calls.append(("patch", number, body))
         if self.after_patch:
             self.after_patch(self)
@@ -3945,6 +3947,18 @@ class TicketTests(unittest.TestCase):
             with self.assertRaises(pilot.Refused):
                 m.ticket_create(level, "tech", "x", "", status)
 
+    def test_a_tickets_scope_and_globs_are_stored_in_its_body_and_read_back(self):
+        m, gh = machine([ticket(1, status="planning", level="story")])
+        out = m.ticket_create("task", "tech", "x", "Entries: f", "ready", scope=["search", "export"], globs=["web/*", "api/x.py"])
+        body = gh.store[out["issue"]]["body"]
+        self.assertEqual(pilot_checks.ticket_scope(body), {"scope": ["search", "export"], "globs": ["web/*", "api/x.py"]})
+        self.assertTrue(body.startswith("Entries: f\n"))
+        self.assertEqual(pilot_checks.ticket_scope(gh.store[m.ticket_create("task", "tech", "y", "b", "ready")["issue"]]["body"]), {})
+        m.ticket_scope(out["issue"], ["search"], [])  # replaced, not appended
+        self.assertEqual(pilot_checks.ticket_scope(gh.store[out["issue"]]["body"]), {"scope": ["search"]})
+        self.assertEqual(gh.store[out["issue"]]["body"].count("Scope:"), 1)
+        self.assertEqual(gh.store[out["issue"]]["body"].count("Globs:"), 0)
+
     def test_a_merged_pr_moves_its_ticket_and_derives_the_parent(self):
         m, gh = machine([ticket(1, status="planned"), ticket(2, status="reviewing", level="task"), ticket(3, status="merged", level="task"),
                          ticket(4, status="ready")], subs={1: [2, 3]})
@@ -4724,7 +4738,7 @@ class ChecksTests(unittest.TestCase):
     def run_check(self, cid, **args):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
-        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] != "diff-from-supplied-paths"]  # the info note: the tests have no git base
+        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] not in ("diff-from-supplied-paths", "scope-not-stored")]  # the info notes: no git base, no ticket
 
     def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
         """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
@@ -4885,7 +4899,7 @@ class ChecksTests(unittest.TestCase):
         good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True}
         self.write("r.json", {**good, **(results or {})})
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", **args}, self.root)
-        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
+        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] not in ("diff-from-supplied-paths", "scope-not-stored")]
 
     def test_build_check_runs_the_projects_test_and_rules_commands_itself(self):
         self.commands(test="echo boom >&2; exit 3", rules="exit 0")
@@ -4954,7 +4968,7 @@ class ChecksTests(unittest.TestCase):
         self.commands(rules="exit 0")
         ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
         found = {p["code"]: p for p in pilot_checks.CHECKS["build.guidelines"](ctx)}
-        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge"])
+        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge", "scope-not-stored"])  # `scope` supplied, none stored
         self.assertEqual(found["guidelines-by-rule"]["statements"], ["layers#E1", "naming#E2"])
         self.assertEqual(found["guidelines-to-judge"]["statements"], [{"id": "naming#E1", "says": "names are plain"}])
         self.assertTrue(all(p["info"] for p in found.values()))
@@ -4968,6 +4982,27 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.build_codes(), [])  # without a scope, build.check asks nothing about guidelines
         self.commands(rules="exit 0")
         self.assertEqual(self.build_codes(scope="search"), [])
+
+    def test_the_build_reads_its_scope_from_the_ticket(self):
+        body = {"body": "Entries: f\nScope: search\nGlobs: web/*, t.js"}
+        self.guideline("naming", "search", [("no console log", "rule")])
+        self.guideline("other", "export", [("no console log", "rule")])
+        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "diff_paths": ["web/a.js", "api/x.py"],
+                              "scope_globs": ["web/*", "api/*"]})  # the dev's list is wider than the ticket's
+
+        def found(ticket_body, **args):
+            ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", "ticket": "7", **args}, self.root)
+            ctx.ticket = lambda n: {"body": ticket_body}
+            return [(p["code"], p.get("path") or p.get("missing")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
+        self.assertEqual(found(body["body"], scope="export"), [("guideline-rule-unconfigured", None), ("outside-scope", "api/x.py")])  # the ticket's terms and globs win
+        self.assertEqual(found("Entries: f"), [("scope-not-stored", ["scope", "globs"])])  # fallback on the dev's globs
+        self.assertEqual(found("Scope: search", scope="export"), [("scope-not-stored", ["globs"]), ("guideline-rule-unconfigured", None)])
+        ctx = pilot_checks.Ctx({"ticket": "7"}, self.root)
+        ctx.ticket = lambda n: body
+        self.assertEqual([p["statements"] for p in pilot_checks.CHECKS["build.guidelines"](ctx) if p["code"] == "guidelines-by-rule"], [["naming#E1"]])
+        ctx.ticket = lambda n: {"body": "none"}
+        with self.assertRaises(KeyError):
+            pilot_checks.CHECKS["build.guidelines"](ctx)
 
     def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
         self.write("t.js", "test('keeps the filter', () => {})")
@@ -5003,11 +5038,11 @@ class ChecksTests(unittest.TestCase):
                               "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
         self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
-        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py")])
         ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
         self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
         self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so
