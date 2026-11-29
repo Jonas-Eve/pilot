@@ -171,11 +171,15 @@
   ],
   "judge_questions": [
    {
-    "q": "Is each provisional criterion observable?",
+    "q": "Is each provisional criterion (the entry's, or the ADR's `Criteria` section when there is no entry) observable?",
     "fail_on": "no"
    },
    {
     "q": "Is the log's reason distinct from the decision?",
+    "fail_on": "no"
+   },
+   {
+    "q": "Does each decision respect every guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`), and is every `waives` reason true for its change?",
     "fail_on": "no"
    }
   ],
@@ -191,12 +195,16 @@
    [
     "LOG",
     "Log line, if any"
+   ],
+   [
+    "ADR",
+    "Provisional ADR: its decisions, guideline statements and, with no entry, its criteria"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: is each provisional criterion observable? is the log's reason distinct from the decision?"
+    "Yes or no: is each provisional criterion observable? is the log's reason distinct from the decision? does decision Dn respect each statement En it applies, and is each waiver's reason true?"
    ]
   ],
   "gate_in": [
@@ -248,7 +256,8 @@
     "label": "wording",
     "to": "write"
    }
-  ]
+  ],
+  "judge_actor": "AI, three fixed questions, citation required"
  },
  "patch": {
   "start": {
@@ -322,7 +331,7 @@
    "id": "lock",
    "kind": "check",
    "title": "Ticket",
-   "actor": "Script",
+   "actor": "Skill",
    "check": "express.lock",
    "action": true,
    "in": [
@@ -334,11 +343,11 @@
    "out": [
     [
      "TICKET",
-     "Created by script, labelled express, at status ready, priority set: criteria, ADR, scope, hypotheses. No splitting: a single story, whatever the size"
+     "Created by the skill, labelled express, at status ready, priority set: criteria, ADR, scope, hypotheses. No splitting: a single story, whatever the size"
     ],
     [
      "TICKET",
-     "Catch-up: an item created in Need or Plan to confirm, correct or replace the provisional, with a deadline and an alert at expiry"
+     "Catch-up: an item created by the skill in Plan to confirm, correct or replace the provisional, with a deadline in its body"
     ]
    ],
    "on_fail": {
@@ -406,7 +415,7 @@
    ],
    [
     "Provisional, then catch-up",
-    "A criterion or ADR written in express carries status provisional, visible as such. The catch-up is created by script with a deadline, and its alert fires at expiry."
+    "A criterion or ADR written in express carries status provisional, visible as such. The skill creates the catch-up with a deadline in its body."
    ],
    [
     "What the express never bypasses",

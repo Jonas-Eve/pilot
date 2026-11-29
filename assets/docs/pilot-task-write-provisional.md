@@ -1,6 +1,6 @@
 # PILOT task — Write the provisional documentation of an express
 
-Injected by the `write` step of the express workflow into `pilot-pm` (criteria and journal) and, only when a technical decision is taken, `pilot-architect` (the ADR),
+Injected by the `write` step of the express workflow into `pilot-pm` (criteria and journal, only when the need has a behavior) and `pilot-architect` (always: the ADR and the one-story plan),
 one `Agent` call per persona. The change ships before its documentation is validated; everything you write is provisional. The human who asks is a tech: the need and the technique are written and verified together.
 
 You receive the express intention (the fix or the small change), the audit's delta, the proposed scope and, on later turns, the human's answer.

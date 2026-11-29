@@ -4666,6 +4666,15 @@ class JudgeTests(unittest.TestCase):
         codes = {p["code"] for p in pilot.judge_check(wfs, "build.judge", rows)["problems"]}
         self.assertEqual(codes, {"passes-disagree", "no-quote", "answer-not-yes-or-no"})
 
+    def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
+        wfs = pilot.load_workflows()
+        step = next(s for s in wfs["express"]["steps"] if s.get("judge") == "express.judge")
+        self.assertEqual(len(step["questions"]), 3)
+        self.assertIn("ADR", [i[0] for i in step["in"]])
+        self.assertIn("three", step["actor"])
+        row = [{"q": i, "answer": "yes", "quote": "x"} for i in range(3)]
+        self.assertTrue(pilot.judge_check(wfs, "express.judge", [row, row])["passed"])
+
     def test_a_question_that_applies_only_sometimes_may_stay_unanswered(self):
         wfs = pilot.load_workflows()
         n = len(next(s for s in wfs["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
