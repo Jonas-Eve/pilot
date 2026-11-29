@@ -4572,7 +4572,7 @@ class DoctorStateKeysTests(unittest.TestCase):
                      pr(6, "unreadable", 6), {"number": 7, "body": "", "merged_at": None, "base": {"ref": "main"}}, pr(8, "Closes #3", 8)]
         gh.files = {2: ["api/x.py"], 3: ["README.md", "docs/a.txt"], 4: ["wiki/f.md", "architecture/adr/1.md"], 5: ["api/y.py"]}
         self.assertEqual(m.unticketed_merges("main"), [2, 6])  # 1 and 8 name a ticket, 3 and 4 are documentation, 5 is another branch, 7 is not merged
-        self.assertEqual(m.unticketed_merges("main", limit=1), [6])  # the newest candidates only
+        self.assertEqual(m.unticketed_merges("main", limit=2), [6])  # the window is the 2 newest merged (8, ticketed, and 6): a ticketed PR counts toward it
         self.assertEqual(m.unticketed_merges(None), [2, 5, 6])
         got = m.doctor(modules={})
         note = next(c for c in got["checks"] if c["name"] == "unticketed-merges")

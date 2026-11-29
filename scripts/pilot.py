@@ -1062,14 +1062,15 @@ class Machine:
 
     # ---- preflight -----------------------------------------------------------------------
     def unticketed_merges(self, default_branch=None, limit=UNTICKETED_LIMIT):
-        """The last `limit` PRs merged into the default branch with no `Ticket: #N` line and that change more than documentation (`DOC_PATHS`):
-        code that reached the default branch outside the workflow. A PR whose files cannot be read is listed."""
-        merged = sorted((pr for pr in self.gh.closed_pulls() if pr.get("merged_at") and not TICKET_RE.search(pr.get("body") or "")
-                         and not LEGACY_CLOSE_RE.search(pr.get("body") or "")
+        """Among the last `limit` PRs merged into the default branch (ticketed ones count toward the window), those with no `Ticket: #N` line that
+        change more than documentation (`DOC_PATHS`): code that reached the default branch outside the workflow. A PR whose files cannot be read is listed."""
+        merged = sorted((pr for pr in self.gh.closed_pulls() if pr.get("merged_at")
                          and (not default_branch or (pr.get("base") or {}).get("ref", default_branch) == default_branch)),
                         key=lambda pr: pr["merged_at"], reverse=True)[:limit]
         found = []
         for pr in merged:
+            if TICKET_RE.search(pr.get("body") or "") or LEGACY_CLOSE_RE.search(pr.get("body") or ""):
+                continue
             try:
                 files = self.gh.pull_files(pr["number"])
             except (GhError, ValueError):
