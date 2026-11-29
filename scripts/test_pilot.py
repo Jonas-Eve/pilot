@@ -1829,7 +1829,6 @@ class RunTests(unittest.TestCase):
         self.assertEqual((shown["state"], shown["current"]["id"]), ("waiting-human", "start"))  # a human step: the run waits there
         self.assertEqual((shown["awaiting"], out["waiting"]), ({"kind": "input", "step": "start"},) * 2)
         self.assertEqual((out["event"]["state"], out["event"]["awaiting"]), ("waiting-human", {"kind": "input", "step": "start"}))
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         self.assertEqual(m.run_advance(n, "ok")["state"], "running")  # the human's result: the run leaves the wait
         self.assertNotIn("awaiting", m.run_show(n))
 
@@ -2016,7 +2015,6 @@ class RunQuestionTests(unittest.TestCase):
         out = m.run_advance(n, "blocked", question="Which currency rounding?")
         self.assertEqual((out["state"], out["step"]["id"], out["signal"]), ("waiting-human", "ask", True))
         self.assertEqual(out["checkpoint"], "nothing-to-park")  # no repository here: the engine saves nothing and says so
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         self.assertEqual(out["waiting"], {"kind": "question", "step": "ask", "from": "implement", "text": "Which currency rounding?"})
         shown = m.run_show(n)
         self.assertEqual((shown["state"], shown["step"]), ("waiting-human", "ask"))
@@ -2068,7 +2066,6 @@ class RunQuestionTests(unittest.TestCase):
             out = m.run_resume(n)
             self.assertEqual(out["state"], "waiting-human")
             self.assertEqual(out["ask_human"], {"kind": "question", "step": "ask", "text": "Which rounding?"})
-            self.assertEqual(out["session"]["state"], "waiting")
             with self.assertRaises(pilot.Refused) as caught:
                 m.run_advance(n, "ok")
             self.assertEqual(caught.exception.payload["reason"], "question-open")
@@ -2627,7 +2624,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual(s2.cli("resolve", "build", 1, "--resume")["action"], "resume-orphaned")  # the run's own flag is no obstacle to `--resume`
         self.assertTrue(s2.cli("claim", "build", 1, "--mode", "resume-orphaned")["claimed"])
         asked = s2.asked("question", 1, "ask")  # a resume is not refused: it shows the question to the human present
-        self.assertEqual((asked["ask_human"]["text"], asked["session"]["state"]), (shown["question"]["text"], "waiting"))
+        self.assertEqual((asked["ask_human"]["text"],), (shown["question"]["text"],))
         self.assertEqual((asked["restore"], asked["branch"]), (f"python3 .pilot/pilot.py run restore {n}", f"pilot-run/{n}"))
         s2.refused("question-open", "advance", n, "--result", "ok")  # nothing moves until the answer
 
@@ -3103,11 +3100,11 @@ class SessionTests(unittest.TestCase):
         m, gh = self.mk(env={**self.REMOTE, "CLAUDE_CODE_USER_EMAIL": "a@b.c", "CLAUDE_CODE_ORGANIZATION_UUID": "org-1"})
         out = m.run_start("build", 1)
         session = m._run_comment(1)[1]["session"]
-        self.assertEqual(set(session), {"kind", "who", "id", "url", "started", "state", "token"})
-        self.assertEqual((session["kind"], session["who"], session["id"], session["url"], session["state"]),
-                         ("session", "alice", "cse_abc123", "https://claude.ai/code/session_abc123", "active"))
+        self.assertEqual(set(session), {"kind", "who", "id", "url", "started", "token"})
+        self.assertEqual((session["kind"], session["who"], session["id"], session["url"]),
+                         ("session", "alice", "cse_abc123", "https://claude.ai/code/session_abc123"))
         self.assertNotIn("a@b.c", json.dumps(m._run_comment(1)[1]))
-        self.assertEqual(out["event"]["session"], {k: session[k] for k in ("kind", "who", "url", "state")})
+        self.assertEqual(out["event"]["session"], {k: session[k] for k in ("kind", "who", "url", "started")})
         self.assertNotIn("token", out["event"]["session"])
 
     def test_ci_has_its_actor_and_the_runs_url_and_explicit_flags_win(self):
@@ -3126,16 +3123,13 @@ class SessionTests(unittest.TestCase):
         started = m._run_comment(n)[1]["session"]["started"]
         m.run_advance(n, "ok")
         s = m._run_comment(n)[1]["session"]
-        self.assertEqual((s["state"], s["started"], "last_seen" in s), ("active", started, False))  # nothing but the state moves
+        self.assertEqual((s["started"], "state" in s, "last_seen" in s), (started, False, False))  # nothing moves it but a resume
         m.run_note(n, assumption="- a | question: b | default: c")
-        self.assertNotIn("last_seen", m._run_comment(n)[1]["session"])
         out = m.run_advance(n, "blocked", question="Which?")
-        self.assertEqual((out["event"]["session"]["state"], out["event"]["state"]), ("waiting", "waiting-human"))
+        self.assertEqual(out["event"]["state"], "waiting-human")
         m.run_answer(n, "A")
         m.run_advance(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "active")
         m.run_end(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
 
     def test_an_answer_records_who_answered_and_does_not_take_the_run(self):
         m, gh = self.mk()
@@ -3146,7 +3140,7 @@ class SessionTests(unittest.TestCase):
         out = m.run_answer(n, "A")
         record = m._run_comment(n)[1]
         self.assertEqual((record["state"], out["state"]), ("answered", "answered"))
-        self.assertEqual((record["session"]["id"], record["session"]["who"], record["session"]["state"]), ("cse_abc123", "alice", "waiting"))
+        self.assertEqual((record["session"]["id"], record["session"]["who"]), ("cse_abc123", "alice"))
         self.assertEqual(record["session"]["answered_by"]["who"], "bob")
         self.assertEqual(out["event"]["session"]["answered_by"], "bob")
         self.assertEqual(out["event"]["state"], "answered")
@@ -3190,7 +3184,6 @@ class SessionTests(unittest.TestCase):
         self.as_session(m, dict(self.REMOTE), me="alice")  # the first one comes back
         self.assertEqual(m.run_resume(n)["state"], "running")
         m.run_end(n, "ok")
-        self.assertEqual(m._run_comment(n)[1]["session"]["state"], "ended")
 
     def test_a_waiting_run_resumed_by_another_session_registers_it_and_shows_the_question(self):
         m, gh = self.mk()
@@ -3199,7 +3192,7 @@ class SessionTests(unittest.TestCase):
         m.run_advance(n, "blocked", question="Which?")  # the session waits for its human
         self.as_session(m, {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_second"}, me="bob")
         out = m.run_resume(n)
-        self.assertEqual((out["state"], out["ask_human"]["kind"], out["session"]["who"], out["session"]["state"]), ("waiting-human", "question", "bob", "waiting"))
+        self.assertEqual((out["state"], out["ask_human"]["kind"], out["session"]["who"]), ("waiting-human", "question", "bob"))
 
     def test_the_session_thresholds_are_gone(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3285,7 +3278,6 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((out["state"], out["step"]["id"]), ("running", "audit"))
         out = m.run_advance(n, "ok")  # challenge: a discussion (the runner skips it when the delta is empty)
         self.assertEqual((out["state"], out["waiting"]), ("waiting-human", {"kind": "discussion", "step": "challenge"}))
-        self.assertEqual(out["event"]["session"]["state"], "waiting")
         again = m.run_resume(n)
         self.assertEqual(again["ask_human"], {"kind": "discussion", "step": "challenge"})
         self.assertEqual(m.run_advance(n, "skip")["state"], "running")  # a skipped optional step is not a wait
@@ -3372,7 +3364,6 @@ class WaitConditionTests(unittest.TestCase):
         self.assertNotIn("step", out)
         self.assertEqual(out["event"]["reason"], "design-system-missing")
         self.assertEqual((self.m.run_show(n)["state"], self.m.run_show(n)["step"]), ("waiting", "wait-design-system"))
-        self.assertEqual(self.m._run_comment(n)[1]["session"]["state"], "waiting")
         again = self.m.run_advance(n, "ok")  # the runner cannot skip it: the engine evaluates
         self.assertEqual((again["state"], again["waiting"]["reason"]), ("waiting", "design-system-missing"))
         self.assertEqual([h["step"] for h in self.m._run_comment(n)[1]["history"]].count("wait-design-system"), 0)

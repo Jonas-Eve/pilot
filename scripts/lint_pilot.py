@@ -300,6 +300,25 @@ class Linter:
             if self.SESSION_KIND_READ.search(line):
                 self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
 
+    SIGNAL_READERS = {"_set_signal", "migrate_labels"}
+
+    def check_needs_human_is_a_signal(self):
+        """`needs-human` mirrors a waiting run on GitHub: no decision of `pilot.py` or `pilot_checks.py` reads it, only the signal helper
+        (which writes it) and the label migration (a flag with no run record goes to `legacy`) name it in code."""
+        import ast
+        for name in ("pilot.py", "pilot_checks.py"):
+            path = self.root / "scripts" / name
+            if not path.exists():
+                continue
+            tree = ast.parse(path.read_text())
+            for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+                if fn.name in self.SIGNAL_READERS:
+                    continue
+                doc = ast.get_docstring(fn, clean=False)
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str) and "needs-human" in node.value and node.value != doc:
+                        self.add("error", "needs-human", path, f"line {node.lineno}, in `{fn.name}`: `needs-human` is a signal, no decision may name it (only `_set_signal` and `migrate_labels`)")
+
     def check_workflow_graph(self):
         for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
             self.add("error", "workflow-graph", f"assets/workflows/{wid}.json" if wid else "assets/workflows", f"[{code}] {step}: {msg}")
@@ -463,6 +482,7 @@ class Linter:
         self.check_argument_hints(skills)
         self.check_templates()
         self.check_engine_is_mode_independent()
+        self.check_needs_human_is_a_signal()
         self.check_sizes(skills, agents, docs)
         self.check_claude_md(skills)
         return self.findings

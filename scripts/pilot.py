@@ -10,7 +10,6 @@
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py flag|unflag <issue> --comment TEXT           # needs-human and its mandatory comment
   pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, the merge workflow's call
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green
@@ -382,7 +381,7 @@ LABELS = {
     "status:merged": ("0E8A16", "PILOT: merged on main, waits for the Recette"),
     "status:done": ("0E8A16", "PILOT: the Recette passed"),
     "status:wont-do": ("E4E669", "PILOT: decided not to build it"),
-    "needs-human": ("B60205", "PILOT: an open question for a human (a signal: the answer is given in a session); status: stays where it was"),
+    "needs-human": ("B60205", "PILOT: a run waits for a human (a GitHub-side signal mirroring its record: the answer is given in a session)"),
     "on-hold": ("C2C2C2", "PILOT: deliberately paused; in no pool"),
     "can-resume": ("0E8A16", "PILOT: a human's signal that an interrupted run is safe to continue"),
     "express": ("D93F0B", "PILOT: made by the express workflow; provisional documents await their catch-up"),
@@ -393,7 +392,7 @@ LABELS = {
 
 PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
-FLAGS = ("needs-human", "on-hold")
+FLAGS = ("on-hold",)
 LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
@@ -696,9 +695,8 @@ class GhClient:
 
 def stage_history(events, labels):
     """What the dashboard's work view needs of a ticket's label events: `h`, the statuses it went through
-    with the time it entered each (`[[status, at], ...]`, a repeated status dropped), and `nh`, since when
-    `needs-human` stands (only while the ticket carries it)."""
-    history, flagged = [], ""
+    with the time it entered each (`[[status, at], ...]`, a repeated status dropped)."""
+    history = []
     for e in sorted(events, key=lambda e: str(e.get("created_at", ""))):
         name = str((e.get("label") or {}).get("name", ""))
         at = str(e.get("created_at", ""))
@@ -706,15 +704,11 @@ def stage_history(events, labels):
             status = name[len("status:"):]
             if not history or history[-1][0] != status:
                 history.append([status, at])
-        elif name == "needs-human":
-            flagged = at if e.get("event") == "labeled" else ""
     out = {}
     current = next((l[len("status:"):] for l in labels if l.startswith("status:")), "")
     if not history or history[-1][0] != current:  # a history that does not end on the current status is incomplete (events cap): nothing of it is trusted
         return out
     out["h"] = history
-    if flagged and "needs-human" in labels:
-        out["nh"] = flagged
     return out
 
 
@@ -982,18 +976,7 @@ class Machine:
 
     def resolve(self, phase, number, resume=False):
         self._cfg(phase)
-        raw = self.gh.get_issue(number)
-        if resume and raw is not None and self._own_flag(number):  # `--resume` of a run that waits on its question: its own flag is no obstacle
-            raw = {**raw, "labels": [l for l in raw.get("labels", []) if (l.get("name") if isinstance(l, dict) else l) != "needs-human"]}
-        return self.resolve_raw(phase, number, resume, raw)
-
-    def _own_flag(self, number):
-        """True when the `needs-human` on this ticket is its run's own: the run waits on a question or an escalation."""
-        try:
-            _cid, record = self._run_comment(number)
-        except (Refused, GhError, ValueError):
-            return False
-        return (self.awaiting(record) or {}).get("kind") in ("question", "escalation")
+        return self.resolve_raw(phase, number, resume, self.gh.get_issue(number))
 
     def resolve_raw(self, phase, number, resume, raw):
         return self._resolve(phase, number, resume, raw)
@@ -1203,6 +1186,9 @@ class Machine:
             return None
         cut = lambda s: str(s or "")[:RUN_TEXT_MAX]
         row = {"n": number, "workflow": record.get("workflow"), "step": record.get("step"), "state": record["state"]}
+        history = record.get("history") or []
+        if history and history[-1].get("at"):
+            row["at"] = history[-1]["at"]  # when the run last moved: "waiting since"
         asked = (record.get("question") or {}).get("text")
         awaiting = Machine.awaiting(record)
         if awaiting:
@@ -1302,8 +1288,6 @@ class Machine:
         else:
             refuse("unknown-mode")
         flags = {f for f in FLAGS if f in labels}
-        if mode == "resume-orphaned" and "needs-human" in flags and self._own_flag(number):
-            flags.discard("needs-human")  # the run's own flag stays until its question is answered or its escalation is lifted
         if flags:
             refuse("flagged", flags=sorted(flags))
         labels.discard("can-resume")
@@ -1390,27 +1374,20 @@ class Machine:
             files.append(path)
         return {"ok": True, "issue": number, "parts": len(parts), "bytes": size, "files": files}
 
-    def flag(self, number, comment):
-        if not comment.strip():
-            raise Refused({"ok": False, "reason": "comment-required"})
-        raw = self.gh.get_issue(number)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        labels = normalize(raw)["labels"]
-        self.gh.post_comment(number, comment)  # comment first: a flag never exists without one
-        after = self._write(number, labels | {"needs-human"})
-        return {"ok": True, "issue": number, "flagged": True, "event": self._event(after, "flag")}
-
-    def unflag(self, number, comment):
-        if not comment.strip():
-            raise Refused({"ok": False, "reason": "comment-required"})
-        raw = self.gh.get_issue(number)
-        if raw is None:
-            raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        labels = normalize(raw)["labels"]
-        self.gh.post_comment(number, comment)  # the resolution is always on the record first
-        after = self._write(number, labels - {"needs-human"})
-        return {"ok": True, "issue": number, "flagged": False, "event": self._event(after, "unflag")}
+    def _set_signal(self, number, on, comment=None):
+        """The `needs-human` label, a GitHub-side signal mirroring a run that waits for a human; nothing reads it back. Best effort:
+        the run record is the truth, so a failure never fails a call. True when it went through (the comment, if any, first)."""
+        try:
+            raw = self.gh.get_issue(number)
+            if raw is None:
+                return False
+            labels = normalize(raw)["labels"]
+            if on and comment:
+                self.gh.post_comment(number, comment)
+            self._write(number, (labels | {"needs-human"}) if on else (labels - {"needs-human"}))
+            return True
+        except (Refused, GhError, ValueError):
+            return False
 
     # ---- runs: one JSON comment on the run's issue, advanced by the workflow's own data -------------------------
     RUN_MARK = "<!-- pilot:run -->"
@@ -1431,6 +1408,7 @@ class Machine:
         return found["id"], json.loads(body.removeprefix("```json").removesuffix("```").strip())
 
     def _run_write(self, number, comment_id, record):
+        self._sync_signal(number, record)
         text = self.RUN_MARK + "\n```json\n" + json.dumps(record, ensure_ascii=False, indent=1) + "\n```"
         if comment_id is None:
             self.gh.post_comment(number, text)
@@ -1630,7 +1608,6 @@ class Machine:
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
-        lift = record["state"] == "waiting-human" and not record.get("awaiting")  # an escalation: its signal is lifted unless it escalates again
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:
             record["history"][-1]["escalated"] = escalated
@@ -1702,9 +1679,9 @@ class Machine:
             self._enter(record, steps[target])
             if record.get("question"):
                 record["awaiting"] = {"kind": "question", "step": record["step"]}
-        return self._advance_out(number, cid, record, steps, cur, result, target, held, lift)
+        return self._advance_out(number, cid, record, steps, cur, result, target, held)
 
-    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None, lift=False):
+    def _advance_out(self, number, cid, record, steps, cur, result, target, held=None):
         """Write the run after an advance (session, checkpoint) and build the call's answer."""
         if held is not None:  # `target` is the index of the wait step the run holds at
             target = next(i for i, s in enumerate(steps) if s["id"] == held["step"])
@@ -1721,39 +1698,40 @@ class Machine:
         elif (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values() and target is not None:  # a human step: the run waits there
             out["step"] = self.step_out(record, steps[target])
             out["waiting"] = dict(record["awaiting"])
-        if lift and record["state"] != "waiting-human":
-            self._signal(number, record, False, "continued by a human")
         if record["state"] == "waiting-human" and not (record.get("awaiting") or {}).get("kind") in HUMAN_WAITS.values():
             if record.get("question"):
                 out["question"] = record["question"]
                 out["step"] = self.step_view(steps[target])
                 out["waiting"] = {"kind": "question", "step": record["step"], "from": cur["id"], "text": record["question"]["text"]}
-                out["signal"] = self._signal(number, record, True)
             else:
                 out["escalated"] = record["data"].get("escalated")
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
-                out["signal"] = self._signal(number, record, True)
         return out
 
-    def _signal(self, number, record, raised, answer=None):
-        """The `needs-human` label with its comment, as a visible signal of an open question (or its removal once answered).
-        Best effort: the record is the truth, so a failure to label never fails the call. True when it went through."""
-        try:
-            if raised and not record.get("question"):
-                e = record["data"].get("escalated") or {}
-                self.flag(number, f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
-                                  f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
-                                  f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
-            elif raised:
-                q = record["question"]
-                self.flag(number, f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
-                                  f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
-                                  f"and `run answer {number}` records the answer; the run resumes from its record.")
+    def _sync_signal(self, number, record):
+        """The signal follows the record: raised when the run waits for a human at a question, a gate or an escalation (with an explanatory
+        comment, the GitHub notification, for a question and an escalation only), removed when it does not. `record["signal"]` says
+        what was last mirrored, so a repeated call neither comments twice nor flaps the label; a failure is retried at the next write."""
+        was = self.awaiting(record)
+        want = was is not None and was["kind"] in ("question", "gate", "escalation")
+        if want == bool(record.get("signal")):
+            return
+        comment = None
+        if want and was["kind"] == "escalation":
+            e = record["data"].get("escalated") or {}
+            comment = (f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
+                       f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                       f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
+        elif want and was["kind"] == "question":
+            q = record["question"]
+            comment = (f"PILOT run {record['workflow']} waits at `{q['step']}`: {q['text']}\n\n"
+                       f"Answer in a session: `--resume {number}` of the workflow shows the question (`python3 .pilot/pilot.py run resume {number}`) "
+                       f"and `run answer {number}` records the answer; the run resumes from its record.")
+        if self._set_signal(number, want, comment):
+            if want:
+                record["signal"] = True
             else:
-                self.unflag(number, f"Answered, the run continues: {answer}")
-            return True
-        except (Refused, GhError):
-            return False
+                record.pop("signal", None)
 
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
@@ -1789,7 +1767,7 @@ class Machine:
             session["answered_by"] = {"who": None, "at": now_iso()}
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
-                "signal": self._signal(number, record, False, text.strip()), "event": self._run_event(number, record, "answer")}
+                "event": self._run_event(number, record, "answer")}
 
     def _save_work(self, number, record, step, always_push=True):
         """Save the working tree of a run: one commit on `pilot-run/<n>` (built from the whole working tree without touching the
@@ -1904,25 +1882,16 @@ class Machine:
     def run_resume(self, number, session_id=None, session_url=None):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
         session takes the run, refused (`session-race`) when another session wrote its own right after (whether the
-        session on the run is still alive is the skills' and the cockpit's check, not the engine's). A ticket carrying a `needs-human` that is not the run's own refuses.
+        session on the run is still alive is the skills' and the cockpit's check, not the engine's).
         A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
         returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
         A run held by a coded wait condition stays `waiting` with its reason until it is met."""
-        raw = self.gh.get_issue(number)
-        if raw is None:
+        if self.gh.get_issue(number) is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
-        issue = normalize(raw)
-        try:
-            cid, record = self._run_comment(number)
-        except Refused as err:
-            if err.payload.get("reason") != "no-run" or "needs-human" not in issue["labels"]:
-                raise
-            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        cid, record = self._run_comment(number)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
-        was = self.awaiting(record)  # a question and an escalation carry the run's own flag, a gate or an input does not
-        if "needs-human" in issue["labels"] and (was is None or was["kind"] in HUMAN_WAITS.values()):
-            raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
+        was = self.awaiting(record)
         fresh = self._new_session(session_id, session_url)
         steps = self._wf(record["workflow"])["steps"]
         index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
@@ -2088,8 +2057,8 @@ class Machine:
                     self._run_comment(raw["number"])
                 except Refused:
                     attention.append({"issue": raw["number"], "code": "flag-legacy",
-                                      "do": f"a flag with no run record: a human decides, then `pilot.py unflag {raw['number']} --comment …`, then restart with "
-                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign` (`set --status` does not clear the flag)"})
+                                      "do": f"a flag with no run record: a human decides, removes the `needs-human` label, then restarts with "
+                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign`"})
             for label in sorted(labels):
                 if label.startswith("status:"):
                     name = label[len("status:"):]
@@ -3533,10 +3502,6 @@ def build_parser():
     w = ws.add_parser("supersede", help="an accepted ADR is replaced by a new one")
     w.add_argument("new")
     w.add_argument("old")
-    for name in ("flag", "unflag"):
-        p = sub.add_parser(name)
-        p.add_argument("issue", type=int)
-        p.add_argument("--comment", required=True)
     return parser
 
 
@@ -3836,9 +3801,7 @@ def run(args, gh):
         if not args.verbose:
             report.pop("checks")
         return report
-    if args.cmd == "flag":
-        return machine.flag(args.issue, args.comment)
-    return machine.unflag(args.issue, args.comment)
+    raise SystemExit(f"unknown command {args.cmd}")
 
 
 def main(argv=None):

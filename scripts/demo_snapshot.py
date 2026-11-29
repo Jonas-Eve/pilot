@@ -111,10 +111,8 @@ def snapshot():
             row["k"] = k
         if pr:
             row["r"] = pr
-        if history(labels, hours):  # as `pilot.py snapshot`: no history, no flag time either
+        if history(labels, hours):  # as `pilot.py snapshot`: no history
             row["h"] = history(labels, hours)
-            if "needs-human" in labels:
-                row["nh"] = iso(hours)
         rows.append(row)
     rows.sort(key=lambda r: r["u"], reverse=True)
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
