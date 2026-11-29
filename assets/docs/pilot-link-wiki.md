@@ -26,7 +26,7 @@ pilot:
   those of `frame`; the persona, user-flow and vocabulary entries those of their own formats (`.pilot/formats.json`). The sections are never restated here, and the need workflow's checks validate them.
 - `pilot.tickets` lists the tickets that own the entry. Create an entry with `python3 .pilot/pilot.py wiki add <domain>/<id>.md --title … --description … --status … --ticket …`, change its
   frontmatter only with `wiki set`, remove one with `wiki remove` — never by hand: the script keeps the OKF `status` in step with `pilot.status` and the folder `index.md` files current
-  (`wiki reindex`).
+  (`wiki reindex`). `python3 .pilot/pilot.py wiki coverage <entry> [--previous-ref REF]` shows each Need sentence with its criteria (the need gate reads it).
 
 **Statuses.** The file holds stable statuses only: `proposed` (validated at the need workflow's first gate), `specified` (its story validated at the second gate), `implemented` (merged in code); the
 OKF `status` is `draft`, `draft`, `stable`; `provisional` is a document written by the express workflow, still open to change. An in-flight state (rework, building, reviewing, merged awaiting

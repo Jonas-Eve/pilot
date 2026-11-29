@@ -381,6 +381,15 @@ class Linter:
         if listed is not None and listed != set(subs):
             self.add("error", "run-call", "CLAUDE.md", f"lists the run commands {sorted(listed)} but `pilot.py run` has {sorted(subs)}")
 
+    def check_command_keys(self):
+        """The keys of `commands` (`COMMAND_KEYS` of pilot.py) are all named where they are listed: the runner doc, `pilot-init`, `pilot-update`."""
+        keys = load_pilot(self.root).COMMAND_KEYS
+        for rel in ("assets/docs/pilot-link-runner.md", ".claude/skills/pilot-init/SKILL.md", ".claude/skills/pilot-update/SKILL.md"):
+            text = (self.root / rel).read_text() if (self.root / rel).exists() else ""
+            absent = [k for k in keys if not re.search(rf"\b{k}\b", text)]
+            if absent:
+                self.add("error", "command-keys", rel, f"does not list the commands keys {absent} of pilot.py")
+
     def check_labels(self, files):
         mod = load_pilot(self.root)
         known = set(mod.required_labels())
@@ -501,6 +510,7 @@ class Linter:
         self.check_runner_asks_the_human(skills)
         self.check_labels(llm_read)
         self.check_commands(llm_read)
+        self.check_command_keys()
         self.check_run_calls(llm_read)
         mentions = llm_read + [p for p in (self.root / "CLAUDE.md", self.root / "README.md") if p.exists()]
         self.check_named_lists(skills, agents, mentions)

@@ -46,6 +46,8 @@ of the step, and `pilot.py run advance` decides the next step from the data. The
 - `scripts/lint_pilot.py` — maintainers' coherence linter, never copied into a project: doc references, orphan docs, the workflow data against the files it names (task docs, personas, a skill per workflow), persona duty lists derived from the
   workflows, label vocabulary and `pilot.py` commands cited against `pilot.py`, quoted section titles, counts in words, `argument-hint` flags, template markers, size of the LLM-read files. Runs in CI with `test_lint_pilot.py` and `test_pilot.py`
   (`.github/workflows/lint-pilot.yml`); run it after any edit of the families §3's cross-reference check names.
+- `scripts/seeded_defects.py` — maintainers' measurement harness, never copied: seeded defects built as fixtures and run through the code checks; prints which check caught each, or `none: needs agent/judge`
+  (`python3 scripts/seeded_defects.py`, tested in `test_pilot.py`). Protocol for the AI layers and the other process-quality notes: `docs/process-quality.md` (human-only, no agent reads it).
 - `.claude/settings.json` + `scripts/hooks/repo_hook.py` — maintainers' hooks, never copied: refuse an edit of a PILOT-owned copy, run `lint_pilot.py` after an edit of a file it covers, and refuse a PR creation while the diff
   touches what projects copy and no maintainer review of that exact diff returned `VERDICT: PASS` (`docs/maintainer-review.md`; why none ships to projects: `docs/hooks-findings.md`).
 

@@ -26,6 +26,10 @@
   "start_out": [
    [
     "TEXT",
+    "The request text as the human wrote it, or, for a prototype, a sent-back entry, a flow's candidate request or an uncovered report, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+   ],
+   [
+    "TEXT",
     "Need: who, problem, why, non-goals"
    ]
   ],
@@ -146,19 +150,15 @@
   "check_out": [
    [
     "REPORT",
-    "Schema, cited source exists, scope from the vocabulary, when / then / by, ambiguous words, each criterion tied to a sentence of the need, each proto parcours covered"
+    "Schema, cited source exists, scope from the vocabulary, when / then / by, ambiguous words, each criterion tied to a sentence of the need and each sentence of the need carried by a criterion, each proto parcours covered"
    ],
    [
     "REPORT",
     "Log: previous lines unchanged, a new line if an existing entry is modified, full format (date, originating need, decision, discarded alternative, reason)"
    ]
   ],
-  "judge_actor": "AI, four fixed questions, plus two if an existing entry is modified, citation required",
+  "judge_actor": "AI, three fixed questions, plus two if an existing entry is modified, citation required",
   "judge_questions": [
-   {
-    "q": "Is a sentence of the need uncarried?",
-    "fail_on": "yes"
-   },
    {
     "q": "Is a criterion unsupported by the need sentence it cites?",
     "fail_on": "yes"
@@ -199,7 +199,7 @@
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: a sentence of the need uncarried? a criterion unsupported by the need sentence it cites? a non-observable criterion? two criteria contradicting each other?"
+    "Yes or no: a criterion unsupported by the need sentence it cites? a non-observable criterion? two criteria contradicting each other?"
    ],
    [
     "REPORT",
@@ -214,7 +214,11 @@
    ],
    [
     "CRITERIA",
-    "Criteria"
+    "Coverage view, `pilot.py wiki coverage <entry> --previous-ref origin/main`: each sentence of the need with the criteria citing it, and what changed since main"
+   ],
+   [
+    "TEXT",
+    "The request text, `data.request` of the run (`run show`), shown beside the coverage view"
    ],
    [
     "SCOPE",

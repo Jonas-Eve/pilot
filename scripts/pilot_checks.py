@@ -5,6 +5,7 @@ A check reads what it needs through a `Ctx` (the documents, the previous version
 ticket) and returns a list of problems, each `{"code": …}`; none means it passes. Formats are `assets/formats.json`.
 """
 import datetime
+import glob
 import json
 import os
 import re
@@ -394,13 +395,21 @@ def criteria_of(ctx, paths):
 
 
 # ---- documents of the need, frame and plan workflows ---------------------------------------------------
+def uncited_need_problems(doc):
+    """`need-sentence-without-criterion` for each Need sentence no criterion's `source` cites."""
+    cited = {x.strip() for c in doc["sections"].get("Criteria", []) for x in (c["fields"].get("source") or "").split(",")}
+    return [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
+
+
 @check("need.check")
 def need_check(ctx):
     """--arg entry=<path> [--arg parcours=a,b] [--arg previous_ref=origin/main]"""
     doc = ctx.doc("entry")
     problems = validate_markdown("need-entry", doc, ctx)
     problems += journal_problems(doc, ctx.previous("entry", ctx.args.get("previous_ref", "origin/main")))
-    flows = {c["fields"].get("flow") for c in doc["sections"].get("Criteria", [])}
+    criteria = doc["sections"].get("Criteria", [])
+    problems += uncited_need_problems(doc)
+    flows = {c["fields"].get("flow") for c in criteria}
     problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p not in flows]
     return problems
 
@@ -453,6 +462,43 @@ def rule_check(ctx):
     return problems
 
 
+def load_guidelines(root):
+    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, not `superseded`; no `pilot.status` counts as in force)
+    in architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
+    guidelines, ambiguous = {}, set()
+    for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md"))
+                       + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md"))):
+        try:
+            doc = read_doc(path)
+        except (OSError, ValueError):
+            continue
+        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
+            continue
+        scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
+        gid = os.path.splitext(os.path.basename(path))[0]
+        if gid in guidelines:  # an id is unique across the whole bundle: two files with one stem make a reference ambiguous
+            ambiguous.add(gid)
+        guidelines[gid] = {"scope": scope, "statements": [{"id": s["id"], "by": s["fields"].get("by", "judgment"), "says": s["fields"].get("says", "")}
+                                                          for s in doc["sections"].get("Statements", [])]}
+    return guidelines, ambiguous
+
+
+def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
+    """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
+    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`)
+    is held to it: a ticket that cites only ADRs already accepted is not, and its uncovered statements are reported as the `info` problem `guideline-unchecked`."""
+    guidelines, ambiguous = load_guidelines(ctx.root)
+    known = {f"{g}#{e}" for g, info in guidelines.items() for e in (x["id"] for x in info["statements"])}
+    problems = [problem("guideline-id-ambiguous", id=g) for g in sorted(ambiguous)]
+    problems += [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
+    for t in tickets:
+        done = {r for d in t.get("decisions", []) for r in cited.get(d, [])}
+        code = {"info": False} if any(d in fresh for d in t.get("decisions", [])) else {"info": True}
+        problems += [problem("guideline-without-decision" if not code["info"] else "guideline-unchecked", ticket=t["id"], id=f"{g}#{e}", **({"info": True} if code["info"] else {})) for g, info in guidelines.items()
+                     if overlaps(info["scope"], t["scope"]) for e in (x["id"] for x in info["statements"]) if f"{g}#{e}" not in done]
+    return problems
+
+
 @check("plan.check")
 def plan_check(ctx):
     """--arg plan=<json or path to a JSON file> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json or path to a JSON file> --arg threshold=N]"""
@@ -472,14 +518,21 @@ def plan_check(ctx):
     problems += [problem("criterion-in-no-ticket", id=c) for c in sorted(set(crit) - set(placed))]
     problems += [problem("criterion-in-several-tickets", id=c, tickets=v) for c, v in sorted(placed.items()) if len(v) > 1]
     problems += [problem("unknown-criterion", id=c) for c in sorted(set(placed) - set(crit))]
-    decisions = {}
+    decisions, cited, fresh = {}, {}, set()
     for rel in csv(ctx, "adrs"):
         adr = read_doc(os.path.join(ctx.root, rel))
         aid = os.path.splitext(os.path.basename(rel))[0]
+        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() == "proposed"
         problems += validate_markdown("adr-local", adr, ctx)
         for d in adr["sections"].get("Decisions", []):
             decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
+            cited[f"{aid}#{d['id']}"] = [x.strip() for k in ("applies", "waives") for x in d["fields"].get(k, "").split(",") if x.strip()]
+            if is_fresh:
+                fresh.add(f"{aid}#{d['id']}")
+            if d["fields"].get("waives") and not d["fields"].get("waiver", "").strip():
+                problems.append(problem("waiver-without-reason", id=f"{aid}#{d['id']}"))
     problems += [problem("unknown-decision", ticket=t["id"], id=d) for t in tickets for d in t.get("decisions", []) if d not in decisions]
+    problems += guideline_problems(ctx, tickets, cited, fresh)
     covered = {c for covers in decisions.values() for c in covers}
     own = set(criteria_of(ctx, csv(ctx, "adrs")))  # an ADR's own criteria are covered by it
     problems += [problem("criterion-without-decision", id=c) for c in sorted(set(crit) - covered - own)]
@@ -579,16 +632,122 @@ def _results_problems(ctx, rules):
     return [problem(code, **({"detail": res.get(key)} if res.get(key) not in (None, True) else {})) for key, code in rules if not res.get(key)]
 
 
+COMMAND_TIMEOUT = 900  # seconds a project command may run before the check fails it
+TAIL_CHARS = 600
+
+
+def project_command(root, key):
+    """`commands.<key>` of `.pilot/state.json`: the command string, or None when it is absent or empty (nothing is then executed)."""
+    try:
+        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            value = ((json.load(handle) or {}).get("commands") or {}).get(key)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def run_project_command(root, command):
+    """Run a project command from the project root: (ok, exit code or "timeout", tail of its output). Who can edit `.pilot/state.json` controls what runs here."""
+    try:
+        out = subprocess.run(command, shell=True, cwd=root, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, "timeout", f"no exit after {COMMAND_TIMEOUT}s"
+    return out.returncode == 0, out.returncode, ((out.stdout or "") + (out.stderr or ""))[-TAIL_CHARS:].strip()
+
+
+def command_problems(ctx, specs):
+    """specs: (command key, problem code). The problems of the configured commands that fail, and the keys that ran: the command's result replaces the one the runner supplied."""
+    problems, ran = [], set()
+    for key, code in specs:
+        command = project_command(ctx.root, key)
+        if command:
+            ran.add(key)
+            ok, status, tail = run_project_command(ctx.root, command)
+            if not ok:
+                problems.append(problem(code, command=key, detail=f"exit {status}: {tail}" if tail else f"exit {status}"))
+    return problems, ran
+
+
+def git_diff_paths(root, base):
+    """The paths the work changed against `base`: the commits (`git diff --name-only <base>...HEAD`), the working tree and the untracked files.
+    None when git cannot say (not a repository, unknown base)."""
+    def git(*args):
+        out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        return out.stdout.splitlines() if out.returncode == 0 else None
+    parts = [git("diff", "--name-only", f"{base}...HEAD"), git("diff", "--name-only", "HEAD"), git("ls-files", "--others", "--exclude-standard")]
+    return None if parts[0] is None else sorted({p for part in parts for p in (part or [])})
+
+
+def test_ref_problem(root, ref):
+    """A test reference is `path` or `path::name`: the path is a file of the working tree (inside it), and the name, when given, appears in that file's text."""
+    path, _, name = ref.partition("::")
+    full = os.path.realpath(os.path.join(root, path))
+    if not (full.startswith(os.path.realpath(root) + os.sep) and os.path.isfile(full)):
+        return "test-ref-missing"
+    if name:
+        with open(full, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        for part in name.split("::"):  # `Class::test`, and a parametrised id `test[a-b]` is its base name
+            if part.split("[", 1)[0] not in text:
+                return "test-name-not-found"
+    return None
+
+
+def guidelines_report(ctx):
+    """The statements of the guidelines whose scope overlaps `--arg scope=<csv>`, by how each is verified: `guidelines-by-rule` (satisfied when `commands.rules` passes: no question)
+    and `guidelines-to-judge` (the exact list the architect reviews), both `info`; `guideline-rule-unconfigured` fails when a statement is verified by `rules` and `commands.rules` is not configured."""
+    scope, found = csv(ctx, "scope"), {"rule": [], "judgment": []}
+    for gid, info in sorted(load_guidelines(ctx.root)[0].items()):
+        if overlaps(info["scope"], scope):
+            for st in info["statements"]:
+                found["rule" if st["by"] == "rule" else "judgment"].append({"id": f"{gid}#{st['id']}", "says": st["says"]})
+    problems = []
+    if found["rule"]:
+        problems.append(problem("guidelines-by-rule", info=True, statements=[x["id"] for x in found["rule"]]))
+        if not project_command(ctx.root, "rules"):
+            problems.append(problem("guideline-rule-unconfigured", statements=[x["id"] for x in found["rule"]]))
+    if found["judgment"]:
+        problems.append(problem("guidelines-to-judge", info=True, statements=found["judgment"]))
+    return problems
+
+
+@check("build.guidelines")
+def build_guidelines(ctx):
+    """--arg scope=<csv of the ticket's scope terms>: see `guidelines_report`."""
+    ctx.need("scope")
+    return guidelines_report(ctx)
+
+
 @check("build.check")
 def build_check(ctx):
-    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, diff_paths, scope_globs, criteria (the ids whose `by` is test), test_refs>"""
+    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
+    The diff is computed here from git against `base`; `results.diff_paths` is a fallback only when git cannot answer. A test reference names an existing file, and the name after `::` appears in it.
+    The project's `commands.test`, `commands.rules` and `commands.mutation` (`mutants-survived`) and `commands.coverage` (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; one that is not configured keeps the supplied value.
+    [--arg scope=<csv of the ticket's scope terms>]: adds `guideline-rule-unconfigured` (see `build.guidelines`)."""
     res = jsonarg(ctx, "results")
-    problems = _results_problems(ctx, (("tests_ok", "tests-failing"), ("rules_ok", "rules-failing"), ("hypotheses_declared", "hypotheses-undeclared")))
+    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")))
+    supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
+    problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("hypotheses_declared", "hypotheses-undeclared"),))
+    if "scope" in ctx.args:
+        problems += [p for p in guidelines_report(ctx) if p["code"] == "guideline-rule-unconfigured"]
     from fnmatch import fnmatch
     globs = res.get("scope_globs", [])
-    problems += [problem("outside-scope", path=p) for p in res.get("diff_paths", []) if globs and not any(fnmatch(p, g) for g in globs)]
+    diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
+    if diff is None:
+        diff = res.get("diff_paths", [])
+        problems.append(problem("diff-from-supplied-paths", info=True))  # git could not answer: the diff below is the dev's own list
+    root = os.path.realpath(ctx.root)
+    results_arg = str(ctx.args.get("results", ""))
+    own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
+    diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/")]
+    problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})
     problems += [problem("criterion-without-test", id=c) for c in res.get("criteria", []) if not refs.get(c)]
+    for c in res.get("criteria", []):
+        for ref in refs.get(c) or []:
+            code = test_ref_problem(ctx.root, ref)
+            if code:
+                problems.append(problem(code, id=c, ref=ref))
     return problems
 
 
@@ -596,7 +755,9 @@ def build_check(ctx):
 def e2e_check(ctx):
     """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>"""
     res = jsonarg(ctx, "results")
-    problems = _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
+    problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
+    if "e2e" not in ran:
+        problems += _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
     return problems + [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not res.get("e2e_refs", {}).get(c)]
 
 
@@ -612,6 +773,7 @@ def express_check(ctx):
     """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json or path to a JSON file>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
     doc, problems = ctx.doc("entry"), []
     problems += validate_markdown("need-entry", doc, ctx)
+    problems += uncited_need_problems(doc)
     if front_value(doc["front"], "pilot.status") != "provisional":
         problems.append(problem("not-provisional"))
     problems += journal_problems(doc, ctx.previous("entry"))

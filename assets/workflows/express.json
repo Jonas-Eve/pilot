@@ -158,7 +158,7 @@
   "check_out": [
    [
     "REPORT",
-    "Schema, scope from the vocabulary, provisional status set, ambiguous words, log format, each modified existing criterion has its log line, no accepted ADR contradicted, no frame (Admin) modified, no open ticket on the criteria concerned"
+    "Schema, scope from the vocabulary, provisional status set, ambiguous words, each sentence of the need carried by a criterion, log format, each modified existing criterion has its log line, no accepted ADR contradicted, no frame (Admin) modified, no open ticket on the criteria concerned"
    ],
    [
     "TICKET",

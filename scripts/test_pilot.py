@@ -106,6 +106,12 @@ class FakeGh:
     def closed_pulls(self):
         return copy.deepcopy(getattr(self, "closed", []))
 
+    def pull_files(self, number):
+        files = getattr(self, "files", {}).get(number)
+        if files is None:
+            raise pilot.GhError("no files")
+        return list(files)
+
     def closed_with_label(self, label):
         return [copy.deepcopy(i) for i in self.store.values()
                 if i["state"] == "closed" and "pull_request" not in i and label in [l["name"] for l in i["labels"]]]
@@ -164,6 +170,61 @@ def machine(issues, **kw):
 
 def names(raw):
     return sorted(l["name"] for l in raw["labels"])
+
+
+class WikiCoverageTests(unittest.TestCase):
+    ENTRY = """---
+type: Behavior
+title: Filter
+description: d
+status: draft
+pilot:
+  status: proposed
+  tickets: []
+---
+
+## Need
+- S1 | text: The user filters by access.
+- S2 | text: The user sorts by distance.
+
+## Criteria
+- C1 | when: I tick the filter | then: I see step-free places | by: e2e | source: S1
+- C2 | when: I sort | then: nearest first | by: test | source: S9
+"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.top = pathlib.Path(self._tmp.name)
+        (self.top / "wiki" / "search").mkdir(parents=True)
+        self.file = self.top / "wiki" / "search" / "filter.md"
+        self.file.write_text(self.ENTRY)
+        self.wiki = pilot.Wiki(str(self.top / "wiki"))
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *args], cwd=self.top, check=True, capture_output=True)
+
+    def test_each_sentence_lists_its_criteria_and_the_gaps_are_named(self):
+        out = self.wiki.coverage("filter")
+        self.assertEqual([c["id"] for c in out["sentences"][0]["criteria"]], ["C1"])
+        self.assertEqual(out["uncovered"], ["S2"])
+        self.assertEqual([c["id"] for c in out["orphans"]], ["C2"])
+        self.assertEqual(self.wiki.coverage("search/filter.md")["entry"], "filter")
+        self.assertNotIn("previous", out)
+        with self.assertRaises(pilot.Refused):
+            self.wiki.coverage("nope")
+
+    def test_the_criteria_added_removed_and_changed_since_a_ref_are_listed(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "i")
+        self.file.write_text(self.ENTRY.replace("step-free places", "only step-free places").replace(
+            "- C2 |", "- C3 | when: w | then: t | by: test | source: S2\n- C2x |"))
+        out = self.wiki.coverage("filter", "HEAD")["previous"]
+        self.assertEqual([c["id"] for c in out["added"]], ["C3", "C2x"])
+        self.assertEqual([c["id"] for c in out["changed"]], ["C1"])
+        self.assertEqual([c["id"] for c in out["removed"]], ["C2"])
+        self.assertFalse(self.wiki.coverage("filter", "no-such-ref")["previous"]["exists"])
 
 
 class WikiTests(unittest.TestCase):
@@ -4502,6 +4563,23 @@ class DoctorTests(unittest.TestCase):
 
 
 class DoctorStateKeysTests(unittest.TestCase):
+    def test_unticketed_merges_lists_code_merged_outside_the_workflow(self):
+        m, gh = machine([])
+
+        def pr(n, body, day, base="main"):
+            return {"number": n, "body": body, "merged_at": f"2026-01-{day:02d}T00:00:00Z", "base": {"ref": base}}
+        gh.closed = [pr(1, "Ticket: #5", 1), pr(2, "hotfix", 2), pr(3, "docs", 3), pr(4, "wiki", 4), pr(5, "elsewhere", 5, base="dev"),
+                     pr(6, "unreadable", 6), {"number": 7, "body": "", "merged_at": None, "base": {"ref": "main"}}, pr(8, "Closes #3", 8)]
+        gh.files = {2: ["api/x.py"], 3: ["README.md", "docs/a.txt"], 4: ["wiki/f.md", "architecture/adr/1.md"], 5: ["api/y.py"]}
+        self.assertEqual(m.unticketed_merges("main"), [2, 6])  # 1 and 8 name a ticket, 3 and 4 are documentation, 5 is another branch, 7 is not merged
+        self.assertEqual(m.unticketed_merges("main", limit=2), [6])  # the window is the 2 newest merged (8, ticketed, and 6): a ticketed PR counts toward it
+        self.assertEqual(m.unticketed_merges(None), [2, 5, 6])
+        got = m.doctor(modules={})
+        note = next(c for c in got["checks"] if c["name"] == "unticketed-merges")
+        self.assertTrue(note["ok"])
+        self.assertIn("not covered by the criteria", note["detail"])
+        self.assertEqual(note["prs"], [2, 5, 6])
+
     def test_an_obsolete_state_key_is_reported(self):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()
@@ -4649,9 +4727,9 @@ class JudgeTests(unittest.TestCase):
     def test_a_question_that_applies_only_sometimes_may_stay_unanswered(self):
         wfs = pilot.load_workflows()
         n = len(next(s for s in wfs["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
-        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(4)]  # the last two are conditional
+        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(3)]  # the last two are conditional
         self.assertTrue(pilot.judge_check(wfs, "need.judge", [row, row])["ok"])
-        self.assertEqual(n, 6)
+        self.assertEqual(n, 5)
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(wfs, "need.judge", [row])
         with self.assertRaises(pilot.Refused):
@@ -4695,7 +4773,7 @@ class ChecksTests(unittest.TestCase):
     def run_check(self, cid, **args):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
-        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx)]
+        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] != "diff-from-supplied-paths"]  # the info note: the tests have no git base
 
     def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
         """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
@@ -4719,6 +4797,13 @@ class ChecksTests(unittest.TestCase):
         self.write("wiki/search/g.md", bad)
         codes = self.run_check("need.check", entry="wiki/search/g.md")
         self.assertTrue({"not-in-enum", "unknown-ref", "unknown-scope", "missing-field"} <= set(codes), codes)
+
+    def test_a_need_sentence_no_criterion_cites_is_a_failure(self):
+        two = NEED.replace("## Criteria", "- S2 | text: the places come with their distance\n\n## Criteria", 1) if "- S2" not in NEED else NEED
+        self.write("wiki/search/f.md", two)
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
+        self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/g.md"), [])
 
     def test_ambiguous_words_are_found_in_a_text_field(self):
         self.write("wiki/search/f.md", NEED.replace("see only step-free places", "quickly see step-free places"))
@@ -4754,6 +4839,35 @@ class ChecksTests(unittest.TestCase):
         codes = set(self.run_check("plan.check", **ok))
         self.assertTrue({"criterion-in-several-tickets", "dependency-cycle", "task-without-verifiable-criterion"} <= codes, codes)
         self.assertEqual(self.run_check("plan.check", **{**ok, "orientation": ""})[-1], "orientation-missing")
+
+    def test_a_guideline_statement_is_applied_or_waived_by_a_decision_of_the_ticket(self):
+        self.write("wiki/search/f.md", NEED)
+        self.write("architecture/guidelines/g.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "criteria": ["f#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]})
+        ok = dict(plan="p.json", entries="wiki/search/f.md", adrs="architecture/adr/0001-x.md", orientation="none")
+
+        def codes(extra):
+            self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: proposed\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y" + extra + "\n")
+            return [(p["code"], p.get("id") or p.get("ref")) for p in pilot_checks.CHECKS["plan.check"](pilot_checks.Ctx(dict(ok), self.root))]
+        self.assertEqual(codes(""), [("guideline-without-decision", "g#E1")])  # an ADR without the field fails clearly
+        self.assertEqual(codes(" | applies: g#E1"), [])
+        self.assertEqual(codes(" | waives: g#E1 | waiver: not a screen"), [])
+        self.assertEqual(codes(" | waives: g#E1"), [("waiver-without-reason", "0001-x#D1")])
+        self.assertIn(("unknown-guideline-ref", "g#E9"), codes(" | applies: g#E1, g#E9"))
+        self.write("architecture/apps/web/guidelines/h.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.assertEqual(codes(" | applies: g#E1"), [("guideline-without-decision", "h#E1")])  # an app guideline is required too
+        self.assertEqual(codes(" | applies: g#E1, h#E1"), [])  # and can be cited
+        self.write("architecture/apps/web/guidelines/g.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.assertIn(("guideline-id-ambiguous", "g"), codes(" | applies: g#E1, h#E1"))
+        self.write("architecture/apps/web/guidelines/g.md", "---\npilot:\n  scope: [search]\n  status: superseded\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.write("architecture/apps/web/guidelines/h.md", "---\npilot:\n  scope: [search]\n  status: proposed\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.assertEqual(codes(" | applies: g#E1"), [])  # a superseded and a proposed guideline bind nothing, and the ambiguity is gone with the superseded copy
+        os.remove(os.path.join(self.root, "architecture/apps/web/guidelines/g.md"))  # one `g` again
+        self.write("architecture/apps/web/guidelines/h.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: accepted\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n")  # an ADR already accepted: not held to the rule
+        ctx = pilot_checks.Ctx(dict(ok), self.root)
+        found = [(p["code"], bool(p.get("info"))) for p in pilot_checks.CHECKS["plan.check"](ctx)]
+        self.assertEqual(found, [("guideline-unchecked", True), ("guideline-unchecked", True)])  # reported, never failing
 
     def test_a_plan_ticket_has_a_type_and_auto_merge_needs_automated_criteria(self):
         self.write("wiki/search/f.md", NEED)  # its only criterion is verified by e2e
@@ -4805,12 +4919,147 @@ class ChecksTests(unittest.TestCase):
     def test_build_checks_read_the_projects_results(self):
         good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "diff_paths": ["web/a.js"], "scope_globs": ["web/*"],
                 "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}}
+        self.write("t.js", "test('keeps the filter', () => {})")
         self.write("r.json", good)
-        self.assertEqual(self.run_check("build.check", results="r.json"), [])
+        self.assertEqual(self.run_check("build.check", results="r.json"), [])  # no git here: the supplied diff_paths stand in
         self.write("r.json", {**good, "tests_ok": False, "diff_paths": ["api/x.py"], "test_refs": {}})
         self.assertEqual(sorted(self.run_check("build.check", results="r.json")), ["criterion-without-test", "outside-scope", "tests-failing"])
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
+
+    def commands(self, **cmds):
+        self.write(".pilot/state.json", {"commands": cmds})
+
+    def build_codes(self, results=None, **args):
+        good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True}
+        self.write("r.json", {**good, **(results or {})})
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", **args}, self.root)
+        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
+
+    def test_build_check_runs_the_projects_test_and_rules_commands_itself(self):
+        self.commands(test="echo boom >&2; exit 3", rules="exit 0")
+        found = self.build_codes()  # the supplied booleans are true: the command's exit code decides
+        self.assertEqual([p["code"] for p in found], ["tests-failing"])
+        self.assertIn("exit 3: boom", found[0]["detail"])
+        self.commands(test="exit 0", rules="exit 1")
+        self.assertEqual([p["code"] for p in self.build_codes({"tests_ok": False})], ["rules-failing"])  # a passing command overrides a supplied false
+        self.commands(test="exit 0", rules="exit 0")
+        self.assertEqual(self.build_codes({"tests_ok": False, "rules_ok": False}), [])
+
+    def test_a_command_that_is_not_configured_keeps_the_supplied_value_and_nothing_runs(self):
+        marker = os.path.join(self.root, "ran")
+        self.commands(test="", rules="   ", mutation=f"touch {marker}; exit 1")
+        self.assertEqual([p["code"] for p in self.build_codes({"tests_ok": False, "rules_ok": False})], ["mutants-survived", "tests-failing", "rules-failing"])
+        self.assertEqual([p["code"] for p in self.build_codes()], ["mutants-survived"])  # the mutation command is the only one configured
+        self.assertTrue(os.path.exists(marker))
+        os.remove(marker)
+        self.commands(mutation="")
+        self.assertEqual(self.build_codes(), [])
+        self.assertFalse(os.path.exists(marker))
+
+    def test_a_command_that_hangs_fails_the_check_after_the_timeout(self):
+        self.commands(test="sleep 5")
+        with unittest.mock.patch.object(pilot_checks, "COMMAND_TIMEOUT", 0.3):
+            found = self.build_codes()
+        self.assertEqual([(p["code"], p["detail"].startswith("exit timeout")) for p in found], [("tests-failing", True)])
+
+    def test_surviving_mutants_fail_build_check_with_the_output_tail(self):
+        self.commands(mutation="echo '3 mutants survived'; exit 1")
+        found = self.build_codes()
+        self.assertEqual([p["code"] for p in found], ["mutants-survived"])
+        self.assertIn("3 mutants survived", found[0]["detail"])
+        self.commands(mutation="exit 0")
+        self.assertEqual(self.build_codes(), [])
+
+    def test_uncovered_changed_lines_fail_build_check_with_the_output_tail(self):
+        self.commands(coverage="echo 'a.js: 3-9 uncovered'; exit 1")
+        found = self.build_codes()
+        self.assertEqual([p["code"] for p in found], ["changed-lines-uncovered"])
+        self.assertIn("a.js: 3-9 uncovered", found[0]["detail"])
+        self.commands(coverage="exit 0")
+        self.assertEqual(self.build_codes(), [])
+        self.commands(coverage="")  # not configured: nothing runs
+        self.assertEqual(self.build_codes(), [])
+
+    def test_build_check_2_runs_the_e2e_command_when_configured(self):
+        self.write("e.json", {"e2e_ok": True, "criteria_e2e": [], "e2e_refs": {}})
+        self.commands(e2e="exit 1")
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), ["e2e-failing"])
+        self.write("e.json", {"e2e_ok": False, "criteria_e2e": [], "e2e_refs": {}})
+        self.commands(e2e="exit 0")
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), [])
+        self.commands()
+        self.assertEqual(self.run_check("build.check-2", results="e.json"), ["e2e-failing"])
+
+    def guideline(self, name, scope, statements, app=None):
+        rows = "".join(f"- E{i} | says: {says} | source: S1 | by: {by}\n" for i, (says, by) in enumerate(statements, 1))
+        base = f"architecture/apps/{app}/guidelines" if app else "architecture/guidelines"
+        self.write(f"{base}/{name}.md", f"---\npilot:\n  scope: [{scope}]\n---\n\n## Source\n- S1 | text: team\n\n## Statements\n{rows}")
+
+    def test_build_guidelines_lists_the_statements_by_how_they_are_verified(self):
+        self.guideline("naming", "search", [("names are plain", "judgment"), ("no console log", "rule")])
+        self.guideline("layers", "search", [("domain imports nothing", "rule")], app="web")
+        self.guideline("other", "export", [("never listed", "judgment")])
+        self.commands(rules="exit 0")
+        ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
+        found = {p["code"]: p for p in pilot_checks.CHECKS["build.guidelines"](ctx)}
+        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge"])
+        self.assertEqual(found["guidelines-by-rule"]["statements"], ["layers#E1", "naming#E2"])
+        self.assertEqual(found["guidelines-to-judge"]["statements"], [{"id": "naming#E1", "says": "names are plain"}])
+        self.assertTrue(all(p["info"] for p in found.values()))
+
+    def test_a_statement_verified_by_rules_needs_the_rules_command(self):
+        self.guideline("naming", "search", [("no console log", "rule"), ("names are plain", "judgment")])
+        ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
+        found = pilot_checks.CHECKS["build.guidelines"](ctx)
+        self.assertIn(("guideline-rule-unconfigured", None), [(p["code"], p.get("info")) for p in found])
+        self.assertEqual([p["code"] for p in self.build_codes(scope="search")], ["guideline-rule-unconfigured"])
+        self.assertEqual(self.build_codes(), [])  # without a scope, build.check asks nothing about guidelines
+        self.commands(rules="exit 0")
+        self.assertEqual(self.build_codes(scope="search"), [])
+
+    def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
+        self.write("t.js", "test('keeps the filter', () => {})")
+        base = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "criteria": ["f#C1"]}
+
+        def codes(ref):
+            self.write("r.json", {**base, "test_refs": {"f#C1": [ref]}})
+            return self.run_check("build.check", results="r.json")
+        self.assertEqual(codes("t.js"), [])
+        self.assertEqual(codes("t.js::keeps the filter"), [])
+        self.assertEqual(codes("t.js::other"), ["test-name-not-found"])
+        self.write("test_x.py", "class TestFoo:\n    def test_bar(self): pass\n")
+        self.assertEqual(codes("test_x.py::TestFoo::test_bar"), [])  # a class-qualified id
+        self.assertEqual(codes("test_x.py::TestFoo::test_bar[a-b]"), [])  # a parametrised id
+        self.assertEqual(codes("test_x.py::TestFoo::test_baz"), ["test-name-not-found"])
+        self.assertEqual(codes("nope.js"), ["test-ref-missing"])
+        self.assertEqual(codes("../t.js"), ["test-ref-missing"])
+
+    def test_the_diff_comes_from_git_not_from_the_agents_results(self):
+        def git(*a):
+            subprocess.run(["git", "-c", "user.email=a@b", "-c", "user.name=a", *a], cwd=self.root, check=True, capture_output=True)
+        self.write("web/a.js", "1")
+        git("init", "-q", "-b", "main")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("checkout", "-q", "-b", "work")
+        self.write("web/b.js", "2")
+        git("add", "-A")
+        git("commit", "-qm", "in scope")
+        self.write("api/x.py", "3")  # untracked, outside the scope
+        self.write("t.js", "test('x')")
+        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js"],
+                              "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
+        self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
+        ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
+        self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
+        self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so
 
     def test_the_review_decision_lists_blocking_defects_by_class(self):
         self.write("rv.json", [{"persona": "pm", "verdict": "changes", "defects": [{"class": "criterion", "blocking": True, "text": "x"},
@@ -4863,6 +5112,14 @@ class ChecksTests(unittest.TestCase):
         codes = self.run_check("express.check", entry="wiki/search/f.md", changed_paths="ch.json")
         self.assertEqual(codes, ["frame-modified"])
 
+    def test_an_express_need_sentence_no_criterion_cites_is_a_failure(self):
+        prov = NEED.replace("status: proposed", "status: provisional")
+        two = prov.replace("## Criteria", "- S2 | text: the places come with their distance\n\n## Criteria", 1)
+        self.write("wiki/search/f.md", two)
+        self.assertEqual(self.run_check("express.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
+        self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
+        self.assertEqual(self.run_check("express.check", entry="wiki/search/g.md"), [])
+
     def test_a_frame_may_not_overlap_an_accepted_entry_without_replacing_it(self):
         text = ("---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: from the human\n\n## Statements\n- E1 | says: filters exist | source: S1 | by: judgment\n")
         self.write("wiki/search/fr.md", text)
@@ -4899,6 +5156,40 @@ class ChecksTests(unittest.TestCase):
         self.write("rd.json", {"tap_ok": True, "contrast_ok": True, "keyboard_ok": True})
         self.write("t.md", "## Tokens\n- color.a | light: #ffffff | dark: #000000\n")
         self.assertEqual(self.run_check("proto.check", html="p.html", parcours="p1", render="rd.json", tokens="t.md"), ["outside-design-system"])
+
+
+class SeededDefectsTests(unittest.TestCase):
+    """scripts/seeded_defects.py (maintainers' measurement harness): each seeded defect is caught by the expected code, and a clean build is not flagged."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("seeded_defects", pathlib.Path(__file__).resolve().parent / "seeded_defects.py")
+        cls.sd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.sd)
+
+    def test_each_seeded_defect_is_caught_by_the_expected_code_or_left_to_the_agents(self):
+        expected = {"a rule violation": "rules-failing", "outside the ticket's scope": "outside-scope", "a criterion with no test": "criterion-without-test",
+                    "does not exist": "test-ref-missing", "no criterion": "need-sentence-without-criterion", "no decision cites": "guideline-without-decision",
+                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived", "no test executes": "changed-lines-uncovered"}
+        rows = self.sd.measure()
+        for name, cid, codes in rows:
+            want = next((c for k, c in expected.items() if k in name), None)
+            if want:
+                self.assertEqual(codes, [want], name)
+            else:
+                self.assertEqual(codes, [], name)  # only an agent or a judge can see it
+        self.assertEqual(sum(1 for _, _, codes in rows if codes), len(expected))
+
+    def test_a_clean_build_is_not_flagged(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(self.sd.build(root, commands={"test": "exit 0", "rules": "exit 0", "mutation": "exit 0", "coverage": "exit 0"})[1], [])
+
+    def test_the_table_is_printed(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.sd.main([])
+        self.assertIn("none: needs agent/judge", out.getvalue())
+        self.assertIn("caught by code: 9/11", out.getvalue())
 
 
 class FormatsTests(unittest.TestCase):

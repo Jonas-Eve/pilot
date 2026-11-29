@@ -46,7 +46,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    (the last two need `dashboard`); `--modules`/`--no-modules`, else ask (recommend `wiki` and `dashboard`
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
-   **The project's commands** the code checks read: `test`, `rules`, `e2e`, `build`, `a11y`, `render`,
+   **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
    `version` — ask once for those it has, leave the others unset. Optionally the read-size `threshold`
    above which a story is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 

@@ -6,6 +6,6 @@
    references in this file's or `README.md`'s own prose outside the marked blocks: after `/pilot-update`,
    `grep` the terms that changed and skim that prose against what changed.
 5. **The project's own commands live in `.pilot/state.json`** (`commands`), set with
-   `python3 .pilot/pilot.py config set commands.<key> "<command>"` (`test`, `rules`, `e2e`, `build`, `a11y`,
+   `python3 .pilot/pilot.py config set commands.<key> "<command>"` (`test`, `rules`, `e2e`, `mutation`, `coverage`, `build`, `a11y`,
    `render`, `version`): the code checks of a workflow read their results. Exclude docs-only paths (`wiki/`,
    `architecture/`) from the project's CI; end-to-end tests never run in CI.

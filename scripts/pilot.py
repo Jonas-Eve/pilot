@@ -21,7 +21,7 @@
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack | flow doc                        # prototype bundle; a user flow run's document
-  pilot.py wiki    index|search|describe|reindex|show|status|lint|snapshot|add|set|remove|migrate  # the wiki (wiki/, an OKF bundle)
+  pilot.py wiki    index|search|describe|reindex|show|status|lint|snapshot|add|set|remove|coverage|migrate  # the wiki (wiki/, an OKF bundle)
   pilot.py arch    index|search|describe|next-number|inventory|reindex|show|lint|snapshot|add|set|remove|supersede  # architecture/
 
 Every command takes `--repo owner/repo` (default: the git remote of the current directory) and
@@ -464,7 +464,7 @@ LANG_WORDS = {
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
 CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant", "gate")  # what `config` may write
-COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
+COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
 def config_value(key, path=STATE_PATH):
@@ -625,6 +625,10 @@ class GhClient:
         """The last 200 closed PRs (a merged one carries `merged_at`)."""
         return self._pages(f"repos/{self.repo}/pulls", {"state": "closed", "sort": "updated", "direction": "desc"}, max_pages=2)
 
+    def pull_files(self, number):
+        """The paths a PR changes (the first 300)."""
+        return [f["filename"] for f in self._pages(f"repos/{self.repo}/pulls/{number}/files", max_pages=3)]
+
     def closed_with_label(self, label):
         items = self._pages(f"repos/{self.repo}/issues", {"state": "closed", "labels": label})
         return [i for i in items if "pull_request" not in i]
@@ -733,6 +737,8 @@ def stage_history(events, labels):
 
 
 LEGACY_CLOSE_RE = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#(\d+)", re.I)  # read by `reconcile` only: a PR open before the `Ticket:` line replaced `Closes #N`
+UNTICKETED_LIMIT = 10  # merged PRs `doctor` looks at for code merged outside the workflow
+DOC_PATHS = ("wiki/", "architecture/", "docs/", ".pilot/", ".claude/skills/pilot-", ".claude/agents/pilot-")  # a PR changing only these (or any .md) is documentation
 TICKET_RE = re.compile(r"^[ \t]*Ticket:[ \t]*#(\d+)", re.M)  # the PR body line that names its ticket; never a GitHub closing keyword: the ticket closes at `done`
 
 
@@ -1055,6 +1061,24 @@ class Machine:
         return {"action": "stop", "reason": "wrong-status", **base}
 
     # ---- preflight -----------------------------------------------------------------------
+    def unticketed_merges(self, default_branch=None, limit=UNTICKETED_LIMIT):
+        """Among the last `limit` PRs merged into the default branch (ticketed ones count toward the window), those with no `Ticket: #N` line that
+        change more than documentation (`DOC_PATHS`): code that reached the default branch outside the workflow. A PR whose files cannot be read is listed."""
+        merged = sorted((pr for pr in self.gh.closed_pulls() if pr.get("merged_at")
+                         and (not default_branch or (pr.get("base") or {}).get("ref", default_branch) == default_branch)),
+                        key=lambda pr: pr["merged_at"], reverse=True)[:limit]
+        found = []
+        for pr in merged:
+            if TICKET_RE.search(pr.get("body") or "") or LEGACY_CLOSE_RE.search(pr.get("body") or ""):
+                continue
+            try:
+                files = self.gh.pull_files(pr["number"])
+            except (GhError, ValueError):
+                files = None
+            if files is None or not all(f.startswith(DOC_PATHS) or f.endswith(".md") for f in files):
+                found.append(pr["number"])
+        return sorted(found)
+
     def doctor(self, wiki_dir=WIKI_DIR, modules=None):
         """Cheap checks that the other commands can work here; changes nothing.
 
@@ -1104,6 +1128,11 @@ class Machine:
                       f"{len(closing)} open PRs still carry a `Closes #N` line (does not fail): " + ", ".join(f"#{n}" for n in closing[:20])
                       + "; GitHub would close the ticket at the merge, before `pr merge` marks it `merged`: edit each body to `Ticket: #N`")
                 checks[-1].update(count=len(closing), prs=closing[:20])
+                outside = self.unticketed_merges(info.get("default_branch"))
+                check("unticketed-merges", True, "none" if not outside else
+                      f"{len(outside)} of the last {UNTICKETED_LIMIT} merged PRs with no `Ticket: #N` line change more than documentation (does not fail): "
+                      + ", ".join(f"#{n}" for n in outside) + "; code merged outside the workflow is not covered by the criteria")
+                checks[-1].update(count=len(outside), prs=outside)
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:
@@ -3189,6 +3218,45 @@ class Wiki(Bundle):
                         out.append(e["id"])
         return out
 
+    def coverage(self, ident, previous_ref=None):
+        """The gate's view of a need entry, from the entry alone: each Need sentence with the criteria citing it, the
+        sentences no criterion cites, the criteria citing no known sentence, and, with `previous_ref`, the criteria
+        added, removed or changed (when / then / by / source) versus the entry as that git ref has it. `ident`: an
+        entry id, or its path (with or without the bundle's folder)."""
+        entries = self.parse()
+        want = posixpath.normpath(ident)
+        found = [e for e in entries if e["id"] == want or e["path"] == want or posixpath.join(self.root, e["path"]) == want]
+        if not found:
+            raise Refused({"ok": False, "reason": "entry-not-found", "id": ident})
+        entry = found[0]
+        doc = pilot_checks.parse_document(open(entry["abs"], encoding="utf-8").read())
+        need, criteria = doc["sections"].get("Need", []), doc["sections"].get("Criteria", [])
+        if not need and not criteria:
+            raise Refused({"ok": False, "reason": "not-a-need-entry", "id": entry["id"]})
+
+        def view(c):
+            return {"id": c["id"], **{k: c["fields"].get(k) for k in ("when", "then", "by")}}
+
+        cites = {c["id"]: [x.strip() for x in (c["fields"].get("source") or "").split(",") if x.strip()] for c in criteria}
+        sentences = [{"id": n["id"], "text": n["fields"].get("text"), "criteria": [view(c) for c in criteria if n["id"] in cites[c["id"]]]}
+                     for n in need]
+        known = {n["id"] for n in need}
+        out = {"ok": True, "entry": entry["id"], "path": entry["path"], "sentences": sentences,
+               "uncovered": [x["id"] for x in sentences if not x["criteria"]],
+               "orphans": [view(c) for c in criteria if not set(cites[c["id"]]) & known]}
+        if previous_ref:
+            shown = subprocess.run(["git", "show", f"{previous_ref}:./{entry['path']}"], cwd=self.root, capture_output=True, text=True)
+            if shown.returncode != 0:
+                out["previous"] = {"ref": previous_ref, "exists": False}
+            else:
+                before = {c["id"]: c["fields"] for c in pilot_checks.parse_document(shown.stdout)["sections"].get("Criteria", [])}
+                now = {c["id"]: c["fields"] for c in criteria}
+                out["previous"] = {"ref": previous_ref, "exists": True,
+                                   "added": [view(c) for c in criteria if c["id"] not in before],
+                                   "removed": [{"id": i, **{k: f.get(k) for k in ("when", "then", "by")}} for i, f in before.items() if i not in now],
+                                   "changed": [view(c) for c in criteria if c["id"] in before and before[c["id"]] != c["fields"]]}
+        return out
+
     def _type_of(self, rel):
         return self.FOLDER_TYPES.get(rel.split("/")[0], self.DEFAULT_TYPE) if "/" in rel else self.DEFAULT_TYPE
 
@@ -3620,6 +3688,9 @@ def build_parser():
     w.add_argument("--clear-stamp", action="store_true", help="forget the stamp (the entry's text changed)")
     w = ws.add_parser("remove", help="delete an entry (refused while another entry cites it)")
     w.add_argument("id")
+    w = ws.add_parser("coverage", help="a need entry's sentences with the criteria citing them; uncovered sentences, orphan criteria, and the criteria changed since --previous-ref")
+    w.add_argument("id", help="entry id or path")
+    w.add_argument("--previous-ref", help="a git ref: compare the criteria with the entry as it was there")
     ws.add_parser("migrate", help="convert a wiki from the earlier multi-entry page format to OKF files")
     p = sub.add_parser("arch")
     p.add_argument("--dir", default=ARCH_DIR, help="the architecture directory (default: architecture)")
@@ -3664,6 +3735,8 @@ def build_parser():
 
 def run_bundle(args, gh):
     wiki = (Wiki if args.cmd == "wiki" else Architecture)(args.dir)
+    if args.bundle_cmd == "coverage":
+        return wiki.coverage(args.id, args.previous_ref)
     if args.bundle_cmd == "index":
         app = getattr(args, "app", None)
         if args.depth:
