@@ -15,7 +15,7 @@ PILOT runs **workflows**: sequences of steps where a human decides, agents execu
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing comment of its run (accepted or rejected) | `pilot.py proto-pack` |
 | Recette record | the closing comment of a Recette run, never edited | derived marks (`recetted`, `gap`) | `pilot.py` reads it |
 
-Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets and runs, behind one tracker adapter, and the cockpit only shows them (§6): every answer and validation is given in a conversation. 
+Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets and runs, behind one tracker adapter, and the cockpit only shows them (§6): every answer and validation is given in a conversation.
 
 ## 2. Labels
 
@@ -30,7 +30,7 @@ Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets an
 | task | `ready` → `building` → `reviewing` → `merged` → `done` |
 
   `forming`: still takes entries until a human closes it. `merged`: awaits the Recette (a split story is `merged` when all its tasks are). `done`: the Recette passed. `wont-do`: a human dropped an epic or story from `forming` or `to-plan`; a task has none.
-- Flags, beside the status: `needs-human` (a signal that a run waits on an open question or stopped on an escalation, with a comment saying what is asked; `run answer` or the `run advance` after an escalation removes it, a human removes any other), `on-hold` (paused for something larger), `can-resume` (a human's signal that an interrupted run is safe to continue), `express`, `fix` (a correction ticket made by a Recette), `gap` (depends on a ticket whose Recette is in gap).
+- Flags, beside the status: `needs-human` (a signal that a run waits on an open question or stopped on an escalation, with a comment saying what is asked; `run answer` or the `run advance` after an escalation removes it, a human removes any other), `on-hold` (paused for something larger), `can-resume` (a human's signal that an interrupted run is safe to continue), `express`, `fix` (a correction ticket: from a Recette, or a migrated v5 bug), `gap` (depends on a ticket whose Recette is in gap).
 - `priority:P0|P1|P2` orders the pool; never on an epic.
 - A ticket carrying `needs-human` or `on-hold`, or with an open "Depends on #N" (one per line, one number), is in no pool; the gate is `pilot.py`'s, never an agent's.
 

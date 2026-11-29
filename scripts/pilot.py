@@ -14,7 +14,7 @@
   pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, the merge workflow's call
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green
-  pilot.py labels  sync|migrate [--apply]               # create the labels; move a v5 project's tickets to v6 (dry run by default)
+  pilot.py labels  sync [--dry-run]|migrate [--apply]   # create the labels; move a v5 project's tickets to v6 (dry run by default)
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
   pilot.py event   <issue>... --action NAME             # those tickets' current state as dashboard events, no write
   pilot.py snapshot [--out FILE]                        # every open ticket as the dashboard's snapshot document
@@ -998,6 +998,8 @@ class Machine:
             return {"action": "stop", "reason": "closed", **base}
         if issue["is_pr"]:
             return {"action": "manual", "reason": "pr-number", **base}
+        if status and status[len("status:"):] not in STATUSES:
+            return {"action": "stop", "reason": "legacy-status", "hint": "a pre-v6 status label: run `pilot.py labels migrate`", **base}
         if not resume:
             kind = ("epic" if "level:epic" in labels else
                     "planned" if "level:story" in labels and status == "status:planned" else None)
@@ -1069,6 +1071,7 @@ class Machine:
                       "all present" if not missing else
                       f"{len(missing)} missing (run /pilot-update): " + ", ".join(missing[:6])
                       + ("…" if len(missing) > 6 else ""))
+                checks[-1]["missing"] = missing
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:
@@ -1084,6 +1087,15 @@ class Machine:
                 state = json.load(handle)
         except (OSError, ValueError):
             state = {}
+        legacy = []
+        for name, cls, folder in (("wiki", Wiki, wiki_dir), ("architecture", Architecture, ARCH_DIR)):
+            if modules.get(name) and os.path.isdir(folder):
+                legacy += [{**l, "path": f"{folder}/{l['path']}"} for l in cls(folder).legacy()]
+        if legacy or any(modules.get(n) for n in ("wiki", "architecture")):
+            check("legacy-documents", True, "none" if not legacy else
+                  f"{len(legacy)} entries in a pre-v6 format (does not fail): rework each with `--edit <id>` of /pilot-functional-frame, "
+                  "/pilot-technical-frame, /pilot-persona or /pilot-user-flow; `wiki lint`/`arch lint` list the missing parts")
+            checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
@@ -1993,11 +2005,24 @@ class Machine:
 
     def migrate_labels(self, apply=False):
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
-        status to `planned`. A prototype ticket, or any label with no equivalent, is only reported. Dry run unless `apply`."""
-        changes, unmapped, attention = [], [], []
+        status to `planned`. A prototype ticket, or any label with no equivalent, is only reported; a `workflow:*` label on an open ticket is
+        listed under `obsolete` and removed by `apply` (the one removal beyond the mapping); a repo label that no longer exists in `LABELS` is
+        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention. Dry run unless `apply`."""
+        changes, unmapped, attention, obsolete = [], [], [], []
         for raw in self.gh.open_issues():
             labels = set(normalize(raw)["labels"])
             add, remove, stuck = set(), set(), []
+            old_flow = sorted(l for l in labels if l.startswith("workflow:"))
+            if old_flow:
+                obsolete.append({"issue": raw["number"], "labels": old_flow})
+                remove.update(old_flow)
+            if "needs-human" in labels:
+                try:
+                    self._run_comment(raw["number"])
+                except Refused:
+                    attention.append({"issue": raw["number"], "code": "flag-legacy",
+                                      "do": f"a flag with no run record: a human decides, then `pilot.py unflag {raw['number']} --comment …`, then restart with "
+                                            f"`pilot.py set {raw['number']} --status ready|to-plan --unassign` (`set --status` does not clear the flag)"})
             for label in sorted(labels):
                 if label.startswith("status:"):
                     name = label[len("status:"):]
@@ -2038,12 +2063,23 @@ class Machine:
             for change in changes:
                 current = set(normalize(self.gh.get_issue(change["issue"]))["labels"])
                 self._write(change["issue"], current - set(change["remove"]) | set(change["add"]), [] if change["issue"] in unassign else None)
-        return {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped, "attention": attention}
+        repo_old = sorted(l for l in self.gh.label_names() if l not in LABELS and (
+            (l.startswith("status:") and l[len("status:"):] not in STATUSES) or l in TYPE_MIGRATION or l == "type:poc" or l.startswith("workflow:")))
+        out = {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped, "attention": attention, "obsolete": obsolete,
+               "obsolete_repo_labels": repo_old}
+        if obsolete:
+            out["obsolete_note"] = "`--apply` removes these `workflow:*` labels from the open tickets (the only removal beyond the status and type mapping)"
+        if repo_old:
+            out["obsolete_repo_hint"] = "the tool never deletes a repo label: the human may, with `gh label delete <name>`"
+        return out
 
-    def sync_labels(self):
-        """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists."""
+    def sync_labels(self, dry_run=False):
+        """Create or update every PILOT label (idempotent), and stamp `lastLabelsSyncAt` in .pilot/state.json when it exists.
+        A dry run lists what it would create and update and writes nothing."""
         names = required_labels(self.wfs)
         have = self.gh.label_names()
+        if dry_run:
+            return {"ok": True, "dry_run": True, "labels": len(names), "create": sorted(names - have), "update": sorted(names & have)}
         for name in sorted(names):
             color, description = LABELS.get(name, ("EDEDED", f"PILOT: a run of the {name.split(':', 1)[-1]} workflow"))
             self.gh.upsert_label(name, color, description, name in have)
@@ -2561,6 +2597,30 @@ class Bundle:
                             "message": f"{words} words; one concept per file, split it or tighten it ({limit} at most)"})
         return out
 
+    LEGACY_FORMATS = {}  # entry type -> the format of `assets/formats.json` a v6 entry of that type follows
+
+    def legacy(self, entries=None):
+        """The managed entries still in a pre-v6 format: [{entry, path, format, missing}], `missing` being the frontmatter keys
+        and sections the format requires that the file lacks. Only what is absent counts: an invalid value is the checks' business."""
+        out = []
+        for e in self.parse() if entries is None else entries:
+            fmt = self.LEGACY_FORMATS.get(e["type"])
+            if not fmt or not e["managed"]:
+                continue
+            with open(e["abs"], encoding="utf-8") as handle:
+                doc = pilot_checks.parse_document(handle.read())
+            missing = [p.get("key") or p.get("section") for p in pilot_checks.validate_markdown(fmt, doc, pilot_checks.Ctx(root=os.getcwd()))
+                       if p.get("code") in ("missing-frontmatter", "missing-section")]
+            if missing:
+                out.append({"entry": e["id"], "path": e["path"], "format": fmt, "missing": missing})
+        return out
+
+    def _legacy_findings(self, entries):
+        """Warnings, never errors: an entry written before v6 lacks parts of its format; only its workflow's `--edit` can rework it."""
+        return [{"entry": l["entry"], "path": l["path"], "level": "warn", "code": "legacy-format", "format": l["format"], "missing": l["missing"],
+                 "message": f"pre-v6 format, missing {', '.join(l['missing'])}: rework it with its skill's `--edit {l['entry']}`"}
+                for l in self.legacy(entries)]
+
     @staticmethod
     def _report(entries, findings):
         return {"ok": not [f for f in findings if f.get("level") != "warn"], "entries": len(entries), "findings": findings}
@@ -2703,7 +2763,7 @@ class Bundle:
             if current != text:
                 findings.append({"path": self._rel(path), "code": "stale-index",
                                  "message": "run `python3 .pilot/pilot.py wiki reindex`"})
-        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries))
+        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries) + self._legacy_findings(entries))
 
     def snapshot(self, gh):
         """Every managed entry as the dashboard's wiki document: frontmatter fields, derived status and the
@@ -2909,6 +2969,7 @@ class Wiki(Bundle):
     """The functional wiki: statuses proposed / specified / implemented, derived from tickets. A Vision or a Persona
     carries no status."""
     FOLDER_TYPES = {"persona": "Persona", "user-flow": "UserFlow"}
+    LEGACY_FORMATS = {"Behavior": "need-entry", "Persona": "persona", "UserFlow": "user-flow"}
 
     def _removal_refusal(self, entry):
         if entry["type"] == "Vision":
@@ -3035,6 +3096,7 @@ class Architecture(Bundle):
     STAMP_STATUS = "accepted"
     OKF_STATUS = ARCH_OKF_STATUS
     DEFAULT_TYPE = "Guideline"
+    LEGACY_FORMATS = {"Guideline": "frame", "ADR": "adr-local"}
     DERIVED_NAMES = ()
     LIVE = ("superseded",)
 
@@ -3132,7 +3194,7 @@ class Architecture(Bundle):
                     current = handle.read()
             if current != text:
                 findings.append({"path": self._rel(path), "code": "stale-index", "message": "run `python3 .pilot/pilot.py arch reindex`"})
-        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries))
+        return self._report(entries, findings + self._size_findings(entries) + self._language_findings(entries) + self._legacy_findings(entries))
 
     def migrate(self):
         raise Refused({"ok": False, "reason": "not-applicable", "hint": "the architecture bundle has no earlier format"})
@@ -3311,6 +3373,7 @@ def build_parser():
     p = sub.add_parser("labels", help="create or update every PILOT label, or move a v5 project's tickets to the v6 labels")
     p.add_argument("action", choices=["sync", "migrate"])
     p.add_argument("--apply", action="store_true", help="migrate: write the changes (default: a dry run)")
+    p.add_argument("--dry-run", action="store_true", help="sync: list the labels it would create and update, write nothing")
     p = sub.add_parser("check", help="run one code check of a workflow step")
     p.add_argument("id")
     p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="what the check reads (paths, JSON files, ids)")
@@ -3677,7 +3740,7 @@ def run(args, gh):
             return machine.pr_open(args.branch, args.title, args.body, args.base)
         return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method)
     if args.cmd == "labels":
-        return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels()
+        return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels(args.dry_run)
     if args.cmd == "proto-pack":
         return machine.proto_pack(args.issue, args.html, args.out, args.brief, args.height)
     if args.cmd == "event":

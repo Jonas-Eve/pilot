@@ -52,6 +52,11 @@ def issue(number, labels=(), body="", assignees=(), created="2026-01-01T00:00:00
     return raw
 
 
+def without_legacy(report):
+    """A lint report minus its `legacy-format` warnings: the fixtures of most tests are minimal entries, not v6 documents."""
+    return {**report, "findings": [f for f in report["findings"] if f["code"] != "legacy-format"]}
+
+
 class FakeGh:
     """In-memory GitHub: applies PATCHes, records writes in order."""
 
@@ -188,7 +193,7 @@ class WikiTests(unittest.TestCase):
         return sorted(f["code"] for f in report["findings"])
 
     def lint(self, *issues):
-        return self.wiki.lint(FakeGh(list(issues) or [issue(12), issue(15), issue(3)]))
+        return without_legacy(self.wiki.lint(FakeGh(list(issues) or [issue(12), issue(15), issue(3)])))
 
     # ---- the YAML subset ---------------------------------------------------------------
     def test_frontmatter_subset_parses_scalars_lists_and_one_nested_block(self):
@@ -641,7 +646,7 @@ class ArchitectureTests(unittest.TestCase):
         return (self.root / rel).read_text()
 
     def codes(self):
-        return sorted(f["code"] for f in self.arch.lint()["findings"])
+        return sorted(f["code"] for f in without_legacy(self.arch.lint())["findings"])
 
     def test_type_follows_the_folder_and_status_maps_to_okf(self):
         self.add("adr/0001-a.md", "accepted")
@@ -997,7 +1002,7 @@ class ReadingContractTests(unittest.TestCase):
     def test_lint_warns_about_size_without_failing(self):
         wiki = self.bundles()[0]
         wiki.add("search/long.md", "Long", "d" * 170, "proposed", [5], "word " * 450)
-        report = wiki.lint(FakeGh([issue(1), issue(2), issue(3), issue(5)]))
+        report = without_legacy(wiki.lint(FakeGh([issue(1), issue(2), issue(3), issue(5)])))
         codes = sorted(f["code"] for f in report["findings"] if f.get("level") == "warn")
         self.assertEqual(codes, ["long-description", "long-entry"])
         self.assertTrue(report["ok"])
@@ -3644,7 +3649,212 @@ class LabelMigrationTests(unittest.TestCase):
         self.assertEqual((gh.store[1]["assignees"], gh.store[2]["assignees"]), ([], [{"login": "bot"}]))  # only the merged one is cleared
 
 
+OLD_BEHAVIOR = """---
+type: Behavior
+title: Search places by name
+description: A traveler searches places by part of their name.
+status: stable
+pilot:
+  status: implemented
+  tickets: [1]
+---
+
+A traveler searches places by part of their name. The match is a case-insensitive substring match on the place name.
+"""
+OLD_PERSONA = """---
+type: Persona
+title: Marie, 61, keyboard only
+description: Retired librarian, uses only the keyboard and a screen reader.
+status: stable
+pilot:
+  status: implemented
+  tickets: []
+---
+
+Marie, 61, uses a screen reader and never a mouse.
+"""
+OLD_FLOW = """---
+type: UserFlow
+title: Find the nearest step-free place
+description: From a name search to the nearest step-free place.
+status: stable
+pilot:
+  status: implemented
+  tickets: []
+---
+
+Goal: find the nearest place with step-free access. Personas: marie-keyboard-only. 1. Run a search -> only step-free places are listed.
+"""
+OLD_GUIDELINE = """---
+type: Guideline
+title: Standard library only
+description: Depend on nothing but the Python standard library.
+status: stable
+pilot:
+  status: accepted
+  tickets: []
+---
+
+Add no third-party dependency.
+"""
+OLD_ADR = """---
+type: ADR
+title: Depend only on the Python standard library
+description: accessplaces uses nothing but the Python standard library.
+status: draft
+pilot:
+  status: proposed
+  tickets: []
+---
+
+## Context
+
+The tool must run offline.
+
+## Decision
+
+Standard library only.
+"""
+NEW_BEHAVIOR = """---
+type: Behavior
+title: Search places by name
+description: A traveler searches places by part of their name.
+status: stable
+pilot:
+  status: implemented
+  scope: [search]
+  tickets: [1]
+---
+
+## Need
+
+- S1 | text: A traveler searches places by part of their name.
+
+## Criteria
+
+- C1 | when: the traveler types part of a name | then: the matching places are listed | by: test | source: S1
+"""
+
+
+class LegacyDocumentTests(unittest.TestCase):
+    """Documents written before v6 lack parts of their format: reported as `legacy-format` (a warning), counted by `doctor`, never converted."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.old = os.getcwd()
+        os.chdir(self._tmp.name)
+        self.addCleanup(os.chdir, self.old)
+        for rel, text in (("wiki/search/search-by-name.md", OLD_BEHAVIOR), ("wiki/search/filter.md", NEW_BEHAVIOR),
+                          ("wiki/persona/marie.md", OLD_PERSONA), ("wiki/user-flow/nearest.md", OLD_FLOW),
+                          ("architecture/guidelines/stdlib-only.md", OLD_GUIDELINE), ("architecture/adr/0001-stdlib.md", OLD_ADR)):
+            path = pathlib.Path(rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        self.wiki, self.arch = pilot.Wiki("wiki"), pilot.Architecture("architecture")
+        self.wiki.reindex()
+        self.arch.reindex()
+
+    def found(self, report):
+        return {f["entry"]: f for f in report["findings"] if f["code"] == "legacy-format"}
+
+    def test_lint_names_what_each_old_entry_lacks_and_still_passes(self):
+        report = self.wiki.lint(FakeGh([issue(1)]))
+        got = self.found(report)
+        self.assertEqual(sorted(got), ["marie", "nearest", "search-by-name"])  # the conforming entry is not reported
+        self.assertEqual(got["search-by-name"]["missing"], ["pilot.scope", "Need", "Criteria"])
+        self.assertEqual(got["marie"]["missing"], ["Usage"])
+        self.assertEqual(got["nearest"]["missing"], ["pilot.scope", "pilot.personas", "Steps"])
+        self.assertEqual({f.get("level") for f in got.values()}, {"warn"})
+        self.assertTrue(report["ok"])  # a warning: the other findings' pass/fail is unchanged
+        arch = self.found(self.arch.lint())
+        self.assertEqual(arch["stdlib-only"]["missing"], ["pilot.scope", "Source", "Statements"])
+        self.assertEqual(arch["0001-stdlib"]["missing"], ["pilot.scope", "Decisions"])
+
+    def test_doctor_counts_them_without_failing(self):
+        m, _gh = machine([])
+        got = m.doctor(modules={"wiki": True, "architecture": True})
+        check = next(c for c in got["checks"] if c["name"] == "legacy-documents")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["count"], 5)
+        self.assertIn("wiki/persona/marie.md", check["paths"])
+        self.assertIn("/pilot-user-flow", check["detail"])
+        self.assertTrue(got["ok"], got)
+
+    def test_doctor_lists_at_most_ten_paths_and_says_none_when_all_conform(self):
+        for n in range(12):
+            pathlib.Path(f"wiki/persona/p{n}.md").write_text(OLD_PERSONA, encoding="utf-8")
+        m, _gh = machine([])
+        check = next(c for c in m.doctor(modules={"wiki": True})["checks"] if c["name"] == "legacy-documents")
+        self.assertEqual((check["count"], len(check["paths"])), (15, 10))
+        for path in pathlib.Path("wiki").rglob("*.md"):
+            if path.name != "filter.md" and path.name != "index.md":
+                path.unlink()
+        self.wiki.reindex()
+        check = next(c for c in m.doctor(modules={"wiki": True})["checks"] if c["name"] == "legacy-documents")
+        self.assertEqual((check["count"], check["detail"]), (0, "none"))
+
+    def test_no_module_no_check(self):
+        m, _gh = machine([])
+        self.assertNotIn("legacy-documents", [c["name"] for c in m.doctor(modules={})["checks"]])
+
+
+class LegacyLabelTests(unittest.TestCase):
+    def test_a_flag_with_no_run_record_is_a_legacy_attention_and_a_run_flag_is_not(self):
+        m, gh = machine([issue(1, ["status:ready", "type:feature", "level:story", "needs-human"]),
+                         issue(2, ["status:building", "type:feature", "level:story", "needs-human"])])
+        gh.run_comments = {2: [{"id": 1, "body": m.RUN_MARK + "\n```json\n{}\n```"}]}
+        dry = m.migrate_labels()
+        legacy = [a for a in dry["attention"] if a["code"] == "flag-legacy"]
+        self.assertEqual([a["issue"] for a in legacy], [1])
+        self.assertIn("unflag 1 --comment", legacy[0]["do"])
+        self.assertIn("set 1 --status ready|to-plan --unassign", legacy[0]["do"])
+        self.assertIn("does not clear the flag", legacy[0]["do"])
+        self.assertEqual(dry["changes"], [])  # a flag alone changes nothing
+
+    def test_workflow_labels_are_listed_and_removed_on_apply_only(self):
+        m, gh = machine([issue(1, ["status:ready", "type:tech", "level:task", "workflow:build", "workflow:qa"]), issue(2, ["status:ready", "type:tech", "level:task"])])
+        dry = m.migrate_labels()
+        self.assertEqual(dry["obsolete"], [{"issue": 1, "labels": ["workflow:build", "workflow:qa"]}])
+        self.assertIn("workflow:*", dry["obsolete_note"])
+        self.assertIn("workflow:build", names(gh.store[1]))  # a dry run writes nothing
+        m.migrate_labels(apply=True)
+        self.assertEqual(names(gh.store[1]), ["level:task", "status:ready", "type:tech"])
+
+    def test_obsolete_repo_labels_are_listed_and_never_deleted(self):
+        m, gh = machine([])
+        old = {"status:in-dev", "status:poc-review", "type:poc", "type:bug", "type:e2e", "workflow:build", "run:need", "my-own-label"}
+        gh.labels = set(pilot.LABELS) | old
+        gh.delete_label = lambda name: self.fail("a repo label is never deleted by the tool")
+        for apply in (False, True):
+            got = m.migrate_labels(apply=apply)
+            self.assertEqual(got["obsolete_repo_labels"], ["status:in-dev", "status:poc-review", "type:bug", "type:e2e", "type:poc", "workflow:build"])
+        self.assertIn("gh label delete", got["obsolete_repo_hint"])
+        gh.labels = set(pilot.LABELS)
+        self.assertEqual(m.migrate_labels()["obsolete_repo_labels"], [])
+
+    def test_resolve_names_a_legacy_status_instead_of_a_wrong_one(self):
+        for old in ("status:dev-ready", "status:in-dev", "status:qa"):
+            m, _gh = machine([issue(5, [old, "type:feature", "level:story"])])
+            for resume in (False, True):
+                got = m.resolve("build", 5, resume)
+                self.assertEqual((got["action"], got["reason"]), ("stop", "legacy-status"))
+                self.assertIn("labels migrate", got["hint"])
+        m, _gh = machine([issue(5, ["status:merged", "type:feature", "level:story"])])
+        self.assertEqual(m.resolve("build", 5)["reason"], "wrong-status")  # a v6 status keeps the generic answer
+
+
 class LabelsTests(unittest.TestCase):
+    def test_a_sync_dry_run_lists_what_it_would_do_and_writes_nothing(self):
+        m, gh = machine([])
+        gh.labels = {"needs-human", "status:ready"}
+        gh.upsert_label = lambda *a: self.fail("a dry run writes nothing")
+        out = m.sync_labels(dry_run=True)
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(out["update"], ["needs-human", "status:ready"])
+        self.assertIn("run:need", out["create"])
+        self.assertEqual(len(out["create"]) + len(out["update"]), out["labels"])
+
     def test_sync_creates_the_missing_labels_and_patches_the_others(self):
         m, gh = machine([])
         created, patched = [], []
@@ -3677,6 +3887,11 @@ class DoctorTests(unittest.TestCase):
         got = self.report(labels=pilot.required_labels() - {"status:ready", "needs-human"})
         self.assertEqual([c["name"] for c in got["failed"]], ["pilot-labels"])
         self.assertIn("2 missing", got["failed"][0]["detail"])
+        self.assertEqual(got["failed"][0]["missing"], ["needs-human", "status:ready"])
+        many = sorted(pilot.required_labels())[:12]
+        got = self.report(labels=pilot.required_labels() - set(many))
+        self.assertEqual(got["failed"][0]["missing"], many)  # the detail stays short, the list is whole
+        self.assertIn("…", got["failed"][0]["detail"])
         self.assertEqual([c["name"] for c in self.report(perms={"push": False})["failed"]], ["repo-write-permission"])
 
 

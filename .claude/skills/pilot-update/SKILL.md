@@ -6,7 +6,9 @@ disable-model-invocation: true
 
 # PILOT maintenance — `pilot-update`
 
-The ongoing maintenance command, safe to run repeatedly.
+The ongoing maintenance command, safe to run repeatedly. Its order, which you tell the human up front: update the files, `doctor`,
+`labels sync` (after `--dry-run`), `labels migrate` dry run, the human's go, `labels migrate --apply`, then what `attention` and
+`legacy-documents` list. A project coming from v3 or v5 does not work until `labels migrate --apply` is done.
 
 ## Source
 
@@ -34,34 +36,35 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
 ## Steps
 
 1. **Preconditions.** `.pilot/state.json` must exist with `pilotInitialized: true`, else point at `/pilot-init`.
-   Note the current `pilotVersion` for the report.
+   Note the current `pilotVersion` for the report; when it equals `$PILOT_SRC/VERSION`, say so and only re-sync what differs.
 
 2. **Sync files.** For every PILOT-owned path of the table (each glob is its own set, however many files exist):
    missing locally: copy it, report it as new (`chmod +x` the scripts); different: show the diff and ask before
    overwriting; identical: nothing. A decline never blocks another file or step.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
-   a replacement. `pilot.py doctor` lists the obsolete keys of `state.json`: remove them.
+   a replacement. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
 
 3. **Marked blocks.** For `(CLAUDE.md, INTRO)`, `(README.md, INTRO)`, `(CLAUDE.md, MAINTENANCE)`: no
    `<!-- PILOT:<name>:START -->` marker means the file predates the convention: report and skip (unless the
    human asks for a one-time fixup). With markers, diff the content between them against the template snippet and
-   ask before replacing; never touch anything outside. `PILOT:ARCHITECTURE` and `PILOT:COMMANDS` may hold the
-   project's own content: replace one only while it still holds the placeholder or an earlier copy of the pointer.
-   Any other `PILOT:<name>` marker the templates gain is treated the same way.
+   ask before replacing; text outside the markers is never touched. `PILOT:ARCHITECTURE` and `PILOT:COMMANDS` may hold the
+   project's own content: replace one only while it still holds the placeholder or an earlier copy of the pointer (a block
+   between its `PILOT:<name>:START`/`END` markers that PILOT wrote: always replaced). Any other `PILOT:<name>` marker the templates gain is treated the same way.
 
-4. **Labels.** `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; stamps `lastLabelsSyncAt`).
-   If `gh` is unavailable, give the human the command and go on.
+4. **Labels.** `python3 .pilot/pilot.py labels sync --dry-run` (lists what it would create and update), then
+   `python3 .pilot/pilot.py labels sync` (create-or-update, never delete; stamps `lastLabelsSyncAt`).
+   If `gh` is unavailable, give the human the commands and go on.
 
 5. **Modules and config.** `python3 .pilot/pilot.py module list`. A `state.json` with no `modules` predates them:
    in step 8 set `dashboard` on when it has a `dashboardUrl` (with `design` and `proto`), `wiki` off. Say which
    modules exist (`.pilot/pilot-process.md` §7) and that each is turned on by its own skill; enable nothing here,
    never change `wiki/` or `architecture/`. With `wiki` on and `wiki/` missing, `doctor` fails until `/pilot-functional-frame`
    repairs it; with entries in the earlier format (`wiki lint` reporting `no-frontmatter`), offer
-   `python3 .pilot/pilot.py wiki migrate`. `doctor` reports `archInitialized` and `apps` as obsolete keys: remove them (the content of the
-   `PILOT:ARCHITECTURE` block stays and keeps working). If `commands` has no
-   entry for the project's test, rules, e2e, build, a11y, render or version commands, ask for them and set each with
-   `python3 .pilot/pilot.py config set commands.<key> "<cmd>"` (same for `threshold`).
+   `python3 .pilot/pilot.py wiki migrate`. The content of the `PILOT:ARCHITECTURE` block stays and keeps working.
+   For each of `commands` (test, rules, e2e, build, a11y, render, version) the project has and `state.json` lacks, ask the human
+   (hints: CI files, package manifests, the tests directory), then `python3 .pilot/pilot.py config set commands.<key> "<cmd>"`
+   (same for `threshold`).
 
 6. **Migrate existing tickets** (when `labels migrate` reports tickets to move).
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old
@@ -69,8 +72,12 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    include its output in the report, run `--apply` only if the human agrees, and leave the unmapped tickets to them.
    Its `attention` list names what no workflow picks up as it is, each with the command: a `merged` ticket still assigned is unassigned by `--apply` (the Recette pool takes unassigned tickets only); a v5 ticket
    `in-dev` or `in-spec` has no run record (`run resume` says `no-run`): restart it with the `pilot.py set <n> --status ready|to-plan --unassign` it gives; a `changes-requested` one is reclaimed by no workflow. Report them, never decide for the human.
-   Also remind them of the CI advice of `/pilot-init` (docs-only paths excluded, no e2e in CI), and to compare their
-   `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md`.
+   `attention` also has `flag-legacy`: a `needs-human` with no run record, so a human decides, then `pilot.py unflag <n> --comment …`, then restarts
+   it with `set <n> --status ready|to-plan --unassign` (`set --status` does not clear the flag). `--apply` also removes the obsolete `workflow:*` labels
+   from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion
+   (`gh label delete <name>`) to the human; the tool never deletes one.
+   Also remind them to exclude the docs-only paths (`wiki/`, `architecture/`) from the project's CI and never to run the e2e tests in
+   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md`.
 
 7. **Dashboard.** Only with a `dashboardUrl`: after asking, run `/pilot-dashboard --refresh` (reusing
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks
@@ -80,5 +87,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    `.pilot/state.json`; leave every other field alone.
 
 9. **Report.** Version from and to; run `python3 .pilot/pilot.py doctor` and include its result (a failed
-   labels check means step 4 did not complete); what was added, updated, orphaned (removed or not), declined,
-   and the migration status.
+   labels check, whose `missing` lists every label, means step 4 did not complete). Its non-failing `legacy-documents` check counts
+   the wiki and architecture entries still in a pre-v6 format (`wiki lint`/`arch lint` give each one's missing parts as `legacy-format`):
+   tell the human to rework them, never convert them yourself, with `--edit <id>` of `/pilot-functional-frame`, `/pilot-technical-frame`,
+   `/pilot-persona` or `/pilot-user-flow`. Then what was added, updated, orphaned (removed or not), declined, and the migration status.
