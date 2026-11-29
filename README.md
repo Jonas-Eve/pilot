@@ -33,7 +33,7 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
   skills; `agent-contract` goes into every agent call), `pilot-task-<duty>.md` (one persona, one duty).
 - **Scripts** (`scripts/`): `pilot.py` and `pilot_checks.py`, the deterministic mechanics and code checks
   as a CLI (copied as `.pilot/pilot.py`, `.pilot/pilot_checks.py`).
-- **Templates** (`assets/templates/`) and **GitHub** (`assets/github/`: the merge workflow and PR template).
+- **Templates** (`assets/templates/`) and **GitHub** (`assets/github/`: the PR template).
 
 ## Installing in a project
 
@@ -47,7 +47,7 @@ yet to invoke one. Instead:
    — that's the only piece that needs manual seeding, since `/pilot-init` copies every
    skill and agent (itself included) from a fresh clone in step 2.
 2. Run `/pilot-init` in your project. It takes care of everything else (skills, agents,
-   docs, labels, the merge workflow).
+   docs, labels).
 
 ## Updating
 

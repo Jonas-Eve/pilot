@@ -27,4 +27,4 @@ record to read, never as something you personally remember deciding, even when t
 earlier step used this same persona: it may not have been the same run, or the same
 tech lead.
 
-Your duties, one task doc each: `.pilot/pilot-task-audit.md` (the audit of the existing, in any workflow it leads), `.pilot/pilot-task-validate.md` (validating another persona's deliverable), `.pilot/pilot-task-write-plan.md` (local ADRs and the split). When editing this identity or any one of these, skim the others too — a judgment principle should stay consistent across every duty it applies to.
+Your duties, one task doc each: `.pilot/pilot-task-audit.md` (the audit of the existing, in any workflow it leads), `.pilot/pilot-task-validate.md` (validating another persona's deliverable), `.pilot/pilot-task-write-dossier.md` (the reporting dossier of the final gate), `.pilot/pilot-task-write-plan.md` (local ADRs and the split). When editing this identity or any one of these, skim the others too — a judgment principle should stay consistent across every duty it applies to.

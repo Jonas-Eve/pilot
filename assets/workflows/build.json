@@ -496,7 +496,7 @@
    "out": [
     [
      "CODE",
-     "Pull request opened on the ticket's branch: the diff, the ticket link and the reports in the description. It only serves to get the CI to run, without the e2e"
+     "Pull request opened on the ticket's branch (one already open is reused as it is, its body unchanged: the `Ticket: #N` line must already be in it): the diff, a `Ticket: #N` line and the reports in the description. It only serves to get the CI to run, without the e2e"
     ],
     [
      "REPORT",
@@ -510,24 +510,177 @@
    }
   },
   {
+   "id": "extra-review",
+   "kind": "agent",
+   "title": "Extra review",
+   "actor": "The persona the human asked for at the final gate: it receives the diff, the dossier and the question, not the implementer's reasoning",
+   "agents": [
+    {
+     "persona": "pm",
+     "when": "asked by the human at the final gate"
+    },
+    {
+     "persona": "architect",
+     "when": "asked by the human at the final gate"
+    },
+    {
+     "persona": "designer",
+     "when": "asked by the human at the final gate"
+    },
+    {
+     "persona": "qa",
+     "when": "asked by the human at the final gate"
+    }
+   ],
+   "task": "review-diff",
+   "jump_only": true,
+   "in": [
+    [
+     "CODE",
+     "The PR's diff"
+    ],
+    [
+     "REPORT",
+     "The dossier"
+    ],
+    [
+     "CRITERIA",
+     "Criteria"
+    ],
+    [
+     "ADR",
+     "Linked ADRs"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "Guidelines whose scope overlaps the ticket's"
+    ],
+    [
+     "RULE",
+     "Applicable technical-frame rules"
+    ],
+    [
+     "TICKET",
+     "The ticket's type and scope"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
+    ]
+   ],
+   "n": "13"
+  },
+  {
+   "id": "report",
+   "kind": "agent",
+   "title": "Reporting dossier",
+   "actor": "AI: the tech lead writes what the human reads at the final gate",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "write-dossier",
+   "only_if": "build.gate-required",
+   "in": [
+    [
+     "TICKET",
+     "The ticket and the PR's link"
+    ],
+    [
+     "CRITERIA",
+     "Criteria"
+    ],
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "REPORT",
+     "Code checks, judge, reviewers' opinions (an extra review's included) and the CI's verdict"
+    ],
+    [
+     "TEXT",
+     "Declared hypotheses"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
+    ]
+   ],
+   "n": "14"
+  },
+  {
+   "id": "final-gate",
+   "kind": "human-gate",
+   "title": "Final gate · Merge",
+   "actor": "Human F for a feature, human T for a technical ticket; applies when `build.gate-required` says so",
+   "only_if": "build.gate-required",
+   "in": [
+    [
+     "REPORT",
+     "The dossier"
+    ],
+    [
+     "TICKET",
+     "The ticket and the PR's link"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Approved: the script merges the PR"
+    ],
+    [
+     "TEXT",
+     "Or a modification request: back to the implementer with the human's remark (required), and the whole chain replays"
+    ],
+    [
+     "TEXT",
+     "Or an extra review by another persona, the question to ask it being the required remark: the dossier is rewritten with its opinion and the gate comes back"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "modification",
+     "to": "implement",
+     "note": true
+    },
+    {
+     "label": "review",
+     "to": "extra-review",
+     "note": true
+    }
+   ],
+   "n": "15"
+  },
+  {
    "id": "merge",
-   "n": "13",
+   "n": "16",
    "kind": "end",
    "title": "Merge on main",
    "in": [
     [
      "REPORT",
      "CI green on the PR"
+    ],
+    [
+     "VALIDATION",
+     "The final gate's approval, when it applies"
     ]
    ],
    "out": [
     [
      "CODE",
-     "PR merged on main by the script, after the green CI"
+     "PR merged on main by the script (`pr merge <n> --require-ticket`: refused while the PR body has no `Ticket: #N` line), after the green CI and, when the final gate applies, its approval"
     ],
     [
      "TICKET",
-     "Status: \"merged, awaiting Recette\" for an unsplit story, \"merged\" for a task. When all its tasks are merged, the story moves to \"merged, awaiting Recette\", by script"
+     "Status: \"merged, awaiting Recette\" for an unsplit story, \"merged\" for a task, set by `pr merge`. It stays open until the Recette. When all its tasks are merged, the story moves to \"merged, awaiting Recette\", by script"
     ],
     [
      "WIKI",
@@ -548,17 +701,21 @@
    ],
    [
     "Produces",
-    "Code merged on main, the ticket at status \"merged, awaiting Recette\" (a task: \"merged\") and its criteria at status implemented, with the commit. A split story moves to \"merged, awaiting Recette\" when all its tasks are merged, by script."
+    "Code merged on main, the ticket at status \"merged, awaiting Recette\" (a task: \"merged\"), open until the Recette, and its criteria at status implemented, with the commit. A split story moves to \"merged, awaiting Recette\" when all its tasks are merged, by script."
    ],
    [
     "Human",
-    "No human required. Human F or T only answers a question."
+    "A human validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features` for a technical ticket) or the ticket carries `auto-merge`. Otherwise human F or T only answers a question."
    ]
   ],
   "notes": [
    [
-    "No human gate",
-    "The merge is controlled by the code checks, the judge, the code review, the e2e tests and the CI. The human validates the behavior afterwards, in the Recette."
+    "The final gate",
+    "Once the CI is green, a dossier (what changed, criteria covered, checks, assumptions, risks, the PR's link) is shown to the human, who approves (the script merges), asks for a modification (back to the implementer with the remark, the whole chain replays) or for an extra review by another persona (the dossier is rewritten, the gate comes back). A script decides whether it applies: `gate.build` of the project (`always` by default, `features`, `never`) and the ticket's `auto-merge` label, set at plan time. Without the gate the script merges at the green CI."
+   ],
+   [
+    "The merge is controlled",
+    "The code checks, the judge, the code review, the e2e tests and the CI control the merge; the human validates the behavior afterwards, in the Recette."
    ],
    [
     "Two marks, two verifications",
@@ -594,7 +751,7 @@
    ],
    [
     "Recette on the complete story",
-    "The Recette covers a story whose tasks are all merged, never a single task."
+    "The Recette covers a story whose tasks are all merged, or a merged technical ticket; a feature task alone has none."
    ],
    [
     "Hypotheses",
@@ -609,7 +766,7 @@
     "Its criteria are technical (non-regression, invariant). Its Recette is held by human T."
    ]
   ],
-  "lede": "A ticket becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge. No human intervenes, except for a question. Behavior is validated afterwards, by the Recette.",
+  "lede": "A ticket becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project waives it, approved by a human on a dossier. Behavior is validated afterwards, by the Recette.",
   "eyebrow": "Run · build of a ticket"
  }
 }

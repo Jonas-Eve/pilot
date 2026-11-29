@@ -359,6 +359,9 @@
     "review",
     "decision",
     "pr-ci",
+    "extra-review",
+    "report",
+    "final-gate",
     "merge"
    ],
    "prefix": "build-",
@@ -410,7 +413,7 @@
    ],
    [
     "Human",
-    "The request, the discussion if the delta or the writer requires it, the review gate, then they remain the contact during the build, which asks them its questions. The Recette is launched by hand and keeps its rules: project default executor, human gate if the executor is the AI."
+    "The request, the discussion if the delta or the writer requires it, the review gate, then they remain the contact during the build, which asks them its questions and, where the project requires it, holds its final gate. The Recette is launched by hand and keeps its rules: project default executor, human gate if the executor is the AI."
    ]
   ],
   "notes": [
@@ -440,7 +443,7 @@
    ],
    [
     "What the express never bypasses",
-    "Validation and the review gate, the CI, the technical-frame rules, the dev's tests written before the code, the diff within scope, the lock, the code review, the Recette. It never modifies a frame, and a contradiction with an accepted ADR or guideline refuses it."
+    "Validation and the review gate, the CI, the build's final gate where the project requires it, the technical-frame rules, the dev's tests written before the code, the diff within scope, the lock, the code review, the Recette. It never modifies a frame, and a contradiction with an accepted ADR or guideline refuses it."
    ],
    [
     "The express right",

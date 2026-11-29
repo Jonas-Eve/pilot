@@ -487,6 +487,8 @@ def plan_check(ctx):
     problems += [problem("unknown-dependency", ticket=t, depends=d) for t, ds in deps.items() for d in ds if d not in deps]
     if has_cycle(deps):
         problems.append(problem("dependency-cycle"))
+    problems += [problem("auto-merge-needs-automated-criteria", ticket=t["id"]) for t in tickets
+                 if t.get("auto_merge") and not (t["criteria"] and all(crit.get(c, {}).get("by") in ("test", "e2e") for c in t["criteria"]))]
     tasks = [t for t in tickets if t["level"] == "task"]
     for t in tasks:
         if not any(crit.get(c, {}).get("by") not in (None, "judgment") for c in t["criteria"]):
@@ -519,6 +521,32 @@ def plan_eligibility(ctx):
         problems += [dict(p, entry=rel) for p in validate_markdown("need-entry", doc, ctx)]
     problems += [problem("already-being-planned", ticket=n) for n in open_tickets_on(ctx, csv(ctx, "entries"), ctx.args.get("ticket"))]
     return problems
+
+
+GATE_BUILD = ("always", "features", "never")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
+
+
+@condition("build.gate-required")
+@check("build.gate-required", gh=True)
+def gate_required(ctx):
+    """--arg ticket=N: the build's final human gate applies to this ticket (ok), or `gate-not-required` says why not. `gate.build` of
+    `.pilot/state.json` is `always` (default), `features` (only a `type:feature` ticket) or `never`; the `auto-merge` label waives it for the ticket."""
+    try:
+        with open(os.path.join(ctx.root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            mode = ((json.load(handle) or {}).get("gate") or {}).get("build")
+    except (OSError, ValueError, AttributeError):
+        mode = None
+    if mode == "never":
+        return [problem("gate-not-required", reason="gate.build is never")]
+    raw = ctx.ticket(ctx.need("ticket")) or {}
+    labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
+    if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket (an express run issue before its story is recorded): the gate stays
+        return [problem("ticket-unreadable", ticket=ctx.need("ticket"), info=True)]  # `info`: not a reason to skip the gate
+    if "auto-merge" in labels:
+        return [problem("gate-not-required", reason="the ticket is auto-merge")]
+    if mode == "features" and "type:feature" not in labels:
+        return [problem("gate-not-required", reason="gate.build is features and the ticket is not a feature")]
+    return []
 
 
 @check("build.claim", gh=True)

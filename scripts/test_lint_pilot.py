@@ -176,7 +176,7 @@ class LintTests(unittest.TestCase):
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`session.who`", "the author"))
         self.assertTrue(self.errors("ask-human"))
         shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
-        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("CLAUDE_CODE_REMOTE_SESSION_ID", "THE_ID"))
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("pilot.py run session", "echo $THE_ID"))
         self.assertTrue(self.errors("ask-human"))
 
     def test_no_decision_of_the_engine_reads_needs_human(self):
@@ -224,7 +224,6 @@ class HookTests(unittest.TestCase):
 
     def test_guard_refuses_owned_copies(self):
         self.assertEqual(self.run_hook("guard", ".pilot/pilot.py"), 2)
-        self.assertEqual(self.run_hook("guard", ".github/workflows/pilot-status-on-merge.yml"), 2)
         self.assertEqual(self.run_hook("guard", "scripts/pilot.py"), 0)
 
     def test_lint_hook_passes_on_clean_repo(self):

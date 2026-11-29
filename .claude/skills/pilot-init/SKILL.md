@@ -32,7 +32,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 }
 ```
 
-`commands`, `threshold`, `language`, `projectName` and `dashboardUrl` are written with
+`commands`, `threshold`, `gate`, `language`, `projectName` and `dashboardUrl` are written with
 `python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl` only.
 
 ## Steps
@@ -48,7 +48,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `build`, `a11y`, `render`,
    `version` — ask once for those it has, leave the others unset. Optionally the read-size `threshold`
-   above which a story is split.
+   above which a story is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.
@@ -66,9 +66,6 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 6. **PILOT files.** Into `.pilot/` (create it), verbatim, PILOT-owned, `chmod +x` the scripts:
    `$PILOT_SRC/scripts/pilot.py` and `pilot_checks.py`; `$PILOT_SRC/assets/formats.json`;
    `$PILOT_SRC/assets/workflows/*.json` to `.pilot/workflows/`; every `$PILOT_SRC/assets/docs/pilot-*.md`.
-   Then `$PILOT_SRC/assets/github/workflows/pilot-status-on-merge.yml` to `.github/workflows/` (it calls
-   `pilot.py ticket merged`; without it merged PRs never close their tickets). If a file of that name exists
-   and differs, show the diff and ask first.
    Add `.pilot/__pycache__/` to the project's `.gitignore` (create it, or append the line once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,

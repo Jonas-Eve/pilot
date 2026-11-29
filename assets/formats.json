@@ -298,6 +298,12 @@
           "task"
          ]
         },
+        "type": {
+         "enum": [
+          "feature",
+          "tech"
+         ]
+        },
         "criteria": {
          "type": "array",
          "items": {
@@ -330,6 +336,9 @@
          "items": {
           "type": "string"
          }
+        },
+        "auto_merge": {
+         "type": "boolean"
         }
        }
       }

@@ -100,31 +100,35 @@ const STUB = (opts) => `
   check('no repo selector, no source selector', (await page.$('#repoInput')) === null && (await page.$('#modeSeg')) === null);
   check('only the database capability is requested (no user, no connector)', JSON.stringify((await page.evaluate(() => window.__uses)).slice().sort()) === '["db"]', JSON.stringify(await page.evaluate(() => window.__uses)));
   const banner = await text(page, '#banner');
-  check('fresh snapshot: counts and age shown, no stale warning', /1 tickets ouverts/.test(banner) && /instantané pris/.test(banner) && !/Instantané ancien/.test(banner), banner);
-  check('fresh snapshot: a refresh button is always there (opens /pilot-dashboard --refresh), with its copy fallback',
-        /Actualiser l’instantané/.test(banner) && /Copier \/pilot-dashboard --refresh/.test(banner) &&
-        (await page.$$eval('#banner a.btn', (as) => as.map((a) => decodeURIComponent(a.href.split('?q=')[1].split('&repo=')[0])))).includes('/pilot-dashboard --refresh'), banner);
+  check('fresh data: no banner, no snapshot wording anywhere on the page', banner === '' && !/instantané|snapshot/i.test(await page.innerText('body')), banner);
+  const sync = await text(page, '#sync');
+  check('footer: one discreet "mis à jour il y a …" and a "Resynchroniser" link that opens /pilot-dashboard --refresh',
+        /^ · mis à jour il y a 2 h · Resynchroniser$/.test(sync) &&
+        (await page.$$eval('#sync a', (as) => as.map((a) => decodeURIComponent(a.href.split('?q=')[1].split('&repo=')[0])))).join() === '/pilot-dashboard --refresh' &&
+        (await page.$eval('#sync a', (a) => a.className)) === 'sync', sync);
   check('the footer shows the PILOT version and the deployment date', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z', await text(page, '#version'));
   check('no page errors', page.errors.length === 0, page.errors.join('|'));
   await page.close();
 
   page = await open({ preload: [snapshot([ticket(1, ['status:ready'])], 60 * 30)] });
-  let b = await text(page, '#banner');
-  check('stale snapshot (> 24 h): hint and copy button for /pilot-dashboard --refresh', /Instantané ancien/.test(b) && /Copier \/pilot-dashboard --refresh/.test(b), b);
-  await page.click('text=Copier /pilot-dashboard --refresh'); await page.waitForTimeout(200);
-  check('copy button gives feedback instead of throwing', page.errors.length === 0 && /Copié|Copie impossible/.test(await text(page, '#banner')), page.errors.join('|'));
+  check('data older than 24 h: the footer link is emphasised, still no banner', (await text(page, '#banner')) === '' && /mis à jour il y a 1 j/.test(await text(page, '#sync')) && (await page.$eval('#sync a', (a) => a.className)) === 'sync old', await text(page, '#sync'));
+  await page.close();
+
+  page = await open({ preload: [Object.assign(snapshot([ticket(1, ['status:ready'])], 60), { truncated: true, total: 900 })] });
+  check('a truncated list is still said', /Liste tronquée \(900 au total\)/.test(await text(page, '#banner')), await text(page, '#banner'));
   await page.close();
 
   page = await open({});
-  b = await text(page, '#banner');
-  check('no snapshot: examples named as such, with the command to run', /Données d.exemple/.test(b) && /Aucun instantané/.test(b) && /Copier \/pilot-dashboard --refresh/.test(b), b);
+  let b = await text(page, '#banner');
+  check('no data: "Aucune donnée pour <repo>", examples named as such, the command to run (open and copy)', /Aucune donnée pour Jonas-Eve\/myavimobility\./.test(b) && /Exemples affichés/.test(b) && /Copier \/pilot-dashboard --refresh/.test(b) && (await text(page, '#sync')) === '' && !/instantané|snapshot/i.test(await page.innerText('body')), b);
+  await page.click('text=Copier /pilot-dashboard --refresh'); await page.waitForTimeout(200);
+  check('copy button gives feedback instead of throwing', page.errors.length === 0 && /Copié|Copie impossible/.test(await text(page, '#banner')), page.errors.join('|'));
   await page.close();
 
   // ---- live events fold over the snapshot ----
   page = await open({ preload: [BASE], events: [ev({})] });
   let view = await tab(page, 'Travail');
   check('ticket event newer than the snapshot moves the ticket (ready -> building)', /construction en cours/.test(view) && !/prêt à construire/.test(view), view);
-  check('banner counts the applied change', /1 changement appliqué depuis/.test(await text(page, '#banner')), await text(page, '#banner'));
   await page.close();
   page = await open({ preload: [BASE], events: [ev({ at: iso(300) })] });
   view = await tab(page, 'Travail');
@@ -231,9 +235,9 @@ const STUB = (opts) => `
     check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /attend un humain/.test(await rr(41).textContent()));
     check('runs: the title is the ticket\'s, else the workflow\'s', /Tâche en cours/.test(await rr(16).textContent()) && /Besoin/.test(await rr(40).textContent()));
     check('runs: a run with no session recorded counts as inactive: it resumes in a new session, with the workflow\'s own command', (await rc(16)).some((c) => c.startsWith('/pilot-build --resume 16|Reprendre')) && (await rr(16).locator('[data-act=resume]').count()) === 1, JSON.stringify(await rc(16)));
-    check('runs: an escalated run resumes ("Reprendre"); a run with a question "Reprendre et répondre"; none offers GitHub nor an inline answer', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|Reprendre')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')) && (await rc(13)).some((c) => c.startsWith('/pilot-plan --resume 13|Reprendre et répondre')) && !(await rc(13)).some((c) => /Voir sur GitH/.test(c)) && (await rr(13).locator('button:text-is("Répondre")').count()) === 0, JSON.stringify([await rc(13), await rc(40), await rc(41)]));
+    check('runs: an escalated run resumes ("Reprendre"); a run with a question "Reprendre"; none offers GitHub nor an inline answer', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|Reprendre')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')) && (await rc(13)).some((c) => c.startsWith('/pilot-plan --resume 13|Reprendre')) && !(await rc(13)).some((c) => /Voir sur GitH/.test(c)) && (await rr(13).locator('button:text-is("Répondre")').count()) === 0, JSON.stringify([await rc(13), await rc(40), await rc(41)]));
     check('runs: the question is on the run row, read-only, with the draft branch; an escalation says "Escaladé après N échecs à X"', /Question : Découper par parcours ou par écran \?/.test(await rr(13).textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).textContent()) && /Escaladé après 3 échecs à check/.test(await rr(40).textContent()) && !/Question :/.test(await rr(40).textContent()), await rr(40).textContent());
-    check('runs: a gate says "Attente de validation (étape gate)", with the failures that opened it, and resumes with "Reprendre et répondre"', /Attente de validation \(étape gate\) · Escaladé après 3 échecs à judge-2/.test(await rr(41).textContent()) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre et répondre')), await rr(41).textContent());
+    check('runs: a gate says "Attente de validation (étape gate)", with the failures that opened it, and resumes with "Reprendre"', /Attente de validation \(étape gate\) · Escaladé après 3 échecs à judge-2/.test(await rr(41).textContent()) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')), await rr(41).textContent());
     check('runs: no inline answer UI anywhere (no textarea, no "Répondre", no answer command)', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button:text-is("Répondre")').count()) === 0 && !/run answer/.test(await pg.textContent('#view')) && (await pg.locator('#view .ans').count()) === 0);
     // the workflow timeline of a run
     await rr(16).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
@@ -264,12 +268,19 @@ const STUB = (opts) => `
     const pgc = await open({ preload: [V6], events: [run({ n: 16, state: 'running' })] });
     await pgc.evaluate((e) => window.__push('events', 'l2', e), run({ n: 41, workflow: 'build', step: 'merge', state: 'waiting-human', at: iso(0) })); await pgc.waitForTimeout(250);
     check('runs: a pushed run event shows without reload', /#41 /.test(await text(pgc, '#view section[aria-label="Runs en cours"]')));
+    await pgc.evaluate((e) => window.__push('events', 'l3', e), run({ n: 42, workflow: 'build', step: 'final-gate', state: 'waiting-human', awaiting: { kind: 'gate', step: 'final-gate' }, at: iso(0) })); await pgc.waitForTimeout(250);
+    { const r42 = pgc.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#42 ' }).first();
+      await r42.locator('button:has-text("Workflow")').click(); await pgc.waitForTimeout(150);
+      const ids42 = WFSTEPS.build.map((x) => x.id), at42 = ids42.indexOf('final-gate'), cls = await r42.locator('.tl li').evaluateAll((l) => l.map((x) => x.className.split(' ')[0]));
+      check('timeline: the build\'s final gate (and its dossier step) are steps of the workflow data: the run waits there for a human, the steps before are done',
+            at42 > 0 && ids42[at42 - 1] === 'report' && cls.length === ids42.length && cls.slice(0, at42).every((c) => c === 'done') && cls[at42] === 'cur' &&
+            /Final gate/.test(await r42.locator('li.cur').textContent()) && /attend un humain|Attente de validation/.test(await r42.locator('li.cur').textContent()), JSON.stringify(cls) + ' ' + await r42.locator('li.cur').textContent()); }
     await pgc.close();
     { await pg.click('#view .seg button:has-text("Board")'); await pg.waitForTimeout(150);
       const c13 = pg.locator('#view .board .card', { hasText: '#13 ' }).first();
-      check('board: a card of a run with a question shows it, read-only, and one action, "Reprendre et répondre" (a new session), not GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('[data-act=resume]:has-text("Reprendre et répondre")').count()) === 1 && (await c13.locator('textarea, button:text-is("Répondre")').count()) === 0 && (await launches(pg, c13))[0] === '/pilot-plan --resume 13|Reprendre et répondre');
+      check('board: a card of a run with a question shows it, read-only, and one action, "Reprendre" (a new session), not GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('[data-act=resume]:has-text("Reprendre")').count()) === 1 && (await c13.locator('textarea, button:text-is("Répondre")').count()) === 0 && (await launches(pg, c13))[0] === '/pilot-plan --resume 13|Reprendre');
       await pg.evaluate(() => { location.hash = '#file/13'; }); await pg.waitForTimeout(250);
-      check('ticket page: the question is shown read-only with the resume button; no answer panel', /Question : Découper par parcours/.test(await text(pg, '#view')) && (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view [data-act=resume]:has-text("Reprendre et répondre")').count()) >= 1);
+      check('ticket page: the question is shown read-only with the resume button; no answer panel', /Question : Découper par parcours/.test(await text(pg, '#view')) && (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view [data-act=resume]:has-text("Reprendre")').count()) >= 1);
       await pg.locator('#view button:has-text("Workflow")').first().click(); await pg.waitForTimeout(150);
       check('ticket page: the timeline says "Attendu : <question>" at the ask step', /Attendu : Découper par parcours ou par écran \?/.test(await pg.locator('#view .tl li.cur').first().textContent()));
       await pg.evaluate(() => { location.hash = 'file'; }); await pg.waitForTimeout(150); }
@@ -431,7 +442,7 @@ const STUB = (opts) => `
   await page.click('#filtersToggle');
   const btn = (map, key) => page.locator(`#searchFilters button[data-map="${map}"][data-key="${key}"]`);
   check('the filter panel: five groups; the states in process order, "sans statut" and an unknown one', (await page.locator('#searchFilters .fgrp').count()) === 5 && (await page.locator('#searchFilters button[data-map="states"]').first().getAttribute('data-key')) === 'forming' && (await btn('states', 'scoping').count()) === 1 && (await btn('states', 'none').count()) === 1);
-  check('the type filter is feature or tech; the flag filter has the six flags', (await page.locator('#searchFilters button[data-map="types"]').allTextContents()).join() === 'feature,tech' && (await page.locator('#searchFilters button[data-map="flags"]').count()) === 7);
+  check('the type filter is feature or tech; the flag filter has the eight flags (none included)', (await page.locator('#searchFilters button[data-map="types"]').allTextContents()).join() === 'feature,tech' && (await page.locator('#searchFilters button[data-map="flags"]').count()) === 8);
   await page.fill('#searchText', 'PROFIL');
   check('keyword: case-insensitive contains on the title', setOf(...(await names())) === setOf('#10', '#14'), JSON.stringify(await names()));
   await page.fill('#searchText', 'ecran');
@@ -825,7 +836,7 @@ const STUB = (opts) => `
   check('prototypes: sub-tabs En cours / Terminés with their counts', JSON.stringify(await pSubs()) === JSON.stringify(['En cours (3)', 'Terminés (3)']), JSON.stringify(await pSubs()));
   check('prototypes: "En cours" lists the three, not the others nor another project\'s', JSON.stringify(await pRows()) === JSON.stringify(['Proto brouillon', 'Proto en cours', 'Proto à décider']), JSON.stringify(await pRows()));
   check('prototypes: one under way is resumed or rejected, by command', (await pCmds(707)).includes('/pilot-proto --resume 707') && (await pCmds(707)).includes('/pilot-proto 707 --reject'), JSON.stringify(await pCmds(707)));
-  check('prototypes: one with a question shows it read-only, with its draft branch, and "Reprendre et répondre" (a new session); no GitHub button, no inline answer', (await pCmds(702)).includes('/pilot-proto --resume 702') && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('[data-act=resume]:has-text("Reprendre et répondre")').count()) === 1 && !(await pCmds(702)).some((c) => /\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('textarea, button:text-is("Répondre")').count()) === 0 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
+  check('prototypes: one with a question shows it read-only, with its draft branch, and "Reprendre" (a new session); no GitHub button, no inline answer', (await pCmds(702)).includes('/pilot-proto --resume 702') && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('[data-act=resume]:has-text("Reprendre")').count()) === 1 && !(await pCmds(702)).some((c) => /\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('textarea, button:text-is("Répondre")').count()) === 0 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
   check('prototypes: the brief is shown', /Brief du proto 702/.test(await text(page, '#view')));
   check('prototypes: a prototype with no mockup says so; one with a mockup does not', /Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#701 ' }).textContent()) && !/Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()));
   await page.click('#subtabs >> text=Terminés'); await page.waitForTimeout(200);
@@ -871,8 +882,8 @@ const STUB = (opts) => `
     check('help: workflows lists those the snapshot lists, with their command and the statuses they take and produce', /\/pilot-build/.test(wf) && /Prend :\s*building, ready, reviewing/.test(wf) && /Produit :\s*merged, reviewing/.test(wf) && !/\/pilot-design-system/.test(wf), wf.slice(0, 400));
     const tk = await get('tickets');
     check('help: tickets give the statuses per level and the command of each status', /epic : forming → to-plan → planning → planned → done → wont-do/.test(tk) && /task : ready → building → reviewing → merged → done/.test(tk) && /merged\s+\/pilot-accept <n°>/.test(tk) && /ready\s+\/pilot-build <n°>/.test(tk) && /reviewing\s+\/pilot-build --resume <n°>/.test(tk), tk.slice(0, 600));
-    check('help: questions: which steps can ask (from the workflow data), the answer given in a conversation never in the cockpit, the branch, the escalation', /Questions/.test(tk) && !/run answer/.test(tk) && /n’enregistre jamais une réponse/.test(tk) && /Reprendre et répondre/.test(tk) && /pilot-run\/<n°>/.test(tk) && /escalade/.test(tk) && /build\.implement/.test(tk) && /plan\.write/.test(tk) && /proto\.build/.test(tk) && /accept\.run-ai/.test(tk) && !/build\.ask/.test(tk), tk.slice(tk.indexOf('Questions'), tk.indexOf('Questions') + 1200));
-    check('help: the flags are explained', ['needs-human', 'on-hold', 'can-resume', 'express', 'fix', 'gap'].every((f) => tk.includes(f)));
+    check('help: questions: which steps can ask (from the workflow data), the answer given in a conversation never in the cockpit, the branch, the escalation', /Questions/.test(tk) && !/run answer/.test(tk) && /n’enregistre jamais une réponse/.test(tk) && /Reprendre/.test(tk) && /pilot-run\/<n°>/.test(tk) && /escalade/.test(tk) && /build\.implement/.test(tk) && /plan\.write/.test(tk) && /proto\.build/.test(tk) && /accept\.run-ai/.test(tk) && !/build\.ask/.test(tk), tk.slice(tk.indexOf('Questions'), tk.indexOf('Questions') + 1200));
+    check('help: the flags are explained', ['needs-human', 'on-hold', 'can-resume', 'express', 'auto-merge', 'fix', 'gap'].every((f) => tk.includes(f)));
     const md = await get('modules');
     check('help: modules describe the five tabs, the runs and where the data comes from', ['Travail', 'Prototypes', 'Design', 'Wiki', 'Architecture'].every((t) => md.includes(t)) && /étapes de run/.test(md));
     const ag = await get('agents');
@@ -1167,11 +1178,12 @@ const STUB = (opts) => `
       [84, { state: 'running', session: { kind: 'unknown', who: null, url: null, started: iso(30) } }, 'legacy'],
     ];
     const SNAP = (extra = {}) => Object.assign(snapshot(CASES.map(([n]) => ticket(n, ['type:tech', 'level:task', 'status:building'], { t: 'Cas ' + n })).concat([
-      ticket(60 + 100, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61 + 100, ['run:design-system'], { t: 'run:design-system Thème' })]), 5),
+      ticket(60 + 100, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61 + 100, ['run:design-system'], { t: 'run:design-system Thème' }), ticket(162, ['run:design-system'], { t: 'run:design-system Autre attente' })]), 5),
       { workflows: WF, workflowSteps: WFSTEPS, modules: { wiki: true, architecture: true, design: true, proto: true, dashboard: true } }, extra);
     const EV = CASES.map(([n, o]) => run(Object.assign({ n }, o))).concat([
       run({ n: 160, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'design-system-missing', session: ses('bob', 'b160', 60) }),
       run({ n: 161, workflow: 'design-system', step: 'build', state: 'running', session: ses('carol', 'c161', 60) }),
+      run({ n: 162, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'some-other-condition', session: ses('bob', 'b162', 60) }),
       run({ n: 99, workflow: 'build', step: 'end', state: 'done', session: ses('alice', 'a99', 600) }),
     ]);
     const DESIGN_DOC = { kind: 'design', repo: REPO, at: iso(5), colors: [], components: [] };
@@ -1186,8 +1198,7 @@ const STUB = (opts) => `
     // what the table says, written from the specification
     const expectedActs = (c, viewer) => {
       const [, o, kind] = c, who = o.session && o.session.who, mine = !!viewer && !!who && who.toLowerCase() === viewer.toLowerCase();
-      const asked = o.state === 'waiting-human' && (o.question || (o.awaiting && ['gate', 'input', 'discussion'].includes(o.awaiting.kind)));
-      const resume = asked ? 'Reprendre et répondre' : 'Reprendre';
+      const resume = 'Reprendre';
       if (kind === 'ci') return ['Voir le run', resume];
       if (mine) return ['Ouvrir la session', resume];
       return [resume];
@@ -1247,10 +1258,10 @@ const STUB = (opts) => `
       check('dialog (someone else\'s): Confirmer launches the resume command', cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 51');
       await pg.keyboard.press('Escape'); await settle(pg, 100);
       await row(69).locator('[data-act=resume]').click(); await settle(pg, 100);
-      check('dialog (no session block): "Aucune session connue pour ce run. Êtes-vous sûr de vouloir reprendre ce workflow ?"', (await dlg.locator('p').textContent()) === 'Aucune session connue pour ce run. Êtes-vous sûr de vouloir reprendre ce workflow ?' && (await dlg.locator('[data-act=confirm-resume]').count()) === 1, await dlg.textContent());
+      check('dialog (no session block): the neutral "Êtes-vous sûr de vouloir reprendre ce workflow ?"', (await dlg.locator('p').textContent()) === 'Êtes-vous sûr de vouloir reprendre ce workflow ?' && (await dlg.locator('[data-act=confirm-resume]').count()) === 1, await dlg.textContent());
       await pg.keyboard.press('Escape'); await settle(pg, 100);
       await row(84).locator('[data-act=resume]').click(); await settle(pg, 100);
-      check('dialog (a session block without a who): the "no known session" text', /^Aucune session connue pour ce run/.test(await dlg.locator('p').textContent()));
+      check('dialog (a session block without a who): the same neutral text', (await dlg.locator('p').textContent()) === 'Êtes-vous sûr de vouloir reprendre ce workflow ?');
       await pg.keyboard.press('Escape'); await settle(pg, 100);
       await row(78).locator('[data-act=resume]').click(); await settle(pg, 100);
       check('dialog (mine, local session): the same confirmation as any of my runs', (await dlg.locator('p').textContent()) === 'Êtes-vous sûr qu’aucune session n’est en cours sur ce workflow ?');
@@ -1285,7 +1296,9 @@ const STUB = (opts) => `
     pg = await open(OPEN({ design: [] }));
     await tab(pg, 'Design');
     { const g = pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#160 ' }).first().locator('[data-act]');
-      check('module tab: with no design system, the coded wait is the grey "En attente : design système manquant", whoever the viewer is', (await g.count()) === 1 && (await g.first().textContent()) === 'En attente : design système manquant' && (await g.first().getAttribute('aria-disabled')) === 'true' && (await g.first().evaluate((e) => e.tagName)) === 'BUTTON'); }
+      check('module tab: with no design system, the coded wait is the grey "En attente : design système manquant", whoever the viewer is', (await g.count()) === 1 && (await g.first().textContent()) === 'En attente : design système manquant' && (await g.first().getAttribute('aria-disabled')) === 'true' && (await g.first().evaluate((e) => e.tagName)) === 'BUTTON');
+      const o = pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#162 ' }).first().locator('[data-act]');
+      check('module tab: a coded wait the snapshot cannot tell is unmet keeps a normal "Reprendre" (the engine evaluates it at the resume)', (await o.count()) === 1 && (await o.first().textContent()) === 'Reprendre' && (await o.first().getAttribute('aria-disabled')) === null); }
     await pg.close();
     // board cards
     { const SNAPB = () => { const d = SNAP(); d.issues = d.issues.filter((i) => [50, 51, 53, 68].includes(i.n)); d.total = d.issues.length; return d; };
@@ -1308,7 +1321,7 @@ const STUB = (opts) => `
       check('sessions (en): the banner is English', /Enter your GitHub username \(top of the page\) to open or resume your own sessions/.test(en0));
       await pg.fill('#meInput', 'alice'); await settle(pg);
       const en = await text(pg, '#view');
-      check('sessions (en): chips, buttons and waits are English', /started by @alice · for 30 min/.test(en) && /started by @alice · for 2 h/.test(en) && /started by @alice · for 2 d/.test(en) && /started by @bob/.test(en) && /CI run · @github-actions/.test(en) && /Open the session/.test(en) && /View the run/.test(en) && /Resume and answer/.test(en), en.slice(0, 400));
+      check('sessions (en): chips, buttons and waits are English', /started by @alice · for 30 min/.test(en) && /started by @alice · for 2 h/.test(en) && /started by @alice · for 2 d/.test(en) && /started by @bob/.test(en) && /CI run · @github-actions/.test(en) && /Open the session/.test(en) && /View the run/.test(en) && /Resume/.test(en) && !/Resume and answer/.test(en), en.slice(0, 400));
       const FR = /[éèêàùçôîï]|\b(le|la|les|des|du|une|pour|avec|sur|dans|est|vous|votre|ou|ne|pas|il y a|aucun|aucune|depuis|lancé|probablement|Reprendre|Ouvrir|Voir le run|Attente|Escaladé|étape|démarrage|repos|archivée)\b/i;
       const own = en.split(/\n|(?=#\d\d )/).filter((l) => FR.test(l) && !/Par parcours ou par écran|Cas \d|myavimobility|Jonas/.test(l));
       check('sessions (en): no French in the runs, chips, buttons and messages', own.length === 0, own.slice(0, 4).join(' ¦ '));
@@ -1323,7 +1336,7 @@ const STUB = (opts) => `
       await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
       await row(69).locator('[data-act=resume]').click(); await pg.waitForTimeout(150);
       const d3 = await dlg.textContent();
-      check('sessions (en): the no-session confirmation is English', /No known session for this run\. Are you sure you want to resume this workflow\?/.test(d3) && !/Aucune/.test(d3), d3);
+      check('sessions (en): the no-session confirmation is English', /^Are you sure you want to resume this workflow\?/.test(d3) && !/Aucune|Êtes/.test(d3), d3);
       await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
       await pg.evaluate(() => { location.hash = '#aide/tickets'; }); await pg.waitForTimeout(200);
       const helpEn = await text(pg, '#view');
@@ -1342,7 +1355,7 @@ const STUB = (opts) => `
         [run({ n: 50, state: 'done', step: 'end', at: iso(0.5), session: ses('alice', 'a50', 30) }), run({ n: 51, state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, at: iso(0.5), session: ses('bob', 'b51', 45) }),
          run({ n: 69, state: 'running', at: iso(600) })]);
       await settle(pg, 300);
-      check('snapshot runs: a newer done event removes the row, a newer event overrides it, an older one changes nothing', (await row(50).count()) === 0 && /Reprendre et répondre/.test(await row(51).first().textContent()) && (await row(69).first().locator('[data-act]').allTextContents()).join() === 'Reprendre');
+      check('snapshot runs: a newer done event removes the row, a newer event overrides it, an older one changes nothing', (await row(50).count()) === 0 && /Reprendre/.test(await row(51).first().textContent()) && (await row(69).first().locator('[data-act]').allTextContents()).join() === 'Reprendre');
       check('snapshot runs: no page errors', pg.errors.length === 0, pg.errors.join('|'));
       await pg.close();
       // a snapshot with no `runs` (an older one): the runs come from the events alone

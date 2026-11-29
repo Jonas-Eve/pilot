@@ -76,7 +76,10 @@ class FakeGh:
 
     def is_open(self, number):
         found = self.store.get(number)
-        return None if found is None else found["state"] == "open"
+        if found is None:
+            return None
+        names = {l["name"] if isinstance(l, dict) else l for l in found.get("labels", [])}
+        return found["state"] == "open" and not names & {"status:merged", "status:done", "status:wont-do"}
 
     def comments(self, number):
         return self.comment_map.get(number, [])
@@ -99,6 +102,13 @@ class FakeGh:
     def open_pulls(self):
         return [copy.deepcopy(i) for i in self.store.values()
                 if i["state"] == "open" and "pull_request" in i]
+
+    def closed_pulls(self):
+        return copy.deepcopy(getattr(self, "closed", []))
+
+    def closed_with_label(self, label):
+        return [copy.deepcopy(i) for i in self.store.values()
+                if i["state"] == "closed" and "pull_request" not in i and label in [l["name"] for l in i["labels"]]]
 
     def repo_info(self):
         return {"full_name": "o/r", "permissions": getattr(self, "perms", {"push": True})}
@@ -1579,7 +1589,7 @@ class WorkflowDataTests(unittest.TestCase):
     def test_express_includes_the_build_steps_it_runs_after_its_own(self):
         wfs = pilot.load_workflows()
         express = [s["id"] for s in wfs["express"]["steps"]]
-        self.assertEqual(len(express), 19)
+        self.assertEqual(len(express), 22)
         self.assertIn("build-implement", express)
         self.assertNotIn("build-e2e", express)  # express runs no e2e
         rule = next(s for s in wfs["express"]["steps"] if s["id"] == "build-validate")["on_fail"]
@@ -1690,6 +1700,10 @@ def ticket(number, status="ready", level="story", labels=(), **kw):
     return issue(number, [f"status:{status}", f"level:{level}", "type:feature", *labels], **kw)
 
 
+def normalize_assignees(raw):
+    return [a["login"] for a in raw.get("assignees", [])]
+
+
 class PoolTests(unittest.TestCase):
     def test_fresh_unassigned_tickets_in_priority_then_age_order(self):
         m, _ = machine([ticket(1, labels=["priority:P1"], created="2026-01-01T00:00:00Z"),
@@ -1707,6 +1721,157 @@ class PoolTests(unittest.TestCase):
         reasons = {e["number"]: e["reason"] for e in found["excluded"]}
         self.assertEqual(reasons, {2: "on-hold", 3: "assigned", 4: "depends-on-open"})
         self.assertEqual(sorted(c["number"] for c in found["candidates"]), [1, 9])
+
+    def test_a_task_created_without_a_type_takes_its_parents(self):
+        m, gh = machine([issue(1, ["level:story", "type:tech", "status:planned"])])
+        made = m.ticket_create("task", None, "t", "b", "ready", parent=1)
+        self.assertIn("type:tech", made["labels"])
+        with self.assertRaises(pilot.Refused):
+            m.ticket_create("task", None, "t", "b", "ready")  # no parent, no type
+
+    def test_reconcile_marks_merged_and_reopens_a_ticket_github_closed_at_the_merge(self):
+        m, gh = machine([ticket(5, status="reviewing", state="closed")])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual(out["tickets"], [5])
+        self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+
+    def test_a_merged_ticket_is_unassigned_so_the_recette_pool_takes_it(self):
+        for how in ("merge", "reconcile"):
+            m, gh = machine([ticket(5, status="reviewing", assignees=["bot"])])
+            if how == "merge":
+                gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Ticket: #5"}
+                gh.check_runs = lambda sha: []
+                gh.merge_pull = lambda n, method: {"merged": True, "sha": "d"}
+                m.pr_merge(9)
+            else:
+                gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+                m.reconcile()
+            self.assertEqual(normalize_assignees(gh.store[5]), [])  # the Recette takes unassigned tickets only
+
+    def test_a_ticket_closed_at_the_merge_while_already_merged_is_reopened(self):
+        m, gh = machine([ticket(5, status="merged", state="closed")])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        self.assertEqual(m.reconcile()["tickets"], [5])
+        self.assertEqual(gh.store[5]["state"], "open")
+        m, gh = machine([ticket(5, status="reviewing")])  # `Ticket: #N` next to `Closes #N`: GitHub closes it after the script marked it merged
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Ticket: #5\nCloses #5"}
+        gh.check_runs = lambda sha: []
+        gh.merge_pull = lambda n, method: gh.store[5].update(state="closed") or {"merged": True, "sha": "d"}
+        m.pr_merge(9)
+        self.assertEqual(gh.store[5]["state"], "open")  # reopened at once when GitHub had closed it before the marking
+        gh.store[5]["state"] = "closed"  # ... or closed right after it
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5\nCloses #5"}]
+        m.reconcile()
+        self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+
+    def test_reconcile_ends_the_open_build_run_of_a_ticket_merged_by_hand(self):
+        m, gh = machine([ticket(5, status="reviewing"), ticket(6, status="reviewing")])
+        for n in (5, 6):
+            m.run_start("build", n)
+            c, r = m._run_comment(n)  # waiting at the final gate, the signal raised
+            r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"})
+            m._run_write(n, c, r)
+        self.assertIn("needs-human", names(gh.store[5]))
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5\nTicket: #6"}]
+        _cid, rec = m._run_comment(6)
+        rec["question"] = {"step": rec["step"], "text": "Q?", "at": "x"}
+        m._run_write(6, _cid, rec)
+        out = m.reconcile()
+        self.assertEqual((out["runs_ended"], out["runs_open"]), ([5], [6]))
+        self.assertEqual(m._run_comment(5)[1]["result"], "merged-by-hand")
+        self.assertNotIn("needs-human", names(gh.store[5]))
+        self.assertEqual(m.reconcile()["runs_ended"], [])
+
+    def test_reconcile_ends_a_run_left_open_by_a_question_once_it_is_answered(self):
+        m, gh = machine([ticket(5, status="reviewing")])
+        m.run_start("build", 5)
+        c, r = m._run_comment(5)
+        r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"},
+                 question={"step": "final-gate", "text": "Q?", "at": "x"})
+        m._run_write(5, c, r)
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        self.assertEqual(m.reconcile()["runs_open"], [5])  # the ticket is `merged` now, the run still open
+        c, r = m._run_comment(5)
+        r.pop("question")
+        m._run_write(5, c, r)
+        self.assertEqual(m.reconcile()["runs_ended"], [5])  # the second call still reaches the run
+
+    def test_reconcile_ends_the_express_run_of_a_story_merged_by_hand(self):
+        m, gh = machine([issue(1, ["run:express"]), ticket(5, status="building")])
+        m.run_start("express", 1)
+        c, r = m._run_comment(1)
+        r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"}, data={"ticket": 5})
+        m._run_write(1, c, r)
+        self.assertIn("needs-human", names(gh.store[1]))
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual(out["runs_ended"], [1])
+        self.assertEqual(m._run_comment(1)[1]["result"], "merged-by-hand")
+        self.assertNotIn("needs-human", names(gh.store[1]))
+
+    def test_reconcile_reads_a_legacy_closing_keyword_but_pr_merge_does_not(self):
+        for state in ("open", "closed"):
+            m, gh = machine([ticket(5, status="building", state=state)])
+            gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "closes #5"}]
+            self.assertEqual(m.reconcile()["tickets"], [5])
+            self.assertEqual((gh.store[5]["state"], "status:merged" in names(gh.store[5])), ("open", True))
+        m, gh = machine([ticket(5, status="building")])
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "a"}, "body": "Closes #5"}
+        gh.check_runs = lambda sha: []
+        with self.assertRaises(pilot.Refused):
+            m.pr_merge(9, require_ticket=True)
+
+    def test_a_legacy_ticket_is_left_by_the_merge_and_reconcile(self):
+        m, gh = machine([ticket(5, status="reviewing", labels=["legacy"])])
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        out = m.reconcile()
+        self.assertEqual((out["tickets"], out["left"]), ([], [{"issue": 5, "reason": "legacy"}]))
+        self.assertIn("status:reviewing", names(gh.store[5]))
+        with self.assertRaises(pilot.Refused):
+            m.ticket_merged(5)
+
+    def test_ticket_create_with_a_run_records_the_story_in_the_run(self):
+        m, gh = machine([issue(1, ["run:express"])])
+        m.run_start("express", 1)
+        out = m.ticket_create("story", "feature", "S", "b", "building", labels=["express"], run=1)
+        self.assertEqual(m._run_comment(1)[1]["data"]["ticket"], out["issue"])
+        with self.assertRaises(pilot.Refused):
+            m.ticket_create("story", "feature", "S", "b", "building", run=77)
+        self.assertEqual(len(gh.store), 2)  # refused before anything was created
+
+    def test_the_final_gate_refuses_a_reject_without_a_remark(self):
+        m, gh = machine([ticket(5, status="reviewing")])
+        m.run_start("build", 5)
+        cid, rec = m._run_comment(5)
+        rec["step"] = "final-gate"
+        m._run_write(5, cid, rec)
+        for label in ("review", "modification"):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.run_advance(5, "reject:" + label, note="  ")
+            self.assertEqual(caught.exception.payload["reason"], "note-required")
+        self.assertEqual(m.run_advance(5, "reject:review", note="ask the architect")["step"]["id"], "extra-review")
+
+    def test_a_story_set_done_closes_its_merged_tasks_with_it(self):
+        gh_issues = [ticket(1, status="merged"), ticket(2, status="merged", level="task"), ticket(3, status="building", level="task")]
+        m, gh = machine(gh_issues, subs={1: [2, 3]})
+        out = m.set(1, "done")
+        self.assertEqual(out["tasks_done"], [2])
+        self.assertEqual([e["n"] for e in out["tasks_done_events"]], [2])
+        self.assertEqual((gh.store[1]["state"], gh.store[2]["state"], gh.store[3]["state"]), ("closed", "closed", "open"))
+        self.assertIn("status:done", names(gh.store[2]))
+        m, gh = machine([ticket(1, status="merged"), ticket(2, status="merged", level="task", labels=["type:tech"])], subs={1: [2]})
+        m.gh.store[2]["labels"] = [l for l in m.gh.store[2]["labels"] if l["name"] != "type:feature"]
+        self.assertNotIn("tasks_done", m.set(1, "done"))  # a tech task of a feature story waits for human T's own Recette
+        self.assertEqual(gh.store[2]["state"], "open")
+
+    def test_a_dependency_on_a_merged_ticket_is_resolved_though_the_issue_is_still_open(self):
+        m, _ = machine([ticket(4, body="Depends on #9"), issue(9, ["status:merged", "level:story"]),
+                        ticket(5, body="Depends on #8"), issue(8, ["status:building", "level:story"])])
+        found = m.pool("build", 5)
+        reasons = {e["number"]: e["reason"] for e in found["excluded"]}
+        self.assertEqual(reasons.get(5), "depends-on-open")
+        self.assertNotIn(4, reasons)
 
     def test_a_resumable_ticket_needs_can_resume(self):
         m, _ = machine([ticket(1, status="building", assignees=["x"], labels=["can-resume"]),
@@ -2494,7 +2659,7 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                                 got = {first, last}
                             else:
                                 n = self.land(m, wid, s["id"], data)
-                                args = {"question": "Q?"} if result == "blocked" else {}
+                                args = {"question": "Q?"} if result == "blocked" else {"note": "remark"} if result.startswith("reject:") else {}
                                 got = {self.outcome(m.run_advance(n, result, **args))}
                             self.assertLessEqual(got, edges[(s["id"], result)])
                 # the graph offers no transition the engine would refuse, and no result goes unmodelled
@@ -2637,7 +2802,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         return n
 
     BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
-                  ("ok", "check-2"), ("ok", "judge-2"), ("ok", "pr-ci"), ("ok", "merge"))
+                  ("ok", "check-2"), ("ok", "judge-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
 
     # ---- a. the whole protocol across a lost session ------------------------------------------------------------
     def test_a_question_answered_in_a_new_session_resumes_with_nothing_lost(self):
@@ -2955,7 +3120,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual((resumed["current"]["id"], resumed["current"]["answers"][0]["step"]), ("build-implement", "build-implement"))
         self.kept(before, resumed)
         s3.advance(n, ("ok", "build-validate"), ("ok", "build-check"), ("ok", "build-judge"), ("ok", "build-review"),
-                   ("ok", "build-decision"), ("ok", "build-pr-ci"), ("ok", "build-merge"))
+                   ("ok", "build-decision"), ("ok", "build-pr-ci"), ("ok", "build-report"), ("ok", "build-final-gate"), ("ok", "build-merge"))
         s3.ok("end", n, "--result", "ok")
         self.assertEqual(s3.ok("show", n)["assumptions"], before["assumptions"])
 
@@ -3442,6 +3607,148 @@ class WaitConditionTests(unittest.TestCase):
         self.assertEqual(out["waiting"]["reason"], "design-system-missing")
 
 
+class FinalGateTests(unittest.TestCase):
+    """The build's final human gate: `build.gate-required` (config `gate.build`, type, `auto-merge`) decides, the engine skips what does not apply."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+
+    def mode(self, value):
+        if value:
+            pilot.config_set("gate.build", value)
+
+    def at(self, step, labels=(), workflow="build", mode=None):
+        self.mode(mode)
+        kind = [] if any(l.startswith("type:") for l in labels) else ["type:feature"]
+        m, gh = machine([issue(1, ["status:reviewing", "level:story", *kind, *labels], assignees=["bot"])])
+        n = m.run_start(workflow, 1)["run"]
+        cid, record = m._run_comment(n)
+        record["step"] = step
+        m._run_write(n, cid, record)
+        return m, n
+
+    def after_ci(self, labels=(), mode=None, workflow="build"):
+        prefix = "build-" if workflow == "express" else ""
+        m, n = self.at(prefix + "pr-ci", labels, workflow, mode)
+        return m, n, m.run_advance(n, "ok"), prefix
+
+    def test_the_gate_and_its_dossier_come_after_the_ci_by_default(self):
+        m, n, out, p = self.after_ci()
+        self.assertEqual((out["step"]["id"], out["state"]), (p + "report", "running"))  # the extra review is never entered by an ok
+        out = m.run_advance(n, "ok")
+        self.assertEqual((out["step"]["id"], out["state"], out["waiting"]["kind"]), ("final-gate", "waiting-human", "gate"))
+        self.assertEqual(out["event"]["awaiting"], {"kind": "gate", "step": "final-gate"})
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")
+
+    def test_the_config_refuses_a_gate_value_or_key_it_does_not_know(self):
+        for key, value in (("gate.build", "sometimes"), ("gate.other", "always")):
+            with self.subTest(key=key), self.assertRaises(pilot.Refused) as caught:
+                pilot.config_set(key, value)
+            self.assertEqual(caught.exception.payload["reason"], "bad-value")
+
+    def test_gate_never_is_honoured_even_when_the_ticket_cannot_be_read(self):
+        pilot.config_set("gate.build", "never")
+        m, _ = machine([issue(99, ["run:express"])])
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 404, {"data": {}})], ["gate-not-required"])
+
+    def test_an_unreadable_ticket_keeps_the_gate_instead_of_skipping_it(self):
+        pilot.config_set("gate.build", "features")
+        m, n = self.at("pr-ci", ["type:tech"], "build", "features")
+        m.gh.store[n]["labels"] = [l for l in m.gh.store[n]["labels"] if not l["name"].startswith("level:")]  # not a ticket any more
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "report")
+
+    def test_the_dossier_is_recorded_in_the_run_for_the_gate(self):
+        m, n, _out, _p = self.after_ci()
+        m.run_note(n, data={"dossier": "## Change\nA filter."})
+        self.assertEqual(m.run_show(n)["data"]["dossier"], "## Change\nA filter.")
+
+    def test_no_gate_when_the_project_says_never_or_the_ticket_is_auto_merge_or_not_a_feature_under_features(self):
+        for labels, mode in (((), "never"), (["auto-merge"], "always"), (["auto-merge"], None), (["type:tech"], "features")):
+            with self.subTest(labels=labels, mode=mode):
+                m, n, out, _p = self.after_ci(labels, mode)
+                self.assertEqual(out["step"]["id"], "merge")
+                skipped = [(h["step"], h["result"]) for h in m._run_comment(n)[1]["history"] if h.get("auto")]
+                self.assertEqual(skipped, [("report", "skip"), ("final-gate", "skip")])
+        for labels, mode in ((["type:feature"], "features"), (["auto-merge"], "features")):  # `features` keeps the gate of a feature; auto-merge waives it
+            m, n, out, _p = self.after_ci(labels, mode)
+            self.assertEqual(out["step"]["id"], "merge" if "auto-merge" in labels else "report")
+
+    def test_a_modification_request_returns_to_the_implementer_with_the_remark_and_the_loops_are_kept(self):
+        m, n = self.at("final-gate")
+        cid, record = m._run_comment(n)
+        record["loops"] = {"validate": 1}
+        m._run_write(n, cid, record)
+        out = m.run_advance(n, "reject:modification", note="Rename the filter label")
+        self.assertEqual((out["step"]["id"], out["loops"]), ("implement", {"validate": 1}))
+        self.assertEqual([(a["from"], a["text"]) for a in out["step"]["answers"]], [("final-gate", "Rename the filter label")])
+        m, n = self.at("final-gate")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")  # an approval carries no remark
+
+    def test_a_second_remark_to_the_same_step_replaces_the_first(self):
+        m, n = self.at("final-gate")
+        m.run_advance(n, "reject:review", note="pm: is the copy right?")
+        m.run_advance(n, "ok")
+        m.run_advance(n, "ok")
+        out = m.run_advance(n, "reject:review", note="architect: is it reversible?")
+        self.assertEqual([a["text"] for a in out["step"]["answers"]], ["architect: is it reversible?"])
+
+    def test_an_extra_review_returns_to_the_dossier_then_the_gate(self):
+        m, n = self.at("final-gate")
+        out = m.run_advance(n, "reject:review", note="architect: is the migration reversible?")
+        self.assertEqual((out["step"]["id"], out["step"]["kind"], out["step"]["task"]), ("extra-review", "agent", "review-diff"))
+        self.assertEqual({a["persona"] for a in out["step"]["agents"]}, {"pm", "architect", "designer", "qa"})
+        self.assertEqual(out["step"]["answers"][0]["text"], "architect: is the migration reversible?")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "report")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "final-gate")
+
+    def test_a_resume_at_a_step_the_config_now_waives_skips_it(self):
+        m, n = self.at("report")
+        pilot.config_set("gate.build", "never")
+        out = m.run_resume(n)
+        self.assertEqual((out["state"], out["step"]), ("running", "merge"))
+
+    def test_express_runs_the_same_gate_with_its_prefix(self):
+        m, n, out, p = self.after_ci(workflow="express")
+        self.assertEqual(out["step"]["id"], "build-report")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-final-gate")
+        out = m.run_advance(n, "reject:review", note="pm: copy?")
+        self.assertEqual(out["step"]["id"], "build-extra-review")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-report")
+        self.assertEqual(self.after_ci(["auto-merge"], workflow="express")[2]["step"]["id"], "build-merge")
+
+    def test_an_express_run_reads_the_labels_of_its_story_not_of_its_run_issue(self):
+        pilot.config_set("gate.build", "features")
+        m, _ = machine([issue(1, ["status:reviewing", "level:story", "type:feature"]), issue(2, ["status:reviewing", "level:story", "type:tech"]), issue(99, ["run:express"])])
+        by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
+        by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
+        self.assertEqual(by_story, [])  # the story is a feature: the gate applies (and the tech story below is waived, so the labels are read)
+        self.assertEqual(by_run, [])  # the run issue is no ticket: nothing says to skip, the gate stays
+        tech_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 2}})
+        self.assertEqual([p["code"] for p in tech_story], ["gate-not-required"])  # the story's own labels decide
+
+    def test_the_gate_stays_when_the_ticket_cannot_be_read_or_is_a_run_issue(self):
+        pilot.config_set("gate.build", "features")
+        m, _ = machine([issue(99, ["run:express"])])
+        self.assertEqual(m._condition_problems("build.gate-required", 99, {"data": {}}), [])  # no problem to act on: the step is not skipped
+        self.assertEqual(m._condition_problems("build.gate-required", 404, {"data": {}}), [])
+
+    def test_the_workflow_data_is_coherent_about_the_gate(self):
+        wfs = pilot.load_workflows()
+        self.assertEqual(pilot.workflow_problems(wfs), [])
+        steps = wfs["build"]["steps"]
+        ids = [s["id"] for s in steps]
+        self.assertEqual(ids[ids.index("pr-ci"):], ["pr-ci", "extra-review", "report", "final-gate", "merge"])
+        broken = copy.deepcopy(wfs)
+        next(s for s in broken["build"]["steps"] if s["id"] == "final-gate")["on_reject"] = [{"label": "modification", "to": "implement"}]
+        self.assertIn("unreachable-jump-only", [p["code"] for p in pilot.workflow_problems(broken)])
+        next(s for s in broken["build"]["steps"] if s["id"] == "report")["only_if"] = "nope"
+        self.assertIn("unknown-condition", [p["code"] for p in pilot.workflow_problems(broken)])
+
+
 class RunLifecycleTests(unittest.TestCase):
     def test_a_step_that_may_ask_says_so_in_one_field_and_a_step_that_may_not_does_not(self):
         m, gh = machine([ticket(1, status="building", assignees=["bot"])])
@@ -3672,19 +3979,55 @@ class TicketTests(unittest.TestCase):
         for n in (2, 3):
             gh.store[n]["labels"] = [{"name": "status:merged"}, {"name": "level:task"}]
         self.assertEqual(m.derive(1)["status"], "status:merged")
-        m2, gh2 = machine([issue(1, ["level:epic", "status:planned"]), ticket(2, status="done", state="closed")], subs={1: [2]})
+        m2, gh2 = machine([issue(1, ["level:epic", "status:planned"]), ticket(2, status="merged"), ticket(3, status="done", state="closed")], subs={1: [2, 3]})
+        self.assertEqual(m2.derive(1)["status"], "status:planned")  # a story that is merged, open or closed, is not done
+        gh2.store[2]["labels"] = [{"name": "status:done"}]
         self.assertEqual(m2.derive(1)["status"], "status:done")
         self.assertEqual(gh2.store[1]["state"], "closed")
+
+    def test_a_ticket_stays_open_while_merged_and_closes_at_done(self):
+        m, gh = machine([ticket(1, status="reviewing")])
+        self.assertEqual(m.set(1, "merged")["state"], "open")
+        self.assertEqual(m.set(1, "done")["state"], "closed")
+        self.assertEqual(gh.store[1]["state"], "closed")
+
+
+class MergedTicketTests(unittest.TestCase):
+    def test_a_merged_ticket_is_open_so_the_snapshot_and_the_recette_run_still_see_it(self):
+        m, gh = machine([ticket(1, status="reviewing"), ticket(2, status="merged")])
+        m.set(1, "merged")
+        self.assertEqual({r["n"]: r["l"] for r in m.snapshot()["issues"]}[1], ["level:story", "status:merged", "type:feature"])
+        self.assertEqual(m.run_start("accept", 1)["run"], 1)  # the Recette starts on the open, merged ticket
+        m.set(1, "done")
+        self.assertEqual({r["n"] for r in m.snapshot()["issues"]}, {2})  # `done` closed it: out of the cockpit's open list
 
 
 class PullRequestTests(unittest.TestCase):
     def machine(self, runs):
         m, gh = machine([])
-        gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}}
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "Ticket: #1"}
         gh.check_runs = lambda sha: runs
         gh.create_pull = lambda title, body, head, base: {"number": 7, "html_url": "u", "head": {"sha": "abc"}}
         gh.merge_pull = lambda n, method: {"merged": True, "sha": "def"}
         return m
+
+    def test_pr_open_returns_the_pr_already_open_for_the_branch(self):
+        m = self.machine([])
+        m.gh.store[5] = {**issue(5, ["x"], pr=True), "head": {"ref": "feat/x", "sha": "aaa"}, "html_url": "u5"}
+        got = m.pr_open("feat/x", "t", "b")
+        self.assertEqual((got["pr"], got.get("existing")), (5, True))
+        self.assertEqual(m.pr_open("feat/y", "t", "b")["pr"], 7)
+
+    def test_pr_merge_is_refused_before_merging_when_the_body_names_no_ticket(self):
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "Summary only"}
+        merged = []
+        m.gh.merge_pull = lambda n, method: merged.append(n) or {"merged": True, "sha": "d"}
+        with self.assertRaises(pilot.Refused) as caught:
+            m.pr_merge(7, require_ticket=True)
+        self.assertEqual(caught.exception.payload["reason"], "no-ticket-line")
+        self.assertEqual(merged, [])
+        self.assertTrue(m.pr_merge(7)["merged"])  # a docs PR names no ticket: it merges
 
     def test_the_ci_verdict_is_green_pending_or_red(self):
         done = {"name": "t", "status": "completed", "conclusion": "success"}
@@ -3693,6 +4036,45 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(self.machine([done, {"name": "b", "status": "in_progress", "conclusion": None}]).pr_ci(7)["ci"], "pending")
         red = self.machine([done, {"name": "b", "status": "completed", "conclusion": "failure"}]).pr_ci(7)
         self.assertEqual((red["ci"], red["failed"]), ("red", ["b"]))
+
+    def merging(self, body, issues):
+        m, gh = machine(issues)
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": body}
+        gh.check_runs = lambda sha: []
+        gh.merge_pull = lambda n, method: {"merged": True, "sha": "def"}
+        return m, gh
+
+    def test_the_merge_marks_the_tickets_the_body_names_merged_and_derives_the_parent(self):
+        m, gh = self.merging("Summary\n\n## PILOT ticket\n\nTicket: #2\n", [ticket(1, status="planned"), ticket(2, status="reviewing", level="task"),
+                                                                       ticket(3, status="ready")])
+        gh.subs[1] = [2]
+        gh.store[2]["parent_issue_url"] = "https://api.github.com/repos/o/r/issues/1"
+        out = m.pr_merge(7)
+        self.assertEqual((out["tickets"], out["left"]), ([2], []))
+        self.assertEqual(names(gh.store[2]), ["level:task", "status:merged", "type:feature"])
+        self.assertEqual(gh.store[2]["state"], "open")  # the ticket stays open until its Recette
+        self.assertIn("status:merged", names(gh.store[1]))
+        self.assertEqual(len(out["events"]), 2)
+
+    def test_a_ticket_in_another_status_is_left_and_a_closing_keyword_names_nothing(self):
+        m, gh = self.merging("Ticket: #3\nCloses #2", [ticket(2, status="reviewing"), ticket(3, status="ready")])
+        out = m.pr_merge(7)
+        self.assertEqual((out["tickets"], [l["issue"] for l in out["left"]]), ([], [3]))
+        self.assertIn("status:reviewing", names(gh.store[2]))
+        m, gh = self.merging("Ticket: #2", [ticket(2, status="reviewing")])
+        gh.merge_pull = lambda n, method: {"merged": False}
+        self.assertNotIn("tickets", m.pr_merge(7))
+
+    def test_a_pr_merged_by_hand_is_reconciled_and_the_open_prs_ticket_is_shown(self):
+        m, gh = machine([ticket(1, status="reviewing"), ticket(2, status="building"), ticket(3, status="reviewing"), ticket(4, status="ready"),
+                         issue(9, ["x"], body="Ticket: #4", pr=True)])
+        gh.closed = [{"number": 5, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #1\nTicket: #4"},
+                     {"number": 6, "merged_at": None, "body": "Ticket: #2"}]
+        out = m.reconcile()
+        self.assertEqual((out["tickets"], out["left"]), ([1], []))  # #4 is not in building or reviewing, #2's PR was closed unmerged
+        self.assertIn("status:merged", names(gh.store[1]))
+        self.assertEqual(m.reconcile()["tickets"], [])
+        self.assertEqual(next(r for r in m.snapshot()["issues"] if r["n"] == 4)["r"], 9)
 
     def test_a_pr_is_merged_only_on_green(self):
         self.assertTrue(self.machine([]).pr_merge(7)["merged"])
@@ -3715,6 +4097,11 @@ class ConfigTests(unittest.TestCase):
                     pilot.config_set(key, "x", path)
             pilot.config_set("executant", "human", path)
             self.assertEqual(pilot.config_value("executant", path), "human")
+            pilot.config_set("gate.build", "features", path)
+            self.assertEqual(pilot.config_value("gate.build", path), "features")
+            for key, value in (("gate.build", "sometimes"), ("gate.deploy", "never")):
+                with self.assertRaises(pilot.Refused):
+                    pilot.config_set(key, value, path)
 
 
 class LabelMigrationTests(unittest.TestCase):
@@ -3741,17 +4128,21 @@ class LabelMigrationTests(unittest.TestCase):
         m, gh = machine([issue(1, ["status:in-qa", "type:feature", "level:story"], assignees=["bot"]),
                          issue(2, ["status:in-dev", "type:feature", "level:story"], assignees=["bot"]),
                          issue(3, ["status:changes-requested", "type:feature", "level:task"], assignees=["bot"]),
-                         issue(4, ["status:in-dev", "type:feature", "level:story"])])  # unassigned: the pool takes it as it is
+                         issue(4, ["status:in-dev", "type:feature", "level:story"]),  # unassigned: the pool takes it as it is
+                         issue(5, ["status:in-spec", "type:bug", "level:task"], assignees=["bot"]),
+                         issue(6, ["status:in-spec", "type:feature", "level:story"], assignees=["bot"])])
         dry = m.migrate_labels()
         got = {a["issue"]: a["code"] for a in dry["attention"]}
-        self.assertEqual(got, {1: "merged-assigned", 2: "no-run", 3: "no-reclaim"})
+        self.assertEqual(got, {1: "merged-assigned", 2: "no-run", 3: "no-reclaim", 5: "no-run", 6: "no-run"})
+        self.assertIn("set 5 --status ready --unassign", next(a["do"] for a in dry["attention"] if a["issue"] == 5))  # a v5 bug in spec is `ready`
+        self.assertIn("set 6 --status to-plan --unassign", next(a["do"] for a in dry["attention"] if a["issue"] == 6))
         self.assertIn("set 2 --status ready --unassign", next(a["do"] for a in dry["attention"] if a["issue"] == 2))
         self.assertEqual(gh.store[1]["assignees"], [{"login": "bot"}])  # a dry run writes nothing
         m.migrate_labels(apply=True)
         self.assertEqual((gh.store[1]["assignees"], gh.store[2]["assignees"]), ([], [{"login": "bot"}]))  # only the merged one is cleared
         marked = {l["issue"]: l["reasons"] for l in dry["legacy"]}
         self.assertNotIn(1, marked)  # a merged ticket is fixed by --apply itself: it stays in PILOT
-        self.assertEqual(marked, {2: ["no-run"], 3: ["no-reclaim"]})
+        self.assertEqual(marked, {2: ["no-run"], 3: ["no-reclaim"], 5: ["no-run"], 6: ["no-run"]})
 
 
 OLD_BEHAVIOR = """---
@@ -4090,6 +4481,14 @@ class DoctorTests(unittest.TestCase):
         got = self.report()
         self.assertTrue(got["ok"], got)
 
+    def test_a_merged_ticket_closed_by_github_is_noted_without_failing(self):
+        m, gh = machine([ticket(1, status="merged", state="closed"), ticket(2, status="merged")])
+        got = m.doctor(modules={})
+        note = next(c for c in got["checks"] if c["name"] == "merged-closed")
+        self.assertTrue(got["ok"])
+        self.assertEqual(note["issues"], [1])
+        self.assertIn("gh issue reopen", note["detail"])
+
     def test_missing_labels_and_read_only_access_are_reported(self):
         got = self.report(labels=pilot.required_labels() - {"status:ready", "needs-human"})
         self.assertEqual([c["name"] for c in got["failed"]], ["pilot-labels"])
@@ -4205,7 +4604,7 @@ class DashboardRolesTests(unittest.TestCase):
         for wf_id, wf in pilot.load_workflows().items():
             for step in wf["steps"]:
                 for agent in step.get("agents") or []:
-                    role = "reviewer" if step["id"] in ("review", "build-review") else "validator" if step["kind"] == "validator" else "lead"
+                    role = "reviewer" if step["id"] in ("review", "build-review", "extra-review", "build-extra-review") else "validator" if step["kind"] == "validator" else "lead"
                     roles = want.setdefault(agent["persona"], {}).setdefault(wf_id, [])
                     if role not in roles:
                         roles.append(role)
@@ -4355,6 +4754,42 @@ class ChecksTests(unittest.TestCase):
         codes = set(self.run_check("plan.check", **ok))
         self.assertTrue({"criterion-in-several-tickets", "dependency-cycle", "task-without-verifiable-criterion"} <= codes, codes)
         self.assertEqual(self.run_check("plan.check", **{**ok, "orientation": ""})[-1], "orientation-missing")
+
+    def test_a_plan_ticket_has_a_type_and_auto_merge_needs_automated_criteria(self):
+        self.write("wiki/search/f.md", NEED)  # its only criterion is verified by e2e
+        adr = "---\npilot:\n  status: proposed\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n"
+        self.write("architecture/adr/0001-x.md", adr)
+        ticket = {"id": "T1", "title": "a", "level": "story", "criteria": ["f#C1"], "scope": ["search"]}
+        ok = dict(plan="p.json", entries="wiki/search/f.md", adrs="architecture/adr/0001-x.md", orientation="none")
+        for extra, expected in (({"type": "tech"}, []), ({"type": "feature", "auto_merge": True}, []), ({"type": "bug"}, ["not-in-enum"]),
+                                ({"auto_merge": "yes"}, ["wrong-type"])):
+            self.write("p.json", {"tickets": [{**ticket, **extra}]})
+            self.assertEqual(self.run_check("plan.check", **ok), expected)
+        self.write("wiki/search/f.md", NEED.replace("by: e2e", "by: human"))
+        self.write("p.json", {"tickets": [{**ticket, "auto_merge": True}]})
+        self.assertEqual(self.run_check("plan.check", **ok), ["auto-merge-needs-automated-criteria"])
+        self.write("wiki/search/f.md", NEED)
+        self.write("p.json", {"tickets": [{**ticket, "criteria": [], "auto_merge": True}]})
+        self.assertIn("auto-merge-needs-automated-criteria", self.run_check("plan.check", **ok))  # no criterion, nothing automated to rely on
+
+    def test_the_final_gate_applies_from_the_config_the_type_and_the_auto_merge_label(self):
+        def required(mode, labels):
+            with open(os.path.join(self.root, ".pilot", "state.json"), "w") as handle:
+                json.dump({"gate": {"build": mode}} if mode else {}, handle)
+            ctx = pilot_checks.Ctx({"ticket": "1"}, self.root)
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in ["level:task", *labels]]}
+            return [p["reason"] for p in pilot_checks.CHECKS["build.gate-required"](ctx)]
+        os.makedirs(os.path.join(self.root, ".pilot"))
+        feature, tech = ["type:feature"], ["type:tech"]
+        self.assertEqual(required(None, feature), [])  # default: always
+        self.assertEqual(required("always", tech), [])
+        self.assertEqual(required("always", feature + ["auto-merge"]), ["the ticket is auto-merge"])
+        self.assertEqual(required("features", feature), [])
+        self.assertEqual(len(required("features", tech)), 1)
+        self.assertEqual(required("features", feature + ["auto-merge"]), ["the ticket is auto-merge"])
+        self.assertEqual(required("never", feature), ["gate.build is never"])
+        self.assertEqual(required("nonsense", tech), [])  # an unknown value never waives the gate
+        self.assertIs(pilot_checks.CONDITIONS["build.gate-required"], pilot_checks.CHECKS["build.gate-required"])
 
     def test_a_task_over_the_threshold_and_a_needless_split(self):
         self.write("wiki/search/f.md", NEED)
@@ -4506,6 +4941,15 @@ class CheckArgumentTests(unittest.TestCase):
             code = pilot.main(list(argv))
         return code, json.loads(out.getvalue())
 
+    def test_run_session_prints_what_the_adapter_records_without_any_github_call(self):
+        env = {"CLAUDE_CODE_REMOTE_SESSION_ID": "cse_abc"}
+        with unittest.mock.patch.dict(os.environ, env):
+            code, out = self.call("run", "session")
+        self.assertEqual((code, out["session"]["id"], out["session"]["url"]), (0, "cse_abc", "https://claude.ai/code/session_abc"))
+        self.assertEqual(out["session"], pilot.session_info(env))
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ID": "5"}):
+            self.assertEqual(self.call("run", "session")[1]["session"]["id"], "5")  # the CI's own id, not the variable the prose used to name
+
     def test_ctx_json_takes_inline_json_or_a_path(self):
         pathlib.Path("f.json").write_text('{"a": 1}', encoding="utf-8")
         self.assertEqual(pilot_checks.Ctx({"x": ' {"a": 2}'}, ".").json("x"), {"a": 2})
@@ -4581,3 +5025,38 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         check = next(c for c in got["checks"] if c["name"] == "pycache-tracked")
         self.assertTrue(check["ok"])
         self.assertTrue(got["ok"], got)
+
+    def test_doctor_notes_an_open_pr_that_still_closes_its_ticket(self):
+        m, _gh = machine([issue(7, ["x"], body="Summary\n\nCloses #2", pr=True), issue(8, ["x"], body="Ticket: #3", pr=True)])
+        got = m.doctor(modules={})
+        check = next(c for c in got["checks"] if c["name"] == "open-pr-closes")
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["prs"], [7])
+
+    def test_doctor_notes_the_removed_merge_workflow_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".github/workflows")
+                pathlib.Path(".github/workflows/pilot-status-on-merge.yml").write_text("name: x\n")
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        self.assertTrue(next(c for c in got["checks"] if c["name"] == "legacy-merge-workflow")["ok"])
+
+    def test_doctor_notes_an_old_pr_template_that_closes_the_ticket(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs(".github")
+                pathlib.Path(".github/pull_request_template.md").write_text("## PILOT ticket\n\nCloses #\n")
+                m, _gh = machine([])
+                got = m.doctor(modules={})
+            finally:
+                os.chdir(old)
+        check = next(c for c in got["checks"] if c["name"] == "pr-template-closes")
+        self.assertTrue(check["ok"])  # a note, never a failure
+        self.assertIn("Ticket: #", check["detail"] if "detail" in check else str(check))

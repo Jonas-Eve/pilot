@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-OWNED = (".pilot/", ".github/workflows/pilot-status-on-merge.yml")
+OWNED = (".pilot/",)
 LINTED = (".claude/skills/", ".claude/agents/", "assets/docs/", "assets/templates/", "scripts/pilot.py", "scripts/pilot_checks.py", "assets/workflows/", "assets/formats.json", "CLAUDE.md")
 
 

@@ -10,7 +10,7 @@ Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
   alice  #111 and #404 her runs running, #301 her question, #714 her gate, #702 her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
-  bob    #701 his run, #302 his escalation, #716 a coded wait on the design system
+  bob    #701 his run, #302 his escalation, #112 his build at the final gate (the dossier), #716 a coded wait on the design system
   carol  #403 her question, #711 her design-system run, #712 her discussion
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
 #713 is a CI run (Voir le run and Reprendre). #716 resumes since the demo has a design system: delete design.json to see it greyed.
@@ -46,7 +46,7 @@ def tickets():
     add(101, "Itinéraire sans escalier entre deux correspondances", ["type:feature", "level:story", "status:planned", "priority:P1"], 6, 100, [1, 3])
     add(111, "Calcul de l'itinéraire sans escalier", ["type:feature", "level:task", "status:building", "priority:P1"], 2, 101, None, "alice")
     add(112, "Écran de choix des contraintes", ["type:feature", "level:task", "status:reviewing", "priority:P1"], 5, 101, None, None, 61)
-    add(113, "Test e2e de l'itinéraire sans escalier", ["type:feature", "level:task", "status:ready", "priority:P1"], 8, 101)
+    add(113, "Test e2e de l'itinéraire sans escalier", ["type:feature", "level:task", "status:ready", "priority:P1", "auto-merge"], 8, 101)
     add(102, "Alerte ascenseur en panne sur le trajet", ["type:feature", "level:story", "status:to-plan", "priority:P0"], 20, 100)
     add(103, "Profil voyageur senior", ["type:feature", "level:story", "status:merged", "priority:P1"], 40, 100)
     add(104, "Notification de relais humain", ["type:feature", "level:story", "status:forming", "priority:P2"], 3, 100, None, "carol")
@@ -182,6 +182,8 @@ def live_documents():
                        escalated={"from": "check", "failures": 3}, session=session("bob")),
         "run-714": run(714, "functional-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"},
                        session=session("alice")),
+        "run-112": run(112, "build", "final-gate", "waiting-human", 1.2, "advance:ok", awaiting={"kind": "gate", "step": "final-gate"},
+                       session=session("bob")),
         "run-712": run(712, "persona", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"},
                        session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run

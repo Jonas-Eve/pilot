@@ -1,6 +1,6 @@
 ---
 name: pilot-update
-description: "Re-syncs everything PILOT-owned in a project from a fresh clone of github.com/Jonas-Eve/pilot — skills, agents, .pilot/ scripts, formats.json, workflows and docs, the merge workflow, the PILOT:* marked blocks of CLAUDE.md/README.md, the GitHub labels, and the dashboard artifact when the project has one. Diffs and confirms before overwriting each file (no merge: local edits are lost), flags and removes what no longer exists upstream, and for a major release tells how to migrate existing tickets. Use periodically, or when PILOT may have changed upstream."
+description: "Re-syncs everything PILOT-owned in a project from a fresh clone of github.com/Jonas-Eve/pilot — skills, agents, .pilot/ scripts, formats.json, workflows and docs, the PILOT:* marked blocks of CLAUDE.md/README.md, the GitHub labels, and the dashboard artifact when the project has one. Diffs and confirms before overwriting each file (no merge: local edits are lost), flags and removes what no longer exists upstream, and for a major release tells how to migrate existing tickets. Use periodically, or when PILOT may have changed upstream."
 disable-model-invocation: true
 ---
 
@@ -26,7 +26,6 @@ Copied verbatim by `pilot-init`, overwritten here with no merge:
 | `.pilot/formats.json` | `assets/formats.json` |
 | `.pilot/workflows/*.json` | `assets/workflows/` |
 | `.pilot/pilot-*.md` | `assets/docs/pilot-*.md` |
-| `.github/workflows/pilot-status-on-merge.yml` | `assets/github/workflows/` |
 | `PILOT:*` blocks of `CLAUDE.md`/`README.md` | `assets/templates/pilot-<name>-{claude,readme}.md.tmpl` |
 | the dashboard artifact | `assets/templates/pilot-dashboard.html.tmpl` |
 
@@ -44,7 +43,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Never copy a `__pycache__` directory; add `.pilot/__pycache__/` to `.gitignore` when the line is missing.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
-   a replacement. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
+   a replacement. Also the workflow file `doctor` lists as `legacy-merge-workflow`: delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
 
 3. **Marked blocks.** For `(CLAUDE.md, INTRO)`, `(README.md, INTRO)`, `(CLAUDE.md, MAINTENANCE)`: no
    `<!-- PILOT:<name>:START -->` marker means the file predates the convention: report and skip (unless the
@@ -66,6 +65,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    For each of `commands` (test, rules, e2e, build, a11y, render, version) the project has and `state.json` lacks, ask the human
    (hints: CI files, package manifests, the tests directory), then `python3 .pilot/pilot.py config set commands.<key> "<cmd>"`
    (same for `threshold`).
+   Tell the human that the build's final gate (`gate.build`) defaults to `always`: `pilot.py config set gate.build never|features` to change.
 
 6. **Migrate existing tickets** (when `labels migrate` reports tickets to move).
    Tell the human: `python3 .pilot/pilot.py labels migrate` is the migration step: a dry run that shows how the old
@@ -77,7 +77,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion
    (`gh label delete <name>`) to the human; the tool never deletes one.
    Also remind them to exclude the docs-only paths (`wiki/`, `architecture/`) from the project's CI and never to run the e2e tests in
-   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md`.
+   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md` (`doctor`'s `pr-template-closes` and `open-pr-closes` flag a leftover `Closes #` line in the template or in an open PR's body: offer to replace it with `Ticket: #`; a ticket GitHub already closed at a merge is marked `merged` and reopened by `pilot.py reconcile`).
 
 7. **Dashboard.** Only with a `dashboardUrl`: after asking, run `/pilot-dashboard --refresh` (reusing
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks
@@ -91,4 +91,4 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    the wiki and architecture entries still in a pre-v6 format (`wiki lint`/`arch lint` give each one's missing parts as `legacy-format`):
    tell the human to rework them, never convert them yourself, with `--edit <id>` of `/pilot-functional-frame`, `/pilot-technical-frame`,
    `/pilot-persona` or `/pilot-user-flow`. Its non-failing `scope-vocabulary` check lists the missing `wiki/vocabulary.md` / `architecture/scopes.md` (a v3/v5 project has neither):
-   tell the human to create them through `/pilot-functional-frame` and `/pilot-technical-frame`, the audits propose scopes from them. A non-failing `pycache-tracked` note means `.pilot/__pycache__` is committed: `git rm -r --cached` it. Then what was added, updated, orphaned (removed or not), declined, and the migration status.
+   tell the human to create them through `/pilot-functional-frame` and `/pilot-technical-frame`, the audits propose scopes from them. Its non-failing `merged-closed` note lists `merged` tickets GitHub closed (they stay open until their Recette: `gh issue reopen <n>`); `python3 .pilot/pilot.py reconcile` marks `merged` a ticket whose PR a human merged by hand. A non-failing `pycache-tracked` note means `.pilot/__pycache__` is committed: `git rm -r --cached` it. Then what was added, updated, orphaned (removed or not), declined, and the migration status.
