@@ -7,7 +7,7 @@ Best-effort only: GitHub and the run records stay the source of truth; a push th
 
 **What to push** (to the dashboard at `dashboardUrl`):
 - Every `event` returned by `.pilot/pilot.py claim|set`, and by `run start|advance|answer|park|resume|end` (`kind: "run"`), and every entry of the `events`
-  list of `event` (several tickets: one `ArtifactData` `batch`): a new document in the `events` collection, id `<epoch milliseconds>-<issue
+  list of `event` and of `pr merge` (several tickets: one `ArtifactData` `batch`): a new document in the `events` collection, id `<epoch milliseconds>-<issue
   number>`, body = the event as returned, unchanged. Always a new document. A `run` event carries the workflow, step, state, `action` (`start`, `advance:<result>`, `answer`, `park`, `resume`, `end`), the open question's text (`question`) while the run waits on one, `awaiting` (what a human step asks: gate, input, discussion, question), `session` (kind, who, url, started, answered_by) and, for a coded wait, `reason`, `branch` once its work is parked and, once the run ended, its result: the cockpit's runs and prototypes read them. A `waiting-human` run is shown, never answered, by the cockpit: with a `question` or an `awaiting` it names what is asked, without either it is an escalation; the human answers in a session.
 - At the end of a run, one snapshot (`.pilot/pilot.py snapshot`), pushed as `pilot-dashboard` says.
 

@@ -26,7 +26,6 @@ Copied verbatim by `pilot-init`, overwritten here with no merge:
 | `.pilot/formats.json` | `assets/formats.json` |
 | `.pilot/workflows/*.json` | `assets/workflows/` |
 | `.pilot/pilot-*.md` | `assets/docs/pilot-*.md` |
-| `.github/workflows/pilot-status-on-merge.yml` | `assets/github/workflows/` |
 | `PILOT:*` blocks of `CLAUDE.md`/`README.md` | `assets/templates/pilot-<name>-{claude,readme}.md.tmpl` |
 | the dashboard artifact | `assets/templates/pilot-dashboard.html.tmpl` |
 
@@ -44,7 +43,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    Never copy a `__pycache__` directory; add `.pilot/__pycache__/` to `.gitignore` when the line is missing.
    **Orphans:** any local `.claude/skills/pilot-*`, `.claude/agents/pilot-*.md`, `.pilot/workflows/*.json` or
    `.pilot/pilot-*.md` with nothing matching upstream is flagged and deleted only on confirmation, without guessing
-   a replacement. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
+   a replacement. Also `.github/workflows/pilot-status-on-merge.yml` (removed upstream in 8.0.0: only the build workflow merges, and `pr merge` marks the ticket): flag it, delete it on confirmation. Remove the obsolete keys of `state.json` that `pilot.py doctor` lists (step 8 leaves every other field alone).
 
 3. **Marked blocks.** For `(CLAUDE.md, INTRO)`, `(README.md, INTRO)`, `(CLAUDE.md, MAINTENANCE)`: no
    `<!-- PILOT:<name>:START -->` marker means the file predates the convention: report and skip (unless the
@@ -77,7 +76,7 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    from the open tickets (the dry run says so). `obsolete_repo_labels` lists the old repo labels: report them, and leave their deletion
    (`gh label delete <name>`) to the human; the tool never deletes one.
    Also remind them to exclude the docs-only paths (`wiki/`, `architecture/`) from the project's CI and never to run the e2e tests in
-   CI, and to compare their `.github/pull_request_template.md` with `$PILOT_SRC/assets/github/pull_request_template.md`.
+   CI, and to compare their `.github/pull_request_template.md` (no `Closes #N` any more: `Ticket: #N`) with `$PILOT_SRC/assets/github/pull_request_template.md`.
 
 7. **Dashboard.** Only with a `dashboardUrl`: after asking, run `/pilot-dashboard --refresh` (reusing
    `$PILOT_SRC`); it republishes at the same address when the template changed. A refusal or failure never blocks
@@ -91,4 +90,4 @@ Never touched: the project's own skills and agents (no match upstream), `wiki/`,
    the wiki and architecture entries still in a pre-v6 format (`wiki lint`/`arch lint` give each one's missing parts as `legacy-format`):
    tell the human to rework them, never convert them yourself, with `--edit <id>` of `/pilot-functional-frame`, `/pilot-technical-frame`,
    `/pilot-persona` or `/pilot-user-flow`. Its non-failing `scope-vocabulary` check lists the missing `wiki/vocabulary.md` / `architecture/scopes.md` (a v3/v5 project has neither):
-   tell the human to create them through `/pilot-functional-frame` and `/pilot-technical-frame`, the audits propose scopes from them. A non-failing `pycache-tracked` note means `.pilot/__pycache__` is committed: `git rm -r --cached` it. Then what was added, updated, orphaned (removed or not), declined, and the migration status.
+   tell the human to create them through `/pilot-functional-frame` and `/pilot-technical-frame`, the audits propose scopes from them. Its non-failing `merged-closed` note lists `merged` tickets GitHub closed (they stay open until their Recette: `gh issue reopen <n>`); `python3 .pilot/pilot.py reconcile` marks `merged` a ticket whose PR a human merged by hand. A non-failing `pycache-tracked` note means `.pilot/__pycache__` is committed: `git rm -r --cached` it. Then what was added, updated, orphaned (removed or not), declined, and the migration status.

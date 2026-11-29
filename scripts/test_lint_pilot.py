@@ -224,7 +224,6 @@ class HookTests(unittest.TestCase):
 
     def test_guard_refuses_owned_copies(self):
         self.assertEqual(self.run_hook("guard", ".pilot/pilot.py"), 2)
-        self.assertEqual(self.run_hook("guard", ".github/workflows/pilot-status-on-merge.yml"), 2)
         self.assertEqual(self.run_hook("guard", "scripts/pilot.py"), 0)
 
     def test_lint_hook_passes_on_clean_repo(self):

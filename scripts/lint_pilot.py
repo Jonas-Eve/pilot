@@ -41,7 +41,7 @@ DONE, WAIT = "<done>", "<wait>"
 
 def workflow_edges(steps):
     """The transitions `Machine.run_advance` makes, read from the data: {(step id, result): {next step id | DONE | WAIT}}.
-    A step opened only by `blocked` is skipped by ok/skip; `answer` is the ask step's exit (`run answer`); both executants of an
+    A step opened only by `blocked`, or `jump_only` (a `reject` leads to it), is skipped by ok/skip; a step with `only_if` may be skipped too; `answer` is the ask step's exit (`run answer`); both executants of an
     alternative are walked. `test_pilot.py` checks these against the engine itself."""
     edges, ids = {}, [s["id"] for s in steps]
 
@@ -72,11 +72,16 @@ def workflow_edges(steps):
                 add(s, "fail", landing(rule["to"], executant))
             for r in s.get("on_reject", []):
                 add(s, "reject:" + r["label"], landing(r["to"], executant))
-            target = following(i, executant)
-            while opened_by_blocked(target):
+            target, reachable = following(i, executant), []
+            while opened_by_blocked(target) or target < len(steps) and steps[target].get("jump_only"):
                 target = following(target, executant)
+            reachable.append(target)
+            while target < len(steps) and steps[target].get("only_if"):  # the engine skips it when its condition does not hold
+                target = following(target, executant)
+                reachable.append(target)
             for result in () if opened_by_blocked(i) else ("ok", "skip"):
-                add(s, result, DONE if s["kind"] == "end" or target >= len(steps) else ids[target])
+                for t in reachable:
+                    add(s, result, DONE if s["kind"] == "end" or t >= len(steps) else ids[t])
         if s.get("ask"):
             add(s, "blocked", s["ask"])
         if s["kind"] == "human-optional" and s.get("open_if") == "blocked" and s.get("loop_to"):

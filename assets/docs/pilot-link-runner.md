@@ -28,7 +28,7 @@ step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`
 | `judge` | two `Agent` calls without a persona: `.pilot/pilot-task-judge.md`, the contract, the step's `questions` and the documents; then `pilot.py judge <judge> --input FILE` | `ok` if `passed`, else `fail` |
 | `check` | `pilot.py check <check> --arg key=value …` (the arguments are in the check's docstring, `pilot_checks.py`); a step flagged `action` is a script: run what its `out` says with `pilot.py` (claim, ticket, `pr open|ci|merge`, labels) | `ok` if `ok`, else `fail` |
 | `human-optional` | `delta-not-empty` (the audit's delta is not empty): open it, else `skip`; `delta-not-empty-or-overcost` (plan): the same, and also open it when the audit names an extra cost or an impossible criterion. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
-| `human-gate` | show the documents of `in`, the recorded assumptions (`pilot.py run show`) and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject` |
+| `human-gate` | show the documents of `in`, the recorded assumptions (`pilot.py run show`) and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject`, with the human's remark as `--note`: the step it returns to receives it |
 | `wait` | the engine evaluates its `condition`: `run advance` and `run resume` answer `waiting` with the `reason` until it is met, then go on; stop and say what is missing | `ok` |
 | `end` | write what `out` says; `pilot.py run end <run> --result …` | — |
 
@@ -38,6 +38,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 
 - **Assumptions** (`ASSUMPTION:` lines): `pilot.py run note <run> --assumption TEXT`; the gate shows them.
 - **A QUESTION**: `pilot.py run advance <run> --result blocked --question TEXT` (the card: point, options with effect and cost, recommendation). Ask the human now when one is live: `run answer` with the reply, then go on with the step it returns (the next advance makes the run `running` again). No human present → stop, the engine already saved the work; `needs-human` signals the question, and a later session `run resume`s, which shows it (`ask_human`). A refusal `no-ask-here`: the step cannot ask, record the choice as an assumption.
+- **A dossier** (the build's `report`): `pilot.py run note <run> --data '{"dossier": TEXT}'`; the final gate shows `data.dossier` of `run show`.
 - **A defect list or a verdict**: a validator's or reviewer's defects go back to the producer (`fail`); the producer corrects or contests with arguments, and a contested defect goes to the gate (or to the human where there is none).
 - Outputs are files in the working tree; a document workflow ends by one docs PR (`pilot.py pr open`, then `pr merge` once the gate has passed; a docs-only PR has no CI).
 
