@@ -1225,8 +1225,8 @@ class Machine:
         return row
 
     def _run_rows(self, rows):
-        """Best effort: the runs in progress of the open tickets in a work status and of the open `run:*` issues, read from their
-        run comments (a ticket with none is skipped); `runs_failed` counts the comments that could not be read."""
+        """Best effort: the runs in progress of the open tickets (those with no status or `planned` are skipped unless they carry a `run:*` label)
+        and of the open `run:*` issues, read from their run comments (a ticket with none is skipped); `runs_failed` counts the comments that could not be read."""
         failed = []
         def read(row):
             status = next((l[len("status:"):] for l in row["l"] if l.startswith("status:")), "")
@@ -1245,7 +1245,7 @@ class Machine:
         return sorted(out, key=lambda r: r["n"])
 
     def _add_history(self, rows):
-        """Best effort: the work view's `h`/`nh` for every ticket in a status that is worked on (an Epic or
+        """Best effort: the work view's `h` for every ticket in a status that is worked on (an Epic or
         a split story only holds sub-issues). A ticket whose events cannot be read has no history; `history_failed`
         counts them so that a throttled run is reported, not published as complete."""
         failed = []
