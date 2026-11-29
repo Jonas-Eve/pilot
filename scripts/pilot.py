@@ -1403,8 +1403,9 @@ class Machine:
                 found = item
         if found is None:
             raise Refused({"ok": False, "reason": "no-run", "issue": number})
-        body = found["body"][len(self.RUN_MARK):].strip()
-        return found["id"], json.loads(body.removeprefix("```json").removesuffix("```").strip())
+        body = found["body"][len(self.RUN_MARK):]
+        fence = re.search(r"```json\s*(.*?)\s*```", body, re.S)  # a footer or a signature after the fence (added by a bot or a harness) is not part of the record
+        return found["id"], json.loads(fence.group(1) if fence else body.strip())
 
     def _run_write(self, number, comment_id, record):
         self._sync_signal(number, record)
