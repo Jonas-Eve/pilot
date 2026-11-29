@@ -120,7 +120,22 @@ def snapshot():
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
             "language": "fr", "workflows": WORKFLOWS, "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
+            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows()), "runs": runs_in_progress()}
+
+
+def runs_in_progress():
+    """The `runs` of the snapshot: the unfinished runs of the demo events, as `pilot.py snapshot` reads them from the run comments."""
+    out = []
+    for d in live_documents().values():
+        if d["kind"] != "run" or d["state"] == "done":
+            continue
+        row = {k: d[k] for k in ("n", "workflow", "step", "state", "awaiting", "question", "escalated", "branch", "reason") if k in d}
+        if d.get("loops"):
+            row["loops"] = d["loops"]
+        if d.get("session"):
+            row["session"] = {k: d["session"].get(k) for k in ("kind", "who", "url", "started")}
+        out.append(row)
+    return sorted(out, key=lambda r: r["n"])
 
 
 WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", "need", "persona", "plan", "proto", "report", "technical-frame", "user-flow"]

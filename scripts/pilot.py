@@ -416,6 +416,7 @@ MODULES = {
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 WIKI_SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
+RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
 WIKI_STATUSES = ("proposed", "specified", "implemented", "provisional")  # the only ones a file holds
 OKF_VERSION = "0.2"  # the Open Knowledge Format the wiki follows (https://github.com/GoogleCloudPlatform/open-knowledge-format)
 WIKI_RESERVED = ("index.md", "log.md")  # OKF: never concept files
@@ -1172,9 +1173,10 @@ class Machine:
                 if row["k"][1] <= 0:
                     del row["k"]
         self._add_history(rows)
+        runs = self._run_rows(rows)
         rows.sort(key=lambda r: r["u"], reverse=True)
         doc = {"repo": self.gh.repo, "at": now_iso(), "source": "pilot.py", "total": len(rows),
-               "truncated": False, "issues": rows}
+               "truncated": False, "issues": rows, "runs": runs}
         modules = state_modules()
         if modules is not None:
             doc["modules"] = modules  # the dashboard's tabs follow the modules a project has on
@@ -1182,10 +1184,66 @@ class Machine:
         doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
         doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
         doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
-        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
-            del rows[max(1, len(rows) * 9 // 10):]
+        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and (rows or runs):
+            if len(rows) > 1:
+                del rows[max(1, len(rows) * 9 // 10):]
+                kept = {r["n"] for r in rows}
+                runs[:] = [r for r in runs if r["n"] in kept]
+            else:
+                del runs[len(runs) * 9 // 10:]
+                if not runs:
+                    break
             doc["truncated"] = True
         return doc
+
+    @staticmethod
+    def _run_row(number, record):
+        """A run in progress as the cockpit needs it (compact, never the private session `token`); None for a finished run."""
+        if record.get("state") in (None, "done"):
+            return None
+        cut = lambda s: str(s or "")[:RUN_TEXT_MAX]
+        row = {"n": number, "workflow": record.get("workflow"), "step": record.get("step"), "state": record["state"]}
+        asked = (record.get("question") or {}).get("text")
+        awaiting = Machine.awaiting(record)
+        if awaiting:
+            row["awaiting"] = {"kind": awaiting["kind"], "step": awaiting["step"]}
+            if asked:
+                row["awaiting"]["text"] = cut(asked)
+        if asked:
+            row["question"] = cut(asked)
+        escalated = (record.get("data") or {}).get("escalated")
+        if escalated:
+            row["escalated"] = {k: escalated[k] for k in ("from", "failures") if k in escalated}
+        session = record.get("session")
+        if session:
+            row["session"] = {k: session.get(k) for k in ("kind", "who", "url", "started")}
+        if record.get("branch"):
+            row["branch"] = cut(record["branch"])
+        if record.get("loops"):
+            row["loops"] = record["loops"]
+        if record.get("wait"):
+            row["reason"] = cut(record["wait"].get("reason"))
+        return row
+
+    def _run_rows(self, rows):
+        """Best effort: the runs in progress of the open tickets in a work status and of the open `run:*` issues, read from their
+        run comments (a ticket with none is skipped); `runs_failed` counts the comments that could not be read."""
+        failed = []
+        def read(row):
+            status = next((l[len("status:"):] for l in row["l"] if l.startswith("status:")), "")
+            if not any(l.startswith("run:") for l in row["l"]) and (not status or status == "planned"):
+                return None
+            try:
+                return self._run_row(row["n"], self._run_comment(row["n"])[1])
+            except Refused:
+                return None
+            except (GhError, ValueError, AttributeError, TypeError, KeyError):
+                failed.append(row["n"])
+                return None
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            out = [r for r in pool.map(read, rows) if r]
+        self.runs_failed = len(failed)
+        return sorted(out, key=lambda r: r["n"])
 
     def _add_history(self, rows):
         """Best effort: the work view's `h`/`nh` for every ticket in a status that is worked on (an Epic or
@@ -3284,7 +3342,7 @@ def build_parser():
     p.add_argument("--action", required=True, help="what happened, e.g. created or approved")
     p.add_argument("--phase", help="e.g. discovery")
     p = sub.add_parser("snapshot")
-    p.add_argument("--out", help="write the document to this file and print only a summary (with `history_failed`: the tickets whose stage history could not be read)")
+    p.add_argument("--out", help="write the document to this file and print only a summary (with `history_failed` and `runs_failed`: the tickets whose stage history or run comment could not be read)")
     p = sub.add_parser("doctor")
     p.add_argument("--verbose", action="store_true", help="list every check, not only failures")
     p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (a wiki skill repairing a missing wiki/)")
@@ -3772,7 +3830,7 @@ def run(args, gh):
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
         return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"],
-                "history_failed": machine.history_failed}
+                "history_failed": machine.history_failed, "runs_failed": machine.runs_failed}
     if args.cmd == "doctor":
         report = machine.doctor(WIKI_DIR, {} if args.no_wiki else None)
         if not args.verbose:

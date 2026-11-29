@@ -673,7 +673,7 @@ function normSnap(i){var t={n:i.n,title:i.t||'(sans titre)',labels:i.l||[],updat
 function pickSnapshot(){
   var s=S.snaps[snapId(S.repo)];
   if(!s){S.gh={state:'empty',msg:'Aucun instantané pour '+S.repo+'.',live:[],at:null};return;}
-  S.gh={state:'live',msg:'',live:(s.issues||[]).map(normSnap),at:s.at,total:s.total,truncated:!!s.truncated,modules:(s.modules&&typeof s.modules==='object'&&!Array.isArray(s.modules))?s.modules:null,workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:(s.workflowSteps&&typeof s.workflowSteps==='object'&&!Array.isArray(s.workflowSteps))?s.workflowSteps:null,workflowPatterns:(s.workflowPatterns&&typeof s.workflowPatterns==='object'&&!Array.isArray(s.workflowPatterns))?s.workflowPatterns:null};
+  S.gh={state:'live',msg:'',live:(s.issues||[]).map(normSnap),at:s.at,total:s.total,truncated:!!s.truncated,modules:(s.modules&&typeof s.modules==='object'&&!Array.isArray(s.modules))?s.modules:null,workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:(s.workflowSteps&&typeof s.workflowSteps==='object'&&!Array.isArray(s.workflowSteps))?s.workflowSteps:null,workflowPatterns:(s.workflowPatterns&&typeof s.workflowPatterns==='object'&&!Array.isArray(s.workflowPatterns))?s.workflowPatterns:null,runs:Array.isArray(s.runs)?s.runs:null};
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
 }
 function watchSnapshots(){
@@ -707,13 +707,21 @@ function overlay(list,baseAt){
   });
   return Object.keys(by).map(function(k){return by[k];});
 }
+/* the runs in progress: the snapshot's `runs` (read from the run comments when it was taken; no `runs` in an older snapshot), which an event newer than the snapshot overrides or completes; a `done` event removes the row */
+function rebuildRuns(){
+  var out={}, at=(S.gh&&S.gh.at)||'', base=S.gh&&S.gh.state==='live'&&S.gh.runs;
+  (base||[]).forEach(function(r){if(r&&r.n&&r.state!=='done')out[r.n]=Object.assign({at:at,loops:{}},r);});
+  var ev=S.evRuns||{};
+  Object.keys(ev).forEach(function(k){var e=ev[k]; if(!base||String(e.at)>String(at))out[e.n]=e;});
+  S.runs=out;
+}
 function watchLive(){
   if(!S.db)return;
   S.db.collection('events').orderBy('at','desc').limit(500).onSnapshot(function(snap){
     var latest={}, runs={};
     snap.docs.forEach(function(d){var v=d.data(), m=v&&v.n?(v.kind==='ticket'?latest:v.kind==='run'?runs:null):null; if(!m)return;
       if(!m[v.n]||String(v.at)>String(m[v.n].at))m[v.n]=v;});
-    S.events=latest; S.runs=runs; render();
+    S.events=latest; S.evRuns=runs; render();
   },function(){});
   try{S.db.collection('protos').onSnapshot(function(snap){
     S.protos={}; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind==='proto'&&v.n&&(!v.repo||snapId(v.repo)===snapId(S.repo)))S.protos[v.n]=v;}); render();
@@ -1746,6 +1754,7 @@ function renderChrome(){
     return h('a',{href:'#'+t[0],'aria-current':S.tab===t[0]&&!S.viewHelp?'page':null,onclick:function(){S.tab=t[0];setTimeout(render,0);}},t[1]);}));
 }
 function render(){
+  rebuildRuns();
   S._km=null;S._ix=null;S._all=null;
   if(!tabOn(S.tab)||(S.viewProto&&!tabOn('prototypes'))){S.tab='file';S.viewProto=0;} /* a tab whose module is off falls back to the queue */
   renderChrome();renderConn();renderBanner();
