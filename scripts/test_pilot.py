@@ -3602,6 +3602,9 @@ class LabelMigrationTests(unittest.TestCase):
         self.assertEqual(gh.store[1]["assignees"], [{"login": "bot"}])  # a dry run writes nothing
         m.migrate_labels(apply=True)
         self.assertEqual((gh.store[1]["assignees"], gh.store[2]["assignees"]), ([], [{"login": "bot"}]))  # only the merged one is cleared
+        marked = {l["issue"]: l["reasons"] for l in dry["legacy"]}
+        self.assertNotIn(1, marked)  # a merged ticket is fixed by --apply itself: it stays in PILOT
+        self.assertEqual(marked, {2: ["no-run"], 3: ["no-reclaim"]})
 
 
 OLD_BEHAVIOR = """---
@@ -3797,6 +3800,93 @@ class LegacyLabelTests(unittest.TestCase):
                 self.assertIn("labels migrate", got["hint"])
         m, _gh = machine([issue(5, ["status:merged", "type:feature", "level:story"])])
         self.assertEqual(m.resolve("build", 5)["reason"], "wrong-status")  # a v6 status keeps the generic answer
+
+
+class LegacyTicketTests(unittest.TestCase):
+    """A ticket `labels migrate` cannot migrate gets `legacy`: outside every workflow and the cockpit, handled by hand."""
+    def mk(self):
+        return machine([issue(1, ["status:poc-review", "type:poc", "type:feature", "level:story"]),
+                        issue(2, ["status:ready", "type:feature", "level:story", "needs-human"]),
+                        issue(3, ["status:in-dev", "type:feature", "level:story"], assignees=["bot"]),
+                        issue(4, ["status:building", "type:feature", "level:story", "needs-human"]),
+                        issue(5, ["status:dev-ready", "type:feature", "level:story"])])
+
+    def test_the_dry_run_lists_what_it_cannot_migrate_and_writes_nothing(self):
+        m, gh = self.mk()
+        gh.run_comments = {4: [{"id": 1, "body": m.RUN_MARK + "\n```json\n{}\n```"}]}
+        dry = m.migrate_labels()
+        self.assertEqual({l["issue"]: l["reasons"] for l in dry["legacy"]}, {1: ["unmapped"], 2: ["flag-legacy"], 3: ["no-run"]})
+        self.assertIn("--apply", dry["legacy_note"])
+        self.assertTrue(all("legacy" not in names(i) for i in gh.store.values()))
+        self.assertTrue(dry["attention"] and dry["unmapped"])  # the other outputs stay
+
+    def test_apply_labels_them_keeps_the_mapping_and_is_idempotent(self):
+        m, gh = self.mk()
+        gh.run_comments = {4: [{"id": 1, "body": m.RUN_MARK + "\n```json\n{}\n```"}]}
+        m.migrate_labels(apply=True)
+        self.assertEqual([n for n, i in gh.store.items() if "legacy" in names(i)], [1, 2, 3])
+        self.assertIn("status:building", names(gh.store[3]))  # the mapping is kept
+        self.assertIn("status:ready", names(gh.store[5]))
+        self.assertNotIn("legacy", names(gh.store[5]))
+        writes = len(gh.calls)
+        again = m.migrate_labels(apply=True)
+        self.assertEqual((again["legacy"], len(gh.calls)), ([], writes))
+
+    def test_an_already_migrated_ticket_with_a_flag_and_no_run_is_picked_up_next_time(self):
+        m, gh = machine([issue(1, ["status:building", "type:feature", "level:story", "needs-human"])])
+        self.assertEqual(m.migrate_labels()["changes"], [])
+        m.migrate_labels(apply=True)
+        self.assertEqual(names(gh.store[1]), ["legacy", "level:story", "needs-human", "status:building", "type:feature"])
+
+    def test_no_command_offers_or_takes_a_legacy_ticket(self):
+        m, gh = machine([issue(1, ["status:ready", "type:feature", "level:story", "legacy"]),
+                         issue(2, ["status:ready", "type:feature", "level:story"])])
+        found = m.pool("build", 5)
+        self.assertEqual([c["number"] for c in found["candidates"]], [2])
+        self.assertEqual([(e["number"], e["reason"]) for e in found["excluded"]], [(1, "legacy")])
+        got = m.resolve("build", 1)
+        self.assertEqual((got["action"], got["reason"]), ("stop", "legacy"))
+        self.assertIn("remove the `legacy` label", got["hint"])
+        self.assertEqual(m.resolve("build", 1, True)["reason"], "legacy")
+        for call in (lambda: m.claim("build", 1, "fresh"), lambda: m.run_start("build", 1)):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "legacy")
+            self.assertIn("remove the `legacy` label", caught.exception.payload["hint"])
+        self.assertNotIn("legacy", [c["number"] for c in m.pool("build", 5, only={2})["candidates"]])
+        self.assertEqual(m.set(1, "ready", add=["on-hold"])["issue"], 1)  # a human's explicit command still works
+
+    def test_the_cockpit_never_receives_it_not_even_in_a_count(self):
+        m, gh = machine([issue(1, ["status:planned", "type:feature", "level:story"]), issue(2, ["status:ready", "level:task", "legacy"]),
+                         issue(3, ["status:ready", "level:task"])], subs={1: [2, 3]})
+        gh.store[1]["sub_issues_summary"] = {"total": 2, "completed": 0}
+        gh.store[2]["parent_issue_url"] = gh.store[3]["parent_issue_url"] = "https://api.github.com/repos/o/r/issues/1"
+        gh.issue_events = lambda n: []
+        doc = m.snapshot()
+        self.assertEqual(([r["n"] for r in doc["issues"]], doc["total"]), ([1, 3], 2))
+        self.assertEqual(next(r for r in doc["issues"] if r["n"] == 1)["k"], [0, 1])
+
+    def test_derive_ignores_a_legacy_child(self):
+        m, gh = machine([ticket(1, status="planned"), ticket(2, status="ready", level="task"), ticket(3, status="merged", level="task")],
+                        subs={1: [2, 3]})
+        gh.store[2]["labels"].append({"name": "legacy"})
+        self.assertEqual(m.derive(1)["status"], "status:merged")
+        m2, _gh2 = machine([ticket(1, status="planned"), ticket(2, status="building", level="task")], subs={1: [2]})
+        _gh2.store[2]["labels"].append({"name": "legacy"})
+        self.assertFalse(m2.derive(1)["changed"])  # only legacy children: its own status stays
+
+    def test_doctor_lists_them_without_failing_and_sync_knows_the_label(self):
+        m, gh = machine([issue(n, ["legacy"]) for n in range(1, 26)])
+        got = m.doctor(modules={})
+        check = next(c for c in got["checks"] if c["name"] == "legacy-tickets")
+        self.assertTrue(got["ok"] and check["ok"])
+        self.assertEqual((check["count"], len(check["issues"])), (25, 20))
+        self.assertIn("remove the `legacy` label", check["detail"])
+        m0, _g = machine([])
+        self.assertEqual(next(c for c in m0.doctor(modules={})["checks"] if c["name"] == "legacy-tickets")["detail"], "none")
+        self.assertIn("legacy", pilot.required_labels(m.wfs))
+        gh.labels = set()
+        self.assertIn("legacy", m.sync_labels(dry_run=True)["create"])
 
 
 class LabelsTests(unittest.TestCase):

@@ -698,7 +698,7 @@ function overlay(list,baseAt){
   var by={}; list.forEach(function(t){by[t.n]=t;});
   Object.keys(S.events).forEach(function(k){
     var e=S.events[k]; if(baseAt&&String(e.at)<=String(baseAt))return;
-    if(e.state==='closed'){delete by[e.n];return;}
+    if(e.state==='closed'||(e.labels||[]).indexOf('legacy')>-1){delete by[e.n];return;} /* closed, or handed to a human (`legacy`): outside the cockpit */
     var old=by[e.n], t={n:e.n,title:e.title||(old&&old.title)||('#'+e.n),labels:e.labels||[],updated:e.at,assignee:(e.assignees||[])[0]||'',p:e.parent||(old&&old.p)||0,k:(old&&old.k)||null,r:e.pr||(old&&old.r)||0};
     t.status=lab(t,'status:'); t.run=lab(t,'run:');
     /* the stage history of the snapshot goes on with this event: a new status opens a new stage, a flag its own clock */

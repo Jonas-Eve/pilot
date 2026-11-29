@@ -388,11 +388,13 @@ LABELS = {
     "express": ("D93F0B", "PILOT: made by the express workflow; provisional documents await their catch-up"),
     "fix": ("F9D0C4", "PILOT: a correction ticket made by a Recette"),
     "gap": ("F9D0C4", "PILOT: depends on a ticket whose Recette is in gap"),
+    "legacy": ("BDBDBD", "PILOT: could not be migrated automatically; outside every workflow and the cockpit; handled by hand, remove this label to bring it back"),
 }
 
 PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
 FLAGS = ("needs-human", "on-hold")
+LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
 PROTO_MAX_BYTES = 1_000_000   # one mockup, all parts together
@@ -917,6 +919,8 @@ class Machine:
             excluded.append(public(issue, reason=reason, **extra))
 
         def consider(issue, pool):
+            if "legacy" in issue["labels"]:
+                return reject(issue, "legacy")
             for flag in FLAGS:
                 if flag in issue["labels"]:
                     return reject(issue, flag)
@@ -1007,6 +1011,8 @@ class Machine:
             return {"action": "stop", "reason": "closed", **base}
         if issue["is_pr"]:
             return {"action": "manual", "reason": "pr-number", **base}
+        if "legacy" in labels:
+            return {"action": "stop", "reason": "legacy", "hint": LEGACY_HINT, **base}
         if status and status[len("status:"):] not in STATUSES:
             return {"action": "stop", "reason": "legacy-status", "hint": "a pre-v6 status label: run `pilot.py labels migrate`", **base}
         if not resume:
@@ -1081,6 +1087,11 @@ class Machine:
                       f"{len(missing)} missing (run /pilot-update): " + ", ".join(missing[:6])
                       + ("…" if len(missing) > 6 else ""))
                 checks[-1]["missing"] = missing
+                held = sorted(i["number"] for i in self.gh.issues_with_label("legacy"))
+                check("legacy-tickets", True, "none" if not held else
+                      f"{len(held)} open tickets labelled `legacy` (does not fail): " + ", ".join(f"#{n}" for n in held[:20])
+                      + ("…" if len(held) > 20 else "") + f"; {LEGACY_HINT}")
+                checks[-1].update(count=len(held), issues=held[:20])
             except (GhError, ValueError) as err:
                 check("repo-readable", False, str(err))
         if modules is None:
@@ -1138,8 +1149,13 @@ class Machine:
         for pr in self.gh.open_pulls():  # the open PR that closes a ticket: `Closes #<issue>` in its body
             for num in CLOSES_RE.findall(pr.get("body") or ""):
                 prs[int(num)] = max(prs.get(int(num), 0), pr["number"])
+        hidden = {}  # parent -> legacy children: outside the cockpit, not even in a count
         for raw in self.gh.open_issues():
             t = normalize(raw)
+            if "legacy" in t["labels"]:
+                if t["parent"]:
+                    hidden[t["parent"]] = hidden.get(t["parent"], 0) + 1
+                continue
             row = {"n": t["number"], "t": t["title"], "l": sorted(t["labels"]),
                    "u": raw.get("updated_at", "")}
             if t["assignees"]:
@@ -1153,6 +1169,11 @@ class Machine:
             if summary.get("total"):
                 row["k"] = [summary.get("completed", 0), summary["total"]]  # sub-issues done / total
             rows.append(row)
+        for row in rows:
+            if row["n"] in hidden and "k" in row:
+                row["k"][1] -= hidden[row["n"]]
+                if row["k"][1] <= 0:
+                    del row["k"]
         self._add_history(rows)
         rows.sort(key=lambda r: r["u"], reverse=True)
         doc = {"repo": self.gh.repo, "at": now_iso(), "source": "pilot.py", "total": len(rows),
@@ -1209,6 +1230,8 @@ class Machine:
 
         if issue["state"] != "open":
             refuse("closed")
+        if "legacy" in labels:
+            refuse("legacy", hint=LEGACY_HINT)
         new_assignees = [me]
         if mode == "fresh":
             if status != cfg["fresh"] or issue["assignees"]:
@@ -1500,6 +1523,8 @@ class Machine:
             raw = self.gh.get_issue(issue)
             if raw is None:
                 raise Refused({"ok": False, "reason": "not-found", "issue": issue})
+            if "legacy" in normalize(raw)["labels"]:
+                raise Refused({"ok": False, "reason": "legacy", "issue": issue, "hint": LEGACY_HINT})
             try:
                 _cid, old = self._run_comment(issue)
                 if old["state"] != "done" and old["workflow"] == workflow:
@@ -1949,7 +1974,7 @@ class Machine:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
         issue = normalize(raw)
         status = status_of(issue["labels"])
-        children = [normalize(c) for c in self.gh.sub_issues(number)]
+        children = [c for c in (normalize(c) for c in self.gh.sub_issues(number)) if "legacy" not in c["labels"]]
         if "level:story" in issue["labels"] and status in ("status:planned", "status:building", "status:merged") and children:
             states = [status_of(c["labels"]) for c in children]
             if all(s in ("status:merged", "status:done") for s in states):
@@ -1994,10 +2019,14 @@ class Machine:
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
         status to `planned`. A prototype ticket, or any label with no equivalent, is only reported; a `workflow:*` label on an open ticket is
         listed under `obsolete` and removed by `apply` (the one removal beyond the mapping); a repo label that no longer exists in `LABELS` is
-        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention. Dry run unless `apply`."""
-        changes, unmapped, attention, obsolete = [], [], [], []
+        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention. A ticket with an unmapped label or any attention is listed under `legacy`;
+        `apply` adds the `legacy` label to it (a human handles it by hand). Dry run unless `apply`."""
+        changes, unmapped, attention, obsolete, legacy = [], [], [], [], []
         for raw in self.gh.open_issues():
             labels = set(normalize(raw)["labels"])
+            if "legacy" in labels:  # already handed to a human: nothing more to report or change
+                continue
+            first_attention = len(attention)
             add, remove, stuck = set(), set(), []
             old_flow = sorted(l for l in labels if l.startswith("workflow:"))
             if old_flow:
@@ -2045,15 +2074,27 @@ class Machine:
                     attention.append({"issue": raw["number"], "code": "no-reclaim",
                                       "do": "`reviewing` is reclaimed by no workflow: rebuild it with "
                                             f"`pilot.py set {raw['number']} --status ready --unassign`, or leave it until its PR merges"})
+            reasons = (["unmapped"] if stuck else []) + [a["code"] for a in attention[first_attention:] if a["code"] != "merged-assigned"]  # --apply fixes that one itself
+            if reasons:
+                legacy.append({"issue": raw["number"], "reasons": reasons})
         if apply:
             unassign = {a["issue"] for a in attention if a.get("unassign")}
+            marked = {l["issue"] for l in legacy}
             for change in changes:
                 current = set(normalize(self.gh.get_issue(change["issue"]))["labels"])
-                self._write(change["issue"], current - set(change["remove"]) | set(change["add"]), [] if change["issue"] in unassign else None)
+                extra = {"legacy"} if change["issue"] in marked else set()
+                self._write(change["issue"], current - set(change["remove"]) | set(change["add"]) | extra, [] if change["issue"] in unassign else None)
+                marked.discard(change["issue"])
+            for number in sorted(marked):
+                self._write(number, set(normalize(self.gh.get_issue(number))["labels"]) | {"legacy"})
         repo_old = sorted(l for l in self.gh.label_names() if l not in LABELS and (
             (l.startswith("status:") and l[len("status:"):] not in STATUSES) or l in TYPE_MIGRATION or l == "type:poc" or l.startswith("workflow:")))
         out = {"ok": True, "applied": apply, "changes": changes, "unmapped": unmapped, "attention": attention, "obsolete": obsolete,
-               "obsolete_repo_labels": repo_old}
+               "legacy": legacy, "obsolete_repo_labels": repo_old}
+        if legacy:
+            out["legacy_note"] = ("`--apply` adds the `legacy` label to these tickets (kept out of every workflow and of the cockpit, handled by hand); "
+                                  "a human brings one back by removing the label" if not apply else
+                                  "these tickets now carry `legacy`: handled by hand; a human brings one back by removing the label")
         if obsolete:
             out["obsolete_note"] = "`--apply` removes these `workflow:*` labels from the open tickets (the only removal beyond the status and type mapping)"
         if repo_old:
