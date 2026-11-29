@@ -1783,6 +1783,20 @@ class PoolTests(unittest.TestCase):
         self.assertNotIn("needs-human", names(gh.store[5]))
         self.assertEqual(m.reconcile()["runs_ended"], [])
 
+    def test_reconcile_ends_a_run_left_open_by_a_question_once_it_is_answered(self):
+        m, gh = machine([ticket(5, status="reviewing")])
+        m.run_start("build", 5)
+        c, r = m._run_comment(5)
+        r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"},
+                 question={"step": "final-gate", "text": "Q?", "at": "x"})
+        m._run_write(5, c, r)
+        gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
+        self.assertEqual(m.reconcile()["runs_open"], [5])  # the ticket is `merged` now, the run still open
+        c, r = m._run_comment(5)
+        r.pop("question")
+        m._run_write(5, c, r)
+        self.assertEqual(m.reconcile()["runs_ended"], [5])  # the second call still reaches the run
+
     def test_reconcile_ends_the_express_run_of_a_story_merged_by_hand(self):
         m, gh = machine([issue(1, ["run:express"]), ticket(5, status="building")])
         m.run_start("express", 1)

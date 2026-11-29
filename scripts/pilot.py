@@ -2169,11 +2169,13 @@ class Machine:
         shut = {r["number"] for label in ("status:building", "status:reviewing", "status:merged") for r in self.gh.closed_with_label(label)}
         named = {int(n) for pr in self.gh.closed_pulls() if pr.get("merged_at") for n in (*TICKET_RE.findall(pr.get("body") or ""), *LEGACY_CLOSE_RE.findall(pr.get("body") or ""))}
         out = self._mark_merged(named & (open_now | shut))
+        merged_open = {normalize(r)["number"] for r in self.gh.open_issues() if status_of(normalize(r)["labels"]) == "status:merged"}
+        reconciled = set(out["tickets"]) | (named & merged_open)  # a run left open by a question is retried at the next call
         ended, still_open = [], []
-        runs = [(n, "build") for n in out["tickets"]]
+        runs = [(n, "build") for n in sorted(reconciled)]
         for raw in self.gh.open_issues():
             t = normalize(raw)
-            if t["number"] not in out["tickets"] and any(l.startswith("run:") for l in t["labels"]):
+            if t["number"] not in reconciled and any(l.startswith("run:") for l in t["labels"]):
                 runs.append((t["number"], None))
         for number, only in runs:
             try:
@@ -2182,7 +2184,7 @@ class Machine:
                 continue
             if record["state"] == "done" or (only and record["workflow"] != only):
                 continue
-            if not only and (record.get("data") or {}).get("ticket") not in out["tickets"]:
+            if not only and (record.get("data") or {}).get("ticket") not in reconciled:
                 continue
             try:
                 out["events"].append(self.run_end(number, "merged-by-hand")["event"])
