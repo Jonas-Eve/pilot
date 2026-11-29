@@ -509,6 +509,7 @@ def plan_check(ctx):
     tickets = plan["tickets"]
     ids = [t["id"] for t in tickets]
     problems += [problem("duplicate-ticket-id", id=i) for i in sorted({i for i in ids if ids.count(i) > 1})]
+    problems += [problem("plan-scope-empty", ticket=t["id"]) for t in tickets if not t.get("scope")]  # no `Scope:` stored, the guideline checks would be silently off
     crit = criteria_of(ctx, csv(ctx, "entries"))
     crit.update(criteria_of(ctx, csv(ctx, "adrs")))  # a technical need has no entry: its criteria live in its ADR
     placed = {}
@@ -808,7 +809,7 @@ def express_lock(ctx):
 @check("express.check")
 def express_check(ctx):
     """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]
-    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a non-empty `scope` (`plan-scope-empty`) and a `type` (`plan-type-missing`), and `plan.check` runs on it
+    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a `type` (`plan-type-missing`), and `plan.check` runs on it (every ticket's `scope` non-empty: `plan-scope-empty`, checked before `express.lock` creates anything)
     (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
     entry, problems = ctx.args.get("entry"), []
     if entry:
@@ -831,8 +832,6 @@ def express_check(ctx):
     tickets = plan.get("tickets") if isinstance(plan, dict) else None
     if isinstance(tickets, list) and (len(tickets) != 1 or any(not isinstance(t, dict) or t.get("level") != "story" for t in tickets)):
         problems.append(problem("not-one-story"))
-    elif isinstance(tickets, list) and not tickets[0].get("scope"):
-        problems.append(problem("plan-scope-empty"))  # `express.lock` stores the story's scope: checked before anything is created
     if isinstance(tickets, list) and len(tickets) == 1 and isinstance(tickets[0], dict) and not tickets[0].get("type"):
         problems.append(problem("plan-type-missing"))  # `ticket create --type` is required and a story has no parent to inherit it from
     sub = Ctx({"plan": ctx.args["plan"], "entries": entry or "", "adrs": ctx.args["adr"], "orientation": "express"}, ctx.root, ctx.run, ctx.machine)

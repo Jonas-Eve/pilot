@@ -4798,6 +4798,9 @@ class ChecksTests(unittest.TestCase):
         self.write("p.json", plan)
         ok = dict(plan="p.json", entries=entries, adrs="architecture/adr/0001-x.md", orientation="none")
         self.assertEqual(self.run_check("plan.check", **ok), [])
+        self.write("p.json", {"tickets": [{**plan["tickets"][0], "scope": []}]})  # no Scope: stored, guideline checks off
+        self.assertEqual(self.run_check("plan.check", **ok), ["plan-scope-empty"])
+        self.write("p.json", plan)
         plan["tickets"].append({"id": "T2", "title": "b", "level": "task", "criteria": ["f#C1"], "scope": ["search"], "depends": ["T3"]})
         plan["tickets"].append({"id": "T3", "title": "c", "level": "task", "criteria": [], "scope": ["search"], "depends": ["T2"]})
         self.write("p.json", plan)
@@ -5132,6 +5135,8 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.express(), ["criterion-in-no-ticket"])
         self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "level": "task"}, {**self.EXPRESS_PLAN["tickets"][0], "id": "T2", "criteria": []}]})
         self.assertIn("not-one-story", self.express())
+        self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "scope": []}]})
+        self.assertEqual(self.express(), ["plan-scope-empty"])
         self.write("p.json", {"tickets": [{k: v for k, v in {**self.EXPRESS_PLAN["tickets"][0]}.items() if k != "type"}]})
         self.assertEqual(self.express(), ["plan-type-missing"])  # the story has no parent to inherit a type from
 
