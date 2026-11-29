@@ -3554,7 +3554,13 @@ class FinalGateTests(unittest.TestCase):
         by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
         by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
         self.assertEqual(by_story, [])  # the story is a feature: the gate applies
-        self.assertEqual([p["code"] for p in by_run], ["gate-not-required"])  # the run issue carries no type
+        self.assertEqual([p["code"] for p in by_run], ["ticket-unreadable"])  # the run issue is no ticket: the gate stays
+
+    def test_the_gate_stays_when_the_ticket_cannot_be_read_or_is_a_run_issue(self):
+        pilot.config_set("gate.build", "features")
+        m, _ = machine([issue(99, ["run:express"])])
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 99, {"data": {}})], ["ticket-unreadable"])
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 404, {"data": {}})], ["ticket-unreadable"])
 
     def test_the_workflow_data_is_coherent_about_the_gate(self):
         wfs = pilot.load_workflows()
@@ -4593,7 +4599,7 @@ class ChecksTests(unittest.TestCase):
             with open(os.path.join(self.root, ".pilot", "state.json"), "w") as handle:
                 json.dump({"gate": {"build": mode}} if mode else {}, handle)
             ctx = pilot_checks.Ctx({"ticket": "1"}, self.root)
-            ctx.ticket = lambda n: {"labels": [{"name": l} for l in labels]}
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in ["level:task", *labels]]}
             return [p["reason"] for p in pilot_checks.CHECKS["build.gate-required"](ctx)]
         os.makedirs(os.path.join(self.root, ".pilot"))
         feature, tech = ["type:feature"], ["type:tech"]
