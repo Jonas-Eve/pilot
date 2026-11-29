@@ -1885,9 +1885,9 @@ class RunTests(unittest.TestCase):
         m, gh, out = self.start()
         n = out["run"]
         self.advance_to(m, n, "gate", ["ok", "ok", "skip", "ok", "ok", "ok", "ok"])
-        self.assertEqual(m.run_advance(n, "reject:formulation")["step"]["id"], "write")
+        self.assertEqual(m.run_advance(n, "reject:wording")["step"]["id"], "write")
         self.advance_to(m, n, "gate", ["ok", "ok", "ok", "ok"])
-        self.assertEqual(m.run_advance(n, "reject:fond")["step"]["id"], "start")
+        self.assertEqual(m.run_advance(n, "reject:substance")["step"]["id"], "start")
         with self.assertRaises(pilot.Refused):
             m.run_advance(n, "reject:nonsense")
 
@@ -3308,7 +3308,7 @@ class SessionTests(unittest.TestCase):
         resumed = m.run_resume(n)
         self.assertEqual(resumed["ask_human"], {"kind": "gate", "step": "gate", "failures": {"from": "validate", "failures": 3}})
         self.assertEqual((resumed["state"], resumed["current"]["id"]), ("waiting-human", "gate"))
-        self.assertEqual(m.run_advance(n, "reject:formulation")["state"], "running")
+        self.assertEqual(m.run_advance(n, "reject:wording")["state"], "running")
 
     def test_a_run_recorded_before_the_waits_enters_the_human_step_on_resume(self):
         m, gh = self.mk(issues=[])

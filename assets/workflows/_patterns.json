@@ -72,7 +72,7 @@
    "reject": {
     "default": [
      {
-      "label": "fond",
+      "label": "substance",
       "to": "start"
      }
     ]

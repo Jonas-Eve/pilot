@@ -186,11 +186,11 @@
   ],
   "reject": [
    {
-    "label": "fond",
+    "label": "substance",
     "to": "start"
    },
    {
-    "label": "formulation",
+    "label": "wording",
     "to": "build"
    }
   ]

@@ -42,8 +42,14 @@ const STUB = (opts) => `
   const snap = (c) => ({ docs: Object.entries(data[c]).map(([id, d]) => ({ id, data: () => d, exists: true })) });
   const fire = (c) => listeners[c].forEach(f => f(snap(c)));
   const sub = (c) => ({ onSnapshot: (next) => { listeners[c].push(next); setTimeout(() => next(snap(c)), 0); return () => {}; } });
-  window.__mcpCalls = []; window.__opened = []; window.__mcpStatuses = Object.assign({}, (OPTS.mcp && OPTS.mcp.statuses) || {});
-  if (OPTS.stubOpen) window.open = (u) => { window.__opened.push(u); return null; };
+  window.__mcpCalls = []; window.__opened = []; window.__openCalls = []; window.__closed = 0; window.__mcpDelay = 0; window.__mcpStatuses = Object.assign({}, (OPTS.mcp && OPTS.mcp.statuses) || {});
+  // window.open stub: a tab opened blank inside the click, pointed through location.href (recorded in __opened), or closed (__closed); blockOpen: the browser's popup blocker (null)
+  if (OPTS.stubOpen) window.open = (u, target) => {
+    window.__openCalls.push({ u, target, mcp: window.__mcpCalls.length });
+    if (OPTS.blockOpen) return null;
+    const w = { opener: 'set', close() { window.__closed++; } };
+    w.location = { set href(v) { window.__opened.push(v); }, get href() { return 'about:blank'; } };
+    return w; };
   if (OPTS.live) window.__pilotLive = OPTS.live;
   window.__uses = []; window.__push = (c, id, d) => { data[c][id] = d; fire(c); };
   window.claude = { use: async (name) => {
@@ -56,6 +62,7 @@ const STUB = (opts) => `
       return { callTool: async (server, tool, input, options) => {
         window.__mcpCalls.push({ server, tool, input, options });
         const spec = window.__mcpStatuses[input.session_id];
+        if (window.__mcpDelay) await new Promise((r) => setTimeout(r, window.__mcpDelay));
         if (spec === undefined) throw { code: 'tool_error', message: 'Session not found: ' + input.session_id };
         if (typeof spec === 'string') { const o = { ccr: { session_status: spec, id: input.session_id } }; return { content: [{ type: 'text', text: JSON.stringify(o) }], payload: o }; }
         if (spec.hang) return new Promise(() => {});
@@ -1192,14 +1199,19 @@ const STUB = (opts) => `
       [75, { state: 'running', session: ses('active', 'alice', 'a75') }, { raw: { payload: { ccr: { session_status: 'SESSION_STATUS_ARCHIVED' } } } }, 'dead'],
       [76, { state: 'running', session: ses('active', 'alice', 'a76') }, { raw: { content: [{ type: 'text', text: '{"ccr":{"session_status":"SESSION_STATUS_RUNNING"}}' }] } }, 'alive'],
       [77, { state: 'running', session: ses('active', 'alice', 'a77') }, J('tool_error', 'x', { content: [{ type: 'text', text: 'Session not found: session_a77' }] }), 'dead'],
+      [79, { state: 'running', session: ses('active', 'alice', 'a79') }, J('tool_error', 'Tool get_session not found'), 'unknown'],
+      [80, { state: 'running', session: ses('active', 'alice', 'a80') }, J('tool_error', 'Environment not found: env_1'), 'unknown'],
+      [81, { state: 'running', session: ses('active', 'alice', 'a81') }, J('tool_error', 'Session session_a81 does not exist'), 'dead'],
       [51, { state: 'running', session: ses('active', 'bob', 'b51') }, ST('RUNNING'), 'other'],
       [71, { ...ASK, session: ses('waiting', 'bob', 'b71') }, ST('RUNNING'), 'other'],
       [68, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/9', state: 'active' } }, null, 'ci'],
+      [82, { ...ASK, session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/10', state: 'waiting' } }, null, 'ci'],
+      [83, { state: 'answered', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/11', state: 'active' } }, null, 'ci'],
       [69, { state: 'running' }, null, 'legacy'],
       [78, { state: 'running', session: { kind: 'session', who: 'alice', url: null, id: 'local-1', state: 'active' } }, null, 'unknown-local'],
       [70, { ...ASK, question: undefined, step: 'gate', awaiting: { kind: 'gate', step: 'gate' }, state: 'waiting-human', session: ses('waiting', 'alice', 'a70') }, ST('ARCHIVED'), 'dead'],
     ];
-    const MINE = new Set([50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 70, 72, 73, 74, 75, 76, 77]); // alice's, with an id to ask for
+    const MINE = new Set([79, 80, 81, 50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 70, 72, 73, 74, 75, 76, 77]); // alice's, with an id to ask for
     const statuses = () => Object.fromEntries(CASES.filter((c) => c[2]).map((c) => [c[1].session.url.split('/').pop(), c[2]]));
     const SNAP = (extra = {}) => Object.assign(snapshot(CASES.map(([n]) => ticket(n, ['type:tech', 'level:task', 'status:building'], { t: 'Cas ' + n })).concat([
       ticket(60 + 100, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61 + 100, ['run:design-system'], { t: 'run:design-system Thème' })]), 5),
@@ -1223,9 +1235,9 @@ const STUB = (opts) => `
     // what the table says, written from the specification: the labels of the buttons of the viewer's rows, by state
     const expectedActs = (c, viewer) => {
       const [, o, , st] = c, who = o.session && o.session.who, mine = !!viewer && !!who && who.toLowerCase() === viewer.toLowerCase();
-      if (st === 'ci') return ['Voir le run'];
       const asked = o.state === 'waiting-human' && (o.question || (o.awaiting && ['gate', 'input', 'discussion'].includes(o.awaiting.kind)));
       const resume = asked ? 'Reprendre et répondre' : 'Reprendre';
+      if (st === 'ci') return o.state === 'waiting-human' || o.state === 'answered' ? ['Voir le run', resume] : ['Voir le run'];   // never a dead end: the greyed resume behind a confirmation
       if (!mine || st === 'legacy' || st === 'other') return [resume];
       if (st === 'alive' || st === 'idle') return ['Ouvrir la session'];
       if (st === 'dead') return [resume];
@@ -1281,12 +1293,12 @@ const STUB = (opts) => `
       check('chips: three distinct dot colors (green, orange, grey)', new Set([g.bg, i.bg, d.bg]).size === 3, JSON.stringify([g.bg, i.bg, d.bg])); }
     // each failure mode is unknown, never dead
     { const by = Object.fromEntries(CASES.map((c) => [c[0], c]));
-      const modes = { 57: 'denied (not_in_manifest)', 58: 'network error', 59: 'timeout', 60: 'unparsable result', 61: 'unknown status string', 62: 'tool_error that is not a not-found', 63: 'server_not_connected', 64: 'needs_reauth', 65: 'empty result', 66: 'server_not_found (the connector, not the session)', 67: 'rate_limited' };
+      const modes = { 57: 'denied (not_in_manifest)', 58: 'network error', 59: 'timeout', 60: 'unparsable result', 61: 'unknown status string', 62: 'tool_error that is not a not-found', 79: 'tool_error "Tool get_session not found" (the tool, not the session)', 80: 'tool_error "Environment not found"', 63: 'server_not_connected', 64: 'needs_reauth', 65: 'empty result', 66: 'server_not_found (the connector, not the session)', 67: 'rate_limited' };
       for (const [n, label] of Object.entries(modes)) {
         const r = (await ctl(pg, n))[0], ch = await chipOf(pg, n);
         check(`failure mode: ${label} is "unknown": both buttons, "état non vérifié", not dead`, ch.s === 'unknown' && r.acts.map((x) => x.text).join() === 'Ouvrir la session,Reprendre' && r.acts[1].tag === 'BUTTON', JSON.stringify([ch, r.acts.map((x) => x.text)]));
       }
-      for (const [n, label] of [[55, 'SESSION_STATUS_ARCHIVED'], [56, 'a not-found tool_error'], [77, 'a not-found text in the result of the error'], [75, 'ARCHIVED in a parsed payload']]) {
+      for (const [n, label] of [[55, 'SESSION_STATUS_ARCHIVED'], [56, 'a not-found tool_error'], [77, 'a not-found text in the result of the error'], [81, 'a session that does not exist'], [75, 'ARCHIVED in a parsed payload']]) {
         const ch = await chipOf(pg, n); check(`failure mode: ${label} is dead (the only two things that are)`, ch.s === 'dead', JSON.stringify(ch)); }
       for (const [n, label] of [[72, 'a JSON string without the ccr wrapper'], [73, 'a parsed ccr payload'], [74, 'a ccr payload given as a JSON string'], [76, 'a text content block']]) {
         const ch = await chipOf(pg, n); check(`payload: ${label} is read`, ['alive', 'idle'].includes(ch.s), JSON.stringify(ch)); } }
@@ -1326,7 +1338,40 @@ const STUB = (opts) => `
       // unknown at load, dead at the click: launches directly
       await pg.evaluate(() => { window.__opened.length = 0; delete window.__mcpStatuses.session_a58; });
       await row(58).locator('button[data-act=resume]').click(); await pg.waitForTimeout(500);
-      check('click (unknown, then found dead by the fresh check): launches without the confirmation', (await opened(pg)).length === 1 && (await dlg.count()) === 0, JSON.stringify(await opened(pg))); }
+      check('click (unknown, then found dead by the fresh check): launches without the confirmation', (await opened(pg)).length === 1 && (await dlg.count()) === 0, JSON.stringify(await opened(pg)));
+      // the tab is opened inside the click, before any await (a user gesture), then pointed or closed
+      { const rowSel = (n) => `#view section[aria-label="Runs en cours"] .row`;
+        const clickSync = (n, act) => pg.evaluate(([n, act]) => {
+          const r = [...document.querySelectorAll('#view section[aria-label="Runs en cours"] .row')].find((x) => x.textContent.includes('#' + n + ' '));
+          const mcp0 = window.__mcpCalls.length; r.querySelector('[data-act=' + act + ']').click();
+          return { opens: window.__openCalls.slice(), pointed: window.__opened.length, mcp0, mcpNow: window.__mcpCalls.length };
+        }, [n, act]);
+        await pg.evaluate(() => { window.__openCalls.length = 0; window.__opened.length = 0; window.__closed = 0; });
+        let r = await clickSync(52, 'open-session');
+        check('click (open): window.open("about:blank","_blank") is called synchronously inside the click, before the check (no tab pointed yet, no await passed)', r.opens.length === 1 && r.opens[0].u === 'about:blank' && r.opens[0].target === '_blank' && r.opens[0].mcp === r.mcp0 && r.pointed === 0 && r.mcpNow === r.mcp0, JSON.stringify(r));
+        await pg.waitForTimeout(400);
+        check('click (open): the blank tab is then pointed at the session url (and not closed)', JSON.stringify(await opened(pg)) === JSON.stringify(['https://claude.ai/code/session_a52']) && (await pg.evaluate(() => window.__closed)) === 0, JSON.stringify(await opened(pg)));
+        await pg.evaluate(() => { window.__openCalls.length = 0; window.__opened.length = 0; });
+        r = await clickSync(70, 'resume');
+        check('click (resume, dead): window.open is called synchronously inside the click too', r.opens.length === 1 && r.opens[0].u === 'about:blank' && r.opens[0].mcp === r.mcp0 && r.pointed === 0 && r.mcpNow === r.mcp0, JSON.stringify(r));
+        await pg.waitForTimeout(400);
+        check('click (resume, dead): the blank tab is pointed at the new-session url with the resume command', (await opened(pg)).length === 1 && cmdOf((await opened(pg))[0]) === '/pilot-build --resume 70', JSON.stringify(await opened(pg)));
+        await pg.evaluate(() => { window.__openCalls.length = 0; window.__opened.length = 0; window.__closed = 0; });
+        await clickSync(57, 'resume'); await pg.waitForTimeout(500);
+        check('click (unknown on resume): the blank tab is closed and the confirmation dialog shows instead', (await pg.evaluate(() => window.__closed)) === 1 && (await opened(pg)).length === 0 && (await dlg.count()) === 1, String(await pg.evaluate(() => window.__closed)));
+        await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+        // someone else's / CI: the greyed resume never opens a tab on its own
+        await pg.evaluate(() => { window.__openCalls.length = 0; });
+        await row(51).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150); await pg.keyboard.press('Escape'); await pg.waitForTimeout(80);
+        check('click (someone else\'s): the confirmation opens no tab by itself', (await pg.evaluate(() => window.__openCalls.length)) === 0); }
+      // a kind: ci run that waits for a human: "Voir le run" and the greyed "Reprendre" behind the confirmation (never a dead end)
+      { const ci = (await ctl(pg, 82))[0];
+        check('ci run waiting for a human: "Voir le run" (link) then a greyed, focusable "Reprendre et répondre" (aria-disabled)', ci.acts.map((x) => x.text).join() === 'Voir le run,Reprendre et répondre' && ci.acts[0].tag === 'A' && ci.acts[0].href === 'https://github.com/o/r/actions/runs/10' && ci.acts[1].tag === 'BUTTON' && ci.acts[1].ariaDisabled === 'true' && !ci.acts[1].disabled, JSON.stringify(ci.acts));
+        await row(82).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150);
+        check('ci run waiting for a human: the resume asks "github-actions gère déjà ce ticket ou ce workflow. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?" and Confirmer carries the resume command', (await dlg.locator('p').textContent()) === 'github-actions gère déjà ce ticket ou ce workflow. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?' && cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 82', await dlg.textContent());
+        await pg.keyboard.press('Escape'); await pg.waitForTimeout(80);
+        const an = (await ctl(pg, 83))[0], run68 = (await ctl(pg, 68))[0];
+        check('ci run answered: "Voir le run" and "Reprendre"; a running ci run: only "Voir le run"', an.acts.map((x) => x.text).join() === 'Voir le run,Reprendre' && an.acts[1].ariaDisabled === 'true' && run68.acts.map((x) => x.text).join() === 'Voir le run', JSON.stringify([an.acts, run68.acts])); } }
     // what each wait shows, read-only
     { const t = async (n) => (await pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().textContent());
       check('waits: the question and the gate are shown read-only', /Question : Par parcours ou par écran \?/.test(await t(53)) && /Attente de validation \(étape gate\)/.test(await t(70)));
@@ -1337,6 +1382,34 @@ const STUB = (opts) => `
     { const tp = await text(pg, '#view');
       check('sessions: the ticket page carries the chip, the question (read-only) and "Ouvrir la session"', /session · au repos · @alice/.test(tp) && /Question : Par parcours/.test(tp) && (await pg.locator('#view a.btn:has-text("Ouvrir la session")').count()) >= 1 && (await pg.locator('#view textarea').count()) === 0, tp.slice(0, 300)); }
     check('sessions: no page errors', pg.errors.length === 0, pg.errors.join('|'));
+    await pg.close();
+    // popup blocked: no window returned, a visible notice with a direct link (nothing is lost)
+    pg = await open(OPEN({ blockOpen: true }));
+    await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+    { const row = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' }).first();
+      await row(70).locator('[data-act=resume]').click(); await pg.waitForTimeout(500);
+      let link = row(70).locator('[data-notice-link]');
+      check('popup blocked (resume, dead): a visible notice says so, with a direct link to the new session with the resume command', /bloqué/.test(await row(70).locator('[data-notice]').textContent()) && (await link.count()) === 1 && cmdOf(await link.getAttribute('href')) === '/pilot-build --resume 70' && (await link.getAttribute('target')) === '_blank' && (await link.isVisible()), await row(70).textContent());
+      await row(52).locator('[data-act=open-session]').click(); await pg.waitForTimeout(500);
+      link = row(52).locator('[data-notice-link]');
+      check('popup blocked (open): the notice carries a direct link to the session', (await link.count()) === 1 && (await link.getAttribute('href')) === 'https://claude.ai/code/session_a52' && /bloqué/.test(await row(52).textContent()), await row(52).textContent());
+      check('popup blocked: nothing was pointed anywhere', (await opened(pg)).length === 0); }
+    check('popup blocked: no page errors', pg.errors.length === 0, pg.errors.join('|'));
+    await pg.close();
+    // the check at the click is truly fresh: an older check still in flight is not reused
+    pg = await open(OPEN({ live: { timeoutMs: 5000, pollMs: 3600000 } }));
+    await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+    { const row = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' }).first();
+      const n50 = async () => (await calls(pg)).filter((x) => x === 'session_a50').length;
+      await pg.evaluate(() => { window.__mcpDelay = 1500; document.dispatchEvent(new Event('visibilitychange')); }); // a poll starts: it reads RUNNING, answers 1.5 s later
+      await pg.waitForTimeout(200); const polled = await n50();
+      await pg.evaluate(() => { window.__mcpStatuses.session_a50 = 'SESSION_STATUS_ARCHIVED'; window.__mcpDelay = 0; });
+      await row(50).locator('[data-act=open-session]').click(); await pg.waitForTimeout(500);
+      check('click: the check made at the click is a new call, not the poll still in flight (a second get_session)', (await n50()) === polled + 1, `${polled} -> ${await n50()}`);
+      check('click (status changed since the poll): the fresh answer wins: the session is not opened, the row offers "Reprendre"', (await opened(pg)).length === 0 && (await row(50).locator('.acts [data-act]').evaluateAll((as) => as.map((a) => a.textContent.trim()))).join() === 'Reprendre', JSON.stringify(await opened(pg)));
+      await pg.waitForTimeout(1500);
+      check('click: the older answer, arriving late, does not overwrite the fresh one', (await chipOf(pg, 50)).s === 'dead', JSON.stringify(await chipOf(pg, 50))); }
+    check('click (fresh): no page errors', pg.errors.length === 0, pg.errors.join('|'));
     await pg.close();
     // polling: only the rows on screen, every period, never while the tab is hidden, never the others'
     pg = await open(OPEN({ live: { timeoutMs: 300, pollMs: 500 } }));

@@ -173,6 +173,16 @@ class LintTests(unittest.TestCase):
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("get_session", "the sessions tool"))
         self.assertTrue(self.errors("ask-human"))
 
+    def test_the_runner_resume_check_asks_when_the_session_state_is_unknown(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("state unknown: a session may already be running", "go on"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("only `ARCHIVED` or an explicit session-not-found", "`ARCHIVED`, not found or any error"))
+        self.assertTrue(self.errors("ask-human"))
+        shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("CLAUDE_CODE_REMOTE_SESSION_ID", "THE_ID"))
+        self.assertTrue(self.errors("ask-human"))
+
     def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
         self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
         self.assertTrue(self.errors("adapter"))

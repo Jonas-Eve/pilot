@@ -644,7 +644,7 @@ var SAMPLE=[
 var S={
   repo:'{{REPO}}', adminKey:null,
   role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  tab:'file', epic:0, view:store('cp.view')==='liste'?'liste':'board', expanded:{}, so:{produit:{},tech:{},tous:{}}, wfOpen:{}, live:{}, liveBusy:{}, notice:{}, q:'', levels:{}, types:{}, states:{}, flags:{}, assignees:{}, ro:{}, ideaKind:null, design:null, wiki:null, flowRuns:{}, fl:{newKind:'frame',newText:'',newOpen:0,pick:{}}, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:0, sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
+  tab:'file', epic:0, view:store('cp.view')==='liste'?'liste':'board', expanded:{}, so:{produit:{},tech:{},tous:{}}, wfOpen:{}, live:{}, liveBusy:{}, liveSeq:{}, notice:{}, q:'', levels:{}, types:{}, states:{}, flags:{}, assignees:{}, ro:{}, ideaKind:null, design:null, wiki:null, flowRuns:{}, fl:{newKind:'frame',newText:'',newOpen:0,pick:{}}, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:0, sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{},
   gh:{state:'init',msg:'',live:[],at:null}
 };
@@ -841,10 +841,13 @@ function statusOf(res){
   for(var i=0;i<c.length;i++)if(c[i]&&typeof c[i].text==='string'){got=dig(c[i].text,0); if(got)return got;}
   return '';
 }
+var NF_W='(?:not[ _-]?found|no such|does not exist|\\b404\\b)';
+var NOT_FOUND=new RegExp('\\bsession(?:_[A-Za-z0-9_-]+)?\\b[^.;\\n]{0,60}'+NF_W+'|'+NF_W+'[^.;\\n]{0,60}\\bsession\\b','i');
 function notFound(err){
   if(!err||err.code!=='tool_error')return false;
   var t=String(err.message||''); try{t+=' '+JSON.stringify(err.result||'');}catch(e){}
-  return /not[ _-]?found|no such session|does not exist|\b404\b/i.test(t);
+  /* only a session that is missing: the wording says "session" (not the tool, the server or an environment), whatever the order */
+  return NOT_FOUND.test(t);
 }
 function classify(res,err){
   if(err)return notFound(err)?{st:'dead',sub:''}:{st:'unknown',sub:''};
@@ -860,12 +863,12 @@ function mcpReady(){
   if(!S.mcpP)S.mcpP=(window.claude&&window.claude.use?Promise.resolve(window.claude.use('mcp')):Promise.resolve(null)).then(function(ns){return ns&&typeof ns.callTool==='function'?ns:null;},function(){return null;});
   return S.mcpP;
 }
-/* one check: resolves with the state it recorded; never rejects, never hangs past the timeout */
-function checkRun(n){
+/* one check: resolves with the state it recorded; never rejects, never hangs past the timeout. `force` (a click) never reuses a check already in flight: it asks again, and only the latest answer is recorded */
+function checkRun(n,force){
   var r=S.runs[n]; if(!checkable(r))return Promise.resolve(liveOf(n));
-  if(S.liveBusy[n])return S.liveBusy[n];
-  var id=sessionId(r.session), ms=liveCfg('timeoutMs',15000);
-  var p=mcpReady().then(function(ns){
+  if(S.liveBusy[n]&&!force)return S.liveBusy[n];
+  var id=sessionId(r.session), ms=liveCfg('timeoutMs',15000), seq=S.liveSeq[n]=(S.liveSeq[n]||0)+1, p;
+  p=mcpReady().then(function(ns){
     if(!ns)return {st:'unknown',sub:''};
     return new Promise(function(done){
       var timer=setTimeout(function(){done({st:'unknown',sub:''});},ms);
@@ -874,6 +877,7 @@ function checkRun(n){
       catch(e){fin({st:'unknown',sub:''});}
     });
   }).then(function(x){
+    if(S.liveSeq[n]!==seq)return x;
     delete S.liveBusy[n];
     var old=S.live[n]; S.live[n]=x;
     if(!old||old.st!==x.st||old.sub!==x.sub)render();
@@ -952,27 +956,34 @@ function confirmLaunch(message,cmd){
   document.addEventListener('keydown',key); bg.appendChild(box); document.body.appendChild(bg);
   var c=box.querySelector('button'); if(c)c.focus();
 }
-function launch(cmd){window.open(claudeCodeUrl(cmd),'_blank','noopener');}
+/* a tab is opened inside the click (a user gesture: after an await a browser blocks it), blank, then pointed or closed once the fresh check is known; `noopener` would return no window, so the opener is cut by hand */
+function openTab(){var w=null; try{w=window.open('about:blank','_blank'); if(w)w.opener=null;}catch(e){} return w;}
+function goTab(w,url){try{w.location.href=url;}catch(e){}}
+function dropTab(w){try{if(w)w.close();}catch(e){}}
+function blockedNotice(n,url){setNotice(n,'Le navigateur a bloqué l’ouverture d’un nouvel onglet : utilisez ce lien.','The browser blocked the new tab: use this link.',url);}
 function otherMsg(v){return v&&v.s.who?L(String(v.s.who)+' gère déjà ce ticket ou ce workflow. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?',String(v.s.who)+' is already managing this ticket or workflow. Are you sure you want to start a new session on it?'):L('Aucune session connue pour ce run : une session est peut-être déjà en cours. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?','No known session for this run: one may already be running. Are you sure you want to start a new session on it?');}
 var UNKNOWN_MSG=function(){return L('Une session est peut-être déjà en cours sur ce run. Êtes-vous sûr d’en démarrer une nouvelle ?','A session may already be running on this run. Are you sure you want to start a new one?');};
 /* a fresh check right before acting; the buttons and the message adapt when the state changed */
-function setNotice(n,fr,en){S.notice[n]=[fr,en];render();}
+function setNotice(n,fr,en,href){S.notice[n]=[fr,en,href||''];render();}
 function freshThen(n,onState){
   delete S.notice[n];
-  checkRun(n).then(function(x){onState(x.st);});
+  checkRun(n,true).then(function(x){onState(x.st);});
 }
 /* the resume of the viewer's own run: dead launches, alive says so, unknown asks first */
 function resumeMine(n,run){
-  var cmd=runCmd(n,run);
+  var cmd=runCmd(n,run), url=claudeCodeUrl(cmd), w=openTab();
   freshThen(n,function(st){
-    if(st==='dead')return launch(cmd);
+    if(st==='dead')return w?goTab(w,url):blockedNotice(n,url);
+    dropTab(w);
     if(st==='alive')return setNotice(n,'La session est de nouveau active : ouvrez-la plutôt que d’en lancer une autre.','The session is active again: open it rather than starting another.');
     confirmLaunch(UNKNOWN_MSG(),cmd);
   });
 }
 function openMine(n,run,url){
+  var w=openTab();
   freshThen(n,function(st){
-    if(st==='alive'||st==='unknown')return window.open(url,'_blank','noopener');
+    if(st==='alive'||st==='unknown')return w?goTab(w,url):blockedNotice(n,url);
+    dropTab(w);
     setNotice(n,'La session n’existe plus (archivée ou supprimée) : reprenez le run.','The session no longer exists (archived or deleted): resume the run.');
   });
 }
@@ -982,8 +993,13 @@ function openMine(n,run,url){
 function runActs(n,run){
   var acts=[], v=sess(run), info=run&&wfInfo(run.wf||run.workflow);
   if(!run||run.state==='done'||!info)return acts;
-  if(v&&v.ci){if(v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));return acts;}
   var w=runWait(run), ask=w&&['question','gate','input','discussion'].indexOf(w.kind)>-1, label=ask?'Reprendre et répondre':'Reprendre', cmd=runCmd(n,run);
+  if(v&&v.ci){
+    if(v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));
+    /* a CI run that waits for a human (or has been answered) is never a dead end: the greyed resume, behind the confirmation */
+    if(run.state==='waiting-human'||run.state==='answered')acts.push(h('button',{class:'btn primary ghost','data-act':'resume',type:'button','aria-disabled':'true',onclick:function(){confirmLaunch(otherMsg(v),cmd);}},label));
+    return acts;
+  }
   if(run.state==='waiting'&&run.reason==='design-system-missing'&&!S.design){
     acts.push(h('button',{class:'btn ghost','data-act':'blocked',type:'button','aria-disabled':'true'},'En attente : design système manquant'));return acts;
   }
@@ -1002,7 +1018,7 @@ function runActs(n,run){
     acts.push(open());
     acts.push(h('button',{class:'btn','data-act':'resume',type:'button','data-live-run':mark,onclick:function(){if(mark)resumeMine(n,run);else confirmLaunch(UNKNOWN_MSG(),cmd);}},label));
   }
-  if(S.notice[n])acts.push(h('div',{class:'note busy',role:'status'},L(S.notice[n][0],S.notice[n][1])));
+  if(S.notice[n])acts.push(h('div',{class:'note busy',role:'status','data-notice':'1'},L(S.notice[n][0],S.notice[n][1]),S.notice[n][2]?[' ',h('a',{href:S.notice[n][2],target:'_blank',rel:'noopener','data-notice-link':'1'},L('Ouvrir le lien','Open the link'))]:null));
   return acts;
 }
 function runBranch(n){var r=S.runs[n]; return r&&r.state!=='done'&&r.branch?String(r.branch):'';}

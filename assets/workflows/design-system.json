@@ -429,7 +429,7 @@
    ],
    "on_reject": [
     {
-     "label": "fond",
+     "label": "substance",
      "to": "start"
     },
     {
