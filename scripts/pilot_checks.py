@@ -478,16 +478,18 @@ def load_guidelines(root):
     return guidelines, ambiguous
 
 
-def guideline_problems(ctx, tickets, cited):
+def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
     """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
-    by a decision the ticket lists; a reference to an unknown guideline statement is a problem."""
+    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`)
+    is held to it: a ticket that cites only ADRs already accepted is not, and its uncovered statements are reported as the `info` problem `guideline-unchecked`."""
     guidelines, ambiguous = load_guidelines(ctx.root)
     known = {f"{g}#{e}" for g, info in guidelines.items() for e in (x["id"] for x in info["statements"])}
     problems = [problem("guideline-id-ambiguous", id=g) for g in sorted(ambiguous)]
     problems += [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
     for t in tickets:
         done = {r for d in t.get("decisions", []) for r in cited.get(d, [])}
-        problems += [problem("guideline-without-decision", ticket=t["id"], id=f"{g}#{e}") for g, info in guidelines.items()
+        code = {"info": False} if any(d in fresh for d in t.get("decisions", [])) else {"info": True}
+        problems += [problem("guideline-without-decision" if not code["info"] else "guideline-unchecked", ticket=t["id"], id=f"{g}#{e}", **({"info": True} if code["info"] else {})) for g, info in guidelines.items()
                      if overlaps(info["scope"], t["scope"]) for e in (x["id"] for x in info["statements"]) if f"{g}#{e}" not in done]
     return problems
 
@@ -511,18 +513,21 @@ def plan_check(ctx):
     problems += [problem("criterion-in-no-ticket", id=c) for c in sorted(set(crit) - set(placed))]
     problems += [problem("criterion-in-several-tickets", id=c, tickets=v) for c, v in sorted(placed.items()) if len(v) > 1]
     problems += [problem("unknown-criterion", id=c) for c in sorted(set(placed) - set(crit))]
-    decisions, cited = {}, {}
+    decisions, cited, fresh = {}, {}, set()
     for rel in csv(ctx, "adrs"):
         adr = read_doc(os.path.join(ctx.root, rel))
         aid = os.path.splitext(os.path.basename(rel))[0]
+        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() == "proposed"
         problems += validate_markdown("adr-local", adr, ctx)
         for d in adr["sections"].get("Decisions", []):
             decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
             cited[f"{aid}#{d['id']}"] = [x.strip() for k in ("applies", "waives") for x in d["fields"].get(k, "").split(",") if x.strip()]
+            if is_fresh:
+                fresh.add(f"{aid}#{d['id']}")
             if d["fields"].get("waives") and not d["fields"].get("waiver", "").strip():
                 problems.append(problem("waiver-without-reason", id=f"{aid}#{d['id']}"))
     problems += [problem("unknown-decision", ticket=t["id"], id=d) for t in tickets for d in t.get("decisions", []) if d not in decisions]
-    problems += guideline_problems(ctx, tickets, cited)
+    problems += guideline_problems(ctx, tickets, cited, fresh)
     covered = {c for covers in decisions.values() for c in covers}
     own = set(criteria_of(ctx, csv(ctx, "adrs")))  # an ADR's own criteria are covered by it
     problems += [problem("criterion-without-decision", id=c) for c in sorted(set(crit) - covered - own)]
