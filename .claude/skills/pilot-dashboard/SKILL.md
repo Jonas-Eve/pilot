@@ -68,5 +68,5 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
 7. **Report.** The address; created, updated or unchanged; the snapshot's ticket count, with `history_failed` or `runs_failed` when not 0 (tickets whose stage history or run comment could not be read: run `--refresh` again), and the wiki's entry count when it was published. The
    page is private until shared from the artifact's Share menu — people whose sessions should
    push events or edit the design system need the Contributor level. The page only reads the project's own data: a ticket
-   changed by hand on GitHub shows up at the next `--refresh` (the page's footer says "mis à jour il y a …", the snapshot's `at`, with a "Resynchroniser" link that opens `/pilot-dashboard --refresh`; the page never says "snapshot"), so say how often to run it
+   changed by hand on GitHub shows up at the next `--refresh`, so say how often to run it
    (a scheduled task works).

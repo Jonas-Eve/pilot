@@ -2084,6 +2084,11 @@ class Machine:
 
     # ---- pull requests: the carrier of a change, and the CI's verdict ------------------------------------------
     def pr_open(self, branch, title, body, base="main"):
+        """Open the PR of `branch`; one already open for that branch (a rework replays the chain) is returned as it is, `existing: true`."""
+        for pull in self.gh.open_pulls():
+            if (pull.get("head") or {}).get("ref") == branch:
+                return {"ok": True, "pr": pull["number"], "url": pull.get("html_url", ""), "head": (pull.get("head") or {}).get("sha", ""),
+                        "existing": True}
         made = self.gh.create_pull(title, body, branch, base)
         return {"ok": True, "pr": made["number"], "url": made.get("html_url", ""), "head": (made.get("head") or {}).get("sha", "")}
 
@@ -2098,11 +2103,14 @@ class Machine:
 
     def pr_merge(self, number, method="squash"):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one), then mark the
-        tickets its body names (`Ticket: #N`) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
+        tickets its body names (`Ticket: #N`, required: refused before merging without it) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
         verdict = self.pr_ci(number)
         if verdict["ci"] != "green":
             raise Refused({"ok": False, "reason": "ci-not-green", **verdict})
         body = self.gh.get_pull(number).get("body") or ""
+        if not TICKET_RE.search(body):
+            raise Refused({"ok": False, "reason": "no-ticket-line", "pr": number,
+                           "hint": "the PR body needs a `Ticket: #N` line, which is how its ticket becomes `merged`; add it, then merge"})
         done = self.gh.merge_pull(number, method)
         out = {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
         if out["merged"]:

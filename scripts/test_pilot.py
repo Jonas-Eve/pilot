@@ -3825,11 +3825,28 @@ class MergedTicketTests(unittest.TestCase):
 class PullRequestTests(unittest.TestCase):
     def machine(self, runs):
         m, gh = machine([])
-        gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}}
+        gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "Ticket: #1"}
         gh.check_runs = lambda sha: runs
         gh.create_pull = lambda title, body, head, base: {"number": 7, "html_url": "u", "head": {"sha": "abc"}}
         gh.merge_pull = lambda n, method: {"merged": True, "sha": "def"}
         return m
+
+    def test_pr_open_returns_the_pr_already_open_for_the_branch(self):
+        m = self.machine([])
+        m.gh.store[5] = {**issue(5, ["x"], pr=True), "head": {"ref": "feat/x", "sha": "aaa"}, "html_url": "u5"}
+        got = m.pr_open("feat/x", "t", "b")
+        self.assertEqual((got["pr"], got.get("existing")), (5, True))
+        self.assertEqual(m.pr_open("feat/y", "t", "b")["pr"], 7)
+
+    def test_pr_merge_is_refused_before_merging_when_the_body_names_no_ticket(self):
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "Summary only"}
+        merged = []
+        m.gh.merge_pull = lambda n, method: merged.append(n) or {"merged": True, "sha": "d"}
+        with self.assertRaises(pilot.Refused) as caught:
+            m.pr_merge(7)
+        self.assertEqual(caught.exception.payload["reason"], "no-ticket-line")
+        self.assertEqual(merged, [])
 
     def test_the_ci_verdict_is_green_pending_or_red(self):
         done = {"name": "t", "status": "completed", "conclusion": "success"}
