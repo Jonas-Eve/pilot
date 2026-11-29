@@ -942,8 +942,8 @@ class Machine:
                 consider(issue, "fresh")
         for raw in raw_issues(cfg["inprog"]):
             issue = normalize(raw)
-            if "can-resume" in issue["labels"]:
-                consider(issue, "resumable")
+            if "can-resume" in issue["labels"] or "legacy" in issue["labels"]:
+                consider(issue, "resumable")  # a `legacy` ticket is rejected there with its own reason
             else:
                 reject(issue, "in-progress-without-can-resume")
         if cfg["reclaim"]:

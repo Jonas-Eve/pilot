@@ -3854,6 +3854,8 @@ class LegacyTicketTests(unittest.TestCase):
             self.assertEqual(caught.exception.payload["reason"], "legacy")
             self.assertIn("remove the `legacy` label", caught.exception.payload["hint"])
         self.assertNotIn("legacy", [c["number"] for c in m.pool("build", 5, only={2})["candidates"]])
+        m2, _gh2 = machine([issue(7, ["status:building", "type:tech", "level:task", "legacy", "needs-human"])])
+        self.assertEqual([(e["number"], e["reason"]) for e in m2.pool("build", 5)["excluded"]], [(7, "legacy")])  # its own reason, not the in-progress one
         self.assertEqual(m.set(1, "ready", add=["on-hold"])["issue"], 1)  # a human's explicit command still works
 
     def test_the_cockpit_never_receives_it_not_even_in_a_count(self):
