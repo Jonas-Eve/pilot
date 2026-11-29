@@ -12,7 +12,7 @@ A key that is not configured (absent or empty) executes nothing and keeps the va
 
 `pilot.py doctor` carries the non-failing note `unticketed-merges`: among the last 10 PRs merged into the default branch (`closed_pulls`), those whose body has no `Ticket: #N` line (nor a legacy `Closes #N`)
 and that change more than documentation (a changed-files call on those few PRs only; documentation is `wiki/`, `architecture/`, `docs/`, `.pilot/`, PILOT's own skills and agents, or any `.md`; a PR whose files cannot be read is listed).
-It lists their numbers: code merged outside the workflow is not covered by the criteria. Not done: a drift signal between the commit recorded at `implemented` and later commits on an entry's scope (the entries record no commit).
+It lists their numbers: code merged outside the workflow is not covered by the criteria. Not done: a drift signal listing entries whose scope paths changed after `verifiedCommit` outside a ticket PR. The commit is recorded (`pilot.verifiedCommit`), but a scope term maps to no path: a vocabulary term has only a `meaning` (`formats.json`), and a ticket's `scope_globs` are supplied by the dev at build time, never stored. A mapping would have to be invented, so none is.
 
 ## Measurement: seeded defects
 
