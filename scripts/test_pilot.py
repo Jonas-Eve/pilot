@@ -4649,9 +4649,9 @@ class JudgeTests(unittest.TestCase):
     def test_a_question_that_applies_only_sometimes_may_stay_unanswered(self):
         wfs = pilot.load_workflows()
         n = len(next(s for s in wfs["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
-        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(4)]  # the last two are conditional
+        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(3)]  # the last two are conditional
         self.assertTrue(pilot.judge_check(wfs, "need.judge", [row, row])["ok"])
-        self.assertEqual(n, 6)
+        self.assertEqual(n, 5)
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(wfs, "need.judge", [row])
         with self.assertRaises(pilot.Refused):
@@ -4719,6 +4719,13 @@ class ChecksTests(unittest.TestCase):
         self.write("wiki/search/g.md", bad)
         codes = self.run_check("need.check", entry="wiki/search/g.md")
         self.assertTrue({"not-in-enum", "unknown-ref", "unknown-scope", "missing-field"} <= set(codes), codes)
+
+    def test_a_need_sentence_no_criterion_cites_is_a_failure(self):
+        two = NEED.replace("## Criteria", "- S2 | text: the places come with their distance\n\n## Criteria", 1) if "- S2" not in NEED else NEED
+        self.write("wiki/search/f.md", two)
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
+        self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/g.md"), [])
 
     def test_ambiguous_words_are_found_in_a_text_field(self):
         self.write("wiki/search/f.md", NEED.replace("see only step-free places", "quickly see step-free places"))

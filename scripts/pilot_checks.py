@@ -400,7 +400,10 @@ def need_check(ctx):
     doc = ctx.doc("entry")
     problems = validate_markdown("need-entry", doc, ctx)
     problems += journal_problems(doc, ctx.previous("entry", ctx.args.get("previous_ref", "origin/main")))
-    flows = {c["fields"].get("flow") for c in doc["sections"].get("Criteria", [])}
+    criteria = doc["sections"].get("Criteria", [])
+    cited = {x.strip() for c in criteria for x in (c["fields"].get("source") or "").split(",")}
+    problems += [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
+    flows = {c["fields"].get("flow") for c in criteria}
     problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p not in flows]
     return problems
 
