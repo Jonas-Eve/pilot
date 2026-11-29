@@ -1,7 +1,7 @@
 ---
 name: pilot-plan
 description: "Runs the plan workflow: a ready epic or story becomes local ADRs and tickets ready to build — the story as it is, or split into tasks only when the code checks say it does not fit. Also takes a technical need stated directly by human T. Human T decides at one gate."
-argument-hint: "[<epic or story issue>] | \"<technical need>\" | --resume <issue> [--force]"
+argument-hint: "[<epic or story issue>] | \"<technical need>\" | --resume <issue>"
 ---
 
 # PILOT — plan

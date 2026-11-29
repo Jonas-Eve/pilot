@@ -42,11 +42,28 @@ const STUB = (opts) => `
   const snap = (c) => ({ docs: Object.entries(data[c]).map(([id, d]) => ({ id, data: () => d, exists: true })) });
   const fire = (c) => listeners[c].forEach(f => f(snap(c)));
   const sub = (c) => ({ onSnapshot: (next) => { listeners[c].push(next); setTimeout(() => next(snap(c)), 0); return () => {}; } });
+  window.__mcpCalls = []; window.__opened = []; window.__mcpStatuses = Object.assign({}, (OPTS.mcp && OPTS.mcp.statuses) || {});
+  if (OPTS.stubOpen) window.open = (u) => { window.__opened.push(u); return null; };
+  if (OPTS.live) window.__pilotLive = OPTS.live;
   window.__uses = []; window.__push = (c, id, d) => { data[c][id] = d; fire(c); };
   window.claude = { use: async (name) => {
     window.__uses.push(name);
     if (name === 'db') return { collection: (c) => Object.assign(sub(c), { orderBy: () => ({ limit: () => sub(c) }) }),
       doc: (path) => ({ get: async () => { const [c, id] = path.split('/'); const d = (data[c] || {})[id]; return { id, exists: !!d, data: () => d }; } }) };
+    if (name === 'mcp') {
+      if (!OPTS.mcp || OPTS.mcp.absent) return null;
+      if (OPTS.mcp.useReject) throw { code: 'not_granted', message: 'not granted' };
+      return { callTool: async (server, tool, input, options) => {
+        window.__mcpCalls.push({ server, tool, input, options });
+        const spec = window.__mcpStatuses[input.session_id];
+        if (spec === undefined) throw { code: 'tool_error', message: 'Session not found: ' + input.session_id };
+        if (typeof spec === 'string') { const o = { ccr: { session_status: spec, id: input.session_id } }; return { content: [{ type: 'text', text: JSON.stringify(o) }], payload: o }; }
+        if (spec.hang) return new Promise(() => {});
+        if (spec.reject) throw spec.reject;
+        if (spec.json !== undefined) return { content: [{ type: 'text', text: spec.json }], payload: spec.json };
+        return spec.raw;
+      } };
+    }
     return null;
   } };
 })();`;
@@ -71,7 +88,20 @@ const STUB = (opts) => `
   const hrefs = (page, sel) => page.$$eval(sel, (as) => as.map((a) => ({ href: a.href, target: a.target, rel: a.rel, text: a.textContent.trim() })));
   const cmdOfHref = (h) => decodeURIComponent((h.split('?q=')[1] || h).split('&repo=')[0]);
   const trows = (page) => page.$$eval('#view > .list > .row', (r) => r.length);          // the tickets of the work list (runs are in their own section)
-  const rowCmds = async (page, n) => (await page.locator('#view .row', { hasText: '#' + n + ' ' }).first().locator('a.btn').evaluateAll((as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || a.href).split('&repo=')[0]) + '|' + a.textContent.trim())));
+  // the commands a row launches: the links as they are, a greyed resume (no session recorded, or someone else's) through its confirmation
+  const cmdHref = (h) => decodeURIComponent((h.split('?q=')[1] || h).split('&repo=')[0]);
+  const launches = async (page, loc, withLabel = true) => {
+    const n = await loc.locator('a.btn, button[data-act=resume]').count(), out = [];
+    for (let i = 0; i < n; i++) {
+      const el = loc.locator('a.btn, button[data-act=resume]').nth(i), label = (await el.textContent()).trim();
+      let href;
+      if ((await el.evaluate((e) => e.tagName)) === 'A') href = await el.getAttribute('href');
+      else { await el.click({ force: true }); await page.waitForTimeout(80); href = await page.locator('[data-act=confirm-resume]').getAttribute('href'); await page.keyboard.press('Escape'); await page.waitForTimeout(60); }
+      out.push(cmdHref(href) + (withLabel ? '|' + label : ''));
+    }
+    return out;
+  };
+  const rowCmds = (page, n) => launches(page, page.locator('#view .row', { hasText: '#' + n + ' ' }).first());
 
   const WFSTEPS = JSON.parse(require('child_process').execFileSync('python3', ['-c', "import sys,json;sys.path.insert(0,'" + path.resolve(__dirname) + "');import pilot;print(json.dumps(pilot.workflow_steps(pilot.load_workflows())))"], { cwd: TMP }).toString());
   const WFPATS = JSON.parse(require('child_process').execFileSync('python3', ['-c', "import sys,json;sys.path.insert(0,'" + path.resolve(__dirname) + "');import pilot;print(json.dumps(pilot.workflow_patterns(pilot.load_workflows())))"], { cwd: TMP }).toString());
@@ -84,7 +114,7 @@ const STUB = (opts) => `
   let page = await open({ preload: [BASE] });
   check('title and heading carry the project name', (await page.title()) === 'Cockpit myavimobility' && /Cockpit myavimobility/.test(await text(page, 'h1')), await page.title());
   check('no repo selector, no source selector', (await page.$('#repoInput')) === null && (await page.$('#modeSeg')) === null);
-  check('only the database capability is requested (no connector, no user)', JSON.stringify(await page.evaluate(() => window.__uses)) === '["db"]', JSON.stringify(await page.evaluate(() => window.__uses)));
+  check('only the database and the sessions-tool capabilities are requested (no user)', JSON.stringify((await page.evaluate(() => window.__uses)).slice().sort()) === '["db","mcp"]', JSON.stringify(await page.evaluate(() => window.__uses)));
   const banner = await text(page, '#banner');
   check('fresh snapshot: counts and age shown, no stale warning', /1 tickets ouverts/.test(banner) && /instantané pris/.test(banner) && !/Instantané ancien/.test(banner), banner);
   check('fresh snapshot: a refresh button is always there (opens /pilot-dashboard --refresh), with its copy fallback',
@@ -210,16 +240,16 @@ const STUB = (opts) => `
     await tab(pg, 'Travail');
     const sec = () => text(pg, '#view section[aria-label="Runs en cours"]');
     const rr = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' }).first();
-    const rc = async (n) => (await rr(n).locator('a.btn').evaluateAll((as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || a.href).split('&repo=')[0]) + '|' + a.textContent.trim())));
+    const rc = (n) => launches(pg, rr(n));
     const s = await sec();
     check('runs: only the ticket workflows, the ones not done; no admin workflow (proto, technical-frame, design-system)', /Runs en cours · 4/.test(s) && !/#42 /.test(s) && !/#30 |#31 |#43 /.test(s) && !/Prototype|Cadre technique|Design system/.test(s), s.slice(0, 300));
     check('runs: workflow, step and state on each row; loops counted', /Réalisation/.test(await rr(16).textContent()) && /implement/.test(await rr(16).textContent()) && /en cours/.test(await rr(16).textContent()) && /2 boucles/.test(await rr(16).textContent()) && /attend un humain/.test(await rr(41).textContent()));
     check('runs: the title is the ticket\'s, else the workflow\'s', /Tâche en cours/.test(await rr(16).textContent()) && /Besoin/.test(await rr(40).textContent()));
     check('runs: a run with no session recorded counts as inactive: it resumes in a new session, with the workflow\'s own command', (await rc(16)).some((c) => c.startsWith('/pilot-build --resume 16|Reprendre')) && (await rr(16).locator('[data-act=resume]').count()) === 1, JSON.stringify(await rc(16)));
-    check('runs: an escalated run resumes ("Reprendre"); a run with a question "Reprendre et répondre"; none offers GitHub nor an inline answer', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|Reprendre')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')) && (await rc(13)).some((c) => c.startsWith('/pilot-plan --resume 13|Reprendre et répondre')) && !(await rc(13)).some((c) => /Voir sur GitH/.test(c)) && (await rr(13).locator('button:has-text("Répondre")').count()) === 0, JSON.stringify([await rc(13), await rc(40), await rc(41)]));
+    check('runs: an escalated run resumes ("Reprendre"); a run with a question "Reprendre et répondre"; none offers GitHub nor an inline answer', (await rc(40)).some((c) => c.startsWith('/pilot-need --resume 40|Reprendre')) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre')) && (await rc(13)).some((c) => c.startsWith('/pilot-plan --resume 13|Reprendre et répondre')) && !(await rc(13)).some((c) => /Voir sur GitH/.test(c)) && (await rr(13).locator('button:text-is("Répondre")').count()) === 0, JSON.stringify([await rc(13), await rc(40), await rc(41)]));
     check('runs: the question is on the run row, read-only, with the draft branch; an escalation says "Escaladé après N échecs à X"', /Question : Découper par parcours ou par écran \?/.test(await rr(13).textContent()) && /brouillon sauvegardé sur pilot-run\/13/.test(await rr(13).textContent()) && /Escaladé après 3 échecs à check/.test(await rr(40).textContent()) && !/Question :/.test(await rr(40).textContent()), await rr(40).textContent());
     check('runs: a gate says "Attente de validation (étape gate)", with the failures that opened it, and resumes with "Reprendre et répondre"', /Attente de validation \(étape gate\) · Escaladé après 3 échecs à judge-2/.test(await rr(41).textContent()) && (await rc(41)).some((c) => c.startsWith('/pilot-accept --resume 41|Reprendre et répondre')), await rr(41).textContent());
-    check('runs: no inline answer UI anywhere (no textarea, no "Répondre", no answer command)', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button:has-text("Répondre")').count()) === 0 && !/run answer/.test(await pg.textContent('#view')) && (await pg.locator('#view .ans').count()) === 0);
+    check('runs: no inline answer UI anywhere (no textarea, no "Répondre", no answer command)', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button:text-is("Répondre")').count()) === 0 && !/run answer/.test(await pg.textContent('#view')) && (await pg.locator('#view .ans').count()) === 0);
     // the workflow timeline of a run
     await rr(16).locator('button:has-text("Workflow")').click(); await pg.waitForTimeout(150);
     const tl = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#16 ' }).first().locator('.tl');
@@ -252,9 +282,9 @@ const STUB = (opts) => `
     await pgc.close();
     { await pg.click('#view .seg button:has-text("Board")'); await pg.waitForTimeout(150);
       const c13 = pg.locator('#view .board .card', { hasText: '#13 ' }).first();
-      check('board: a card of a run with a question shows it, read-only, and one action, "Reprendre et répondre" (a new session), not GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('a.btn:has-text("Reprendre et répondre")').count()) === 1 && (await c13.locator('textarea, button:has-text("Répondre")').count()) === 0 && decodeURIComponent(await c13.locator('a.btn').getAttribute('href')).includes('/pilot-plan --resume 13'));
+      check('board: a card of a run with a question shows it, read-only, and one action, "Reprendre et répondre" (a new session), not GitHub', /Question : Découper par parcours/.test(await c13.textContent()) && (await c13.locator('.acts > *').count()) === 1 && (await c13.locator('[data-act=resume]:has-text("Reprendre et répondre")').count()) === 1 && (await c13.locator('textarea, button:text-is("Répondre")').count()) === 0 && (await launches(pg, c13))[0] === '/pilot-plan --resume 13|Reprendre et répondre');
       await pg.evaluate(() => { location.hash = '#file/13'; }); await pg.waitForTimeout(250);
-      check('ticket page: the question is shown read-only with the resume button; no answer panel', /Question : Découper par parcours/.test(await text(pg, '#view')) && (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view a.btn:has-text("Reprendre et répondre")').count()) >= 1);
+      check('ticket page: the question is shown read-only with the resume button; no answer panel', /Question : Découper par parcours/.test(await text(pg, '#view')) && (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view [data-act=resume]:has-text("Reprendre et répondre")').count()) >= 1);
       await pg.locator('#view button:has-text("Workflow")').first().click(); await pg.waitForTimeout(150);
       check('ticket page: the timeline says "Attendu : <question>" at the ask step', /Attendu : Découper par parcours ou par écran \?/.test(await pg.locator('#view .tl li.cur').first().textContent()));
       await pg.evaluate(() => { location.hash = 'file'; }); await pg.waitForTimeout(150); }
@@ -803,13 +833,13 @@ const STUB = (opts) => `
   page = await open({ preload: [PSNAP], protos: PROTOS, protoHtml: PHTML, events: PEVENTS });
   const pSubs = () => page.$$eval('#subtabs a', (as) => as.map((a) => a.textContent));
   const pRows = () => page.$$eval('#view > .list > .row .t', (ts) => ts.map((t) => t.textContent.replace(/^#\d+ /, '')).sort());
-  const pCmds = async (n) => (await page.locator('#view > .list > .row', { hasText: '#' + n + ' ' }).first().locator('a.btn').evaluateAll((as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || a.href).split('&repo=')[0]))));
+  const pCmds = (n) => launches(page, page.locator('#view > .list > .row', { hasText: '#' + n + ' ' }).first(), false);
   await page.click('nav >> text=Prototypes'); await page.waitForTimeout(250);
   check('prototypes: the tab counts those under way (an open run issue or a run not done)', JSON.stringify((await page.$$eval('nav#tabs a', (as) => as.map((a) => a.textContent))).slice(0, 2)) === JSON.stringify(['Travail', 'Prototypes (3)']));
   check('prototypes: sub-tabs En cours / Terminés with their counts', JSON.stringify(await pSubs()) === JSON.stringify(['En cours (3)', 'Terminés (3)']), JSON.stringify(await pSubs()));
   check('prototypes: "En cours" lists the three, not the others nor another project\'s', JSON.stringify(await pRows()) === JSON.stringify(['Proto brouillon', 'Proto en cours', 'Proto à décider']), JSON.stringify(await pRows()));
   check('prototypes: one under way is resumed or rejected, by command', (await pCmds(707)).includes('/pilot-proto --resume 707') && (await pCmds(707)).includes('/pilot-proto 707 --reject'), JSON.stringify(await pCmds(707)));
-  check('prototypes: one with a question shows it read-only, with its draft branch, and "Reprendre et répondre" (a new session); no GitHub button, no inline answer', (await pCmds(702)).includes('/pilot-proto --resume 702') && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('a.btn:has-text("Reprendre et répondre")').count()) === 1 && !(await pCmds(702)).some((c) => /\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('textarea, button:has-text("Répondre")').count()) === 0 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
+  check('prototypes: one with a question shows it read-only, with its draft branch, and "Reprendre et répondre" (a new session); no GitHub button, no inline answer', (await pCmds(702)).includes('/pilot-proto --resume 702') && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('[data-act=resume]:has-text("Reprendre et répondre")').count()) === 1 && !(await pCmds(702)).some((c) => /\/issues\//.test(c)) && /Question : Un écran de confirmation/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && /pilot-run\/702/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()) && (await page.locator('#view > .list > .row', { hasText: '#702 ' }).locator('textarea, button:text-is("Répondre")').count()) === 0 && /attend un humain/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()), JSON.stringify(await pCmds(702)));
   check('prototypes: the brief is shown', /Brief du proto 702/.test(await text(page, '#view')));
   check('prototypes: a prototype with no mockup says so; one with a mockup does not', /Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#701 ' }).textContent()) && !/Pas de maquette enregistrée/.test(await page.locator('#view > .list > .row', { hasText: '#702 ' }).textContent()));
   await page.click('#subtabs >> text=Terminés'); await page.waitForTimeout(200);
@@ -943,7 +973,7 @@ const STUB = (opts) => `
     const wk = await text(pg, '#view');
     check('admin runs: absent from the Work tab (list and "Runs en cours"); the build run stays', !/Thème contraste|Persona Léa|Vocabulaire|Mon second proto/.test(wk) && /Runs en cours · 1\b/.test(wk) && (await pg.locator('#view section[aria-label="Runs en cours"] .row').count()) === 1);
     const rowsOf = (n) => pg.locator(`#view ${ARUNS} .row`, { hasText: '#' + n + ' ' }).first();
-    const cmdsOf = async (n) => rowsOf(n).locator('a.btn').evaluateAll((as) => as.map((a) => decodeURIComponent((a.href.split('?q=')[1] || a.href).split('&repo=')[0]) + '|' + a.textContent.trim()));
+    const cmdsOf = (n) => launches(pg, rowsOf(n));
     // Architecture
     await tab(pg, 'Architecture');
     check('Architecture: the technical-frame run at the top, with its Workflow button; the run of another module is not there', (await pg.locator(`#view ${ARUNS} .row`).count()) === 1 && /#31 /.test(await text(pg, `#view ${ARUNS}`)) && /Cadre technique/.test(await text(pg, `#view ${ARUNS}`)) && (await pg.locator(`#view ${ARUNS} button:has-text("Workflow")`).count()) === 1 && !/#36 /.test(await text(pg, '#view')));
@@ -1130,191 +1160,273 @@ const STUB = (opts) => `
     check('language: every English key is a French text the page really contains', stale.length === 0, stale.join(' | '));
   }
 
-  // ---- sessions: who is on a run, what the page shows and offers, per row of the button table; the cockpit never answers ----
+  // ---- sessions: who is on a run, whether it is alive (the sessions tool of Claude Code, stubbed here), what the page shows and offers; the cockpit never answers ----
   { const WF = ['accept', 'build', 'design-system', 'express', 'functional-frame', 'need', 'persona', 'plan', 'proto', 'report', 'technical-frame', 'user-flow'];
-    const ses = (state, who, min, extra = {}) => ({ kind: 'session', who, url: `https://claude.ai/code/session_${who}_${min}`, last_seen: iso(min), state, ...extra });
-    // every row of the table, for the viewers alice, bob and nobody: [n, run event, who, live (within 30 min, or 120 when waiting), what it waits for]
+    const ses = (state, who, id, extra = {}) => ({ kind: 'session', who, url: `https://claude.ai/code/session_${id}`, state, ...extra });
     const Q = 'Par parcours ou par écran ?';
+    const ASK = { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' } };
+    const ST = (s) => 'SESSION_STATUS_' + s;
+    const J = (code, message, result) => ({ reject: { code, message, result } });
+    // [n, run event, who (null: none), what the stub says about the session, expected state]: the viewer is alice
     const CASES = [
-      [50, { state: 'running', session: ses('active', 'alice', 3) }, 'alice', true, null],
-      [51, { state: 'running', session: ses('active', 'bob', 4) }, 'bob', true, null],
-      [52, { state: 'running', session: ses('active', 'alice', 50) }, 'alice', false, null],
-      [53, { state: 'running', session: ses('active', 'bob', 50) }, 'bob', false, null],
-      [54, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'alice', 60) }, 'alice', true, 'question'],
-      [55, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'bob', 60) }, 'bob', true, 'question'],
-      [56, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'question'],
-      [57, { state: 'waiting-human', question: Q, awaiting: { kind: 'question', step: 'ask' }, session: ses('waiting', 'bob', 200) }, 'bob', false, 'question'],
-      [58, { step: 'gate', state: 'waiting-human', awaiting: { kind: 'gate', step: 'gate' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'gate'],
-      [59, { state: 'waiting-human', escalated: { from: 'check', failures: 3 }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'escalation'],
-      [62, { state: 'waiting-human', escalated: { from: 'check', failures: 3 }, session: ses('waiting', 'alice', 60) }, 'alice', true, 'escalation'],
-      [63, { state: 'answered', session: ses('waiting', 'alice', 60, { answered_by: 'bob' }) }, 'alice', true, 'answered'],
-      [64, { state: 'answered', session: ses('waiting', 'alice', 200, { answered_by: 'bob' }) }, 'alice', false, 'answered'],
-      [65, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/9', last_seen: iso(2), state: 'active' } }, 'github-actions', true, null],
-      [66, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/8', last_seen: iso(300), state: 'active' } }, 'github-actions', false, null],
-      [67, { state: 'running', session: { kind: 'session', who: 'alice', url: null, last_seen: iso(2), state: 'active' } }, 'alice', true, null],
-      [68, { state: 'running', session: { kind: 'weird', who: 'alice', url: 'https://example.org/x', last_seen: iso(2), state: 'active' } }, 'alice', false, null],
-      [69, { state: 'running' }, null, false, null],
-      [70, { step: 'challenge', state: 'waiting-human', awaiting: { kind: 'discussion', step: 'challenge' }, session: ses('waiting', 'alice', 200) }, 'alice', false, 'discussion'],
-      [71, { step: 'start', state: 'waiting-human', awaiting: { kind: 'input', step: 'start' }, session: ses('waiting', 'bob', 200) }, 'bob', false, 'input'],
-      [72, { state: 'running', session: ses('ended', 'alice', 15) }, 'alice', false, null],
+      [50, { state: 'running', session: ses('active', 'alice', 'a50') }, ST('RUNNING'), 'alive'],
+      [52, { state: 'running', session: ses('active', 'alice', 'a52') }, ST('IDLE'), 'idle'],
+      [53, { ...ASK, session: ses('waiting', 'alice', 'a53') }, ST('IDLE'), 'alive'],
+      [54, { state: 'running', session: ses('active', 'alice', 'a54') }, ST('PENDING'), 'alive'],
+      [55, { state: 'running', session: ses('active', 'alice', 'a55') }, ST('ARCHIVED'), 'dead'],
+      [56, { ...ASK, session: ses('waiting', 'alice', 'a56') }, J('tool_error', 'Session not found'), 'dead'],
+      [57, { state: 'running', session: ses('active', 'alice', 'a57') }, J('not_in_manifest', 'denied'), 'unknown'],
+      [58, { state: 'running', session: ses('active', 'alice', 'a58') }, J('upstream_error', 'network down'), 'unknown'],
+      [59, { state: 'running', session: ses('active', 'alice', 'a59') }, { hang: true }, 'unknown'],
+      [60, { state: 'running', session: ses('active', 'alice', 'a60') }, { json: 'this is not json' }, 'unknown'],
+      [61, { state: 'running', session: ses('active', 'alice', 'a61') }, ST('WEIRD'), 'unknown'],
+      [62, { state: 'running', session: ses('active', 'alice', 'a62') }, J('tool_error', 'boom, something broke'), 'unknown'],
+      [63, { state: 'running', session: ses('active', 'alice', 'a63') }, J('server_not_connected', 'no connector'), 'unknown'],
+      [64, { state: 'running', session: ses('active', 'alice', 'a64') }, J('needs_reauth', 'reconnect'), 'unknown'],
+      [65, { state: 'running', session: ses('active', 'alice', 'a65') }, { raw: {} }, 'unknown'],
+      [66, { state: 'running', session: ses('active', 'alice', 'a66') }, J('server_not_found', 'server not found'), 'unknown'],
+      [67, { state: 'running', session: ses('active', 'alice', 'a67') }, J('rate_limited', 'slow down'), 'unknown'],
+      [72, { state: 'running', session: ses('active', 'alice', 'a72') }, { json: '{"session_status":"SESSION_STATUS_RUNNING"}' }, 'alive'],
+      [73, { state: 'running', session: ses('active', 'alice', 'a73') }, { raw: { payload: { ccr: { session_status: ST('IDLE') } } } }, 'idle'],
+      [74, { state: 'running', session: ses('active', 'alice', 'a74') }, { raw: { payload: '{"ccr":{"session_status":"SESSION_STATUS_RUNNING"}}' } }, 'alive'],
+      [75, { state: 'running', session: ses('active', 'alice', 'a75') }, { raw: { payload: { ccr: { session_status: 'SESSION_STATUS_ARCHIVED' } } } }, 'dead'],
+      [76, { state: 'running', session: ses('active', 'alice', 'a76') }, { raw: { content: [{ type: 'text', text: '{"ccr":{"session_status":"SESSION_STATUS_RUNNING"}}' }] } }, 'alive'],
+      [77, { state: 'running', session: ses('active', 'alice', 'a77') }, J('tool_error', 'x', { content: [{ type: 'text', text: 'Session not found: session_a77' }] }), 'dead'],
+      [51, { state: 'running', session: ses('active', 'bob', 'b51') }, ST('RUNNING'), 'other'],
+      [71, { ...ASK, session: ses('waiting', 'bob', 'b71') }, ST('RUNNING'), 'other'],
+      [68, { state: 'running', session: { kind: 'ci', who: 'github-actions', url: 'https://github.com/o/r/actions/runs/9', state: 'active' } }, null, 'ci'],
+      [69, { state: 'running' }, null, 'legacy'],
+      [78, { state: 'running', session: { kind: 'session', who: 'alice', url: null, id: 'local-1', state: 'active' } }, null, 'unknown-local'],
+      [70, { ...ASK, question: undefined, step: 'gate', awaiting: { kind: 'gate', step: 'gate' }, state: 'waiting-human', session: ses('waiting', 'alice', 'a70') }, ST('ARCHIVED'), 'dead'],
     ];
+    const MINE = new Set([50, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 70, 72, 73, 74, 75, 76, 77]); // alice's, with an id to ask for
+    const statuses = () => Object.fromEntries(CASES.filter((c) => c[2]).map((c) => [c[1].session.url.split('/').pop(), c[2]]));
     const SNAP = (extra = {}) => Object.assign(snapshot(CASES.map(([n]) => ticket(n, ['type:tech', 'level:task', 'status:building'], { t: 'Cas ' + n })).concat([
-      ticket(60, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61, ['run:design-system'], { t: 'run:design-system Thème' })]), 5),
-      { workflows: WF, workflowSteps: WFSTEPS, modules: { wiki: true, architecture: true, design: true, proto: true, dashboard: true }, sessionStaleMinutes: 30, sessionWaitingMinutes: 120 }, extra);
+      ticket(60 + 100, ['run:design-system'], { t: 'run:design-system Attente' }), ticket(61 + 100, ['run:design-system'], { t: 'run:design-system Thème' })]), 5),
+      { workflows: WF, workflowSteps: WFSTEPS, modules: { wiki: true, architecture: true, design: true, proto: true, dashboard: true } }, extra);
     const EV = CASES.map(([n, o]) => run(Object.assign({ n }, o))).concat([
-      run({ n: 60, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'design-system-missing', session: ses('waiting', 'bob', 6) }),
-      run({ n: 61, workflow: 'design-system', step: 'build', state: 'running', session: ses('active', 'carol', 95) }),
-      run({ n: 99, workflow: 'build', step: 'end', state: 'done', session: ses('ended', 'alice', 5) }),
+      run({ n: 160, workflow: 'design-system', step: 'gate', state: 'waiting', reason: 'design-system-missing', session: ses('waiting', 'bob', 'b160') }),
+      run({ n: 161, workflow: 'design-system', step: 'build', state: 'running', session: ses('active', 'carol', 'c161') }),
+      run({ n: 99, workflow: 'build', step: 'end', state: 'done', session: ses('ended', 'alice', 'a99') }),
     ]);
     const DESIGN_DOC = { kind: 'design', repo: REPO, at: iso(5), colors: [], components: [] };
     const cmdOf = (href) => decodeURIComponent((href.split('?q=')[1] || href).split('&repo=')[0]);
-    // the controls of a run in the viewer's list (every row that shows it: the run row and the ticket row)
+    const MCP = (extra = {}) => ({ statuses: statuses(), ...extra });
+    const OPEN = (extra = {}) => ({ preload: [SNAP()], events: EV, design: [DESIGN_DOC], stubOpen: true, live: { timeoutMs: 300, pollMs: 3600000 }, mcp: MCP(), ...extra });
     const ctl = (pg, n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).evaluateAll((rs) => rs.map((r) => ({ text: r.textContent,
-      acts: [...r.querySelectorAll('.acts [data-act]')].map((x) => ({ tag: x.tagName, act: x.dataset.act, text: x.textContent.trim(), href: x.getAttribute('href'), target: x.target, rel: x.rel, cls: x.className,
+      acts: [...r.querySelectorAll('.acts [data-act]')].map((x) => ({ tag: x.tagName, act: x.dataset.act, text: x.textContent.trim(), href: x.getAttribute('href'), target: x.target, rel: x.rel,
         disabled: x.disabled, ariaDisabled: x.getAttribute('aria-disabled'), title: x.title })) })));
-    // what the table says, written from the specification and not from the page: [text, tag, enabled, target]
-    const expected = (viewer, [n, o, who, live, what]) => {
-      const mine = !!viewer && !!who && who.toLowerCase() === viewer.toLowerCase(), ci = o.session && o.session.kind === 'ci';
-      if (ci) return o.session.url ? ['Voir le run', 'A', true] : null;
-      const asked = ['question', 'gate', 'input', 'discussion'].includes(what);
-      if (live && mine) return o.session.url ? ['Ouvrir la session', 'A', true] : ['Ouvrir la session', 'BUTTON', false];
-      if (live) return [`Session active (${who})`, 'BUTTON', 'grey'];
-      return [asked ? 'Reprendre et répondre' : 'Reprendre', who && !mine ? 'BUTTON' : 'A', true];
+    const chipOf = async (pg, n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().locator('[data-session]').evaluate((e) => ({ s: e.dataset.session, t: e.textContent.trim(), dot: e.querySelector('.sdot').className, bg: getComputedStyle(e.querySelector('.sdot')).backgroundColor }));
+    const calls = (pg) => pg.evaluate(() => window.__mcpCalls.map((c) => c.input.session_id));
+    const opened = (pg) => pg.evaluate(() => window.__opened);
+    const settle = (pg, ms = 900) => pg.waitForTimeout(ms); // the stubbed timeout is 300 ms
+    // what the table says, written from the specification: the labels of the buttons of the viewer's rows, by state
+    const expectedActs = (c, viewer) => {
+      const [, o, , st] = c, who = o.session && o.session.who, mine = !!viewer && !!who && who.toLowerCase() === viewer.toLowerCase();
+      if (st === 'ci') return ['Voir le run'];
+      const asked = o.state === 'waiting-human' && (o.question || (o.awaiting && ['gate', 'input', 'discussion'].includes(o.awaiting.kind)));
+      const resume = asked ? 'Reprendre et répondre' : 'Reprendre';
+      if (!mine || st === 'legacy' || st === 'other') return [resume];
+      if (st === 'alive' || st === 'idle') return ['Ouvrir la session'];
+      if (st === 'dead') return [resume];
+      return ['Ouvrir la session', resume];                      // unknown (and local sessions, which cannot be asked about)
     };
     const verify = async (pg, viewer, label) => {
       const bad = [];
       for (const c of CASES) {
-        const want = expected(viewer, c), rows = await ctl(pg, c[0]);
+        const want = expectedActs(c, viewer), rows = await ctl(pg, c[0]);
         if (!rows.length) { bad.push(c[0] + ': no row'); continue; }
         for (const r of rows) {
-          const got = r.acts[0];
-          if (!want) { if (r.acts.length) bad.push(c[0] + ': expected no button, got ' + got.text); continue; }
-          if (!got || got.text !== want[0] || got.tag !== want[1]) { bad.push(`${c[0]}: expected ${want[0]}/${want[1]}, got ${got && got.text}/${got && got.tag}`); continue; }
-          if (want[2] === true && (got.disabled || got.ariaDisabled === 'true')) bad.push(c[0] + ': should be enabled');
-          if (want[2] === false && !(got.disabled && got.title === 'session locale, revenez dans votre terminal')) bad.push(c[0] + ': should be disabled with its tooltip');
-          if (want[2] === 'grey' && !(got.ariaDisabled === 'true' && !got.disabled)) bad.push(c[0] + ': should be grey, aria-disabled and focusable');
-          if (want[0] === 'Ouvrir la session' && got.tag === 'A' && (got.href !== c[1].session.url || got.target !== '_blank' || !/noopener/.test(got.rel))) bad.push(c[0] + ': opens ' + got.href);
-          if (want[0] === 'Voir le run' && got.href !== c[1].session.url) bad.push(c[0] + ': views ' + got.href);
-          if (/^Reprendre/.test(want[0]) && got.tag === 'A' && cmdOf(got.href) !== `/pilot-build --resume ${c[0]}`) bad.push(c[0] + ': resumes with ' + cmdOf(got.href));
+          const got = r.acts.map((x) => x.text);
+          if (JSON.stringify(got) !== JSON.stringify(want)) { bad.push(`${c[0]}: expected ${want}, got ${got}`); continue; }
+          const mine = !!viewer && c[1].session && c[1].session.who && c[1].session.who.toLowerCase() === viewer.toLowerCase();
+          const first = r.acts[0];
+          if (c[3] === 'ci' && first.href !== c[1].session.url) bad.push(c[0] + ': views ' + first.href);
+          if (!mine && c[3] !== 'ci' && !(first.ariaDisabled === 'true' && !first.disabled && first.tag === 'BUTTON')) bad.push(c[0] + ': should be grey, aria-disabled and focusable');
+          if (mine && ['alive', 'idle'].includes(c[3]) && (first.tag !== 'A' || first.href !== c[1].session.url || first.target !== '_blank' || !/noopener/.test(first.rel))) bad.push(c[0] + ': opens ' + first.href);
+          if (mine && c[3] === 'dead' && (first.tag !== 'A' || cmdOf(first.href) !== `/pilot-build --resume ${c[0]}`)) bad.push(c[0] + ': resumes with ' + first.href);
+          if (mine && ['unknown', 'unknown-local'].includes(c[3]) && r.acts[1].tag !== 'BUTTON') bad.push(c[0] + ': the resume must be a button behind a confirmation');
+          if (mine && c[3] === 'unknown-local' && !(first.disabled && first.title === 'session locale, revenez dans votre terminal')) bad.push(c[0] + ': local session open must be disabled with its tooltip');
+          if (r.acts.some((x) => /force/i.test(x.text + x.act))) bad.push(c[0] + ': a forced resume');
           if (r.acts.some((x) => /^(Répondre|Valider|Renvoyer)$/.test(x.text))) bad.push(c[0] + ': inline answer button');
-          if (c[3] && !(c[1].session && c[1].session.kind === 'ci') && /Reprendre/.test(r.acts.map((x) => x.text).join())) bad.push(c[0] + ': a live session offers no resume');
         }
       }
-      check(`sessions (${label}): every row of the button table (text, enabled or grey, target, command)`, bad.length === 0, bad.join(' | '));
+      check(`sessions (${label}): every row of the button table (state from the sessions tool, text, grey or enabled, target, command)`, bad.length === 0, bad.join(' | '));
     };
-    let pg = await open({ preload: [SNAP()], events: EV, design: [DESIGN_DOC] });
-    await tab(pg, 'Travail');
-    // no identity: every session is someone else's, and a banner says why
+    let pg = await open(OPEN());
+    await tab(pg, 'Travail'); await settle(pg);
     check('sessions: with no identity, a banner invites to set one', /Indiquez votre identifiant GitHub \(en haut de la page\) pour ouvrir ou reprendre vos propres sessions/.test(await text(pg, '#view')) && (await pg.locator('[data-banner=identity]').count()) >= 1);
+    check('liveness: with no identity nothing is asked of the sessions tool (nothing is the viewer\'s)', (await calls(pg)).length === 0, JSON.stringify(await calls(pg)));
     await verify(pg, '', 'no identity');
-    await pg.fill('#meInput', 'Alice'); await pg.waitForTimeout(150); // the case of the identifier does not matter
+    await pg.fill('#meInput', 'Alice'); await settle(pg); // the case of the identifier does not matter
     check('sessions: with an identity the banner is gone', (await pg.locator('[data-banner=identity]').count()) === 0);
     await verify(pg, 'alice', 'alice');
-    await pg.fill('#meInput', 'bob'); await pg.waitForTimeout(150);
-    await verify(pg, 'bob', 'bob');
-    await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    // chips: colored dot and text
-    { const chip = async (n) => (await pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().locator('[data-session]').evaluate((e) => ({ s: e.dataset.session, t: e.textContent.trim(), dot: e.querySelector('.sdot').className, bg: getComputedStyle(e.querySelector('.sdot')).backgroundColor })));
-      const g = await chip(50), w = await chip(54), n = await chip(52), ci = await chip(65), none = await pg.locator('#view .row', { hasText: '#69 ' }).first().locator('[data-session]').count();
-      check('chips: green dot "session active" with who and since when', g.s === 'active' && /session active · @alice · il y a 3 min/.test(g.t) && /\bg\b/.test(g.dot), JSON.stringify(g));
-      check('chips: orange dot "session en attente de réponse" for a session waiting for its human, live within the longer threshold', w.s === 'waiting' && /session en attente de réponse · @alice · il y a 1 h/.test(w.t) && /\bw\b/.test(w.dot), JSON.stringify(w));
-      check('chips: grey dot "session inactive"; CI says so; no session block, no chip', n.s === 'inactive' && /session inactive · @alice/.test(n.t) && /\bn\b/.test(n.dot) && ci.s === 'active' && /exécution CI active · @github-actions/.test(ci.t) && none === 0, JSON.stringify([n, ci, none]));
-      check('chips: three distinct dot colors', new Set([g.bg, w.bg, n.bg]).size === 3, JSON.stringify([g.bg, w.bg, n.bg])); }
+    { const c = await calls(pg), uniq = [...new Set(c)].sort(), want = [...MINE].map((n) => 'session_a' + n).sort();
+      check('liveness: at load, exactly the viewer\'s own unfinished runs with a session id are asked about (get_session on "Claude Code Remote"), never bob\'s, CI, legacy, local or done runs', JSON.stringify(uniq) === JSON.stringify(want), JSON.stringify([uniq.filter((x) => !want.includes(x)), want.filter((x) => !uniq.includes(x))]));
+      const first = await pg.evaluate(() => window.__mcpCalls[0]);
+      check('liveness: the call is {server "Claude Code Remote", tool "get_session", input {session_id: "session_<id>"}}', first.server === 'Claude Code Remote' && first.tool === 'get_session' && /^session_a\d+$/.test(first.input.session_id) && Object.keys(first.input).join() === 'session_id', JSON.stringify(first)); }
+    await pg.fill('#meInput', 'bob'); await settle(pg);
+    { const c = await calls(pg), r51 = (await ctl(pg, 51))[0], r50 = (await ctl(pg, 50))[0];
+      check('liveness: with bob as the viewer his own runs are asked about and open, alice\'s are greyed and not asked about again', c.includes('session_b51') && c.includes('session_b71') && r51.acts.map((x) => x.text).join() === 'Ouvrir la session' && r50.acts.map((x) => x.text).join() === 'Reprendre' && r50.acts[0].ariaDisabled === 'true', JSON.stringify([c.slice(-4), r51.acts.map((x) => x.text), r50.acts.map((x) => x.text)])); }
+    await pg.fill('#meInput', 'alice'); await settle(pg);
+    // chips
+    { const g = await chipOf(pg, 50), i = await chipOf(pg, 52), a = await chipOf(pg, 53), s = await chipOf(pg, 54), d = await chipOf(pg, 55), u = await chipOf(pg, 57), o = await chipOf(pg, 51), ci = await chipOf(pg, 68);
+      const none = await pg.locator('#view .row', { hasText: '#69 ' }).first().locator('[data-session]').count();
+      check('chips: green dot, "en train de travailler" for RUNNING', g.s === 'alive' && /session · en train de travailler · @alice/.test(g.t) && /\bg\b/.test(g.dot), JSON.stringify(g));
+      check('chips: green dot "démarrage" for PENDING, "au repos" for IDLE while the run waits', /session · démarrage/.test(s.t) && /\bg\b/.test(s.dot) && /session · au repos/.test(a.t) && /\bg\b/.test(a.dot), JSON.stringify([s, a]));
+      check('chips: orange dot "session au repos, run non terminé" for IDLE while the run says running', i.s === 'idle' && /session au repos, run non terminé/.test(i.t) && /\bw\b/.test(i.dot), JSON.stringify(i));
+      check('chips: grey dot "session archivée ou supprimée" for a dead one', d.s === 'dead' && /session archivée ou supprimée/.test(d.t) && /\bn\b/.test(d.dot), JSON.stringify(d));
+      check('chips: orange dot "état non vérifié" when it could not be checked', u.s === 'unknown' && /état non vérifié/.test(u.t) && /\bw\b/.test(u.dot), JSON.stringify(u));
+      check('chips: someone else\'s session says whose it is (not checked), CI says so, no session block no chip', o.s === 'other' && /session de @bob/.test(o.t) && ci.s === 'ci' && /exécution CI · @github-actions/.test(ci.t) && none === 0, JSON.stringify([o, ci, none]));
+      check('chips: three distinct dot colors (green, orange, grey)', new Set([g.bg, i.bg, d.bg]).size === 3, JSON.stringify([g.bg, i.bg, d.bg])); }
+    // each failure mode is unknown, never dead
+    { const by = Object.fromEntries(CASES.map((c) => [c[0], c]));
+      const modes = { 57: 'denied (not_in_manifest)', 58: 'network error', 59: 'timeout', 60: 'unparsable result', 61: 'unknown status string', 62: 'tool_error that is not a not-found', 63: 'server_not_connected', 64: 'needs_reauth', 65: 'empty result', 66: 'server_not_found (the connector, not the session)', 67: 'rate_limited' };
+      for (const [n, label] of Object.entries(modes)) {
+        const r = (await ctl(pg, n))[0], ch = await chipOf(pg, n);
+        check(`failure mode: ${label} is "unknown": both buttons, "état non vérifié", not dead`, ch.s === 'unknown' && r.acts.map((x) => x.text).join() === 'Ouvrir la session,Reprendre' && r.acts[1].tag === 'BUTTON', JSON.stringify([ch, r.acts.map((x) => x.text)]));
+      }
+      for (const [n, label] of [[55, 'SESSION_STATUS_ARCHIVED'], [56, 'a not-found tool_error'], [77, 'a not-found text in the result of the error'], [75, 'ARCHIVED in a parsed payload']]) {
+        const ch = await chipOf(pg, n); check(`failure mode: ${label} is dead (the only two things that are)`, ch.s === 'dead', JSON.stringify(ch)); }
+      for (const [n, label] of [[72, 'a JSON string without the ccr wrapper'], [73, 'a parsed ccr payload'], [74, 'a ccr payload given as a JSON string'], [76, 'a text content block']]) {
+        const ch = await chipOf(pg, n); check(`payload: ${label} is read`, ['alive', 'idle'].includes(ch.s), JSON.stringify(ch)); } }
+    // the confirmations
+    { const row = (n) => pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#' + n + ' ' }).first();
+      const dlg = pg.locator('[role=alertdialog]');
+      await row(57).locator('button[data-act=resume]').click(); await settle(pg, 200); // an unknown state: asks first (after a fresh check, still unknown)
+      await pg.waitForTimeout(500);
+      check('dialog (unknown): "Une session est peut-être déjà en cours sur ce run. Êtes-vous sûr d’en démarrer une nouvelle ?", Confirmer and Annuler, focus on cancel', (await dlg.count()) === 1 && (await dlg.locator('p').textContent()) === 'Une session est peut-être déjà en cours sur ce run. Êtes-vous sûr d’en démarrer une nouvelle ?' && (await dlg.locator('[data-act=confirm-resume]').textContent()) === 'Confirmer' && (await dlg.locator('[data-act=cancel-resume]').textContent()) === 'Annuler' && (await pg.evaluate(() => document.activeElement && document.activeElement.dataset.act)) === 'cancel-resume', await dlg.textContent());
+      check('dialog (unknown): Confirmer launches a new session with the resume command, in a new tab; nothing was launched before', cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 57' && (await dlg.locator('[data-act=confirm-resume]').getAttribute('target')) === '_blank' && (await opened(pg)).length === 0 && !/--force/.test(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')));
+      await dlg.locator('[data-act=cancel-resume]').click(); await pg.waitForTimeout(100);
+      check('dialog: Annuler closes it and launches nothing', (await dlg.count()) === 0 && (await opened(pg)).length === 0);
+      await row(57).locator('button[data-act=resume]').click(); await pg.waitForTimeout(500); await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      check('dialog: Escape closes it', (await dlg.count()) === 0);
+      await row(51).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150);
+      check('dialog (someone else\'s): "bob gère déjà ce ticket ou ce workflow. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?" (no check made on bob\'s session)', (await dlg.locator('p').textContent()) === 'bob gère déjà ce ticket ou ce workflow. Êtes-vous sûr de vouloir lancer une nouvelle session sur celui-ci ?' && !(await calls(pg)).slice(-3).includes('session_b51') , await dlg.textContent());
+      check('dialog (someone else\'s): Confirmer launches the resume command', cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 51');
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      await row(69).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150);
+      check('dialog (no session block): "Aucune session connue pour ce run…" with Confirmer / Annuler', /^Aucune session connue pour ce run/.test(await dlg.locator('p').textContent()) && (await dlg.locator('[data-act=confirm-resume]').count()) === 1, await dlg.textContent());
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      // dead: the click checks again, then launches directly in a new tab (no confirmation)
+      let before = (await calls(pg)).filter((x) => x === 'session_a55').length;
+      await row(55).locator('[data-act=resume]').click(); await pg.waitForTimeout(400);
+      check('click (dead): a fresh check right before acting, then the new session is launched without confirmation', (await calls(pg)).filter((x) => x === 'session_a55').length === before + 1 && (await dlg.count()) === 0 && (await opened(pg)).length === 1 && cmdOf((await opened(pg))[0]) === '/pilot-build --resume 55' && /^https:\/\/claude\.ai\/code\/new\?q=/.test((await opened(pg))[0]), JSON.stringify(await opened(pg)));
+      // dead at load, alive at the click: nothing launched, the buttons adapt, a message says why
+      await pg.evaluate(() => { window.__opened.length = 0; window.__mcpStatuses.session_a55 = 'SESSION_STATUS_RUNNING'; });
+      await row(55).locator('[data-act=resume]').click(); await pg.waitForTimeout(400);
+      check('click (changed to alive): nothing launched, the row now offers "Ouvrir la session", with a message', (await opened(pg)).length === 0 && (await row(55).locator('.acts [data-act]').evaluateAll((as) => as.map((a) => a.textContent.trim()))).join() === 'Ouvrir la session' && /de nouveau active/.test(await row(55).textContent()), await row(55).textContent());
+      // alive at load, dead at the click: the open is refused, the row adapts
+      await pg.evaluate(() => { window.__mcpStatuses.session_a50 = 'SESSION_STATUS_ARCHIVED'; });
+      await row(50).locator('[data-act=open-session]').click(); await pg.waitForTimeout(400);
+      check('click (changed to dead): the session is not opened, the row now offers "Reprendre", with a message', (await opened(pg)).length === 0 && (await row(50).locator('.acts [data-act]').evaluateAll((as) => as.map((a) => a.textContent.trim()))).join() === 'Reprendre' && /n’existe plus/.test(await row(50).textContent()), await row(50).textContent());
+      // alive at the click: the session opens in a new tab
+      await row(52).locator('[data-act=open-session]').click(); await pg.waitForTimeout(400);
+      check('click (alive): "Ouvrir la session" opens the session url in a new tab after a fresh check', JSON.stringify(await opened(pg)) === JSON.stringify(['https://claude.ai/code/session_a52']), JSON.stringify(await opened(pg)));
+      // unknown at load, dead at the click: launches directly
+      await pg.evaluate(() => { window.__opened.length = 0; delete window.__mcpStatuses.session_a58; });
+      await row(58).locator('button[data-act=resume]').click(); await pg.waitForTimeout(500);
+      check('click (unknown, then found dead by the fresh check): launches without the confirmation', (await opened(pg)).length === 1 && (await dlg.count()) === 0, JSON.stringify(await opened(pg))); }
     // what each wait shows, read-only
     { const t = async (n) => (await pg.locator('#view .row', { hasText: '#' + n + ' ' }).first().textContent());
-      check('waits: the question, the gate, the discussion, the input and the escalation are shown read-only', /Question : Par parcours ou par écran \?/.test(await t(54)) && /Attente de validation \(étape gate\)/.test(await t(58)) && /Discussion en attente \(étape challenge\)/.test(await t(70)) && /Attente d’une saisie \(étape start\)/.test(await t(71)) && /Escaladé après 3 échecs à check/.test(await t(59)) && !/Question :/.test(await t(59)));
-      check('no inline answer UI anywhere: no textarea, no "Répondre", "Valider" or "Renvoyer" button, no "Répondre sur GitHub", no answer command', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button, #view a.btn').evaluateAll((bs) => bs.filter((b) => /^(Répondre|Valider|Renvoyer|Répondre sur GitHub)$/.test(b.textContent.trim())).length)) === 0 && !/run answer|Répondre sur GitHub/.test(await pg.textContent('body')) && (await pg.locator('.ans').count()) === 0);
+      check('waits: the question and the gate are shown read-only', /Question : Par parcours ou par écran \?/.test(await t(53)) && /Attente de validation \(étape gate\)/.test(await t(70)));
+      check('no inline answer UI anywhere: no textarea, no answer button, no answer command', (await pg.locator('#view textarea').count()) === 0 && (await pg.locator('#view button, #view a.btn').evaluateAll((bs) => bs.filter((b) => /^(Répondre|Valider|Renvoyer|Répondre sur GitHub)$/.test(b.textContent.trim())).length)) === 0 && !/run answer/.test(await text(pg, '#view')));
       check('a finished run offers nothing and is not listed', (await pg.locator('#view .row', { hasText: '#99 ' }).count()) === 0); }
-    // the other-user confirmation: the new session starts only after "Oui, reprendre"
-    { const row = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#53 ' }).first();
-      await row.locator('[data-act=resume]').click(); await pg.waitForTimeout(150);
-      const dlg = pg.locator('[role=alertdialog]');
-      check('dialog: "Cette session n’est pas la vôtre (bob). Voulez-vous vraiment la reprendre ?", with confirm and cancel; focus on cancel', (await dlg.count()) === 1 && /Cette session n’est pas la vôtre \(bob\)\. Voulez-vous vraiment la reprendre \?/.test(await dlg.textContent()) && (await dlg.locator('[data-act=confirm-resume]').count()) === 1 && (await pg.evaluate(() => document.activeElement && document.activeElement.dataset.act)) === 'cancel-resume');
-      check('dialog: the confirmation opens a new session with the resume command (no --force), in a new tab', cmdOf(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 53' && (await dlg.locator('[data-act=confirm-resume]').getAttribute('target')) === '_blank' && /^https:\/\/claude\.ai\/code\/new\?q=/.test(await dlg.locator('[data-act=confirm-resume]').getAttribute('href')));
-      await dlg.locator('[data-act=cancel-resume]').click(); await pg.waitForTimeout(100);
-      check('dialog: cancel closes it and nothing is opened', (await pg.locator('[role=alertdialog]').count()) === 0);
-      await row.locator('[data-act=resume]').click(); await pg.waitForTimeout(100); await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
-      check('dialog: Escape closes it', (await pg.locator('[role=alertdialog]').count()) === 0);
-      // someone else's live session: grey, a message, then the forced resume behind the same dialog
-      const busy = pg.locator('#view section[aria-label="Runs en cours"] .row', { hasText: '#55 ' }).first();
-      check('force: the message is hidden until the grey button is clicked', (await busy.locator('.busy').count()) === 0);
-      await busy.locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(150);
-      const msg = busy.locator('.busy');
-      check('force: "Session active avec bob, dernière activité il y a N min." with "Forcer la reprise"', /Session active avec bob, dernière activité il y a 60 min\./.test(await msg.textContent()) && (await msg.locator('[data-act=force]').count()) === 1 && (await busy.locator('[data-act=busy]').getAttribute('aria-expanded')) === 'true');
-      await msg.locator('[data-act=force]').click(); await pg.waitForTimeout(150);
-      const fd = pg.locator('[role=alertdialog]');
-      check('force: the same confirmation, then the resume command carries --force', /Cette session n’est pas la vôtre \(bob\)/.test(await fd.textContent()) && cmdOf(await fd.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-build --resume 55 --force', await fd.textContent());
-      await fd.locator('[data-act=cancel-resume]').click(); await pg.waitForTimeout(100);
-      await busy.locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(100);
-      check('force: the grey button toggles the message away again', (await busy.locator('.busy').count()) === 0); }
-    // the ticket page and the board card
-    await pg.evaluate(() => { location.hash = '#file/54'; }); await pg.waitForTimeout(200);
+    // the ticket page
+    await pg.evaluate(() => { location.hash = '#file/53'; }); await pg.waitForTimeout(300);
     { const tp = await text(pg, '#view');
-      check('sessions: the ticket page carries the chip, the question (read-only) and "Ouvrir la session"', /session en attente de réponse · @alice/.test(tp) && /Question : Par parcours/.test(tp) && (await pg.locator('#view a.btn:has-text("Ouvrir la session")').count()) >= 1 && (await pg.locator('#view textarea').count()) === 0); }
+      check('sessions: the ticket page carries the chip, the question (read-only) and "Ouvrir la session"', /session · au repos · @alice/.test(tp) && /Question : Par parcours/.test(tp) && (await pg.locator('#view a.btn:has-text("Ouvrir la session")').count()) >= 1 && (await pg.locator('#view textarea').count()) === 0, tp.slice(0, 300)); }
+    check('sessions: no page errors', pg.errors.length === 0, pg.errors.join('|'));
     await pg.close();
-    const SNAPB = () => { const d = SNAP(); d.issues = d.issues.filter((i) => [50, 51, 52, 56, 58].includes(i.n)); d.total = d.issues.length; return d; };
-    pg = await open({ preload: [SNAPB()], events: EV, view: 'board', design: [DESIGN_DOC] });
-    await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    { const card = (n) => pg.locator('#view .board .card', { hasText: '#' + n + ' ' }).first();
-      const cardOf = async (n) => ({ text: await card(n).textContent(), acts: await card(n).locator('.acts [data-act]').evaluateAll((as) => as.map((x) => x.textContent.trim())) });
-      let c = await cardOf(50);
-      check('cards: the viewer\'s live run shows the chip and "Ouvrir la session"', /session active · @alice/.test(c.text) && c.acts.join() === 'Ouvrir la session', JSON.stringify(c));
-      c = await cardOf(51);
-      check('cards: someone else\'s live run: the chip and the grey "Session active (bob)"', /session active · @bob/.test(c.text) && c.acts.join() === 'Session active (bob)', JSON.stringify(c));
-      c = await cardOf(52);
-      check('cards: an inactive run of the viewer is resumable', /session inactive/.test(c.text) && c.acts.join() === 'Reprendre', JSON.stringify(c));
-      c = await cardOf(56);
-      check('cards: an inactive run waiting for an answer: the question, read-only, and "Reprendre et répondre"', /Question : Par parcours/.test(c.text) && c.acts.join() === 'Reprendre et répondre' && (await card(56).locator('textarea').count()) === 0, JSON.stringify(c));
-      c = await cardOf(58);
-      check('cards: a gate says "Attente de validation (étape gate)"', /Attente de validation \(étape gate\)/.test(c.text), JSON.stringify(c));
-      check('cards: a card of someone else\'s live run has the grey button focusable and aria-disabled', (await card(51).locator('[data-act=busy]').getAttribute('aria-disabled')) === 'true'); }
+    // polling: only the rows on screen, every period, never while the tab is hidden, never the others'
+    pg = await open(OPEN({ live: { timeoutMs: 300, pollMs: 500 } }));
+    await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(250);
+    { const n50 = async () => (await calls(pg)).filter((x) => x === 'session_a50').length;
+      const a = await n50(); await pg.waitForTimeout(1300); const b = await n50();
+      check('polling: the viewer\'s rows on screen are checked again every period', b >= a + 2, `${a} -> ${b}`);
+      check('polling: never bob\'s, CI, legacy, local or finished runs', !(await calls(pg)).some((x) => /^session_(b|c)|a99|local/.test(x)), JSON.stringify([...new Set(await calls(pg))].filter((x) => /^session_(b|c)|a99|local/.test(x))));
+      await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+      await pg.waitForTimeout(150); const h0 = (await calls(pg)).length; await pg.waitForTimeout(1300); const h1 = (await calls(pg)).length;
+      check('polling: nothing is asked while the tab is hidden', h1 === h0, `${h0} -> ${h1}`);
+      await pg.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); });
+      await pg.waitForTimeout(200); const h2 = (await calls(pg)).length;
+      check('polling: back on screen, the rows are checked again at once', h2 > h1, `${h1} -> ${h2}`);
+      await tab(pg, 'Design'); await pg.waitForTimeout(150); const o0 = await n50(); await pg.waitForTimeout(1300); const o1 = await n50();
+      check('polling: a run whose row is not on screen (another tab) is not asked about', o1 === o0, `${o0} -> ${o1}`);
+      await tab(pg, 'Travail'); await pg.waitForTimeout(250); const r0 = await n50();
+      check('polling: back on its row, it is checked at once', r0 > o1, `${o1} -> ${r0}`); }
+    check('polling: no page errors', pg.errors.length === 0, pg.errors.join('|'));
     await pg.close();
-    // module tab: a coded wait, and an admin run by someone else (stale), with and without a design system
-    pg = await open({ preload: [SNAP()], events: EV, design: [DESIGN_DOC] });
-    await tab(pg, 'Design'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+    // the page works fully without the connector: no tool, a refusing runtime, or an unavailable capability
+    for (const [label, mcp] of [['no connector (capability unavailable)', { absent: true }], ['the runtime refuses the capability', { useReject: true }]]) {
+      pg = await open(OPEN({ mcp })); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+      const rows = await ctl(pg, 50), ch = await chipOf(pg, 50), dead = await ctl(pg, 55);
+      check(`no connector (${label}): every run of the viewer is "état non vérifié" with both buttons, none is dead`, ch.s === 'unknown' && rows[0].acts.map((x) => x.text).join() === 'Ouvrir la session,Reprendre' && dead[0].acts.map((x) => x.text).join() === 'Ouvrir la session,Reprendre', JSON.stringify([ch, rows[0].acts.map((x) => x.text)]));
+      check(`no connector (${label}): the other rows, the questions and the rest of the page still work`, /Question : Par parcours/.test(await text(pg, '#view')) && (await ctl(pg, 51))[0].acts[0].text === 'Reprendre' && pg.errors.length === 0, pg.errors.join('|'));
+      await pg.close(); }
+    // module tab: a coded wait, and an admin run by someone else, with and without a design system
+    pg = await open(OPEN());
+    await tab(pg, 'Design'); await pg.fill('#meInput', 'alice'); await settle(pg);
     { const dt = await text(pg, 'section[aria-label="Runs de ce module"]');
       const mc = async (n) => pg.locator(`#view section[aria-label="Runs de ce module"] .row`, { hasText: '#' + n + ' ' }).first().locator('[data-act]').evaluateAll((as) => as.map((x) => x.tagName + ':' + x.textContent.trim()));
-      check('module tab: the coded wait shows its reason and, a design system existing, "Reprendre" (bob\'s: asks a confirmation); carol\'s stale run: "Reprendre" with a confirmation', /Attendu : un design system dans le projet/.test(dt) && JSON.stringify(await mc(60)) === '["BUTTON:Reprendre"]' && JSON.stringify(await mc(61)) === '["BUTTON:Reprendre"]' && /session inactive · @carol/.test(dt), dt + JSON.stringify([await mc(60), await mc(61)]));
-      await pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#61 ' }).first().locator('[data-act=resume]').click(); await pg.waitForTimeout(120);
-      check('module tab: the admin run resumes with its run issue number', cmdOf(await pg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-design-system --resume 61' && /\(carol\)/.test(await pg.locator('[role=alertdialog]').textContent()));
+      check('module tab: bob\'s coded wait and carol\'s run, a design system existing: the greyed "Reprendre" (a confirmation); the chips name whose they are', /Attendu : un design system dans le projet/.test(dt) && JSON.stringify(await mc(160)) === '["BUTTON:Reprendre"]' && JSON.stringify(await mc(161)) === '["BUTTON:Reprendre"]' && /session de @carol/.test(dt), dt);
+      await pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#161 ' }).first().locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(120);
+      check('module tab: the admin run resumes with its run issue number behind the confirmation', cmdOf(await pg.locator('[data-act=confirm-resume]').getAttribute('href')) === '/pilot-design-system --resume 161' && /carol gère déjà/.test(await pg.locator('[role=alertdialog]').textContent()));
       await pg.keyboard.press('Escape'); await pg.waitForTimeout(100); }
     await pg.close();
-    pg = await open({ preload: [SNAP()], events: EV });
+    pg = await open(OPEN({ design: [] }));
     await tab(pg, 'Design');
-    { const g = pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#60 ' }).first().locator('[data-act]');
+    { const g = pg.locator('#view section[aria-label="Runs de ce module"] .row', { hasText: '#160 ' }).first().locator('[data-act]');
       check('module tab: with no design system, the coded wait is the grey "En attente : design système manquant", whoever the viewer is', (await g.count()) === 1 && (await g.first().textContent()) === 'En attente : design système manquant' && (await g.first().getAttribute('aria-disabled')) === 'true' && (await g.first().evaluate((e) => e.tagName)) === 'BUTTON'); }
     await pg.close();
-    // thresholds come from the snapshot: 30 minutes for an active session, 120 for a waiting one
-    pg = await open({ preload: [SNAP({ sessionStaleMinutes: 60 })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    check('thresholds: a longer active threshold keeps the 50-minute-old active session live', (await ctl(pg, 52))[0].acts[0].text === 'Ouvrir la session');
-    await pg.close();
-    pg = await open({ preload: [SNAP({ sessionWaitingMinutes: 30 })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    check('thresholds: a shorter waiting threshold makes the 60-minute-old waiting session inactive', (await ctl(pg, 54))[0].acts[0].text === 'Reprendre et répondre');
-    await pg.close();
-    pg = await open({ preload: [Object.assign(SNAP(), { sessionStaleMinutes: undefined, sessionWaitingMinutes: undefined })], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
-    check('thresholds: with none in the snapshot the page uses 30 and 120 minutes', (await ctl(pg, 52))[0].acts[0].text === 'Reprendre' && (await ctl(pg, 54))[0].acts[0].text === 'Ouvrir la session' && (await ctl(pg, 56))[0].acts[0].text === 'Reprendre et répondre');
-    await pg.close();
-    // English: no French left in the runs, the chips, the buttons, the messages and the dialog
-    pg = await open({ lang: 'en', preload: [SNAP()], events: EV, design: [DESIGN_DOC] }); await tab(pg, 'Work');
+    // board cards
+    { const SNAPB = () => { const d = SNAP(); d.issues = d.issues.filter((i) => [50, 51, 55, 57, 53].includes(i.n)); d.total = d.issues.length; return d; };
+      pg = await open(OPEN({ preload: [SNAPB()], view: 'board' }));
+      await tab(pg, 'Travail'); await pg.fill('#meInput', 'alice'); await settle(pg);
+      const card = (n) => pg.locator('#view .board .card', { hasText: '#' + n + ' ' }).first();
+      const cardOf = async (n) => ({ text: await card(n).textContent(), acts: await card(n).locator('.acts [data-act]').evaluateAll((as) => as.map((x) => x.textContent.trim())) });
+      let c = await cardOf(50);
+      check('cards: the viewer\'s live run shows the chip and "Ouvrir la session"', /session · en train de travailler · @alice/.test(c.text) && c.acts.join() === 'Ouvrir la session', JSON.stringify(c));
+      c = await cardOf(51);
+      check('cards: someone else\'s run: the chip names whose it is, and the greyed "Reprendre"', /session de @bob/.test(c.text) && c.acts.join() === 'Reprendre' && (await card(51).locator('[data-act=resume]').getAttribute('aria-disabled')) === 'true', JSON.stringify(c));
+      c = await cardOf(55);
+      check('cards: a dead run of the viewer is resumable', /session archivée ou supprimée/.test(c.text) && c.acts.join() === 'Reprendre', JSON.stringify(c));
+      c = await cardOf(57);
+      check('cards: an unchecked run offers both', /état non vérifié/.test(c.text) && c.acts.join() === 'Ouvrir la session,Reprendre', JSON.stringify(c));
+      c = await cardOf(53);
+      check('cards: a question is read-only', /Question : Par parcours/.test(c.text) && (await card(53).locator('textarea').count()) === 0, JSON.stringify(c));
+      await pg.close(); }
+    // English: no French left in the runs, the chips, the buttons, the messages and the dialogs
+    pg = await open(OPEN({ lang: 'en' })); await tab(pg, 'Work');
     { const en0 = await text(pg, '#view');
       check('sessions (en): the banner is English', /Enter your GitHub username \(top of the page\) to open or resume your own sessions/.test(en0));
-      await pg.fill('#meInput', 'alice'); await pg.waitForTimeout(150);
+      await pg.fill('#meInput', 'alice'); await settle(pg);
       const en = await text(pg, '#view');
-      check('sessions (en): chips, buttons and waits are English', /session active · @alice · \d+ min ago/.test(en) && /session waiting for an answer · @alice/.test(en) && /session inactive · @alice/.test(en) && /CI run active/.test(en) && /Open the session/.test(en) && /View the run/.test(en) && /Resume and answer/.test(en) && /Active session \(bob\)/.test(en) && /Question: Par parcours/.test(en) && /Waiting for validation \(step gate\)/.test(en) && /Discussion waiting \(step challenge\)/.test(en) && /Waiting for your input \(step start\)/.test(en) && /Escalated after 3 failures at check/.test(en), en.slice(0, 600));
-      const FR = /[éèêàùçôîï]|\b(le|la|les|des|du|une|pour|avec|sur|dans|est|vous|votre|ou|ne|pas|il y a|aucun|aucune|session en|probablement|Reprendre|Ouvrir|Voir le run|Attente|Escaladé|étape)\b/i;
+      check('sessions (en): chips, buttons and waits are English', /session · working · @alice/.test(en) && /session · starting/.test(en) && /session · idle/.test(en) && /session idle, run not finished/.test(en) && /session archived or deleted/.test(en) && /state not checked/.test(en) && /session of @bob/.test(en) && /CI run/.test(en) && /Open the session/.test(en) && /View the run/.test(en) && /Resume and answer/.test(en) && /Question: Par parcours/.test(en) && /Waiting for validation/.test(en), en.slice(0, 600));
+      const FR = /[éèêàùçôîï]|\b(le|la|les|des|du|une|pour|avec|sur|dans|est|vous|votre|ou|ne|pas|il y a|aucun|aucune|session en|probablement|Reprendre|Ouvrir|Voir le run|Attente|Escaladé|étape|démarrage|repos|archivée)\b/i;
       const own = en.split(/\n|(?=#\d\d )/).filter((l) => FR.test(l) && !/Par parcours ou par écran|Cas \d|myavimobility|Jonas/.test(l));
       check('sessions (en): no French in the runs, chips, buttons and messages', own.length === 0, own.slice(0, 4).join(' ¦ '));
-      await pg.locator('#view .row', { hasText: '#53 ' }).first().locator('[data-act=resume]').click(); await pg.waitForTimeout(150);
-      const dl = await pg.locator('[role=alertdialog]').textContent();
-      check('sessions (en): the confirmation dialog is English', /This session is not yours \(bob\)\. Do you really want to resume it\?/.test(dl) && /Yes, resume/.test(dl) && /Cancel/.test(dl) && !/Oui|Annuler|vôtre/.test(dl), dl);
+      const dlg = pg.locator('[role=alertdialog]'), row = (n) => pg.locator('#view .row', { hasText: '#' + n + ' ' }).first();
+      await row(57).locator('button[data-act=resume]').click(); await pg.waitForTimeout(600);
+      const d1 = await dlg.textContent();
+      check('sessions (en): the unknown-state confirmation is English', /A session may already be running on this run\. Are you sure you want to start a new one\?/.test(d1) && /Confirm/.test(d1) && /Cancel/.test(d1) && !/Oui|Annuler|Confirmer|peut-être/.test(d1), d1);
       await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
-      await pg.locator('#view .row', { hasText: '#55 ' }).first().locator('[data-act=busy]').click({ force: true }); await pg.waitForTimeout(120);
-      const bz = await pg.locator('#view .busy').first().textContent();
-      check('sessions (en): the busy message and "Force the resume" are English', /Active session with bob, last activity 60 min ago\./.test(bz) && /Force the resume/.test(bz) && !/Forcer|dernière/.test(bz), bz);
+      await row(51).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150);
+      const d2 = await dlg.textContent();
+      check('sessions (en): the other-user confirmation is English', /bob is already managing this ticket or workflow\. Are you sure you want to start a new session on it\?/.test(d2) && !/gère|Êtes/.test(d2), d2);
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      await row(69).locator('[data-act=resume]').click({ force: true }); await pg.waitForTimeout(150);
+      const d3 = await dlg.textContent();
+      check('sessions (en): the no-session confirmation is English', /No known session for this run/.test(d3) && !/Aucune/.test(d3), d3);
+      await pg.keyboard.press('Escape'); await pg.waitForTimeout(100);
+      await row(55).locator('[data-act=resume]').click(); await pg.waitForTimeout(400);
+      await pg.evaluate(() => { window.__mcpStatuses.session_a52 = 'SESSION_STATUS_ARCHIVED'; });
+      await row(52).locator('[data-act=open-session]').click(); await pg.waitForTimeout(400);
+      check('sessions (en): the adaptation message is English', /The session no longer exists \(archived or deleted\): resume the run\./.test(await row(52).textContent()) && !/n’existe/.test(await row(52).textContent()), await row(52).textContent());
       await pg.evaluate(() => { location.hash = '#aide/tickets'; }); await pg.waitForTimeout(200);
       const helpEn = await text(pg, '#view');
-      check('sessions (en): the help explains the indicator and that the cockpit never answers, in English', /session active/.test(helpEn) && /never records an answer or a validation/.test(helpEn) && !/session en cours|n’enregistre jamais/.test(helpEn), helpEn.slice(0, 300)); }
-    check('sessions: no page errors', pg.errors.length === 0, pg.errors.join('|'));
+      check('sessions (en): the help explains the liveness check and that the cockpit never answers, in English', /Claude Code Remote/.test(helpEn) && /never records an answer or a validation/.test(helpEn) && !/session en cours|n’enregistre jamais|Forc/.test(helpEn), helpEn.slice(0, 300)); }
+    check('sessions (en): no page errors', pg.errors.length === 0, pg.errors.join('|'));
     await pg.close(); }
 
   // ---- renderer: the project name is HTML-escaped ----

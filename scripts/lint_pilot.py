@@ -266,8 +266,7 @@ class Linter:
 
     def check_runner_asks_the_human(self, skills):
         """A run that waits for a human is shown to the human present, never answered elsewhere: the runner doc says how to handle
-        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; a skill with
-        `--resume` offers `--force`."""
+        `ask_human` (every kind it can carry) and the answer calls; every human step kind is a wait of the engine; the `--resume` session check names the sessions tool and its statuses."""
         mod = load_pilot(self.root)
         runner = self.root / "assets/docs/pilot-link-runner.md"
         text = runner.read_text() if runner.exists() else ""
@@ -276,6 +275,9 @@ class Linter:
         for kind in ("question", "gate", "input", "discussion", "escalation"):
             if not re.search(rf"\b{kind}\b", text.split("ask_human", 1)[-1][:700]):
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not name the kind `{kind}`")
+        for word in ("get_session", "ARCHIVED", "RUNNING", "IDLE", "PENDING"):
+            if word not in text:
+                self.add("error", "ask-human", runner, f"the runner's `--resume` session check does not cite `{word}`")
         for call in ("run answer", "run advance"):
             if call not in text.split("ask_human", 1)[-1][:1500]:
                 self.add("error", "ask-human", runner, f"the runner's `ask_human` rule does not say to record the answer with `{call}`")
@@ -283,10 +285,19 @@ class Linter:
             for step in wf["steps"]:
                 if step["kind"].startswith("human-") and step["kind"] not in mod.HUMAN_WAITS:
                     self.add("error", "ask-human", f"assets/workflows/{wid}.json", f"step {step['id']} is a `{step['kind']}` the engine does not enter as a wait")
-        for p in skills:
-            hint = re.search(r"^argument-hint:\s*(.*)$", p.read_text(), re.M)
-            if hint and "--resume" in hint.group(1) and "--force" not in hint.group(1):
-                self.add("error", "ask-human", p, "offers --resume without --force (the cockpit's forced resume)")
+
+    SESSION_KIND_READ = re.compile(r"\b(session|info|got|held|fresh|mine|sess)\w*(\[\"kind\"\]|\.get\(\"kind\"\))")
+
+    def check_engine_is_mode_independent(self):
+        """Only the execution-environment adapter of `pilot.py` (between its ADAPTER markers) may read a session's `kind`."""
+        path = self.root / "scripts/pilot.py"
+        text = path.read_text() if path.exists() else ""
+        outside = re.sub(r"# ---- ADAPTER:START.*?# ---- ADAPTER:END[^\n]*\n", "", text, flags=re.S)
+        if outside == text:
+            self.add("error", "adapter", path, "the session adapter block (ADAPTER:START ... ADAPTER:END) is missing")
+        for n, line in enumerate(outside.splitlines(), 1):
+            if self.SESSION_KIND_READ.search(line):
+                self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
 
     def check_workflow_graph(self):
         for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
@@ -450,6 +461,7 @@ class Linter:
         self.check_section_refs(llm_read)
         self.check_argument_hints(skills)
         self.check_templates()
+        self.check_engine_is_mode_independent()
         self.check_sizes(skills, agents, docs)
         self.check_claude_md(skills)
         return self.findings

@@ -44,9 +44,9 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
      read, or the read says the current user can't edit it (only its owner or an editor can
      republish), stop and say so — never create a second artifact for the project.
 
-   Capabilities, always the full set and nothing else (no connector): `db` with rules
+   Capabilities, always the full set and nothing else: `db` with rules
    `snapshots` (read `view`, write `admin`), `design`, `wiki`, `architecture`, `protos`, `protoHtml`, `flowRuns` and `events` (read `view`, write
-   `interact`).
+   `interact`), and `mcp` with `{servers: [{server: "Claude Code Remote", tools: ["get_session"]}]}` (the page asks whether the viewer's own sessions are alive; it works without).
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries each ticket's stage history and the project's

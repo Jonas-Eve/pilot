@@ -169,9 +169,13 @@ class LintTests(unittest.TestCase):
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("`pilot.py run answer <run> --text …` for a question, ", "", 1))
         self.assertTrue(self.errors("ask-human"))
 
-    def test_a_skill_that_resumes_offers_force(self):
-        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t.replace("--resume <issue> [--force]", "--resume <issue>", 1))
+    def test_the_runner_keeps_the_resume_session_check(self):
+        self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("get_session", "the sessions tool"))
         self.assertTrue(self.errors("ask-human"))
+
+    def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
+        self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
+        self.assertTrue(self.errors("adapter"))
 
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
         self.edit("CLAUDE.md", lambda t: t.replace("advance, answer, park, restore, resume", "advance, resume", 1))

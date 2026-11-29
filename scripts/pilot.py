@@ -44,6 +44,7 @@ import math
 import os
 import posixpath
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -454,7 +455,7 @@ LANG_WORDS = {
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "lastProcessDocSyncAt", "lastLabelsSyncAt", "lastIntroSyncAt", "lastSkillsSyncAt",
               "repo", "dashboardHash", "dashboardSyncedAt")  # written by init/update/dashboard, besides CONFIG_KEYS
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant", "sessionStaleMinutes", "sessionWaitingMinutes")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "scopes", "threshold", "executant")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
@@ -477,13 +478,6 @@ def config_set(key, value, path=STATE_PATH):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
     if head == "executant" and value not in ("ai", "human"):
         raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
-    if head in ("sessionStaleMinutes", "sessionWaitingMinutes"):
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            value = 0
-        if value < 1:
-            raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": "a whole number of minutes, 1 or more"})
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -768,35 +762,50 @@ def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def minutes_since(stamp):
-    """Whole minutes since an ISO stamp written by `now_iso`; None when it cannot be read."""
-    try:
-        then = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-    except (TypeError, ValueError):
-        return None
-    return max(0, int((datetime.datetime.now(datetime.timezone.utc) - then).total_seconds() // 60))
-
-
-DEFAULT_STALE_MINUTES = 30  # a run whose active session was last seen longer ago is probably abandoned (`sessionStaleMinutes` overrides)
-DEFAULT_WAITING_MINUTES = 120  # the same for a session that waits for its human (`sessionWaitingMinutes` overrides): a human takes longer to answer
 HUMAN_WAITS = {"human-gate": "gate", "human-start": "input", "human-optional": "discussion"}  # step kind -> what the run awaits there
 
 
-def session_info(environ=None):
-    """Who is running this call, from the environment alone: {kind: ci|session|unknown, id, url, who}. `who` is only known in CI
-    (the actor); the caller completes it with the GitHub login. Never reads an email, an account or an organization."""
-    env = os.environ if environ is None else environ
-    if env.get("GITHUB_ACTIONS") == "true":
-        rid, repo = env.get("GITHUB_RUN_ID") or None, env.get("GITHUB_REPOSITORY")
-        server = (env.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
-        return {"kind": "ci", "id": rid, "url": f"{server}/{repo}/actions/runs/{rid}" if rid and repo else None,
-                "who": env.get("GITHUB_ACTOR") or None}
+# ---- ADAPTER:START -- execution-environment adapter ----------------------------------------------------------------
+# How this process identifies itself. Replace or extend it for another runner (CI, another agent host): one more function in
+# SESSION_ADAPTERS. Nothing outside this block may read a session's `kind`: the run machinery never branches on the mode
+# (`lint_pilot.py` checks it); the session block it fills is informational and decides nothing.
+def _adapter_github_actions(env):
+    if env.get("GITHUB_ACTIONS") != "true":
+        return None
+    rid, repo = env.get("GITHUB_RUN_ID") or None, env.get("GITHUB_REPOSITORY")
+    server = (env.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+    return {"kind": "ci", "id": rid, "url": f"{server}/{repo}/actions/runs/{rid}" if rid and repo else None,
+            "who": env.get("GITHUB_ACTOR") or None}
+
+
+def _adapter_claude_code_remote(env):
     remote = env.get("CLAUDE_CODE_REMOTE_SESSION_ID") or ""
     if remote.startswith("cse_") and len(remote) > 4:
         return {"kind": "session", "id": remote, "url": "https://claude.ai/code/session_" + remote[4:], "who": None}
+    return None
+
+
+def _adapter_claude_code_local(env):
     if env.get("CLAUDE_CODE_SESSION_ID"):
         return {"kind": "session", "id": env["CLAUDE_CODE_SESSION_ID"], "url": None, "who": None}  # a local CLI session has no web URL
-    return {"kind": "unknown", "id": None, "url": None, "who": None}
+    return None
+
+
+SESSION_ADAPTERS = (_adapter_github_actions, _adapter_claude_code_remote, _adapter_claude_code_local)  # the first that answers wins
+
+
+def session_info(environ=None, session_id=None, session_url=None):
+    """Who is running this call, from the environment alone: {kind: ci|session|unknown, id, url, who} (`who` is only known to
+    some adapters; the caller completes it with the GitHub login). Explicit `session_id`/`session_url` win over the environment.
+    Never reads an email, an account or an organization."""
+    env = os.environ if environ is None else environ
+    info = next((got for got in (adapter(env) for adapter in SESSION_ADAPTERS) if got), None) \
+        or {"kind": "unknown", "id": None, "url": None, "who": None}
+    if session_id or session_url:
+        info["kind"] = "session" if info["kind"] == "unknown" else info["kind"]
+        info["id"], info["url"] = session_id or info["id"], session_url or info["url"]
+    return info
+# ---- ADAPTER:END ---------------------------------------------------------------------------------------------------
 
 
 SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
@@ -1155,8 +1164,6 @@ class Machine:
         doc["workflows"] = sorted(self.wfs)  # the dashboard shows the workflows this project runs
         doc["workflowSteps"] = workflow_steps(self.wfs)  # and, per workflow, the steps its timeline walks through
         doc["workflowPatterns"] = workflow_patterns(self.wfs)  # and which of them are built on a pattern
-        doc["sessionStaleMinutes"] = self.stale_minutes()  # after which a run's active session is shown as probably gone
-        doc["sessionWaitingMinutes"] = self.stale_minutes(waiting=True)  # and a session that waits for its human
         while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and rows:
             del rows[max(1, len(rows) * 9 // 10):]
             doc["truncated"] = True
@@ -1369,19 +1376,12 @@ class Machine:
             event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
         session = record.get("session")
         if session:  # who is on the run, for the cockpit: never more than these fields
-            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "last_seen", "state")}
+            event["session"] = {k: session.get(k) for k in ("kind", "who", "url", "state")}
             if session.get("answered_by"):
                 event["session"]["answered_by"] = session["answered_by"].get("who")
         return event
 
     # ---- the session on a run, and the work saved after each step ------------------------------------------------
-    def stale_minutes(self, waiting=False):
-        """After this many minutes without a sign of life a session is probably gone: `sessionStaleMinutes` (default 30) for an
-        active one, `sessionWaitingMinutes` (default 120) for one that waits for its human."""
-        key, default = ("sessionWaitingMinutes", DEFAULT_WAITING_MINUTES) if waiting else ("sessionStaleMinutes", DEFAULT_STALE_MINUTES)
-        value = config_value(key, self.state_path)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else default
-
     def _enter(self, record, step):
         """A run that lands on a human step waits for the human there: `waiting-human` and what it awaits (gate, input, discussion).
         A step a `blocked` result opens is the question's wait, set by the caller."""
@@ -1406,32 +1406,28 @@ class Machine:
         wrote after it and holds the run (`session-race`)."""
         _cid, record = self._run_comment(number)
         got = record.get("session") or {}
-        if got.get("id") != mine.get("id") or got.get("started") != mine.get("started"):
-            raise Refused({"ok": False, "reason": "session-race", "run": number, "who": got.get("who"), "kind": got.get("kind"),
-                           "url": got.get("url"), "hint": "another session took the run first: leave it to that session, or `--force` once it is gone"})
+        if got.get("token") != mine.get("token") or got.get("started") != mine.get("started"):  # the token is this call's own, whatever the adapter knew
+            raise Refused({"ok": False, "reason": "session-race", "run": number, "who": got.get("who"),
+                           "url": got.get("url"), "hint": "another session took the run first: leave it to that session"})
 
     def _new_session(self, session_id=None, session_url=None):
-        info = session_info(self.environ)
+        info = session_info(self.environ, session_id, session_url)
         try:
             login = self.gh.me()
         except (GhError, ValueError):
             login = None
-        if session_id or session_url:
-            info["kind"] = "session" if info["kind"] == "unknown" else info["kind"]
-        info["id"], info["url"] = session_id or info["id"], session_url or info["url"]
         now = now_iso()
-        return {"kind": info["kind"], "who": info["who"] or login, "id": info["id"], "url": info["url"],
-                "started": now, "last_seen": now, "state": "active"}
+        return {**info, "who": info["who"] or login,
+                "started": now, "state": "active", "token": secrets.token_hex(8)}
 
     def _touch(self, record, fresh=None):
-        """The session block follows the run: a sign of life (`last_seen`) and the state its run implies. `fresh` replaces the
+        """The session block follows the run: the state its run implies. `fresh` replaces the
         block (a run start or resume); a run recorded before sessions existed adopts the caller's."""
         session = record.get("session")
         if fresh is not None or not session:
             session = record["session"] = fresh or self._new_session()
         if record["state"] != "answered":  # an answer does not own the run: its session stays as it was until someone resumes
             session["state"] = SESSION_STATES.get(record["state"], "active")
-        session["last_seen"] = now_iso()
 
     def _wait_condition(self, step):
         """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
@@ -1710,7 +1706,7 @@ class Machine:
         session = record.get("session")
         if not session:  # a run recorded before sessions existed
             session = record["session"] = {"kind": "unknown", "who": None, "id": None, "url": None, "started": None,
-                                           "last_seen": None, "state": "waiting"}
+                                           "state": "waiting"}
         try:
             session["answered_by"] = {"who": self.gh.me(), "at": now_iso()}
         except (GhError, ValueError):
@@ -1829,11 +1825,10 @@ class Machine:
             how = "merge"
         return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
 
-    def run_resume(self, number, session_id=None, session_url=None, force=False):
+    def run_resume(self, number, session_id=None, session_url=None):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
-        session takes the run, refused (`session-active`) while another session is on it (`active` and seen within
-        `sessionStaleMinutes`, or `waiting` for its human and seen within `sessionWaitingMinutes`) unless `force`, and (`session-race`)
-        when another session wrote its own right after. A ticket carrying a `needs-human` that is not the run's own refuses.
+        session takes the run, refused (`session-race`) when another session wrote its own right after (whether the
+        session on the run is still alive is the skills' and the cockpit's check, not the engine's). A ticket carrying a `needs-human` that is not the run's own refuses.
         A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
         returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
         A run held by a coded wait condition stays `waiting` with its reason until it is met."""
@@ -1853,14 +1848,6 @@ class Machine:
         if "needs-human" in issue["labels"] and (was is None or was["kind"] in HUMAN_WAITS.values()):
             raise Refused({"ok": False, "reason": "needs-human", "issue": number, "hint": "a human removes the flag first"})
         fresh = self._new_session(session_id, session_url)
-        held = record.get("session") or {}
-        age = minutes_since(held.get("last_seen"))
-        limit = self.stale_minutes(waiting=held.get("state") == "waiting")
-        if (held.get("state") in ("active", "waiting") and record["state"] != "waiting" and not force and age is not None
-                and age <= limit and not (held.get("id") and held.get("id") == fresh["id"])):
-            raise Refused({"ok": False, "reason": "session-active", "run": number, "who": held.get("who"), "kind": held.get("kind"),
-                           "url": held.get("url"), "last_seen": held.get("last_seen"), "minutes": age, "state": held.get("state"),
-                           "hint": f"a session was on this run {age} min ago (stale after {limit}); `--force` only if it is gone"})
         steps = self._wf(record["workflow"])["steps"]
         index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
         waiting = None
@@ -3333,7 +3320,6 @@ def build_parser():
     w.add_argument("issue", type=int)
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
-    w.add_argument("--force", action="store_true", help="take the run although another session was seen on it recently")
     w = rs.add_parser("end", parents=[common])
     w.add_argument("issue", type=int)
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
@@ -3604,7 +3590,7 @@ def run_runs(args, gh):
     if cmd == "restore":
         return machine.run_restore(args.issue)
     if cmd == "resume":
-        return machine.run_resume(args.issue, args.session_id, args.session_url, args.force)
+        return machine.run_resume(args.issue, args.session_id, args.session_url)
     record = None
     if args.record:
         with open(args.record, encoding="utf-8") as handle:

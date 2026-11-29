@@ -1,7 +1,7 @@
 ---
 name: pilot-user-flow
 description: "Creates, changes or removes a user flow of the wiki (wiki/user-flow/): one journey, which personas play it, each step with its expected observable result; steps no need covers become candidate requests for /pilot-need. \"<description>\" creates one; --edit <id> \"<change>\" changes flow <id>; --remove <id> deletes one. Runs the `user-flow` workflow (QA leads the discussion, PM validates, code checks, judge, a gate, one wiki PR); --remove is one PR with no run. Works no ticket. The flow's personas must exist (/pilot-persona); testing a flow as a persona is /pilot-accept."
-argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue> [--force]"
+argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue>"
 disable-model-invocation: true
 ---
 

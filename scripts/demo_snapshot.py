@@ -9,13 +9,14 @@ Usage:
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  #111 her live session (Ouvrir la session), #301 her question answered in her own live session, #404 and #714 hers, to resume
-         (Reprendre / Reprendre et répondre), #701 and #302 other people's live sessions (Session active, Forcer la reprise)
-  bob    #701 his live session, #302 his escalation, #716 a coded wait on the design system (Reprendre); the others' runs ask a confirmation
-  carol  #403 her question, not answered for hours (Reprendre et répondre), #711 her stale design-system run (Reprendre), #712 her discussion
+  alice  #111 and #404 her runs running, #301 her question, #714 her gate, #702 her answered run (the viewer's own sessions)
+  bob    #701 his run, #302 his escalation, #716 a coded wait on the design system
+  carol  #403 her question, #711 her design-system run, #712 her discussion
   none   every session counts as someone else's, and a banner asks for an identity
 #713 is a CI run (Voir le run only). #716 resumes since the demo has a design system: delete design.json to see it greyed.
-Thresholds: an active session is live 30 minutes after its last sign (sessionStaleMinutes), one waiting for its human 120 (sessionWaitingMinutes).
+The alice, bob and carol sessions are fictitious: with a real connector the cockpit's live check of the viewer's session returns
+"not found", so every run of the viewer shows as dead here (Reprendre), and any other user's as someone else's. The live states
+(alive, idle, unknown) are what the dashboard test covers with a stub of the sessions tool; a viewer without the connector sees "état non vérifié".
 """
 import argparse
 import datetime
@@ -28,9 +29,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pilot  # noqa: E402  (the steps of the workflows: the same function `pilot.py snapshot` uses)
 
 REPO = "Jonas-Eve/pilot"
-
-
-STALE_MINUTES, WAITING_MINUTES = 30, 120  # what the cockpit calls a live session: active within the first, waiting for its human within the second
 
 
 def iso(hours_ago=0.0):
@@ -123,7 +121,7 @@ def snapshot():
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
             "language": "fr", "workflows": WORKFLOWS, "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows()), "sessionStaleMinutes": STALE_MINUTES, "sessionWaitingMinutes": WAITING_MINUTES}
+            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 
 WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", "need", "persona", "plan", "proto", "report", "technical-frame", "user-flow"]
@@ -134,9 +132,9 @@ def live_documents():
     def run(n, workflow, step, state, hours, action="advance:ok", loops=None, **extra):
         return {"kind": "run", "n": n, "workflow": workflow, "step": step, "state": state, "loops": loops or {}, "action": action,
                 "by": "alice", "at": iso(hours), **extra}
-    def session(state, who, minutes, kind="session", url="", answered_by=None):
-        """What `run` events carry of the session on a run (kind, who, url, last_seen, state): a web session of Claude Code, or a CI run."""
-        out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}", "last_seen": iso(minutes / 60), "state": state}
+    def session(state, who, kind="session", url="", answered_by=None):
+        """What `run` events carry of the session on a run (kind, who, url, state): a web session of Claude Code, or a CI run."""
+        out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}", "state": state}
         if answered_by:
             out["answered_by"] = answered_by
         return out
@@ -154,33 +152,33 @@ def live_documents():
                       "assignees": ["alice"], "state": "open", "action": "claim:fresh", "phase": "build",
                       "by": "alice", "at": iso(0.4)},
         # running: alice's live session (hers to open), bob's live one (busy for the others), an old one of alice and a stale one of carol (to resume)
-        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("active", "alice", 3)),
-        "run-404": run(404, "build", "validate", "running", 0.9, session=session("active", "alice", STALE_MINUTES + 25)),
-        "run-701": run(701, "proto", "build", "running", 0.3, session=session("active", "bob", 6)),
-        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("active", "carol", STALE_MINUTES + 65)),
+        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("active", "alice")),
+        "run-404": run(404, "build", "validate", "running", 0.9, session=session("active", "alice")),
+        "run-701": run(701, "proto", "build", "running", 0.3, session=session("active", "bob")),
+        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("active", "carol")),
         # a question: alice's session still waits for her (live), carol's was left hours ago (to resume and answer)
         "run-301": run(301, "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, awaiting={"kind": "question", "step": "ask"},
                        question="Découper l'epic par parcours (réserver, annuler) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-                       branch="pilot-run/301", session=session("waiting", "alice", WAITING_MINUTES - 72)),
+                       branch="pilot-run/301", session=session("waiting", "alice")),
         "run-403": run(403, "build", "ask", "waiting-human", 3.5, "advance:blocked", awaiting={"kind": "question", "step": "ask"},
                        question="Faut-il couper le flux dès qu'un message part, ou finir la réponse en cours avant ? Couper est immédiat, finir évite une réponse tronquée.",
-                       branch="pilot-run/403", session=session("waiting", "carol", WAITING_MINUTES + 80)),
+                       branch="pilot-run/403", session=session("waiting", "carol")),
         # an escalation held by bob's live session, a gate left by alice (to resume and answer), a discussion waiting in carol's live session
         "run-302": run(302, "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2},
-                       escalated={"from": "check", "failures": 3}, session=session("waiting", "bob", WAITING_MINUTES - 90)),
+                       escalated={"from": "check", "failures": 3}, session=session("waiting", "bob")),
         "run-714": run(714, "functional-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"},
-                       session=session("waiting", "alice", WAITING_MINUTES + 30)),
+                       session=session("waiting", "alice")),
         "run-712": run(712, "persona", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"},
-                       session=session("waiting", "carol", 20)),
+                       session=session("waiting", "carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run
         "run-710": run(710, "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         "run-702": run(702, "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/702",
-                       session=session("waiting", "alice", WAITING_MINUTES - 30, answered_by="carol")),
-        "run-716": run(716, "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("waiting", "bob", 10)),
+                       session=session("waiting", "alice", answered_by="carol")),
+        "run-716": run(716, "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("waiting", "bob")),
         "run-713": run(713, "user-flow", "write", "running", 0.5,
-                       session=session("active", "github-actions", 2, kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+                       session=session("active", "github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
         # finished runs: no button
-        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("ended", "alice", 29 * 60)),
+        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("ended", "alice")),
         "run-704": run(704, "proto", "end", "done", 40, "end", result="accepted"),
         "run-705": run(705, "proto", "end", "done", 150, "end", result="accepted"),
         "run-706": run(706, "proto", "end", "done", 260, "end", result="rejected"),
