@@ -17,7 +17,7 @@ JSON: `pilot.py` serves one step at a time.
 
 ## The loop
 
-For the step returned: `pilot.py workflow show <workflow> --step <id>` if you need it again. Run it by its `kind`, then `pilot.py run advance <run> --result …` (`--result fail` takes one `--problem "code: message"` per problem of the failing check, judge or validator: the escalation shows them), which returns the next
+For the step returned: `pilot.py workflow show <workflow> --step <id>` if you need it again. Run it by its `kind`, then `pilot.py run advance <run> --result …` (`--result fail` takes one `--problem "code: message"` per problem of the failing check, judge or validator, omitted after a `check`/`judge --run` that failed: the recorded codes are used; the escalation shows them), which returns the next
 step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is a wait. `needs-human` mirrors a waiting run (`pilot-process.md` §2); a later `pilot.py run resume <run>` shows the wait. Landing on a human step is a wait (`waiting.kind` `gate|input|discussion`): the human's result is the next advance. The engine saves the work (`checkpoint`) at every advance; `pilot.py run park <run>` only to save by hand when no advance follows. Push every `event` a `pilot.py` call returns to the cockpit (`.pilot/pilot-link-dashboard.md`).
 
 | kind | what you do | result to advance with |

@@ -8,7 +8,7 @@
   pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
   pilot.py run     start|show|note|advance|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
-  pilot.py judge   <id> --input FILE                    # validates a judge's answers
+  pilot.py judge   <id> --input FILE [--run N]         # validates a judge's answers; --run records the outcome on the run
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
   pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
@@ -3684,7 +3684,7 @@ def build_parser():
     p = sub.add_parser("check", help="run one code check of a workflow step")
     p.add_argument("id")
     p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="what the check reads (paths, JSON files, ids)")
-    p.add_argument("--run", type=int, help="the run whose data the check may read")
+    p.add_argument("--run", type=int, help="the run whose data the check may read, and whose current step records its outcome")
     p = sub.add_parser("judge", help="validate a judge's answers: every question answered twice, with a quote, passes agreeing")
     p.add_argument("id")
     p.add_argument("--input", required=True, help="the JSON file of the two passes")
