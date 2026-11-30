@@ -485,7 +485,7 @@ def load_guidelines(root):
 
 def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
     """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
-    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`)
+    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`, or `provisional` for an express)
     is held to it: a ticket that cites only ADRs already accepted is not, and its uncovered statements are reported as the `info` problem `guideline-unchecked`."""
     guidelines, ambiguous = load_guidelines(ctx.root)
     known = {f"{g}#{e}" for g, info in guidelines.items() for e in (x["id"] for x in info["statements"])}
@@ -509,6 +509,7 @@ def plan_check(ctx):
     tickets = plan["tickets"]
     ids = [t["id"] for t in tickets]
     problems += [problem("duplicate-ticket-id", id=i) for i in sorted({i for i in ids if ids.count(i) > 1})]
+    problems += [problem("plan-scope-empty", ticket=t["id"]) for t in tickets if not t.get("scope")]  # no `Scope:` stored, the guideline checks would be silently off
     crit = criteria_of(ctx, csv(ctx, "entries"))
     crit.update(criteria_of(ctx, csv(ctx, "adrs")))  # a technical need has no entry: its criteria live in its ADR
     placed = {}
@@ -522,7 +523,7 @@ def plan_check(ctx):
     for rel in csv(ctx, "adrs"):
         adr = read_doc(os.path.join(ctx.root, rel))
         aid = os.path.splitext(os.path.basename(rel))[0]
-        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() == "proposed"
+        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() in ("proposed", "provisional")
         problems += validate_markdown("adr-local", adr, ctx)
         for d in adr["sections"].get("Decisions", []):
             decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
@@ -593,7 +594,7 @@ def gate_required(ctx):
         return [problem("gate-not-required", reason="gate.build is never")]
     raw = ctx.ticket(ctx.need("ticket")) or {}
     labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
-    if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket (an express run issue before its story is recorded): the gate stays
+    if not any(l.startswith("level:") for l in labels):  # unreadable, or not a ticket: the gate stays
         return [problem("ticket-unreadable", ticket=ctx.need("ticket"), info=True)]  # `info`: not a reason to skip the gate
     if "auto-merge" in labels:
         return [problem("gate-not-required", reason="the ticket is auto-merge")]
@@ -608,7 +609,7 @@ def build_claim(ctx):
     raw = ctx.ticket(ctx.need("ticket"))
     labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
     problems = []
-    if raw is None or not labels & {"status:ready", "status:building"} and "express" not in labels:  # claimed first: already `building`
+    if raw is None or not labels & {"status:ready", "status:building"}:  # claimed first: already `building`
         problems.append(problem("not-ready"))
     okay = {"specified", "provisional"} if "fix" not in labels else {"specified", "implemented", "provisional"}
     for rel in csv(ctx, "entries"):
@@ -693,10 +694,33 @@ def test_ref_problem(root, ref):
     return None
 
 
-def guidelines_report(ctx):
+SCOPE_LINE_RE = re.compile(r"^(Scope|Globs): *(.*?) *$", re.M)
+
+
+def scope_lines(scope=(), globs=()):
+    """The ticket body lines that store a ticket's scope terms and path globs (`Scope: a, b`, `Globs: web/*, api/x.py`); read back by `ticket_scope`."""
+    return "\n".join(f"{key}: {', '.join(v)}" for key, v in (("Scope", scope), ("Globs", globs)) if v)
+
+
+def ticket_scope(body):
+    """{"scope": [terms], "globs": [globs]} stored in a ticket body by `scope_lines`: a key is present only when its line is."""
+    return {k.lower(): [x.strip() for x in v.split(",") if x.strip()] for k, v in SCOPE_LINE_RE.findall(body or "")}
+
+
+def build_scope(ctx, results=None):
+    """(scope terms, path globs, problems) of the build: from the ticket (`--arg ticket=N`) where its body stores them, the dev's `scope_globs` of the results
+    and the runner's `--arg scope=<csv>` only for what it does not (`scope-not-stored`, `info`)."""
+    stored = ticket_scope((ctx.ticket(ctx.args["ticket"]) or {}).get("body")) if "ticket" in ctx.args else {}
+    terms = stored.get("scope", csv(ctx, "scope"))
+    globs = stored.get("globs", (results or {}).get("scope_globs", []))
+    missing = [k for k in ("scope", "globs") if k not in stored]
+    return terms, globs, [problem("scope-not-stored", info=True, missing=missing)] if missing else []
+
+
+def guidelines_report(ctx, scope=None):
     """The statements of the guidelines whose scope overlaps `--arg scope=<csv>`, by how each is verified: `guidelines-by-rule` (satisfied when `commands.rules` passes: no question)
     and `guidelines-to-judge` (the exact list the architect reviews), both `info`; `guideline-rule-unconfigured` fails when a statement is verified by `rules` and `commands.rules` is not configured."""
-    scope, found = csv(ctx, "scope"), {"rule": [], "judgment": []}
+    scope, found = csv(ctx, "scope") if scope is None else scope, {"rule": [], "judgment": []}
     for gid, info in sorted(load_guidelines(ctx.root)[0].items()):
         if overlaps(info["scope"], scope):
             for st in info["statements"]:
@@ -711,27 +735,29 @@ def guidelines_report(ctx):
     return problems
 
 
-@check("build.guidelines")
+@check("build.guidelines", gh=True)
 def build_guidelines(ctx):
-    """--arg scope=<csv of the ticket's scope terms>: see `guidelines_report`."""
-    ctx.need("scope")
-    return guidelines_report(ctx)
+    """--arg ticket=N (its stored scope terms; `--arg scope=<csv>` only when the ticket stores none, see `build_scope`): see `guidelines_report`."""
+    terms, _, problems = build_scope(ctx)
+    return (guidelines_report(ctx, terms) if terms else []) + [p for p in problems if "scope" in p["missing"]]  # nothing stored, nothing supplied: `scope-not-stored`, no list
 
 
-@check("build.check")
+@check("build.check", gh=True)
 def build_check(ctx):
-    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs, criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
+    """--arg results=<json: tests_ok, rules_ok, hypotheses_declared, scope_globs (fallback only), criteria (the ids whose `by` is test), test_refs {id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
     The diff is computed here from git against `base`; `results.diff_paths` is a fallback only when git cannot answer. A test reference names an existing file, and the name after `::` appears in it.
     The project's `commands.test`, `commands.rules` and `commands.mutation` (`mutants-survived`) and `commands.coverage` (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; one that is not configured keeps the supplied value.
-    [--arg scope=<csv of the ticket's scope terms>]: adds `guideline-rule-unconfigured` (see `build.guidelines`)."""
+    --arg ticket=N: the scope terms (`guideline-rule-unconfigured`, see `build.guidelines`) and the path globs the diff must stay within are those stored in the ticket body; the dev's `scope_globs` and
+    `--arg scope=<csv>` serve only for what the ticket does not store (`scope-not-stored`, `info`); the ticket's globs win over a wider dev list."""
     res = jsonarg(ctx, "results")
     problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")))
     supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
     problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("hypotheses_declared", "hypotheses-undeclared"),))
-    if "scope" in ctx.args:
-        problems += [p for p in guidelines_report(ctx) if p["code"] == "guideline-rule-unconfigured"]
+    terms, globs, scope_problems = build_scope(ctx, res)
+    problems += scope_problems
+    if terms:
+        problems += [p for p in guidelines_report(ctx, terms) if p["code"] == "guideline-rule-unconfigured"]
     from fnmatch import fnmatch
-    globs = res.get("scope_globs", [])
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
     if diff is None:
         diff = res.get("diff_paths", [])
@@ -768,21 +794,52 @@ def review_decision(ctx):
             for r in jsonarg(ctx, "reviews", []) for d in r.get("defects", []) if d.get("blocking")]
 
 
+@check("express.lock", gh=True)
+def express_lock(ctx):
+    """--arg ticket=N [--arg entry=<path of the provisional need entry: absent for a purely technical need>]: the story the express created is a `level:story` at `status:ready` labelled `express`, its body stores a `Scope:` (the build reads its scope from it), and the entry lists it in `pilot.tickets` (`ticket-not-in-entry`: the build finds its entries from there)."""
+    raw = ctx.ticket(ctx.need("ticket")) or {}
+    labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
+    if not any(l.startswith("level:") for l in labels):
+        return [problem("ticket-unreadable", ticket=ctx.need("ticket"))]
+    problems = [problem(code) for code, ok in (("not-a-story", "level:story" in labels), ("not-ready", "status:ready" in labels),
+                                               ("not-express", "express" in labels)) if not ok]
+    if ctx.args.get("entry"):
+        listed = re.findall(r"\d+", front_value(read_doc(ctx.path("entry"))["front"], "pilot.tickets") or "")
+        if str(int(ctx.need("ticket"))) not in listed:
+            problems.append(problem("ticket-not-in-entry"))
+    return problems + ([] if ticket_scope(raw.get("body")).get("scope") else [problem("scope-not-stored")])
+
+
 @check("express.check")
 def express_check(ctx):
-    """--arg entry=<path> [--arg changed_paths=<json list>] [--arg accepted=<json or path to a JSON file>]: provisional documents, journal, no frame touched, nothing accepted contradicted"""
-    doc, problems = ctx.doc("entry"), []
-    problems += validate_markdown("need-entry", doc, ctx)
-    problems += uncited_need_problems(doc)
-    if front_value(doc["front"], "pilot.status") != "provisional":
-        problems.append(problem("not-provisional"))
-    problems += journal_problems(doc, ctx.previous("entry"))
-    problems += no_undeclared_overlap(doc, ctx)
+    """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]
+    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a `type` (`plan-type-missing`), and `plan.check` runs on it (every ticket's `scope` non-empty: `plan-scope-empty`, checked before `express.lock` creates anything)
+    (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
+    entry, problems = ctx.args.get("entry"), []
+    if entry:
+        doc = ctx.doc("entry")
+        problems += validate_markdown("need-entry", doc, ctx)
+        problems += uncited_need_problems(doc)
+        if front_value(doc["front"], "pilot.status") != "provisional":
+            problems.append(problem("not-provisional"))
+        problems += journal_problems(doc, ctx.previous("entry"))
+        problems += no_undeclared_overlap(doc, ctx)
+        problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [entry])]
+    adr = read_doc(ctx.path("adr"))
+    if (front_value(adr["front"], "pilot.status") or "").strip() != "provisional":
+        problems.append(problem("adr-not-provisional"))
+    if not entry and not adr["sections"].get("Criteria"):
+        problems.append(problem("nothing-to-verify"))  # no entry and no criterion of its own in the ADR
     frames = ("architecture/guidelines/", "architecture/overview", "architecture/scopes", "wiki/vocabulary", "design/")
-    changed = jsonarg(ctx, "changed_paths", [])
-    problems += [problem("frame-modified", path=p) for p in changed if p.startswith(frames)]
-    problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [ctx.need("entry")])]
-    return problems
+    problems += [problem("frame-modified", path=p) for p in jsonarg(ctx, "changed_paths", []) if p.startswith(frames)]
+    plan = jsonarg(ctx, "plan")
+    tickets = plan.get("tickets") if isinstance(plan, dict) else None
+    if isinstance(tickets, list) and (len(tickets) != 1 or any(not isinstance(t, dict) or t.get("level") != "story" for t in tickets)):
+        problems.append(problem("not-one-story"))
+    if isinstance(tickets, list) and len(tickets) == 1 and isinstance(tickets[0], dict) and not tickets[0].get("type"):
+        problems.append(problem("plan-type-missing"))  # `ticket create --type` is required and a story has no parent to inherit it from
+    sub = Ctx({"plan": ctx.args["plan"], "entries": entry or "", "adrs": ctx.args["adr"], "orientation": "express"}, ctx.root, ctx.run, ctx.machine)
+    return problems + plan_check(sub)
 
 
 @check("persona.check")

@@ -146,7 +146,7 @@ def graph_problems(wfs):
         for s in wf["steps"]:
             if s.get("judge"):
                 by_judge.setdefault(s["judge"], []).append(s["questions"])
-    for jid, qs in sorted(by_judge.items()):  # an included step (express runs the build's) shares its judge; the questions must be the same
+    for jid, qs in sorted(by_judge.items()):  # steps sharing a judge must ask the same questions
         if any(q != qs[0] for q in qs):
             found.append(("", "", "ambiguous-judge", f"judge id {jid} is used with different questions: `pilot.py judge` finds only the first"))
     return found

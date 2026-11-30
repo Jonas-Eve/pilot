@@ -1,5 +1,5 @@
 # PILOT task — Implement a ticket test-first
-Injected by the `implement` step of the build and express workflows into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the build workflow into the `pilot-dev` persona's prompt.
 
 You receive a ticket (type, scope), its criteria, the linked ADRs, the guidelines and rules whose scope meets the ticket's, the project's test conventions and the current code.
 

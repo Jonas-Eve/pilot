@@ -130,6 +130,8 @@ class FakeGh:
             target["assignees"] = [{"login": a} for a in body["assignees"]]
         if "state" in body:
             target["state"] = body["state"]
+        if "body" in body:
+            target["body"] = body["body"]
         self.calls.append(("patch", number, body))
         if self.after_patch:
             self.after_patch(self)
@@ -675,8 +677,7 @@ class SnapshotModulesTests(unittest.TestCase):
         wfs = pilot.load_workflows()
         steps = doc["workflowSteps"]
         self.assertEqual(sorted(steps), sorted(wfs))
-        self.assertEqual([x["id"] for x in steps["express"]], [x["id"] for x in wfs["express"]["steps"]])  # the expanded steps: build's included
-        self.assertIn("build-implement", [x["id"] for x in steps["express"]])
+        self.assertEqual([x["id"] for x in steps["express"]], [x["id"] for x in wfs["express"]["steps"]])  # the expanded steps
         self.assertEqual(steps["plan"][2], {"id": "audit", "kind": "agent", "agents": ["architect", "techlead"], "title": "Auditor"})
         for rows in steps.values():
             for x in rows:
@@ -1647,16 +1648,13 @@ class WorkflowDataTests(unittest.TestCase):
                                        "persona", "plan", "proto", "report", "technical-frame", "user-flow"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
 
-    def test_express_includes_the_build_steps_it_runs_after_its_own(self):
+    def test_express_is_an_intake_that_ends_at_the_story_the_build_then_builds(self):
         wfs = pilot.load_workflows()
         express = [s["id"] for s in wfs["express"]["steps"]]
-        self.assertEqual(len(express), 22)
-        self.assertIn("build-implement", express)
-        self.assertNotIn("build-e2e", express)  # express runs no e2e
-        rule = next(s for s in wfs["express"]["steps"] if s["id"] == "build-validate")["on_fail"]
-        self.assertEqual(rule["to"], "build-implement")  # references follow the prefix
-        ask = next(s for s in wfs["express"]["steps"] if s["id"] == "build-ask")
-        self.assertIn("requested the express", ask["actor"])  # a patched field
+        self.assertEqual(express, ["start", "audit", "challenge", "write", "ask", "validate", "check", "judge", "gate", "lock", "end"])
+        self.assertFalse([i for i in express if i.startswith("build-")])  # the build is the build workflow, not steps of this one
+        self.assertEqual(pilot.workflow_contract(wfs, "express")["produces"], ["status:ready"])
+        self.assertEqual(next(s for s in wfs["express"]["steps"] if s["id"] == "check")["check"], "express.check")
 
     def test_the_contracts_compose_and_a_missing_producer_is_found(self):
         wfs = pilot.load_workflows()
@@ -1858,18 +1856,13 @@ class PoolTests(unittest.TestCase):
         m._run_write(5, c, r)
         self.assertEqual(m.reconcile()["runs_ended"], [5])  # the second call still reaches the run
 
-    def test_reconcile_ends_the_express_run_of_a_story_merged_by_hand(self):
+    def test_reconcile_ignores_a_run_issue_that_is_not_the_merged_tickets_build(self):
         m, gh = machine([issue(1, ["run:express"]), ticket(5, status="building")])
         m.run_start("express", 1)
-        c, r = m._run_comment(1)
-        r.update(step="final-gate", state="waiting-human", awaiting={"kind": "gate", "step": "final-gate"}, data={"ticket": 5})
-        m._run_write(1, c, r)
-        self.assertIn("needs-human", names(gh.store[1]))
         gh.closed = [{"number": 9, "merged_at": "2026-01-01T00:00:00Z", "body": "Ticket: #5"}]
         out = m.reconcile()
-        self.assertEqual(out["runs_ended"], [1])
-        self.assertEqual(m._run_comment(1)[1]["result"], "merged-by-hand")
-        self.assertNotIn("needs-human", names(gh.store[1]))
+        self.assertEqual((out["tickets"], out["runs_ended"]), ([5], []))
+        self.assertNotEqual(m._run_comment(1)[1]["state"], "done")
 
     def test_reconcile_reads_a_legacy_closing_keyword_but_pr_merge_does_not(self):
         for state in ("open", "closed"):
@@ -1891,15 +1884,6 @@ class PoolTests(unittest.TestCase):
         self.assertIn("status:reviewing", names(gh.store[5]))
         with self.assertRaises(pilot.Refused):
             m.ticket_merged(5)
-
-    def test_ticket_create_with_a_run_records_the_story_in_the_run(self):
-        m, gh = machine([issue(1, ["run:express"])])
-        m.run_start("express", 1)
-        out = m.ticket_create("story", "feature", "S", "b", "building", labels=["express"], run=1)
-        self.assertEqual(m._run_comment(1)[1]["data"]["ticket"], out["issue"])
-        with self.assertRaises(pilot.Refused):
-            m.ticket_create("story", "feature", "S", "b", "building", run=77)
-        self.assertEqual(len(gh.store), 2)  # refused before anything was created
 
     def test_the_final_gate_refuses_a_reject_without_a_remark(self):
         m, gh = machine([ticket(5, status="reviewing")])
@@ -2164,7 +2148,7 @@ class RunTests(unittest.TestCase):
 class AskDataTests(unittest.TestCase):
     """`ask`: the agent steps that may stop to ask a human, and the human-optional step that takes the question."""
 
-    ASKING = {("build", "implement"), ("need", "write"), ("plan", "write"), ("express", "write"), ("express", "build-implement"),
+    ASKING = {("build", "implement"), ("need", "write"), ("plan", "write"), ("express", "write"),
               ("proto", "build"), ("technical-frame", "implement"), ("design-system", "implement"), ("accept", "run-ai")}
 
     def test_the_agent_steps_that_may_ask_are_exactly_the_validated_list(self):
@@ -2176,7 +2160,7 @@ class AskDataTests(unittest.TestCase):
             ask = next(s for s in wfs[wid]["steps"] if s["id"] == step["ask"])
             self.assertEqual((step["kind"], ask["kind"], ask["open_if"]), ("agent", "human-optional", "blocked"))
         express = {s["id"]: s for s in wfs["express"]["steps"]}
-        self.assertEqual((express["build-implement"]["ask"], express["write"]["ask"]), ("build-ask", "ask"))  # an include follows its prefix
+        self.assertEqual(express["write"]["ask"], "ask")
 
     def test_every_blocked_step_is_named_by_an_ask_and_loops_back(self):
         for wid, wf in pilot.load_workflows().items():
@@ -2401,17 +2385,6 @@ class RunQuestionTests(unittest.TestCase):
         for result in ("ok", "ok", "skip"):
             m2.run_advance(n2, result)
         self.assertEqual(m2.run_advance(n2, "ok")["step"]["id"], "validate")  # write -> ask is skipped
-
-    def test_an_included_step_asks_its_own_prefixed_step(self):
-        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
-        n = m.run_start("express", 1)["run"]
-        # reach build-implement by data: jump the record there, then ask
-        cid, record = m._run_comment(n)
-        record["step"] = "build-implement"
-        m._run_write(n, cid, record)
-        out = m.run_advance(n, "blocked", question="Which one?")
-        self.assertEqual(out["step"]["id"], "build-ask")
-        self.assertEqual(m.run_answer(n, "that one")["step"]["id"], "build-implement")
 
     def test_each_asking_workflow_routes_the_question_and_the_answer(self):
         cases = (("plan", "write", "ask"), ("proto", "build", "ask"), ("technical-frame", "implement", "ask"),
@@ -3158,33 +3131,6 @@ class CrossSessionResumeTests(unittest.TestCase):
         s3.advance(n, ("ok", "record"))
         s3.ok("end", n, "--result", "ok")
 
-    # ---- f. express: an included, prefixed step -------------------------------------------------------------------
-    def test_an_express_build_question_returns_to_the_prefixed_producer_in_a_new_session(self):
-        s1 = self.session()
-        n = s1.ok("start", "express", "--issue", 3)["run"]
-        s1.advance(n, ("ok", "audit"), ("ok", "challenge"), ("skip", "write"), ("ok", "validate"), ("ok", "check"), ("ok", "judge"),
-                   ("ok", "gate"), ("ok", "lock"), ("ok", "build-implement"))
-        s1.ok("note", n, "--assumption", "- no feature flag | question: flag? | default: none")
-        self.drafted(s1)
-        out = s1.ok("advance", n, "--result", "blocked", "--question", "Which one?")
-        self.assertEqual(out["step"]["id"], "build-ask")
-        s1.ok("park", n)
-        before = s1.ok("show", n)
-        self.end(s1)
-        s2 = self.session()
-        answered = s2.ok("answer", n, "--text", "That one")
-        self.assertEqual(answered["step"]["id"], "build-implement")
-        self.end(s2)
-        s3 = self.session()
-        resumed = s3.ok("resume", n)
-        s3.ok("restore", n)
-        self.assertEqual((resumed["current"]["id"], resumed["current"]["answers"][0]["step"]), ("build-implement", "build-implement"))
-        self.kept(before, resumed)
-        s3.advance(n, ("ok", "build-validate"), ("ok", "build-check"), ("ok", "build-judge"), ("ok", "build-review"),
-                   ("ok", "build-decision"), ("ok", "build-pr-ci"), ("ok", "build-report"), ("ok", "build-final-gate"), ("ok", "build-merge"))
-        s3.ok("end", n, "--result", "ok")
-        self.assertEqual(s3.ok("show", n)["assumptions"], before["assumptions"])
-
     # ---- g. a step without `ask` ----------------------------------------------------------------------------------
     def test_a_step_without_ask_refuses_blocked_and_the_assumption_path_works_across_sessions(self):
         s1 = self.session()
@@ -3693,9 +3639,8 @@ class FinalGateTests(unittest.TestCase):
         return m, n
 
     def after_ci(self, labels=(), mode=None, workflow="build"):
-        prefix = "build-" if workflow == "express" else ""
-        m, n = self.at(prefix + "pr-ci", labels, workflow, mode)
-        return m, n, m.run_advance(n, "ok"), prefix
+        m, n = self.at("pr-ci", labels, workflow, mode)
+        return m, n, m.run_advance(n, "ok"), ""
 
     def test_the_gate_and_its_dossier_come_after_the_ci_by_default(self):
         m, n, out, p = self.after_ci()
@@ -3772,24 +3717,13 @@ class FinalGateTests(unittest.TestCase):
         out = m.run_resume(n)
         self.assertEqual((out["state"], out["step"]), ("running", "merge"))
 
-    def test_express_runs_the_same_gate_with_its_prefix(self):
-        m, n, out, p = self.after_ci(workflow="express")
-        self.assertEqual(out["step"]["id"], "build-report")
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-final-gate")
-        out = m.run_advance(n, "reject:review", note="pm: copy?")
-        self.assertEqual(out["step"]["id"], "build-extra-review")
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "build-report")
-        self.assertEqual(self.after_ci(["auto-merge"], workflow="express")[2]["step"]["id"], "build-merge")
-
-    def test_an_express_run_reads_the_labels_of_its_story_not_of_its_run_issue(self):
+    def test_the_gate_reads_the_labels_of_the_ticket_the_build_runs_on(self):
         pilot.config_set("gate.build", "features")
-        m, _ = machine([issue(1, ["status:reviewing", "level:story", "type:feature"]), issue(2, ["status:reviewing", "level:story", "type:tech"]), issue(99, ["run:express"])])
-        by_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 1}})
-        by_run = m._condition_problems("build.gate-required", 99, {"data": {}})
-        self.assertEqual(by_story, [])  # the story is a feature: the gate applies (and the tech story below is waived, so the labels are read)
-        self.assertEqual(by_run, [])  # the run issue is no ticket: nothing says to skip, the gate stays
-        tech_story = m._condition_problems("build.gate-required", 99, {"data": {"ticket": 2}})
-        self.assertEqual([p["code"] for p in tech_story], ["gate-not-required"])  # the story's own labels decide
+        m, _ = machine([issue(1, ["status:reviewing", "level:story", "type:feature"]), issue(2, ["status:reviewing", "level:story", "type:tech"])])
+        self.assertEqual(m._condition_problems("build.gate-required", 1, {"data": {}}), [])  # a feature: the gate applies
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 2, {"data": {}})], ["gate-not-required"])  # a tech story: waived
+        m, _ = machine([issue(3, ["status:reviewing", "level:story", "type:tech", "express"])])
+        self.assertEqual([p["code"] for p in m._condition_problems("build.gate-required", 3, {"data": {}})], ["gate-not-required"])  # an express story is a story like another
 
     def test_the_gate_stays_when_the_ticket_cannot_be_read_or_is_a_run_issue(self):
         pilot.config_set("gate.build", "features")
@@ -4012,6 +3946,18 @@ class TicketTests(unittest.TestCase):
         for level, status in (("task", "forming"), ("epic", "ready")):
             with self.assertRaises(pilot.Refused):
                 m.ticket_create(level, "tech", "x", "", status)
+
+    def test_a_tickets_scope_and_globs_are_stored_in_its_body_and_read_back(self):
+        m, gh = machine([ticket(1, status="planning", level="story")])
+        out = m.ticket_create("task", "tech", "x", "Entries: f", "ready", scope=["search", "export"], globs=["web/*", "api/x.py"])
+        body = gh.store[out["issue"]]["body"]
+        self.assertEqual(pilot_checks.ticket_scope(body), {"scope": ["search", "export"], "globs": ["web/*", "api/x.py"]})
+        self.assertTrue(body.startswith("Entries: f\n"))
+        self.assertEqual(pilot_checks.ticket_scope(gh.store[m.ticket_create("task", "tech", "y", "b", "ready")["issue"]]["body"]), {})
+        m.ticket_scope(out["issue"], ["search"], [])  # replaced, not appended
+        self.assertEqual(pilot_checks.ticket_scope(gh.store[out["issue"]]["body"]), {"scope": ["search"]})
+        self.assertEqual(gh.store[out["issue"]]["body"].count("Scope:"), 1)
+        self.assertEqual(gh.store[out["issue"]]["body"].count("Globs:"), 0)
 
     def test_a_merged_pr_moves_its_ticket_and_derives_the_parent(self):
         m, gh = machine([ticket(1, status="planned"), ticket(2, status="reviewing", level="task"), ticket(3, status="merged", level="task"),
@@ -4475,6 +4421,16 @@ class LegacyTicketTests(unittest.TestCase):
         _gh2.store[2]["labels"].append({"name": "legacy"})
         self.assertFalse(m2.derive(1)["changed"])  # only legacy children: its own status stays
 
+    def test_doctor_lists_an_express_run_left_at_a_step_the_workflow_no_longer_has(self):
+        m, gh = machine([issue(1, ["run:express"]), issue(2, ["run:express"])])
+        m.run_start("express", 1)
+        m.run_start("express", 2)
+        c, r = m._run_comment(2)
+        r["step"] = "build-implement"  # a run of version 9, left mid-build
+        m._run_write(2, c, r)
+        check = next(c for c in m.doctor(modules={})["checks"] if c["name"] == "express-runs-obsolete")
+        self.assertEqual((check["ok"], check["issues"]), (True, [2]))
+
     def test_doctor_lists_them_without_failing_and_sync_knows_the_label(self):
         m, gh = machine([issue(n, ["legacy"]) for n in range(1, 26)])
         got = m.doctor(modules={})
@@ -4682,7 +4638,7 @@ class DashboardRolesTests(unittest.TestCase):
         for wf_id, wf in pilot.load_workflows().items():
             for step in wf["steps"]:
                 for agent in step.get("agents") or []:
-                    role = "reviewer" if step["id"] in ("review", "build-review", "extra-review", "build-extra-review") else "validator" if step["kind"] == "validator" else "lead"
+                    role = "reviewer" if step["id"] in ("review", "extra-review") else "validator" if step["kind"] == "validator" else "lead"
                     roles = want.setdefault(agent["persona"], {}).setdefault(wf_id, [])
                     if role not in roles:
                         roles.append(role)
@@ -4723,6 +4679,15 @@ class JudgeTests(unittest.TestCase):
         rows[0][2]["answer"] = "maybe"
         codes = {p["code"] for p in pilot.judge_check(wfs, "build.judge", rows)["problems"]}
         self.assertEqual(codes, {"passes-disagree", "no-quote", "answer-not-yes-or-no"})
+
+    def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
+        wfs = pilot.load_workflows()
+        step = next(s for s in wfs["express"]["steps"] if s.get("judge") == "express.judge")
+        self.assertEqual(len(step["questions"]), 3)
+        self.assertIn("ADR", [i[0] for i in step["in"]])
+        self.assertIn("three", step["actor"])
+        row = [{"q": i, "answer": "yes", "quote": "x"} for i in range(3)]
+        self.assertTrue(pilot.judge_check(wfs, "express.judge", [row, row])["passed"])
 
     def test_a_question_that_applies_only_sometimes_may_stay_unanswered(self):
         wfs = pilot.load_workflows()
@@ -4773,7 +4738,7 @@ class ChecksTests(unittest.TestCase):
     def run_check(self, cid, **args):
         ctx = pilot_checks.Ctx({k: v for k, v in args.items()}, self.root)
         ctx.previous = lambda key, ref="origin/main": None
-        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] != "diff-from-supplied-paths"]  # the info note: the tests have no git base
+        return [p["code"] for p in pilot_checks.CHECKS[cid](ctx) if p["code"] not in ("diff-from-supplied-paths", "scope-not-stored")]  # the info notes: no git base, no ticket
 
     def test_the_claim_checks_accept_the_status_the_claim_just_set(self):
         """The skill claims before the run's first step: `plan.eligibility` and `build.claim` meet the ticket already `planning` / `building`."""
@@ -4833,6 +4798,9 @@ class ChecksTests(unittest.TestCase):
         self.write("p.json", plan)
         ok = dict(plan="p.json", entries=entries, adrs="architecture/adr/0001-x.md", orientation="none")
         self.assertEqual(self.run_check("plan.check", **ok), [])
+        self.write("p.json", {"tickets": [{**plan["tickets"][0], "scope": []}]})  # no Scope: stored, guideline checks off
+        self.assertEqual(self.run_check("plan.check", **ok), ["plan-scope-empty"])
+        self.write("p.json", plan)
         plan["tickets"].append({"id": "T2", "title": "b", "level": "task", "criteria": ["f#C1"], "scope": ["search"], "depends": ["T3"]})
         plan["tickets"].append({"id": "T3", "title": "c", "level": "task", "criteria": [], "scope": ["search"], "depends": ["T2"]})
         self.write("p.json", plan)
@@ -4934,7 +4902,7 @@ class ChecksTests(unittest.TestCase):
         good = {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True}
         self.write("r.json", {**good, **(results or {})})
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", **args}, self.root)
-        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
+        return [p for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] not in ("diff-from-supplied-paths", "scope-not-stored")]
 
     def test_build_check_runs_the_projects_test_and_rules_commands_itself(self):
         self.commands(test="echo boom >&2; exit 3", rules="exit 0")
@@ -5003,7 +4971,7 @@ class ChecksTests(unittest.TestCase):
         self.commands(rules="exit 0")
         ctx = pilot_checks.Ctx({"scope": "search"}, self.root)
         found = {p["code"]: p for p in pilot_checks.CHECKS["build.guidelines"](ctx)}
-        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge"])
+        self.assertEqual(sorted(found), ["guidelines-by-rule", "guidelines-to-judge", "scope-not-stored"])  # `scope` supplied, none stored
         self.assertEqual(found["guidelines-by-rule"]["statements"], ["layers#E1", "naming#E2"])
         self.assertEqual(found["guidelines-to-judge"]["statements"], [{"id": "naming#E1", "says": "names are plain"}])
         self.assertTrue(all(p["info"] for p in found.values()))
@@ -5017,6 +4985,50 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.build_codes(), [])  # without a scope, build.check asks nothing about guidelines
         self.commands(rules="exit 0")
         self.assertEqual(self.build_codes(scope="search"), [])
+
+    def test_the_express_lock_needs_a_ready_express_story_that_stores_its_scope(self):
+        def codes(labels, body):
+            ctx = pilot_checks.Ctx({"ticket": "7"}, self.root)
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in labels], "body": body}
+            return [p["code"] for p in pilot_checks.CHECKS["express.lock"](ctx)]
+        good = ["level:story", "status:ready", "express"]
+        self.assertEqual(codes(good, "Scope: search"), [])
+        self.assertEqual(codes(good, "Entries: f"), ["scope-not-stored"])
+        self.assertEqual(codes(["level:task", "status:forming"], "Scope: search"), ["not-a-story", "not-ready", "not-express"])
+        self.assertEqual(codes([], ""), ["ticket-unreadable"])
+        self.assertIn("express.lock", pilot_checks.NEEDS_GH)
+
+    def test_the_express_lock_needs_the_entry_to_list_the_story(self):
+        def codes(tickets):
+            self.write("e.md", f"---\npilot:\n  tickets: {tickets}\n---\n\n## Need\n")
+            ctx = pilot_checks.Ctx({"ticket": "7", "entry": "e.md"}, self.root)
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in ("level:story", "status:ready", "express")], "body": "Scope: search"}
+            return [p["code"] for p in pilot_checks.CHECKS["express.lock"](ctx)]
+        self.assertEqual(codes("[3, 7]"), [])
+        self.assertEqual(codes("[3, 17]"), ["ticket-not-in-entry"])
+        self.assertEqual(codes("[]"), ["ticket-not-in-entry"])
+
+    def test_the_build_reads_its_scope_from_the_ticket(self):
+        body = {"body": "Entries: f\nScope: search\nGlobs: web/*, t.js"}
+        self.guideline("naming", "search", [("no console log", "rule")])
+        self.guideline("other", "export", [("no console log", "rule")])
+        self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "diff_paths": ["web/a.js", "api/x.py"],
+                              "scope_globs": ["web/*", "api/*"]})  # the dev's list is wider than the ticket's
+
+        def found(ticket_body, **args):
+            ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref", "ticket": "7", **args}, self.root)
+            ctx.ticket = lambda n: {"body": ticket_body}
+            return [(p["code"], p.get("path") or p.get("missing")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "diff-from-supplied-paths"]
+        self.assertEqual(found(body["body"], scope="export"), [("guideline-rule-unconfigured", None), ("outside-scope", "api/x.py")])  # the ticket's terms and globs win
+        self.assertEqual(found("Entries: f"), [("scope-not-stored", ["scope", "globs"])])  # fallback on the dev's globs
+        self.assertEqual(found("Scope: search", scope="export"), [("scope-not-stored", ["globs"]), ("guideline-rule-unconfigured", None)])
+        ctx = pilot_checks.Ctx({"ticket": "7"}, self.root)
+        ctx.ticket = lambda n: body
+        self.assertEqual([p["statements"] for p in pilot_checks.CHECKS["build.guidelines"](ctx) if p["code"] == "guidelines-by-rule"], [["naming#E1"]])
+        ctx.ticket = lambda n: {"body": "none"}  # an old ticket: no raise, `scope-not-stored` and no guideline list
+        self.assertEqual([(p["code"], p["missing"]) for p in pilot_checks.CHECKS["build.guidelines"](ctx)], [("scope-not-stored", ["scope", "globs"])])
+        ctx.args["scope"] = "search"  # the runner's fallback is still honoured
+        self.assertEqual(sorted(p["code"] for p in pilot_checks.CHECKS["build.guidelines"](ctx)), ["guideline-rule-unconfigured", "guidelines-by-rule", "scope-not-stored"])
 
     def test_a_cited_test_exists_and_its_name_is_in_the_file(self):
         self.write("t.js", "test('keeps the filter', () => {})")
@@ -5052,11 +5064,11 @@ class ChecksTests(unittest.TestCase):
                               "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
         self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
-        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx)], [("outside-scope", "api/x.py")])
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py")])
         ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx)], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
         self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
         self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so
@@ -5106,19 +5118,73 @@ class ChecksTests(unittest.TestCase):
         self.write("rc.json", {**record, "results": [{"case": "K1", "result": "ok", "proof": "shot.png"}]})
         self.assertEqual(self.run_check("accept.dossier", record="rc.json", plan="pl.json"), [])
 
+    EXPRESS_ADR = "---\npilot:\n  status: provisional\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: use a filter | covers: f#C1 | reason: simplest\n"
+    EXPRESS_PLAN = {"tickets": [{"id": "T1", "title": "a", "level": "story", "type": "feature", "criteria": ["f#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]}
+
+    def express(self, entry="wiki/search/f.md", **extra):
+        args = dict(adr="architecture/adr/0001-x.md", plan="p.json", **extra)
+        if entry:
+            args["entry"] = entry
+        return self.run_check("express.check", **args)
+
+    def test_an_express_checks_its_need_and_its_technique_together(self):
+        prov = NEED.replace("status: proposed", "status: provisional")
+        self.write("wiki/search/f.md", prov)
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", self.EXPRESS_PLAN)
+        self.assertEqual(self.express(), [])
+        self.write("wiki/search/f.md", NEED)  # need side: not provisional
+        self.assertEqual(self.express(), ["not-provisional"])
+        self.write("wiki/search/f.md", prov)
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR.replace("provisional", "accepted"))  # technique side: the ADR is provisional
+        self.assertEqual(self.express(), ["adr-not-provisional"])
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR.replace("covers: f#C1", "covers: f#C9"))  # a decision covers no criterion of the entry
+        self.assertEqual(self.express(), ["criterion-without-decision"])
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "criteria": []}]})  # the ticket carries no criterion
+        self.assertEqual(self.express(), ["criterion-in-no-ticket"])
+        self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "level": "task"}, {**self.EXPRESS_PLAN["tickets"][0], "id": "T2", "criteria": []}]})
+        self.assertIn("not-one-story", self.express())
+        self.write("p.json", {"tickets": [{**self.EXPRESS_PLAN["tickets"][0], "scope": []}]})
+        self.assertEqual(self.express(), ["plan-scope-empty"])
+        self.write("p.json", {"tickets": [{k: v for k, v in {**self.EXPRESS_PLAN["tickets"][0]}.items() if k != "type"}]})
+        self.assertEqual(self.express(), ["plan-type-missing"])  # the story has no parent to inherit a type from
+
+    def test_an_express_adr_binds_the_guidelines_like_a_proposed_one(self):
+        self.write("wiki/search/f.md", NEED.replace("status: proposed", "status: provisional"))
+        self.write("architecture/guidelines/g.md", "---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: a\n\n## Statements\n- E1 | says: x | source: S1 | by: judgment\n")
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", self.EXPRESS_PLAN)
+        self.assertEqual(self.express(), ["guideline-without-decision"])
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR.rstrip("\n") + " | applies: g#E1\n")
+        self.assertEqual(self.express(), [])
+
+    def test_a_purely_technical_express_has_no_entry_its_adr_carries_the_criteria(self):
+        adr = ("---\npilot:\n  status: provisional\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: pin the driver | covers: 0001-x#C1 | reason: drift\n\n"
+               "## Why\n- W1 | text: the driver drifted\n\n## Criteria\n- C1 | then: the build uses the pinned driver | by: test | source: W1\n")
+        self.write("architecture/adr/0001-x.md", adr)
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "type": "tech", "criteria": ["0001-x#C1"], "scope": ["search"], "decisions": ["0001-x#D1"]}]})
+        self.assertEqual(self.express(entry=None), [])
+        self.write("architecture/adr/0001-x.md", adr.split("## Criteria")[0].replace("covers: 0001-x#C1", "covers: f#C1"))
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "criteria": [], "scope": ["search"], "decisions": ["0001-x#D1"]}]})
+        self.assertIn("nothing-to-verify", self.express(entry=None))  # no entry and no criterion: nothing to verify
+
     def test_an_express_may_not_touch_a_frame(self):
         self.write("wiki/search/f.md", NEED.replace("status: proposed", "status: provisional"))
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", self.EXPRESS_PLAN)
         self.write("ch.json", ["architecture/guidelines/x.md"])
-        codes = self.run_check("express.check", entry="wiki/search/f.md", changed_paths="ch.json")
-        self.assertEqual(codes, ["frame-modified"])
+        self.assertEqual(self.express(changed_paths="ch.json"), ["frame-modified"])
 
     def test_an_express_need_sentence_no_criterion_cites_is_a_failure(self):
         prov = NEED.replace("status: proposed", "status: provisional")
         two = prov.replace("## Criteria", "- S2 | text: the places come with their distance\n\n## Criteria", 1)
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", self.EXPRESS_PLAN)
         self.write("wiki/search/f.md", two)
-        self.assertEqual(self.run_check("express.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
-        self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
-        self.assertEqual(self.run_check("express.check", entry="wiki/search/g.md"), [])
+        self.assertEqual(self.express(), ["need-sentence-without-criterion"])
+        self.write("wiki/search/f.md", two.replace("source: S1", "source: S1, S2"))
+        self.assertEqual(self.express(), [])
 
     def test_a_frame_may_not_overlap_an_accepted_entry_without_replacing_it(self):
         text = ("---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: from the human\n\n## Statements\n- E1 | says: filters exist | source: S1 | by: judgment\n")

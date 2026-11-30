@@ -393,7 +393,7 @@ const STUB = (opts) => `
   { let pg = await open({ preload: [V6], role: 'produit' });
     await tab(pg, 'Travail');
     check('role Produit: the feature tickets only, the product tabs', (await pg.locator('#view > .list > .row .chip', { hasText: /^tech$/ }).count()) === 0 && (await pg.locator('#view > .list > .row .chip', { hasText: /^feature$/ }).count()) > 0 && JSON.stringify(await pg.$$eval('#tabs a', (a) => a.map((x) => x.textContent.replace(/ \(\d+\)$/, '')))) === JSON.stringify(['Travail', 'Prototypes', 'Design', 'Wiki']));
-    check('role Produit: the requests of a product role (need, report, express), not the technical one', (await pg.click('#ideaToggle'), JSON.stringify(await pg.$$eval('#kindSeg button', (b) => b.map((x) => x.textContent)))) === JSON.stringify(['Besoin produit', 'Signalement', 'Express']));
+    check('role Produit: the requests of a product role (need, report; express is for the technical role), not the technical one', (await pg.click('#ideaToggle'), JSON.stringify(await pg.$$eval('#kindSeg button', (b) => b.map((x) => x.textContent)))) === JSON.stringify(['Besoin produit', 'Signalement']));
     await pg.close();
     pg = await open({ preload: [V6], role: 'tech' });
     await tab(pg, 'Travail');

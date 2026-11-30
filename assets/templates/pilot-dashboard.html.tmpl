@@ -452,7 +452,7 @@ var EN={
 "Besoin : la demande devient des entrées de wiki aux critères observables, puis une story.":"Need: the request becomes wiki entries with observable criteria, then a story.",
 "Conception : le besoin technique devient des tickets prêts à construire.":"Plan: the technical need becomes tickets ready to build.",
 "Signalement : le comportement anormal est qualifié et envoyé au bon workflow.":"Report: the abnormal behavior is qualified and sent to the right workflow.",
-"Express : chemin court, documentation provisoire ; réservé aux comptes autorisés.":"Express: short path, provisional documentation; for authorized accounts only.",
+"Express : chemin court, documentation provisoire ; réservé au rôle technique, aux comptes autorisés.":"Express: short path, provisional documentation; for the technical role, authorized accounts only.",
 "Décrivez la demande, le besoin technique ou le comportement anormal.":"Describe the request, the technical need or the abnormal behavior.",
 "Lancer le besoin":"Start the need",
 "Prototypes terminés":"Finished prototypes",
@@ -561,7 +561,7 @@ var WFS=[
   ['plan','/pilot-plan',1,'Conception technique','Technical plan','Un epic ou une story prêt devient des ADR locaux et des tickets prêts à construire ; l’humain T décide à un seul gate.','A ready epic or story becomes local ADRs and tickets ready to build; human T decides at a single gate.'],
   ['build','/pilot-build',1,'Réalisation','Build','Tests d’abord, puis code ; validateur, contrôles et juge ; relecture du diff local ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet ou le ticket l’écarte).','Tests first, then code; validator, checks and judge; review of the local diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project or the ticket waives it).'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, qu’un ticket fusionné ou un parcours fait ce qui est décrit ; un ticket de correction par échec.','Verifies on the deployed main, by a human or an AI, that a merged ticket or a flow behaves as described; one correction ticket per failure.'],
-  ['express','/pilot-express',1,'Express','Express','Chemin court (correctif urgent, fonction cœur) : documentation provisoire, une story sans tâches, construite dans le même workflow.','Short path (hotfix, core feature): provisional documentation, one story without tasks, built in the same workflow.'],
+  ['express','/pilot-express',1,'Express','Express','Chemin court (correctif urgent, fonction cœur) : documentation provisoire (besoin et ADR), une story sans tâches prête à construire, puis le workflow de construction.','Short path (hotfix, core feature): provisional documentation (need and ADR), one story without tasks ready to build, then the build workflow.'],
   ['report','/pilot-report',1,'Signalement','Report','Un comportement anormal vu hors recette est qualifié et envoyé au bon workflow ; ne crée jamais de ticket de correction.','An abnormal behavior seen outside a recette is qualified and sent to the right workflow; never creates a correction ticket.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',0,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
@@ -1300,9 +1300,9 @@ var KINDS=[
   {key:'need',wf:'need',label:'Besoin produit',prefix:'/pilot-need ',hint:'Besoin : la demande devient des entrées de wiki aux critères observables, puis une story.'},
   {key:'plan',wf:'plan',label:'Besoin technique',prefix:'/pilot-plan ',hint:'Conception : le besoin technique devient des tickets prêts à construire.'},
   {key:'report',wf:'report',label:'Signalement',prefix:'/pilot-report ',hint:'Signalement : le comportement anormal est qualifié et envoyé au bon workflow.'},
-  {key:'express',wf:'express',label:'Express',prefix:'/pilot-express ',hint:'Express : chemin court, documentation provisoire ; réservé aux comptes autorisés.'}
+  {key:'express',wf:'express',label:'Express',prefix:'/pilot-express ',hint:'Express : chemin court, documentation provisoire ; réservé au rôle technique, aux comptes autorisés.'}
 ];
-var ROLE_KINDS={produit:['need','report','express'],tech:['plan','report','express']};
+var ROLE_KINDS={produit:['need','report'],tech:['plan','report','express']};
 function kindsNow(){var ok=ROLE_KINDS[S.role]; return KINDS.filter(function(k){return wfOn(k.wf)&&(!ok||ok.indexOf(k.key)>-1);});}
 function kindNow(){var ks=kindsNow(), key=S.ideaKind||(S.role==='tech'?'plan':'need');return ks.filter(function(k){return k.key===key;})[0]||ks[0]||KINDS[0];}
 function ideaText(){var el=document.getElementById('ideaText');return el?el.value.replace(/\s*\n\s*/g,' ').trim():'';}
@@ -1779,7 +1779,7 @@ var AGENTS=[
   ['designer','Designer','Comprend l’usage : design system, prototypes, personas ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes, personas; reviews an interface’s usage and accessibility.']
 ];
 /* persona -> workflow -> role (lead writes, validator checks the deliverable alone, reviewer reads the local diff): a copy of the workflow data, checked by test_pilot.py */
-var ROLES_IN={"architect":{"build":["reviewer"],"design-system":["validator"],"express":["lead","reviewer"],"functional-frame":["validator"],"need":["validator"],"plan":["lead"],"technical-frame":["lead"]},"designer":{"build":["reviewer"],"design-system":["lead"],"express":["reviewer"],"persona":["lead"],"proto":["lead"]},"dev":{"build":["lead"],"design-system":["lead"],"express":["lead"],"plan":["validator"],"technical-frame":["lead"]},"e2e":{"build":["lead"]},"pm":{"build":["reviewer"],"express":["lead","reviewer"],"functional-frame":["lead"],"need":["lead"],"persona":["validator"],"plan":["validator"],"proto":["validator"],"report":["lead"],"user-flow":["validator"]},"qa":{"accept":["lead"],"build":["reviewer"],"express":["reviewer"],"report":["lead"],"user-flow":["lead"]},"techlead":{"build":["validator","lead"],"design-system":["validator"],"express":["lead","validator"],"plan":["lead"],"technical-frame":["validator"]}};
+var ROLES_IN={"architect":{"build":["reviewer"],"design-system":["validator"],"express":["lead"],"functional-frame":["validator"],"need":["validator"],"plan":["lead"],"technical-frame":["lead"]},"designer":{"build":["reviewer"],"design-system":["lead"],"persona":["lead"],"proto":["lead"]},"dev":{"build":["lead"],"design-system":["lead"],"plan":["validator"],"technical-frame":["lead"]},"e2e":{"build":["lead"]},"pm":{"build":["reviewer"],"express":["lead"],"functional-frame":["lead"],"need":["lead"],"persona":["validator"],"plan":["validator"],"proto":["validator"],"report":["lead"],"user-flow":["validator"]},"qa":{"accept":["lead"],"build":["reviewer"],"report":["lead"],"user-flow":["lead"]},"techlead":{"build":["validator","lead"],"design-system":["validator"],"express":["lead","validator"],"plan":["lead"],"technical-frame":["validator"]}};
 var ROLE_WORD={lead:['rédige','leads'],validator:['valide','validates'],reviewer:['relit','reviews']};
 function L(fr,en){return LANG==='fr'?fr:en;}
 function agentIn(key){var d=ROLES_IN[key]||{};return Object.keys(d).filter(wfOn).map(function(wf){return wf+' ('+d[wf].map(function(r){return L(ROLE_WORD[r][0],ROLE_WORD[r][1]);}).join(', ')+')';}).join(' · ');}
@@ -1814,7 +1814,7 @@ function vHowPrinciples(){
     wfOn('build')?[L('construire un ticket prêt','build a ready ticket'),code('/pilot-build [n°]'),'tech']:null,
     wfOn('accept')?[L('vérifier un ticket fusionné ou un parcours','verify a merged ticket or a flow'),code('/pilot-accept <n° | parcours>'),'produit']:null,
     wfOn('report')?[L('signaler un comportement anormal','report an abnormal behavior'),code('/pilot-report')]:null,
-    wfOn('express')?[L('aller vite (correctif urgent, fonction cœur)','go fast (hotfix, core feature)'),code('/pilot-express "…"')]:null,
+    wfOn('express')?[L('aller vite (correctif urgent, fonction cœur)','go fast (hotfix, core feature)'),code('/pilot-express "…"'),'tech']:null,
     mv('proto')?[L('tester une fonction avec un prototype','try a feature with a prototype'),code('/pilot-proto')]:null,
     mv('wiki')||mv('architecture')?[L('savoir ce que fait le produit ou pourquoi','know what the product does or why'),code([mv('wiki')?'/pilot-wiki':null,mv('architecture')?'/pilot-architecture':null].filter(Boolean).join(' · '))]:null,
     mv('wiki')?[L('créer ou changer une entrée du cadre fonctionnel (vision, vocabulaire, règles communes)','create or change a functional frame entry (vision, vocabulary, common rules)'),code('/pilot-functional-frame "…"')]:null,

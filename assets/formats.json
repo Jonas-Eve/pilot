@@ -334,6 +334,12 @@
           "type": "string"
          }
         },
+        "globs": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
         "reads": {
          "type": "array",
          "items": {

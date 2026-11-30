@@ -215,7 +215,7 @@
    "out": [
     [
      "REPORT",
-     "Tests, frame rules and, when configured, mutation testing and changed-line coverage green, run by the script itself from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured) before any PR, a statement verified by rules with no `commands.rules` reported (`guideline-rule-unconfigured`), diff within the ticket's declared scope (computed by the check from git against `--arg base=origin/main`, never from the dev's list; the dev's `diff_paths` is a fallback only when git cannot answer), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
+     "Tests, frame rules and, when configured, mutation testing and changed-line coverage green, run by the script itself from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured) before any PR, a statement verified by rules with no `commands.rules` reported (`guideline-rule-unconfigured`), diff within the globs stored in the ticket (`--arg ticket=N`; the dev's `scope_globs` only for a ticket that stores no globs), computed by the check from git against `--arg base=origin/main`, never from the dev's list; the dev's `diff_paths` is a fallback only when git cannot answer), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
     ],
     [
      "TICKET",
@@ -324,7 +324,7 @@
     ],
     [
      "GUIDELINES TO JUDGE",
-     "The statements `guidelines-to-judge` of `pilot.py check build.guidelines --arg scope=<ticket scope>` (marked judgment): the architect answers \"is statement E<n> respected?\" for exactly these. Those verified by a rule are not asked"
+     "The statements `guidelines-to-judge` of `pilot.py check build.guidelines --arg ticket=<issue>` (marked judgment; `--arg scope=<terms>` as the fallback for a ticket reporting `scope-not-stored`): the architect answers \"is statement E<n> respected?\" for exactly these. Those verified by a rule are not asked"
     ],
     [
      "TEXT",

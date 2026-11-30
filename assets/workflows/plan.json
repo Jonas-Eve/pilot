@@ -207,7 +207,7 @@
     ],
     [
      "TICKET",
-     "Proposed split: each story as is, or split into tasks only if necessary. For each ticket: criteria, linked decisions, dependencies, scope"
+     "Proposed split: each story as is, or split into tasks only if necessary. For each ticket: criteria, linked decisions, dependencies, scope, optional path globs"
     ],
     [
      "TEXT",
@@ -440,7 +440,7 @@
     ],
     [
      "TICKET",
-     "An unsplit story is built as is. Otherwise its tasks, thin sub-issues: criteria, decisions, dependencies, scope"
+     "An unsplit story is built as is. Otherwise its tasks, thin sub-issues: criteria, decisions, dependencies, scope (terms and path globs, stored in the body)"
     ],
     [
      "TICKET",

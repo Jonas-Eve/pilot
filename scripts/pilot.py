@@ -10,7 +10,7 @@
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE                    # validates a judge's answers
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py ticket  create|close-forming|drop|merged     # ticket creation, the two human closings, `merged` by hand
+  pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
@@ -142,31 +142,11 @@ def pattern_steps(definition, wid, params, patch, problems):
 
 
 def expand(raw, wid, patterns=None):
-    """A workflow as the runner sees it. Its own `steps` have their `include` entries replaced by the steps of the workflow they
-    name (prefixed ids, patched fields). With a `pattern`, those steps are added to the pattern's, each run after its `after` step
+    """A workflow as the runner sees it. With a `pattern`, its own `steps` are added to the pattern's, each run after its `after` step
     (default: after the one before it, the first at the end). `pattern`, `params` and `patch` are consumed (the pattern's name stays as `built_on`); errors go in `_problems`."""
-    wf, own, problems = copy.deepcopy(raw[wid]), [], []
+    wf, problems = copy.deepcopy(raw[wid]), []
     pattern, params, patch = wf.pop("pattern", None), wf.pop("params", {}), wf.pop("patch", {})
-    for step in wf["steps"]:
-        if "include" not in step:
-            own.append(step)
-            continue
-        source = raw[step["include"]]["steps"]
-        wanted = step.get("ids") or [s["id"] for s in source]
-        prefix, changes = step.get("prefix", ""), step.get("patch", {})
-        for s in (copy.deepcopy(s) for s in source if s["id"] in wanted):
-            patched(s, changes.get(s["id"], {}))
-            old = s["id"]
-            s["id"] = prefix + old
-            for key in ("loop_to", "alt_of", "ask"):
-                if s.get(key) in wanted:
-                    s[key] = prefix + s[key]
-            if s.get("on_fail", {}).get("to") in wanted:
-                s["on_fail"]["to"] = prefix + s["on_fail"]["to"]
-            for rej in s.get("on_reject", []):
-                if rej["to"] in wanted:
-                    rej["to"] = prefix + rej["to"]
-            own.append(s)
+    own = wf["steps"]
     steps = own
     if pattern is not None:
         definition = (patterns or {}).get(pattern)
@@ -401,6 +381,10 @@ PRIORITY = {"priority:P0": 0, "priority:P1": 1, "priority:P2": 2}
 NO_PRIORITY = 9
 FLAGS = ("on-hold",)
 LEGACY_HINT = "handled by hand; remove the `legacy` label to bring it back"
+def split_csv(text):
+    return [x.strip() for x in text.split(",") if x.strip()]
+
+
 DEPENDS_RE = re.compile(r"Depends on #(\d+)")
 BLOCKS_RE = re.compile(r"Blocks #(\d+)")
 PROTO_MAX_BYTES = 1_000_000   # one mockup, all parts together
@@ -1128,6 +1112,18 @@ class Machine:
                       f"{len(closing)} open PRs still carry a `Closes #N` line (does not fail): " + ", ".join(f"#{n}" for n in closing[:20])
                       + "; GitHub would close the ticket at the merge, before `pr merge` marks it `merged`: edit each body to `Ticket: #N`")
                 checks[-1].update(count=len(closing), prs=closing[:20])
+                stale = []
+                for i in self.gh.issues_with_label("run:express"):  # an express run left mid-build by a version before 10 names a step the workflow no longer has
+                    try:
+                        step = self._run_comment(i["number"])[1].get("step")
+                    except (Refused, ValueError):
+                        continue
+                    if step not in {x["id"] for x in self.wfs["express"]["steps"]}:
+                        stale.append(i["number"])
+                check("express-runs-obsolete", True, "none" if not stale else
+                      f"{len(stale)} open `run:express` issues stand at a step the express workflow no longer has (does not fail): "
+                      + ", ".join(f"#{n}" for n in stale[:20]) + "; end each with `pilot.py run end <n> --result abandoned` and, if its story exists, continue it with `/pilot-build`")
+                checks[-1].update(count=len(stale), issues=stale[:20])
                 outside = self.unticketed_merges(info.get("default_branch"))
                 check("unticketed-merges", True, "none" if not outside else
                       f"{len(outside)} of the last {UNTICKETED_LIMIT} merged PRs with no `Ticket: #N` line change more than documentation (does not fail): "
@@ -1584,8 +1580,7 @@ class Machine:
         fn = pilot_checks.CONDITIONS.get(condition)
         if fn is None:
             return []
-        ticket = (record.get("data") or {}).get("ticket") or number  # an express run's story is not its run issue
-        ctx = pilot_checks.Ctx({"ticket": str(ticket)}, ".", record.get("data"), self)
+        ctx = pilot_checks.Ctx({"ticket": str(number)}, ".", record.get("data"), self)
         return [p for p in fn(ctx) if not p.get("info")]
 
     def _wait_condition(self, step, number, record):
@@ -2061,12 +2056,10 @@ class Machine:
         return {"ok": True, "run": number, "result": result, "event": self._run_event(number, record, "end")}
 
     # ---- tickets: the two human closings, and the statuses derived from the children --------------------------
-    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=(), run=None):
+    def ticket_create(self, level, kind, title, body, status, parent=None, priority=None, labels=(), scope=(), globs=()):
         """Create an epic, story or task as a GitHub issue (a story points to its entries in its body; nothing is copied), under `parent`
-        as a native sub-issue. The status must exist for the level. With `run`, the new ticket is recorded as that run's `data.ticket`
-        (an express run's story: the coded conditions of the build steps read it)."""
-        if run is not None:
-            self._run_comment(run)  # refused (`no-run`) before anything is created
+        as a native sub-issue. The status must exist for the level. `scope` (vocabulary terms) and `globs` (paths the build may change) are stored
+        in the body as `Scope:` / `Globs:` lines (`pilot_checks.scope_lines`): the build reads its scope from them."""
         if kind is None and parent:  # a task defaults to its parent's type
             raw_parent = self.gh.get_issue(parent)
             kind = next((l[5:] for l in sorted(normalize(raw_parent)["labels"]) if l in ("type:feature", "type:tech")), None) if raw_parent else None
@@ -2075,14 +2068,21 @@ class Machine:
         if status not in LEVEL_STATUSES[level]:
             raise Refused({"ok": False, "reason": "status-not-for-level", "level": level, "allowed": list(LEVEL_STATUSES[level])})
         names = [f"level:{level}", f"type:{kind}", f"status:{status}", *labels] + ([f"priority:{priority}"] if priority else [])
+        body = "\n".join(x for x in (body, pilot_checks.scope_lines(scope, globs)) if x)
         made = self.gh.create_issue(title, body, names, [])
         if parent:
             self.gh.add_sub_issue(parent, made["id"])
         issue = normalize(made)
-        if run is not None:
-            self.run_note(run, data={"ticket": issue["number"]})
-        return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created"),
-                **({"run": run} if run is not None else {})}
+        return {"ok": True, "issue": issue["number"], "labels": sorted(issue["labels"]), "event": self._event(issue, "created")}
+
+    def ticket_scope(self, number, scope, globs):
+        """Store a scope and globs in an existing ticket's body (the lines `ticket create` writes), replacing the ones it already holds: an unsplit story at planning."""
+        raw = self.gh.get_issue(number)
+        if raw is None:
+            raise Refused({"ok": False, "reason": "not-found", "issue": number})
+        kept = pilot_checks.SCOPE_LINE_RE.sub("", raw.get("body") or "").rstrip()
+        self.gh.patch_issue(number, {"body": "\n".join(x for x in (kept, pilot_checks.scope_lines(scope, globs)) if x)})
+        return {"ok": True, "issue": number, "scope": list(scope), "globs": list(globs)}
 
     def ticket_merged(self, number):
         """A ticket whose PR merged: `merged` and unassigned (the Recette takes unassigned tickets only), a ticket still `building` or `reviewing`,
@@ -2191,8 +2191,7 @@ class Machine:
     def reconcile(self):
         """A PR merged by hand on GitHub: every ticket in `building` or `reviewing` that the body (`Ticket: #N`) of a recently closed, merged PR names
         (or a legacy `Closes|Fixes|Resolves #N`, here only) is marked `merged` (the last 200 closed PRs). One GitHub closed at the merge (a leftover `Closes #N`), whether still `building`/`reviewing`
-        or already `merged`, is reopened: it stays open until its Recette. A ticket's open build run, and an open run issue whose `data.ticket`
-        is that ticket (an express run), are ended `merged-by-hand` (`runs_ended`; `runs_open` when a question blocks it). Idempotent."""
+        or already `merged`, is reopened: it stays open until its Recette. A ticket's open build run is ended `merged-by-hand` (`runs_ended`; `runs_open` when a question blocks it). Idempotent."""
         open_now = {normalize(r)["number"] for r in self.gh.open_issues()
                     if status_of(normalize(r)["labels"]) in ("status:building", "status:reviewing")}
         shut = {r["number"] for label in ("status:building", "status:reviewing", "status:merged") for r in self.gh.closed_with_label(label)}
@@ -2201,19 +2200,12 @@ class Machine:
         merged_open = {normalize(r)["number"] for r in self.gh.open_issues() if status_of(normalize(r)["labels"]) == "status:merged"}
         reconciled = set(out["tickets"]) | (named & merged_open)  # a run left open by a question is retried at the next call
         ended, still_open = [], []
-        runs = [(n, "build") for n in sorted(reconciled)]
-        for raw in self.gh.open_issues():
-            t = normalize(raw)
-            if t["number"] not in reconciled and any(l.startswith("run:") for l in t["labels"]):
-                runs.append((t["number"], None))
-        for number, only in runs:
+        for number in sorted(reconciled):
             try:
                 _cid, record = self._run_comment(number)
             except Refused:
                 continue
-            if record["state"] == "done" or (only and record["workflow"] != only):
-                continue
-            if not only and (record.get("data") or {}).get("ticket") not in reconciled:
+            if record["state"] == "done" or record["workflow"] != "build":
                 continue
             try:
                 out["events"].append(self.run_end(number, "merged-by-hand")["event"])
@@ -3618,7 +3610,12 @@ def build_parser():
     w.add_argument("--parent", type=int)
     w.add_argument("--priority", choices=["P0", "P1", "P2"])
     w.add_argument("--label", action="append", default=[], help="express, fix, gap, auto-merge")
-    w.add_argument("--run", type=int, help="record the new ticket as this run's `data.ticket` (the express's story)")
+    w.add_argument("--scope", default="", help="csv of the ticket's scope terms, stored in the body for the build")
+    w.add_argument("--globs", default="", help="csv of the path globs the build may change, stored in the body")
+    w = ts.add_parser("scope", parents=[common], help="store a scope and globs in an existing ticket's body")
+    w.add_argument("issue", type=int)
+    w.add_argument("--scope", default="")
+    w.add_argument("--globs", default="")
     for name in ("close-forming", "drop", "merged"):
         w = ts.add_parser(name, parents=[common])
         w.add_argument("issue", type=int)
@@ -4016,7 +4013,10 @@ def run(args, gh):
         return machine.set(args.issue, args.status, assign, args.add, args.remove, args.close, args.pr)
     if args.cmd == "ticket":
         if args.ticket_cmd == "create":
-            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label, args.run)
+            return machine.ticket_create(args.level, args.kind, args.title, args.body, args.status, args.parent, args.priority, args.label,
+                                         split_csv(args.scope), split_csv(args.globs))
+        if args.ticket_cmd == "scope":
+            return machine.ticket_scope(args.issue, split_csv(args.scope), split_csv(args.globs))
         if args.ticket_cmd == "merged":
             return machine.ticket_merged(args.issue)
         return machine.ticket_close_forming(args.issue, drop=args.ticket_cmd == "drop")
