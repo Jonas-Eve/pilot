@@ -1692,11 +1692,13 @@ class Machine:
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
 
-    def run_advance(self, number, result, note=None, question=None):
+    def run_advance(self, number, result, note=None, question=None, problems=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
-        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here."""
+        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here.
+        `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
+        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated."""
         cid, record = self._run_comment(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
@@ -1750,6 +1752,7 @@ class Machine:
                 raise Refused({"ok": False, "reason": "no-loop", "step": cur["id"]})
             target = jump(cur["loop_to"])
         elif result == "fail":
+            kept = trim_problems(problems)
             rule = cur.get("on_fail")
             if not rule:
                 raise Refused({"ok": False, "reason": "no-on-fail", "step": cur["id"]})
@@ -1759,12 +1762,12 @@ class Machine:
                 target = jump(rule["to"])
             elif rule.get("then") == "gate":
                 target = next((i for i in range(index + 1, len(steps)) if steps[i]["kind"] == "human-gate"), None)
-                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
                 if target is None:
                     record["state"] = "waiting-human"
             else:
                 record["state"] = "waiting-human"
-                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
         elif result.startswith("reject:"):
             label = result.split(":", 1)[1]
             rule = next((r for r in cur.get("on_reject", []) if r["label"] == label), None)
@@ -1833,7 +1836,7 @@ class Machine:
         if want and was["kind"] == "escalation":
             e = record["data"].get("escalated") or {}
             comment = (f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
-                       f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                       f"beyond its loops.\n\n" + "".join(f"- {p}\n" for p in e.get("problems") or []) + f"\nA human decides in a session: `--resume {number}` of the workflow shows it "
                        f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
         elif want and was["kind"] == "question":
             q = record["question"]
@@ -2473,6 +2476,11 @@ def dump_frontmatter(data):
         else:
             out.append(f"{key}: {_y_value(value)}")
     return "\n".join(out) + "\n"
+
+
+def trim_problems(problems, most=5, width=120):
+    """The last problems an escalation shows the human: at most `most`, each cut to `width` characters."""
+    return [p if len(p) <= width else p[:width - 1] + "…" for p in (str(x).strip() for x in (problems or [])) if p][:most]
 
 
 class Bundle:
@@ -3584,6 +3592,7 @@ def build_parser():
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
     w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
+    w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
     w.add_argument("issue", type=int)
     w.add_argument("--text", required=True)
@@ -3881,7 +3890,7 @@ def run_runs(args, gh):
     if cmd == "note":
         return machine.run_note(args.issue, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
-        return machine.run_advance(args.issue, args.result, args.note, args.question)
+        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem)
     if cmd == "answer":
         return machine.run_answer(args.issue, args.text)
     if cmd == "park":

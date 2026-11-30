@@ -3832,6 +3832,24 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertNotIn("needs-human", names(gh.store[1]))
         self.assertEqual(m.run_resume(n)["state"], "running")
 
+    def test_an_escalation_keeps_the_last_problems_truncated_and_shows_them_where_the_human_looks(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        for _ in range(2):
+            m.run_advance(n, "ok")
+            m.run_advance(n, "fail", problems=["old-problem: earlier"])
+        m.run_advance(n, "ok")
+        long = "missing-test: " + "x" * 300
+        out = m.run_advance(n, "fail", problems=[long] + ["p%d: m" % i for i in range(8)])
+        problems = out["waiting"]["problems"]
+        self.assertEqual((len(problems), len(problems[0]), problems[1]), (5, 120, "p0: m"))  # the last failure's, capped and cut
+        self.assertEqual(out["waiting"]["failures"], 3)
+        self.assertEqual(out["loops"], {"validate": 2})  # retries spent: the escalating failure is the third, not a retry
+        shown = m.run_resume(n)["ask_human"]["failures"]
+        self.assertEqual((shown["failures"], shown["problems"]), (3, problems))
+        self.assertTrue(any("p0: m" in text for _n, text in gh.posted if "pilot:run" not in text))  # the needs-human mirror comment
+
     def test_the_failure_rule_names_gate_or_wait_only(self):
         wfs = pilot.load_workflows()
         wfs["build"]["steps"][3]["on_fail"]["then"] = "ask"
