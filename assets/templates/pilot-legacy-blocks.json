@@ -1,0 +1,32 @@
+{
+ "ARCHITECTURE": {
+  "claude": [
+   "Architecture: `architecture/` (see the `architecture` module above). `/pilot-architecture` turns it on: `--bootstrap` documents what the project already has, `--scaffold` creates apps.",
+   "Architecture — the apps, their technical guidelines and the decisions behind them: `architecture/` when the `architecture` module is enabled (`.pilot/state.json`); read it as `.pilot/pilot-link-knowledge.md` says. `/pilot-architecture` turns the module on (`--bootstrap` from what the project already has, `--scaffold` for new apps).",
+   "_Architecture not yet defined — run `/pilot-init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._",
+   "_Architecture not yet defined — run `/pilot:init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._",
+   "_Architecture not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._"
+  ],
+  "readme": [
+   "The apps, their technical guidelines and the decisions behind them live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-architecture`; `--bootstrap` documents the apps that already exist, `--scaffold` creates new ones).",
+   "_Not yet defined — run `/pilot-init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
+   "_Not yet defined — run `/pilot:init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
+   "_Not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._"
+  ]
+ },
+ "COMMANDS": {
+  "claude": [
+   "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, once the module is on.",
+   "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, when the `architecture` module is enabled.",
+   "_Not yet defined — run `/pilot-init-archi` to generate the per-app dev/test/build commands for this section._",
+   "_Not yet defined — run `/pilot:init-archi` to generate the per-app dev/test/build commands for this section._",
+   "_Not yet defined — run `/init-archi` to generate the per-app dev/test/build commands for this section._"
+  ],
+  "readme": [
+   "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled.",
+   "_Not yet defined — run `/pilot-init-archi` to generate per-app setup/dev/test commands._",
+   "_Not yet defined — run `/pilot:init-archi` to generate per-app setup/dev/test commands._",
+   "_Not yet defined — run `/init-archi` to generate per-app setup/dev/test commands._"
+  ]
+ }
+}

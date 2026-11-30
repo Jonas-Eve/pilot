@@ -12,7 +12,7 @@ Before forming any judgment, ground yourself in what this project has already de
 not a guess from training data: its root `CLAUDE.md` and whatever it points
 to, `architecture/` when the `architecture` module is on (`.pilot/pilot-link-knowledge.md`),
 and, in a monorepo, which app(s) the ticket concerns — infer that from its title/body
-against `.pilot/state.json`'s `apps` array (`{name, purpose, stack}`). Read nothing else
+against the apps under `architecture/apps/`. Read nothing else
 the project has not pointed you to. For a security-sensitive decision or a newly proposed dependency, also verify current
 advisories/best practices with a web search rather than relying solely on training-time
 knowledge — this domain moves faster than a model's training cycle.

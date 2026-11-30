@@ -20,9 +20,11 @@
   pilot.py snapshot [--out FILE]                        # every open ticket as the dashboard's snapshot document
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
-  pilot.py proto-pack | flow doc                        # prototype bundle; a user flow run's document
+  pilot.py proto-pack                                   # the prototype bundle
+  pilot.py flow    doc                                  # a user flow run's document
   pilot.py wiki    index|search|describe|reindex|show|status|lint|snapshot|add|set|remove|coverage|migrate  # the wiki (wiki/, an OKF bundle)
   pilot.py arch    index|search|describe|next-number|inventory|reindex|show|lint|snapshot|add|set|remove|supersede  # architecture/
+  pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a project on any older version to this one (`/pilot-update` step 1)
 
 Every command takes `--repo owner/repo` (default: the git remote of the current directory) and
 prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
@@ -52,6 +54,29 @@ import tempfile
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+BOOTSTRAP_COMMAND = ('PILOT_SRC=$(mktemp -d) && git clone https://github.com/Jonas-Eve/pilot "$PILOT_SRC" && '
+                     'python3 "$PILOT_SRC/scripts/pilot.py" bootstrap --project . --dry-run')
+
+
+def missing_companions():
+    """What this file needs next to it (`pilot_checks.py`, `formats.json`, `workflows/`) and does not find: an old `/pilot-update` copied `pilot.py` alone."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    found = {"pilot_checks.py": os.path.isfile(os.path.join(here, "pilot_checks.py")),
+             "formats.json": any(os.path.isfile(os.path.join(here, *p, "formats.json")) for p in ((), (os.pardir, "assets"))),
+             "workflows/": any(os.path.isdir(os.path.join(here, *p, "workflows")) for p in ((), (os.pardir, "assets")))}
+    return [name for name, ok in found.items() if not ok]
+
+
+def refuse_companions():
+    print(json.dumps({"ok": False, "reason": "companions-missing", "missing": missing_companions(),
+                      "hint": "this .pilot/pilot.py is newer than the rest of .pilot/ (an old /pilot-update copied it alone): from the project root, run the "
+                              "bootstrap from a clone of PILOT, review its dry run, then run it again without --dry-run",
+                      "command": BOOTSTRAP_COMMAND}, ensure_ascii=False))
+    return 1
+
+
+if missing_companions() and __name__ == "__main__":
+    sys.exit(refuse_companions())
 import pilot_checks  # noqa: E402  (the code checks and the formats, shipped next to this file)
 
 # The model (assets/docs/pilot-process.md §2): levels, statuses per level, flags, and what no workflow does by itself.
@@ -2272,7 +2297,7 @@ class Machine:
         """Move the open tickets of a v5 project to the v6 labels: statuses (`STATUS_MIGRATION`), `type:bug`/`type:e2e`, an epic with no
         status to `planned`. A prototype ticket, or any label with no equivalent, is only reported; a `workflow:*` label on an open ticket is
         listed under `obsolete` and removed by `apply` (the one removal beyond the mapping); a repo label that no longer exists in `LABELS` is
-        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention. A ticket with an unmapped label or any attention is listed under `legacy`;
+        listed in `obsolete_repo_labels` and never deleted. A `needs-human` with no run record is a `flag-legacy` attention, a ticket moved to `reviewing` a `reviewing-no-run` one (no `legacy`: `reconcile` marks it `merged`), a `type:e2e` one an `e2e-superseded` one. A ticket with an unmapped label or any attention is listed under `legacy`;
         `apply` adds the `legacy` label to it (a human handles it by hand). Dry run unless `apply`."""
         changes, unmapped, attention, obsolete, legacy = [], [], [], [], []
         for raw in self.gh.open_issues():
@@ -2330,7 +2355,14 @@ class Machine:
                     attention.append({"issue": raw["number"], "code": "no-reclaim",
                                       "do": "`reviewing` is reclaimed by no workflow: rebuild it with "
                                             f"`pilot.py set {raw['number']} --status ready --unassign`, or leave it until its PR merges"})
-            reasons = (["unmapped"] if stuck else []) + [a["code"] for a in attention[first_attention:] if a["code"] != "merged-assigned"]  # --apply fixes that one itself
+                elif "status:reviewing" in add and "status:reviewing" not in labels:  # v5 review states: no build run, so nothing resumes it
+                    attention.append({"issue": raw["number"], "code": "reviewing-no-run",
+                                      "do": "no run record: no workflow picks a `reviewing` ticket up; `pilot.py reconcile` marks it `merged` once its PR is merged, "
+                                            f"or rebuild it with `pilot.py set {raw['number']} --status ready --unassign`"})
+            if "type:e2e" in labels:
+                attention.append({"issue": raw["number"], "code": "e2e-superseded",
+                                  "do": "the build writes its own e2e tests: close this ticket (`gh issue close`), or remove `legacy` to build it anyway"})
+            reasons = (["unmapped"] if stuck else []) + [a["code"] for a in attention[first_attention:] if a["code"] not in ("merged-assigned", "reviewing-no-run")]  # --apply fixes the first itself; `reconcile` picks up the second
             if reasons:
                 legacy.append({"issue": raw["number"], "reasons": reasons})
         if apply:
@@ -3705,6 +3737,10 @@ def build_parser():
     p.add_argument("action", choices=["sync", "migrate"])
     p.add_argument("--apply", action="store_true", help="migrate: write the changes (default: a dry run)")
     p.add_argument("--dry-run", action="store_true", help="sync: list the labels it would create and update, write nothing")
+    p = sub.add_parser("bootstrap", help="from a clone of PILOT: move a project on any older version to this one (files, state, blocks, labels, tickets)")
+    p.add_argument("--project", required=True, help="the project's root directory")
+    p.add_argument("--dry-run", action="store_true", help="list what it would do, write nothing")
+    p.add_argument("--force", action="store_true", help="overwrite or delete PILOT-owned files even when the project edited them or the history cannot tell")
     p = sub.add_parser("check", help="run one code check of a workflow step")
     p.add_argument("id")
     p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="what the check reads (paths, JSON files, ids)")
@@ -3968,7 +4004,7 @@ def needs_github(args):
         return True
     if args.cmd == "check":
         return args.id in pilot_checks.NEEDS_GH
-    if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config"):
+    if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config", "bootstrap"):
         return False
     if args.cmd == "arch":
         return False
@@ -4054,6 +4090,16 @@ def run(args, gh):
         return config_set(args.key, args.value)
     if args.cmd == "module":
         return run_module(args)
+    if args.cmd == "bootstrap":
+        try:
+            import pilot_bootstrap
+        except ModuleNotFoundError:
+            raise Refused({"ok": False, "reason": "run-from-clone", "hint": "bootstrap runs from a clone of PILOT, not from a project's .pilot/",
+                           "command": BOOTSTRAP_COMMAND})
+        try:
+            return pilot_bootstrap.bootstrap(args.project, args.dry_run, args.force, args.repo, STATE_KEYS + CONFIG_KEYS)
+        except pilot_bootstrap.Refusal as refusal:
+            raise Refused(refusal.payload)
     if args.cmd == "contract":
         return run_contract(args)
     if args.cmd == "flow":
@@ -4129,6 +4175,8 @@ def run(args, gh):
 
 
 def main(argv=None):
+    if missing_companions():
+        return refuse_companions()
     args = build_parser().parse_args(argv)
     try:
         repo = (args.repo or resolve_repo()) if needs_github(args) else None
@@ -4143,7 +4191,7 @@ def main(argv=None):
         print(json.dumps({"ok": False, "reason": "bad-arg", "detail": str(err)[:200]}))
         return 1
     print(json.dumps({"repo": repo, **result} if repo else result, ensure_ascii=False))
-    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge") else 0
+    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge", "bootstrap") else 0
 
 
 if __name__ == "__main__":

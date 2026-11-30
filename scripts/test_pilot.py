@@ -4762,6 +4762,8 @@ class LegacyTicketTests(unittest.TestCase):
         m._run_write(2, c, r)
         check = next(c for c in m.doctor(modules={})["checks"] if c["name"] == "express-runs-obsolete")
         self.assertEqual((check["ok"], check["issues"]), (True, [2]))
+        note = next(n for n in m.doctor(modules={})["notes"] if n["name"] == "express-runs-obsolete")
+        self.assertIn("pilot.py run end <n> --result abandoned", note["detail"])  # the note carries its action
 
     def test_doctor_lists_them_without_failing_and_sync_knows_the_label(self):
         m, gh = machine([issue(n, ["legacy"]) for n in range(1, 26)])
@@ -5990,3 +5992,206 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         check = next(c for c in got["checks"] if c["name"] == "pr-template-closes")
         self.assertTrue(check["ok"])  # a note, never a failure
         self.assertIn("Ticket: #", check["detail"] if "detail" in check else str(check))
+
+
+class BootstrapTests(unittest.TestCase):
+    """`pilot.py bootstrap`: a project on an old PILOT moves to this one, from a clone, without overwriting what the project edited."""
+    ROOT = pathlib.Path(__file__).resolve().parent.parent
+    OLD_PROCESS = "old process doc\n"
+    OLD_ACTION = "on: pull_request\n"
+
+    def git(self, cwd, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.src, self.project = pathlib.Path(tmp.name) / "src", pathlib.Path(tmp.name) / "project"
+        for rel in (".claude", "assets"):
+            shutil.copytree(self.ROOT / rel, self.src / rel, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.src / "scripts").mkdir()
+        for name in ("pilot.py", "pilot_checks.py", "pilot_bootstrap.py"):
+            shutil.copy(self.ROOT / "scripts" / name, self.src / "scripts" / name)
+        shutil.copy(self.ROOT / "VERSION", self.src / "VERSION")
+        # the clone's history: an old commit with files PILOT shipped once, then the current tree
+        self.git(self.src, "init", "-q")
+        current = {}
+        for rel, text in (("assets/docs/pilot-process.md", self.OLD_PROCESS), ("assets/docs/pilot-task-gone.md", "gone\n"),
+                          (".claude/skills/pilot-spec/SKILL.md", "old spec skill\n"), (".github/workflows/pilot-status-on-merge.yml", self.OLD_ACTION),
+                          ("scripts/pilot.py", "# old pilot.py\n")):
+            path = self.src / rel
+            current[rel] = path.read_bytes() if path.exists() else None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git(self.src, "add", "-A")
+        self.git(self.src, "commit", "-qm", "old")
+        for rel, data in current.items():
+            path = self.src / rel
+            if data is None:
+                path.unlink()
+            else:
+                path.write_bytes(data)
+        for gone in (".claude/skills/pilot-spec", ".github"):
+            shutil.rmtree(self.src / gone, ignore_errors=True)
+        self.git(self.src, "add", "-A")
+        self.git(self.src, "commit", "-qm", "new")
+        self.make_project()
+
+    def write(self, rel, text):
+        path = self.project / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def make_project(self):
+        legacy = json.loads((self.ROOT / "assets/templates/pilot-legacy-blocks.json").read_text())
+        self.write(".pilot/state.json", json.dumps({
+            "pilotInitialized": True, "pilotVersion": "5.3.0", "projectName": "x", "language": "fr", "modules": {"wiki": False, "architecture": False, "dashboard": False, "design": False, "proto": False},
+            "lastLabelsSyncAt": "a", "dashboardHash": "h", "dashboardSyncedAt": "t", "workflow": {"profile": "lean"}, "apps": [{"name": "api"}], "archInitialized": True,
+            "commands": {"test": "pytest"}}))
+        self.write(".pilot/pilot.py", "# old pilot.py\n")
+        self.write(".pilot/pilot-process.md", self.OLD_PROCESS)  # a version PILOT shipped: safe to update
+        self.write(".pilot/pilot-task-gone.md", "gone\n")  # shipped once, removed since: deleted
+        self.write(".pilot/pilot-task-mine.md", "my own task doc\n")  # never shipped: kept
+        self.write(".claude/skills/pilot-spec/SKILL.md", "old spec skill\n")
+        self.write(".claude/skills/pilot-help/SKILL.md", "edited by the project\n")  # an upstream file the project edited: kept
+        self.write(".github/workflows/pilot-status-on-merge.yml", self.OLD_ACTION)
+        self.write("CLAUDE.md", "# P\n\n<!-- PILOT:INTRO:START -->\nold intro\n<!-- PILOT:INTRO:END -->\n\n<!-- PILOT:ARCHITECTURE:START -->\n"
+                   + legacy["ARCHITECTURE"]["claude"][0] + "\n<!-- PILOT:ARCHITECTURE:END -->\n\n<!-- PILOT:COMMANDS:START -->\nnpm test, my own commands\n"
+                   "<!-- PILOT:COMMANDS:END -->\n\nmy prose\n")
+        self.write("README.md", "# P\n\nno markers here\n")
+
+    def snapshot(self):
+        return {str(p.relative_to(self.project)): p.read_bytes() for p in sorted(self.project.rglob("*")) if p.is_file()}
+
+    def run_cli(self, *extra, script=None):
+        out = subprocess.run([sys.executable, str(script or self.src / "scripts/pilot.py"), "bootstrap", "--project", str(self.project), *extra],
+                             capture_output=True, text=True, cwd=self.project)
+        return out.returncode, json.loads(out.stdout.strip().splitlines()[-1])
+
+    def test_a_dry_run_reports_and_changes_nothing(self):
+        before = self.snapshot()
+        code, got = self.run_cli("--dry-run")
+        self.assertEqual((code, got["ok"], got["dry_run"]), (0, True, True))
+        self.assertEqual(self.snapshot(), before)
+        self.assertIn(".pilot/pilot-task-gone.md", [d["path"] for d in got["files"]["delete"]])
+        self.assertIn(".github/workflows/pilot-status-on-merge.yml", [d["path"] for d in got["files"]["delete"]])
+        self.assertEqual(got["version"]["from"], "5.3.0")
+
+    def test_files_state_and_blocks_are_migrated_and_what_the_project_edited_is_kept(self):
+        code, got = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual((self.project / ".pilot/pilot.py").read_bytes(), (self.src / "scripts/pilot.py").read_bytes())
+        for rel in (".pilot/pilot_checks.py", ".pilot/formats.json", ".pilot/workflows/_patterns.json", ".pilot/workflows/build.json", ".claude/skills/pilot-update/SKILL.md"):
+            self.assertTrue((self.project / rel).is_file(), rel)
+        self.assertEqual((self.project / ".pilot/pilot-process.md").read_bytes(), (self.src / "assets/docs/pilot-process.md").read_bytes())
+        for gone in (".pilot/pilot-task-gone.md", ".claude/skills/pilot-spec", ".github/workflows/pilot-status-on-merge.yml"):
+            self.assertFalse((self.project / gone).exists(), gone)
+        self.assertEqual((self.project / ".claude/skills/pilot-help/SKILL.md").read_text(), "edited by the project\n")
+        self.assertEqual((self.project / ".pilot/pilot-task-mine.md").read_text(), "my own task doc\n")
+        self.assertEqual(sorted(k["path"] for k in got["files"]["keep"]), [".claude/skills/pilot-help/SKILL.md", ".pilot/pilot-task-mine.md"])
+        self.assertTrue(any("pilot-help" in t for t in got["todo"]))
+        self.assertEqual(got["replaced_by"]["pilot-spec"], "/pilot-plan")
+        state = json.loads((self.project / ".pilot/state.json").read_text())
+        self.assertEqual(state["pilotVersion"], (self.src / "VERSION").read_text().strip())
+        self.assertEqual(sorted(state), ["commands", "language", "modules", "pilotInitialized", "pilotVersion", "projectName"])
+        self.assertEqual(got["state"]["removed_keys"]["apps"], [{"name": "api"}])  # reported before it is dropped
+        claude = (self.project / "CLAUDE.md").read_text()
+        self.assertNotIn("old intro", claude)
+        self.assertEqual(claude.count("PILOT:INTRO:START"), 1)
+        self.assertIn("npm test, my own commands", claude)  # the project's own COMMANDS text stays
+        arch = (self.src / "assets/templates/pilot-architecture-claude.md.tmpl").read_text().strip()
+        self.assertIn(arch, claude)  # an old pointer is replaced
+        self.assertIn("my prose", claude)
+        by = {(b["file"], b["block"]): b["action"] for b in got["blocks"]}
+        self.assertEqual((by["CLAUDE.md", "INTRO"], by["CLAUDE.md", "ARCHITECTURE"], by["CLAUDE.md", "COMMANDS"], by["README.md", "INTRO"]),
+                         ("replaced", "replaced", "kept", "no-marker"))
+        self.assertIn(".pilot/__pycache__/", (self.project / ".gitignore").read_text())
+        self.assertFalse(got["steps"]["labels_migrate"]["ran"])  # no GitHub here: said, not a traceback
+        self.assertTrue(any("labels" in t for t in got["todo"]))
+
+    def test_the_doctor_notes_keep_their_detail_which_names_the_action(self):
+        sys.path.insert(0, str(self.src / "scripts"))
+        self.addCleanup(sys.path.remove, str(self.src / "scripts"))
+        import pilot_bootstrap
+        note = {"name": "express-runs-obsolete", "detail": "1 run (does not fail): #2; end each with `pilot.py run end <n> --result abandoned`"}
+        real = pilot_bootstrap.call
+        fake = lambda src, project, repo, *args: ({"ran": True, "ok": True, "failed": [], "notes": [note]} if args == ("doctor",) else real(src, project, repo, *args))
+        with unittest.mock.patch.object(pilot_bootstrap, "call", fake):
+            got = pilot_bootstrap.bootstrap(str(self.project), False, False, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+        self.assertEqual(got["steps"]["doctor"]["notes"], [note])
+        self.assertIn("run end <n> --result abandoned", got["steps"]["doctor"]["notes"][0]["detail"])
+
+    def test_a_state_with_unexpected_types_still_ends_in_a_json_report(self):
+        for version, modules in ((5, None), (None, "wiki"), ([5], [])):
+            self.make_project()
+            state = json.loads((self.project / ".pilot/state.json").read_text())
+            state.update(pilotVersion=version, modules=modules, repo=7)
+            self.write(".pilot/state.json", json.dumps(state))
+            code, got = self.run_cli()
+            self.assertEqual((code, got["ok"]), (0, True), got)
+            self.assertEqual(got["version"]["to"], (self.src / "VERSION").read_text().strip())
+            self.assertEqual(json.loads((self.project / ".pilot/state.json").read_text())["pilotVersion"], got["version"]["to"])
+            self.assertIsInstance(json.loads((self.project / ".pilot/state.json").read_text())["modules"], dict)
+
+    def test_a_second_run_changes_nothing(self):
+        self.run_cli()
+        after_first = self.snapshot()
+        code, got = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.snapshot(), after_first)
+        self.assertEqual([len(got["files"][k]) for k in ("add", "update", "delete")], [0, 0, 0])
+        self.assertFalse(got["state"]["changed"])
+        self.assertNotIn("replaced", [b["action"] for b in got["blocks"]])
+
+    def test_without_the_clones_history_an_edit_cannot_be_told_from_an_old_version(self):
+        shutil.rmtree(self.src / ".git")
+        before = self.snapshot()
+        code, got = self.run_cli()
+        self.assertEqual((code, got["reason"]), (1, "history-unavailable"))
+        self.assertEqual(self.snapshot(), before)  # refused before any write
+        code, got = self.run_cli("--force")
+        self.assertEqual(code, 0)
+        self.assertEqual((self.project / ".claude/skills/pilot-help/SKILL.md").read_bytes(), (self.src / ".claude/skills/pilot-help/SKILL.md").read_bytes())
+
+    def test_it_refuses_a_project_without_pilot_and_a_run_from_a_project(self):
+        (self.project / ".pilot/state.json").write_text("{}")
+        self.assertEqual(self.run_cli("--dry-run")[1]["reason"], "not-initialized")
+        self.make_project()
+        self.run_cli()
+        code, got = self.run_cli(script=self.project / ".pilot/pilot.py")  # the project's own copy has no clone around it
+        self.assertEqual((code, got["reason"]), (1, "run-from-clone"))
+
+    def test_a_pilot_py_copied_alone_says_what_to_run(self):
+        alone = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, alone, True)
+        shutil.copy(self.ROOT / "scripts/pilot.py", alone / "pilot.py")
+        for argv in (["doctor"], ["labels", "migrate"], ["--help"]):
+            out = subprocess.run([sys.executable, str(alone / "pilot.py"), *argv], capture_output=True, text=True)
+            got = json.loads(out.stdout)
+            self.assertEqual((out.returncode, got["reason"]), (1, "companions-missing"))
+            self.assertEqual(got["missing"], ["pilot_checks.py", "formats.json", "workflows/"])
+            self.assertIn("pilot.py\" bootstrap --project .", got["command"])
+            self.assertNotIn("Traceback", out.stderr)
+
+    def test_legacy_block_texts_are_old_ones_and_never_the_current_snippet(self):
+        legacy = json.loads((self.ROOT / "assets/templates/pilot-legacy-blocks.json").read_text())
+        for name, audiences in legacy.items():
+            for audience, texts in audiences.items():
+                current = " ".join((self.ROOT / f"assets/templates/pilot-{name.lower()}-{audience}.md.tmpl").read_text().split())
+                self.assertTrue(texts)
+                self.assertNotIn(current, texts)
+                self.assertTrue(all(t == " ".join(t.split()) and not t.startswith("{{") for t in texts))
+
+    def test_a_ticket_moved_to_reviewing_or_an_old_e2e_ticket_is_flagged(self):
+        m, gh = machine([issue(1, ["status:review-ready", "type:feature", "level:task"]), issue(2, ["status:dev-ready", "type:e2e", "level:task"]),
+                         issue(3, ["status:changes-requested", "type:feature", "level:task"], assignees=["bot"])])
+        got = m.migrate_labels()
+        codes = sorted((a["issue"], a["code"]) for a in got["attention"])
+        self.assertEqual(codes, [(1, "reviewing-no-run"), (2, "e2e-superseded"), (3, "no-reclaim")])  # the third keeps its own code only
+        self.assertIn("reconcile", next(a["do"] for a in got["attention"] if a["issue"] == 1))
+        legacy = {l["issue"] for l in got["legacy"]}
+        self.assertEqual(legacy, {2, 3})  # the reviewing one waits for `reconcile`, it is not shelved
+        m.migrate_labels(apply=True)
+        self.assertNotIn("legacy", names(gh.store[1]))
+        self.assertIn("legacy", names(gh.store[2]))
+        self.assertIn("type:tech", names(gh.store[2]))
