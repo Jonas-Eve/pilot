@@ -27,10 +27,10 @@ points to it. An ADR forced by a product rule cites the wiki entry; a wiki entry
 (a correction ticket), the entry is out of date (corrected through the `technical-frame` workflow), or the code must change on purpose (a technical need stated to the plan workflow). A divergence on
 a guideline is first read as a violation by the code; on an accepted ADR, a decision that no longer holds is replaced by a new ADR that supersedes it, never edited.
 
-**Statuses.** `pilot.status` is `proposed`, `accepted` or `superseded` (OKF `status`: `draft`, `stable`, `deprecated`), the stable ones only. An accepted ADR is never edited nor deleted: a later one
+**Statuses.** `pilot.status` is `proposed`, `provisional` (an express ADR), `accepted` or `superseded` (OKF `status`: `draft`, `draft`, `stable`, `deprecated`), the stable ones only. An accepted ADR is never edited nor deleted: a later one
 supersedes it (`arch supersede <new> <old>` sets both sides). Any other retired entry is deleted (`arch remove`, refused while another entry cites it; the root `overview.md` never), never kept as
 `deprecated`. Create and change entries only with `python3 .pilot/pilot.py arch add|set|remove|supersede`, never by hand; the prose below the frontmatter is the only hand-edited part. Only an
-`accepted` entry is in force: `index --active`, which a prompt carries, leaves out `proposed` and `superseded` entries (`search` and `show` still find them).
+`accepted` entry is in force: `index --active`, which a prompt carries, leaves out `proposed`, `provisional` and `superseded` entries (`search` and `show` still find them).
 
 **Only a docs PR changes the architecture.** The workflow that changes an entry ends with one docs PR, opened and merged by script once its gate has passed; nothing is committed to `main`
 directly. A code PR that breaks a guideline is a `change`; one that needs to break it carries the ADR (or the guideline's edit) that says why.

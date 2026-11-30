@@ -472,7 +472,7 @@ def load_guidelines(root):
             doc = read_doc(path)
         except (OSError, ValueError):
             continue
-        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
+        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "provisional", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
             continue
         scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
         gid = os.path.splitext(os.path.basename(path))[0]

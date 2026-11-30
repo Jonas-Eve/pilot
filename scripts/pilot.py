@@ -3253,8 +3253,8 @@ class Wiki(Bundle):
         return self.FOLDER_TYPES.get(rel.split("/")[0], self.DEFAULT_TYPE) if "/" in rel else self.DEFAULT_TYPE
 
 
-ARCH_STATUSES = ("proposed", "accepted", "superseded")
-ARCH_OKF_STATUS = {"proposed": "draft", "accepted": "stable", "superseded": "deprecated"}  # OKF has no "superseded": a replaced entry is `deprecated` there
+ARCH_STATUSES = ("proposed", "provisional", "accepted", "superseded")  # `provisional`: an express ADR, not in force until its catch-up
+ARCH_OKF_STATUS = {"proposed": "draft", "provisional": "draft", "accepted": "stable", "superseded": "deprecated"}  # OKF has no "superseded": a replaced entry is `deprecated` there
 
 
 class Architecture(Bundle):
@@ -3370,7 +3370,7 @@ class Architecture(Bundle):
             return ("superseded-is-history", "a superseded ADR stays as the history of the decision that replaced it")
         return None
     ACTIVE_LEFT_OUT = ("Runbook",)
-    ACTIVE_LEFT_OUT_STATUS = ("proposed",)
+    ACTIVE_LEFT_OUT_STATUS = ("proposed", "provisional")
 
     def _type_of(self, rel):
         parts = rel.split("/")

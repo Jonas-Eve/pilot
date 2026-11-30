@@ -872,6 +872,13 @@ class ArchitectureTests(unittest.TestCase):
         self.assertIn("draft", [e["id"] for e in self.arch.search("nobody")["results"]])  # still found on demand
         self.assertEqual(self.arch.show("draft")["status"], "proposed")
 
+    def test_a_provisional_adr_is_valid_draft_and_not_in_force(self):
+        self.add("adr/0001-x.md", "provisional")
+        self.add("guidelines/layering.md", "accepted")
+        self.assertEqual(self.codes(), [])
+        self.assertEqual([r["id"] for r in self.arch.index(active=True)["entries"]], ["layering"])
+        self.assertEqual(self.arch.show("0001-x")["status"], "provisional")
+
     def test_active_index_grows_one_row_per_entry_without_bodies(self):
         for n in range(30):
             self.arch.add("guidelines/rule-%02d.md" % n, "T", "One rule.", "accepted", [], "B" * 2000)
