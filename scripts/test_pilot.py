@@ -5635,6 +5635,17 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(codes("utiliser un filtre", "un tri par distance", "un seul contrôle suffit"), [])
         self.assertEqual(codes("utiliser un filtre", "un tri", "utiliser le filtre"), ["log-reason-restates-decision"])
 
+    def test_a_stemmed_word_matches_its_variants_but_different_decisions_still_pass(self):
+        def codes(*line):
+            self.write("wiki/search/f.md", self.journal(*line))
+            return self.run_check("need.check", entry="wiki/search/f.md")
+        self.assertEqual(codes("treat the filter insensitively to case", "a sort", "insensitive filter treats case"), ["log-reason-restates-decision"])
+        self.assertEqual(pilot_checks.tokens("insensitive insensitively"), {"insensit"})
+        self.assertEqual(len(pilot_checks.tokens("place places hundred hundreds")), 2)
+        self.assertNotEqual(pilot_checks.tokens("boxes"), pilot_checks.tokens("box"))  # known conservative false negative
+        self.assertEqual(codes("sort places by distance", "a filter", "walking distance matters most to seniors"), [])
+        self.assertEqual(codes("use a filter on access", "a sort", "keeps listed results short"), [])
+
     def test_only_the_lines_a_modification_adds_to_the_log_are_compared(self):
         self.write("wiki/search/f.md", self.journal("use a filter", "a sort", "use a filter") + "- J2 | date: 2025-02-01 | origin: S1 | decision: add a tag | discarded: a badge | reason: it reads faster\n")
         ctx = pilot_checks.Ctx({"entry": "wiki/search/f.md"}, self.root)
@@ -5686,6 +5697,34 @@ class ChecksTests(unittest.TestCase):
             self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), ["persona-prescribes-behavior"], text)
         self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: never uses a mouse; Type 2 diabetes, tires after an hour at the screen\n")
         self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), [])
+
+    def test_a_persona_duplicate_is_compared_on_its_whole_text_and_every_prescriptive_sentence_is_reported(self):
+        usage = "## Usage\n- U1 | text: reads on a phone at 200 percent zoom with a screen reader\n"
+        self.write("wiki/persona/marie.md", usage + "## Context\nretired teacher, lives alone, travels by train\n")
+        with open(os.path.join(self.root, "wiki/persona/old.md"), "wb") as handle:
+            handle.write(b"\xff\xfe\x00bad")
+        self.write("wiki/persona/paul.md", usage + "- U2 | text: tired\n## Context\nretired teacher, lives alone, travels by train\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), ["persona-near-duplicate"])
+        self.write("wiki/persona/marie.md", "## Context\n- retired teacher lives alone nearby rides trains daily: buses\n")
+        self.write("wiki/persona/paul.md", "## Context\n- retired teacher lives alone nearby rides trains daily: walks\n")
+        self.assertIn("persona-near-duplicate", self.run_check("persona.check", entry="wiki/persona/paul.md"))
+        self.write("wiki/persona/marie.md", usage)
+        self.write("wiki/persona/e1.md", "## Usage\n- U1 | text:\n")
+        self.write("wiki/persona/e2.md", "## Usage\n- U1 | text:\n")
+        self.assertNotIn("persona-near-duplicate", self.run_check("persona.check", entry="wiki/persona/e2.md"))
+        os.remove(os.path.join(self.root, "wiki/persona/e1.md"))
+        os.remove(os.path.join(self.root, "wiki/persona/e2.md"))
+        self.write("wiki/persona/empty.md", "## Usage\n- U1 | text:  \n")
+        self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: uses a desktop keyboard only\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), [])
+        self.write("wiki/persona/marie.md", "## Context\n- retired teacher lives alone\n")
+        self.write("wiki/persona/paul.md", "## Context\n- retired teacher lives alone\n")
+        self.assertIn("persona-near-duplicate", self.run_check("persona.check", entry="wiki/persona/paul.md"))
+        self.write("wiki/persona/marie.md", usage)
+        self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: Reads slowly. Press coverage rarely reaches her.\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), [])
+        self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: will click the result. Then must open the menu; types fast\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), ["persona-prescribes-behavior"] * 2)
 
     def test_every_screen_of_a_proto_is_crossed_by_a_parcours(self):
         def codes(page):

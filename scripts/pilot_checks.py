@@ -345,6 +345,9 @@ def has_cycle(edges):
 STOP_WORDS = frozenset("""le la les un une des du de et ou au aux en dans sur pour par avec ce cet cette ces sa son ses qui que dont est sont
 être été il elle ils elles on se the an of to in on for by with and or is are be been it its this that these those as at from if then than""".split())
 TOKEN_MIN = 3
+STEM_MIN = 4
+STEM_PLURALS = ("es", "s")
+STEM_SUFFIXES = ("ation", "ively", "ment", "ive", "ing", "ed", "ly")
 RESTATE_JACCARD = 0.8
 INTENT_COVERAGE = 0.7
 PERSONA_JACCARD = 0.8
@@ -353,9 +356,20 @@ PRESCRIPTIVE = (r"\b(?:va|vont|doit|doivent|devra|devront)\s+(?:cliquer|taper|ap
 PRESCRIPTIVE_START = r"(?:click|tap|press|cliquez|appuyez|tapez|ouvrez|saisissez|sélectionnez|choisissez)\b"
 
 
+def stem(word):
+    """The word without a plural `es`/`s` (never `s` after an `s`), then without the first of `STEM_SUFFIXES` that leaves a stem of at least `STEM_MIN` letters, then without a final `e` when
+    at least `STEM_MIN` letters remain."""
+    for group in (STEM_PLURALS, STEM_SUFFIXES):
+        for suffix in group:
+            if word.endswith(suffix) and len(word) - len(suffix) >= STEM_MIN and not (group is STEM_PLURALS and word.endswith("ss")):
+                word = word[:-len(suffix)]
+                break
+    return word[:-1] if word.endswith("e") and len(word) - 1 >= STEM_MIN else word
+
+
 def tokens(text):
-    """The set of content words of a text: lowercase, at least `TOKEN_MIN` letters, without the French and English stop words."""
-    return {w for w in re.findall(r"[^\W_]+", text.lower()) if len(w) >= TOKEN_MIN and w not in STOP_WORDS}
+    """The set of content words of a text: lowercase, at least `TOKEN_MIN` letters, without the French and English stop words, stemmed by `stem`."""
+    return {stem(w) for w in re.findall(r"[^\W_]+", text.lower()) if len(w) >= TOKEN_MIN and w not in STOP_WORDS}
 
 
 def norm(text):
@@ -1082,25 +1096,43 @@ def express_check(ctx):
 
 @check("persona.check")
 def persona_check(ctx):
-    """--arg entry=<path>: the format, then `persona-near-duplicate` (its Usage words overlap another persona's of wiki/persona/ by `PERSONA_JACCARD` or more) and
-    `persona-prescribes-behavior` (a phrase of `PRESCRIPTIVE`, or a line starting with one of `PRESCRIPTIVE_START`)"""
+    """--arg entry=<path>: the format, then `persona-near-duplicate` (its whole text overlaps another persona's of wiki/persona/ by `PERSONA_JACCARD` or more; a file that cannot be read is skipped)
+    and `persona-prescribes-behavior` (each sentence of a line is checked for a phrase of `PRESCRIPTIVE`; a leading `PRESCRIPTIVE_START` imperative only on the first sentence of the line)"""
     doc = ctx.doc("entry")
     problems = validate_markdown("persona", doc, ctx)
     own = os.path.splitext(os.path.basename(ctx.need("entry")))[0]
 
-    def usage(d):
-        return tokens(" ".join(u["fields"].get("text", "") for u in d["sections"].get("Usage", [])))
-    words = usage(doc)
+    def whole(d):
+        parts = []
+        for lines in d["prose"].values():
+            for line in lines.splitlines():
+                cells = line[2:].split(" | ") if line.startswith("- ") else None
+                if cells and re.match(r"^[A-Z]+\d+$", cells[0].strip()):  # an entry line `ID | field: value`: the id and the field names are not content
+                    parts.append(" ".join(re.sub(r"^[a-z_]+:\s*", "", c.strip()) for c in cells[1:]))
+                else:
+                    parts.append(line)
+        return tokens(" ".join(parts))
+    words = whole(doc)
     for path in sorted(glob.glob(os.path.join(ctx.root, "wiki", "persona", "*.md"))):
         other = os.path.splitext(os.path.basename(path))[0]
-        if other != own and words and jaccard(words, usage(read_doc(path))) >= PERSONA_JACCARD:
+        if other == own or not words:
+            continue
+        try:
+            theirs = whole(read_doc(path))
+        except (OSError, UnicodeDecodeError):
+            continue
+        if jaccard(words, theirs) >= PERSONA_JACCARD:
             problems.append(problem("persona-near-duplicate", persona=other))
     for lines in doc["prose"].values():
         for line in lines.splitlines():
             text = (line.split("text:", 1)[-1] if line.startswith("- ") else line).strip().lower()
-            hit = next((m.group(0) for m in (re.search(p, text) for p in PRESCRIPTIVE) if m), None) or (re.match(PRESCRIPTIVE_START, text) or [None])[0]
-            if hit:
-                problems.append(problem("persona-prescribes-behavior", phrase=hit))
+            for i, sentence in enumerate(re.split(r"(?<=[.!?;])\s+", text)):
+                sentence = sentence.strip()
+                hit = next((m.group(0) for p in PRESCRIPTIVE if (m := re.search(p, sentence))), None)
+                if not hit and i == 0:
+                    hit = (re.match(PRESCRIPTIVE_START, sentence) or [None])[0]
+                if hit:
+                    problems.append(problem("persona-prescribes-behavior", phrase=hit))
     return problems
 
 
