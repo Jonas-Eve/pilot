@@ -623,6 +623,42 @@ def gate_required(ctx):
     return []
 
 
+CRITERION_REF_RE = re.compile(r"[\w.-]+#C\d+")
+
+
+def ticket_criteria(ctx, raw):
+    """{"<id>#C1": fields} of the ticket, or None when they cannot be determined: the criteria of the wiki entries listing the ticket in `pilot.tickets`
+    and of the `architecture/…md` ADRs its body cites, narrowed to the ids its body names (a task carries a subset)."""
+    number, found = int(ctx.need("ticket")), {}
+    for base, only_listing in (("wiki", True), ("architecture", False)):
+        for path in glob.glob(os.path.join(ctx.root, base, "**", "*.md"), recursive=True):
+            rel = os.path.relpath(path, ctx.root).replace(os.sep, "/")
+            try:
+                doc = read_doc(path)
+                listed = number in [int(n) for n in re.findall(r"\d+", front_value(doc["front"], "pilot.tickets") or "")]
+            except (OSError, ValueError):
+                return None
+            if listed if only_listing else rel in (raw.get("body") or ""):
+                found.update(criteria_of(ctx, [rel]))
+    named = set(CRITERION_REF_RE.findall(raw.get("body") or "")) & set(found)
+    return {c: found[c] for c in named} if named else found or None
+
+
+@condition("build.e2e-required")
+@check("build.e2e-required", gh=True)
+def e2e_required(ctx):
+    """--arg ticket=N: the build's e2e steps apply (ok) when a criterion of the ticket is verified `by: e2e`, else `e2e-not-required`; criteria that cannot be determined keep the steps."""
+    raw = ctx.ticket(ctx.need("ticket")) or {}
+    if not any((l["name"] if isinstance(l, dict) else l).startswith("level:") for l in raw.get("labels", [])):
+        return [problem("ticket-unreadable", ticket=ctx.need("ticket"), info=True)]
+    crit = ticket_criteria(ctx, raw)
+    if crit is None:
+        return [problem("criteria-unreadable", ticket=ctx.need("ticket"), info=True)]  # `info`: not a reason to skip
+    if any((c.get("by") or "").strip() == "e2e" for c in crit.values()):
+        return []
+    return [problem("e2e-not-required", reason="no criterion of the ticket is verified by e2e")]
+
+
 @check("build.claim", gh=True)
 def build_claim(ctx):
     """--arg ticket=N [--arg entries=<paths> --arg adrs=<paths>]: criteria ready (or in gap for a fix, provisional for an express), ADRs accepted, dependencies merged, no other open ticket on them"""

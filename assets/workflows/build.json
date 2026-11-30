@@ -233,21 +233,17 @@
    "n": "6",
    "kind": "judge",
    "title": "Judge",
-   "actor": "AI, three fixed questions, citation required",
+   "actor": "AI, two fixed questions, citation required",
    "task": "judge",
    "judge": "build.judge",
    "questions": [
     {
-     "q": "Does the change add behavior outside the criteria?",
+     "q": "Does a value or limit coded in the diff (a constant, a threshold, a default) appear in no criterion and in no declared hypothesis?",
      "fail_on": "yes"
     },
     {
-     "q": "Is a hypothesis undeclared?",
+     "q": "Does the diff add an entry point (route, command, exported function, screen control) that no criterion of the ticket names?",
      "fail_on": "yes"
-    },
-    {
-     "q": "Does each test express its criterion, no more, no less?",
-     "fail_on": "no"
     }
    ],
    "in": [
@@ -271,7 +267,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no: does the change add behavior outside the criteria? is a hypothesis undeclared? does each test express its criterion, no more, no less?"
+     "Yes or no, each with a quote: the value or limit and the lines of the criteria and hypotheses that should hold it; the entry point no criterion names"
     ]
    ],
    "on_fail": {
@@ -373,6 +369,7 @@
   },
   {
    "id": "e2e",
+   "only_if": "build.e2e-required",
    "n": "9",
    "kind": "agent",
    "title": "e2e tests",
@@ -416,6 +413,7 @@
   },
   {
    "id": "check-2",
+   "only_if": "build.e2e-required",
    "n": "10",
    "kind": "check",
    "title": "Code checks",
@@ -445,6 +443,7 @@
   },
   {
    "id": "judge-2",
+   "only_if": "build.e2e-required",
    "n": "11",
    "kind": "judge",
    "title": "Judge",

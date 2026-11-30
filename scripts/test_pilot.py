@@ -2078,6 +2078,18 @@ class RunTests(unittest.TestCase):
         self.assertEqual(m.run_show(n)["step"], target)
         return out
 
+    def test_skip_is_refused_on_any_step_but_a_human_optional_one(self):
+        m, gh, out = self.start()
+        n = out["run"]
+        m.run_advance(n, "ok")  # audit: an agent step
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "skip")
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["step"], caught.exception.payload["kind"]),
+                         ("skip-not-allowed", "audit", "agent"))
+        self.assertEqual(m.run_show(n)["step"], "audit")
+        self.advance_to(m, n, "challenge", ["ok"])
+        self.assertEqual(m.run_advance(n, "skip")["state"], "running")  # human-optional: the runner's to skip
+
     def test_ok_skip_and_loop_follow_the_data(self):
         m, gh, out = self.start()
         n = out["run"]
@@ -2712,8 +2724,8 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                             self.assertLessEqual(got, edges[(s["id"], result)])
                 # the graph offers no transition the engine would refuse, and no result goes unmodelled
                 m, gh = machine([])
-                for result in ("loop", "blocked", "fail"):
-                    if (s["id"], result) not in edges:
+                for result in ("loop", "blocked", "fail", "skip"):
+                    if (s["id"], result) not in edges and not (result == "skip" and s["kind"] == "human-optional"):
                         n = self.land(m, wid, s["id"])
                         with self.assertRaises(pilot.Refused, msg=f"{wid}.{s['id']} {result}"):
                             m.run_advance(n, result, **({"question": "Q?"} if result == "blocked" else {}))
@@ -3631,6 +3643,148 @@ class WaitConditionTests(unittest.TestCase):
         self.assertEqual(out["waiting"]["reason"], "design-system-missing")
 
 
+class RecordedOutcomeTests(unittest.TestCase):
+    """`check`/`judge --run N` record their outcome on the run's current step: `ok` after a failure is refused, `fail` takes the codes."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+
+    def at(self, workflow, step, labels):
+        m, gh = machine([issue(1, [*labels, "level:story", "type:feature"], assignees=["bot"])])
+        n = m.run_start(workflow, 1)["run"]
+        cid, record = m._run_comment(n)
+        record["step"] = step
+        m._run_write(n, cid, record)
+        return m, gh, n
+
+    def cli(self, gh, *argv):
+        return pilot.run(pilot.build_parser().parse_args(list(argv)), gh)
+
+    def eligibility(self, gh, n):
+        return self.cli(gh, "check", "plan.eligibility", "--arg", "ticket=1", "--arg", "entries=", "--run", str(n))
+
+    def test_a_failing_check_refuses_ok_and_the_record_is_cleared_by_the_next_advance(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])
+        self.assertEqual(m.run_show(n)["outcome"], {"step": "eligibility", "id": "plan.eligibility", "ok": False, "codes": ["not-to-plan"]})
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "ok")
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["codes"]), ("check-failed", ["not-to-plan"]))
+        self.assertEqual(m.run_show(n)["step"], "eligibility")
+
+    def test_a_passing_record_accepts_ok_and_no_record_keeps_today_s_behaviour(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:planning"])
+        self.assertTrue(self.eligibility(gh, n)["ok"])
+        self.assertTrue(m.run_show(n)["outcome"]["ok"])
+        self.assertEqual(m.run_advance(n, "ok")["from"], "eligibility")
+        self.assertNotIn("outcome", m.run_show(n))
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertTrue(m.run_advance(n, "ok")["ok"])  # no `--run` call: the result is the runner's, as before
+
+    def test_a_check_of_another_step_records_nothing_and_a_later_pass_replaces_a_failure(self):
+        m, gh, n = self.at("plan", "check", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])  # not this step's check
+        self.assertNotIn("outcome", m.run_show(n))
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.eligibility(gh, n)
+        gh.store[1]["labels"] = [{"name": "status:planning"}, {"name": "level:story"}]
+        self.eligibility(gh, n)
+        self.assertTrue(m.run_advance(n, "ok")["ok"])
+
+    def test_fail_without_problem_takes_the_recorded_codes(self):
+        m, gh, n = self.at("build", "check", ["status:building"])
+        cid, record = m._run_comment(n)
+        record["loops"]["check"] = 2  # the retries are spent: the escalation shows the problems
+        m._run_write(n, cid, record)
+        m.run_outcome(n, "build.check", False, ["tests-failing", "scope-outside-globs"])
+        out = m.run_advance(n, "fail")
+        self.assertEqual(out["escalated"]["problems"], ["tests-failing", "scope-outside-globs"])
+        m, gh, n = self.at("build", "check", ["status:building"])
+        cid, record = m._run_comment(n)
+        record["loops"]["check"] = 2
+        m._run_write(n, cid, record)
+        m.run_outcome(n, "build.check", False, ["tests-failing"])
+        self.assertEqual(m.run_advance(n, "fail", problems=["mine"])["escalated"]["problems"], ["mine"])  # an explicit --problem wins
+
+    def test_a_judge_that_does_not_pass_is_recorded_too(self):
+        m, gh, n = self.at("build", "judge", ["status:building"])
+        rows = [[{"q": i, "answer": a, "quote": "x"} for i, a in enumerate(["yes", "no"])]] * 2
+        with open("in.json", "w") as handle:
+            json.dump(rows, handle)
+        out = self.cli(gh, "judge", "build.judge", "--input", "in.json", "--run", str(n))
+        self.assertFalse(out["passed"])
+        self.assertFalse(m.run_show(n)["outcome"]["ok"])
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "ok")
+        self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        self.assertTrue(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x", "--run", "1"])))
+        self.assertFalse(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x"])))
+
+
+class E2eRequiredTests(unittest.TestCase):
+    """The build's e2e steps (`e2e`, `check-2`, `judge-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+
+    def write(self, rel, text):
+        os.makedirs(os.path.dirname(rel), exist_ok=True)
+        with open(rel, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def entry(self, by, tickets="[1]", name="filter"):
+        self.write(f"wiki/search/{name}.md", NEED.replace("by: e2e", f"by: {by}").replace("tickets: []", f"tickets: {tickets}"))
+
+    def after_decision(self, body="", labels=("level:story", "type:feature")):
+        m, gh = machine([issue(1, ["status:building", *labels], body=body, assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        cid, record = m._run_comment(n)
+        record["step"] = "decision"
+        m._run_write(n, cid, record)
+        return m.run_advance(n, "ok")["step"]["id"], m, n
+
+    def test_the_three_e2e_steps_carry_the_condition(self):
+        steps = {s["id"]: s for s in pilot.load_workflows()["build"]["steps"]}
+        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2", "judge-2")], ["build.e2e-required"] * 3)
+        self.assertIs(pilot_checks.CONDITIONS["build.e2e-required"], pilot_checks.CHECKS["build.e2e-required"])
+
+    def test_a_ticket_with_an_e2e_criterion_keeps_the_e2e_steps(self):
+        self.entry("e2e")
+        self.assertEqual(self.after_decision()[0], "e2e")
+
+    def test_a_ticket_without_an_e2e_criterion_skips_them_to_the_pr(self):
+        self.entry("test")
+        step, m, n = self.after_decision()
+        self.assertEqual(step, "pr-ci")
+        skipped = [h["step"] for h in m.run_show(n)["history"] if h.get("auto") == "build.e2e-required"]
+        self.assertEqual(skipped, ["e2e", "check-2", "judge-2"])
+
+    def test_the_criteria_of_a_cited_adr_count_and_a_task_keeps_its_subset(self):
+        self.entry("test")
+        adr = "---\npilot:\n  status: accepted\n---\n\n## Criteria\n- C1 | when: w | then: t | by: e2e | source: S1\n"
+        self.write("architecture/adr/0001-x.md", adr)
+        self.assertEqual(self.after_decision()[0], "pr-ci")  # the ADR is not cited by the ticket
+        self.assertEqual(self.after_decision("ADR: architecture/adr/0001-x.md")[0], "e2e")
+        self.assertEqual(self.after_decision("ADR: architecture/adr/0001-x.md\nCriteria: filter#C1")[0], "pr-ci")  # the subset it names has no e2e
+
+    def test_undeterminable_criteria_never_skip(self):
+        self.assertEqual(self.after_decision()[0], "e2e")  # no entry lists the ticket
+        self.entry("test", tickets="[2]")
+        self.assertEqual(self.after_decision()[0], "e2e")  # an entry of another ticket
+        self.entry("test")
+        self.assertEqual(self.after_decision(labels=("type:feature",))[0], "e2e")  # unreadable as a ticket
+        self.write("wiki/search/broken.md", "---\npilot: [\n")
+        self.assertIn(self.after_decision()[0], ("e2e", "pr-ci"))  # a broken document never raises
+
+
 class FinalGateTests(unittest.TestCase):
     """The build's final human gate: `build.gate-required` (config `gate.build`, type, `auto-merge`) decides, the engine skips what does not apply."""
 
@@ -4534,6 +4688,20 @@ class DoctorTests(unittest.TestCase):
         got = self.report()
         self.assertTrue(got["ok"], got)
 
+    def test_an_unconfigured_test_command_is_noted_with_its_fix_and_a_configured_one_is_not(self):
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                got = self.report()
+                note = next(n for n in got["notes"] if n["name"] == "test-command")
+                self.assertTrue(got["ok"])
+                self.assertIn("config set commands.test", note["detail"])
+                pilot.config_set("commands.test", "pytest -q")
+                self.assertNotIn("test-command", [n["name"] for n in self.report()["notes"]])
+            finally:
+                os.chdir(here)
+
     def test_a_merged_ticket_closed_by_github_is_noted_without_failing(self):
         m, gh = machine([ticket(1, status="merged", state="closed"), ticket(2, status="merged")])
         got = m.doctor(modules={})
@@ -4698,23 +4866,35 @@ class JudgeTests(unittest.TestCase):
 
     def test_two_agreeing_passes_with_quotes_pass(self):
         wfs = pilot.load_workflows()
-        out = pilot.judge_check(wfs, "build.judge", self.passes([["no", "no", "yes"], ["no", "no", "yes"]]))
+        out = pilot.judge_check(wfs, "build.judge", self.passes([["no", "no"], ["no", "no"]]))
         self.assertTrue(out["passed"], out)
 
     def test_a_failing_answer_is_listed_by_its_polarity(self):
         wfs = pilot.load_workflows()
-        out = pilot.judge_check(wfs, "build.judge", self.passes([["yes", "no", "yes"], ["yes", "no", "yes"]]))
+        out = pilot.judge_check(wfs, "build.judge", self.passes([["yes", "yes"], ["yes", "yes"]]))
         self.assertTrue(out["ok"])
-        self.assertEqual([f["q"] for f in out["failing"]], [0])
+        self.assertEqual([f["q"] for f in out["failing"]], [0, 1])
         self.assertFalse(out["passed"])
 
     def test_disagreement_a_missing_quote_and_a_bad_answer_are_problems(self):
         wfs = pilot.load_workflows()
-        rows = self.passes([["no", "no", "yes"], ["yes", "no", "yes"]])
+        rows = self.passes([["no", "no"], ["yes", "no"]])
         rows[1][1]["quote"] = ""
-        rows[0][2]["answer"] = "maybe"
+        rows[0][1]["answer"] = "maybe"
         codes = {p["code"] for p in pilot.judge_check(wfs, "build.judge", rows)["problems"]}
         self.assertEqual(codes, {"passes-disagree", "no-quote", "answer-not-yes-or-no"})
+
+    def test_the_build_judge_asks_two_closed_questions_all_failing_on_yes(self):
+        step = next(s for s in pilot.load_workflows()["build"]["steps"] if s.get("judge") == "build.judge")
+        self.assertEqual([q["fail_on"] for q in step["questions"]], ["yes"] * 2)
+        self.assertIn("two", step["actor"])
+        self.assertEqual(len(step["questions"]), 2)
+        text = " ".join(q["q"] for q in step["questions"]).lower()
+        self.assertNotIn("have no test", text)  # criterion-without-test is a code check (build.check)
+        self.assertIn("hypothes", text)  # the value-or-limit question reads the declared hypotheses
+        self.assertIn("entry point", text)
+        self.assertNotIn("no more, no less", text)
+        self.assertNotIn("criterion id", text)  # a test name is a string match for a code check
 
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()

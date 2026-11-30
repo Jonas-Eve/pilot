@@ -8,7 +8,7 @@
   pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
   pilot.py run     start|show|note|advance|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
-  pilot.py judge   <id> --input FILE                    # validates a judge's answers
+  pilot.py judge   <id> --input FILE [--run N]         # validates a judge's answers; --run records the outcome on the run
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
   pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
@@ -1180,6 +1180,9 @@ class Machine:
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
+        if not pilot_checks.project_command(".", "test"):
+            check("test-command", True, "`commands.test` is not configured (does not fail): the build then trusts the agent's `tests_ok` instead of running the tests; "
+                  'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}  # `notes`: what passes but wants a human's eye, shown without --verbose
@@ -1693,6 +1696,19 @@ class Machine:
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
 
+    OUTCOME_CODES = 8
+
+    def run_outcome(self, number, ident, ok, codes):
+        """Record on run `number` the outcome of check or judge `ident` when it is the CURRENT step's (`ok`, the first problem `codes`):
+        `run advance` then refuses `ok` after a failure (`check-failed`) and `fail` takes the codes as problems. Returns the record or None."""
+        cid, record = self._run_comment(number)
+        step = next((x for x in self._wf(record["workflow"])["steps"] if x["id"] == record["step"]), None)
+        if not step or ident not in (step.get("check"), step.get("judge")) or record["state"] == "done":
+            return None
+        record["outcome"] = {"step": step["id"], "id": ident, "ok": bool(ok), "codes": [str(c)[:60] for c in codes][:self.OUTCOME_CODES]}
+        self._run_write(number, cid, record)
+        return record["outcome"]
+
     def run_advance(self, number, result, note=None, question=None, problems=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
@@ -1716,6 +1732,18 @@ class Machine:
                                "hint": "this step cannot ask: record an assumption with `run note --assumption` and go on"})
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
+        if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
+            raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
+                           "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
+        outcome = record.pop("outcome", None)  # what `check`/`judge --run` last recorded: it concerns one step only
+        if outcome and outcome.get("step") != cur["id"]:
+            outcome = None
+        if outcome and not outcome["ok"]:
+            if result == "ok" and cur["kind"] in ("check", "judge"):
+                raise Refused({"ok": False, "reason": "check-failed", "step": cur["id"], "codes": outcome["codes"],
+                               "hint": "the last `--run` outcome of this step failed: `--result fail`, or run it again once corrected"})
+            if result == "fail" and not problems:
+                problems = outcome["codes"]
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:
@@ -3656,10 +3684,11 @@ def build_parser():
     p = sub.add_parser("check", help="run one code check of a workflow step")
     p.add_argument("id")
     p.add_argument("--arg", action="append", default=[], metavar="KEY=VALUE", help="what the check reads (paths, JSON files, ids)")
-    p.add_argument("--run", type=int, help="the run whose data the check may read")
+    p.add_argument("--run", type=int, help="the run whose data the check may read, and whose current step records its outcome")
     p = sub.add_parser("judge", help="validate a judge's answers: every question answered twice, with a quote, passes agreeing")
     p.add_argument("id")
     p.add_argument("--input", required=True, help="the JSON file of the two passes")
+    p.add_argument("--run", type=int, help="record the outcome on this run's current step")
     p = sub.add_parser("wiki")
     p.add_argument("--dir", default=WIKI_DIR, help="the wiki directory (default: wiki)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
@@ -3875,6 +3904,8 @@ def run_check(args, gh):
     except pilot_checks.BadArg as err:
         raise Refused({"ok": False, "reason": "bad-arg", "arg": err.arg, "detail": err.detail})
     failing = [p for p in problems if not p.get("info")]
+    if machine and args.run:
+        machine.run_outcome(args.run, args.id, not failing, [p["code"] for p in failing])
     return {"ok": not failing, "check": args.id, "problems": problems}
 
 
@@ -3909,6 +3940,8 @@ def run_runs(args, gh):
 def needs_github(args):
     if args.cmd == "run" and args.run_cmd == "session":
         return False
+    if args.cmd in ("check", "judge") and args.run:
+        return True
     if args.cmd == "check":
         return args.id in pilot_checks.NEEDS_GH
     if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config"):
@@ -4004,7 +4037,11 @@ def run(args, gh):
     if args.cmd == "workflow":
         return run_workflow(args)
     if args.cmd == "judge":
-        return judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"))
+        out = judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"))
+        if args.run:
+            codes = [p["code"] for p in out["problems"]] + [f"judge-q{f['q']}" for f in out["failing"]]
+            Machine(gh).run_outcome(args.run, args.id, out["passed"], codes)
+        return out
     if args.cmd == "check":
         return run_check(args, gh)
     if args.cmd == "run":
