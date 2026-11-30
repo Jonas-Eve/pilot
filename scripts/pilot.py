@@ -4092,6 +4092,10 @@ def run(args, gh):
         return machine.reconcile()
     if args.cmd == "pr":
         if args.pr_cmd == "open":
+            if args.run:
+                _cid, record = machine._run_comment(args.run)  # refused for an absent run, before any PR is opened
+                if record["state"] == "done":
+                    raise Refused({"ok": False, "reason": "run-done", "run": args.run})
             out = machine.pr_open(args.branch, args.title, args.body, args.base)
             if args.run:
                 machine.run_note(args.run, data={"pr": out["pr"]})

@@ -4323,6 +4323,15 @@ class PullRequestTests(unittest.TestCase):
         out = pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "b", "--title", "t", "--run", str(n)]), gh)
         self.assertEqual(out["pr"], 9)
         self.assertEqual(m.run_show(n)["data"]["pr"], 9)
+        made = []
+        gh.create_pull = lambda title, body, head, base: made.append(1) or {"number": 10, "html_url": "u", "head": {"sha": "abc"}}
+        with self.assertRaises(pilot.Refused):
+            pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "c", "--title", "t", "--run", "999"]), gh)
+        m.run_end(n, "ok")
+        with self.assertRaises(pilot.Refused) as caught:
+            pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "c", "--title", "t", "--run", str(n)]), gh)
+        self.assertEqual(caught.exception.payload["reason"], "run-done")
+        self.assertEqual(made, [])  # no PR was created for an unknown or finished run
 
     def test_a_merge_refused_for_the_ci_keeps_ci_not_green_and_names_the_cause_apart(self):
         m = self.machine([])
