@@ -452,7 +452,7 @@ var EN={
 "Besoin : la demande devient des entrées de wiki aux critères observables, puis une story.":"Need: the request becomes wiki entries with observable criteria, then a story.",
 "Conception : le besoin technique devient des tickets prêts à construire.":"Plan: the technical need becomes tickets ready to build.",
 "Signalement : le comportement anormal est qualifié et envoyé au bon workflow.":"Report: the abnormal behavior is qualified and sent to the right workflow.",
-"Express : chemin court, documentation provisoire ; réservé aux comptes autorisés.":"Express: short path, provisional documentation; for authorized accounts only.",
+"Express : chemin court, documentation provisoire ; réservé au rôle technique, aux comptes autorisés.":"Express: short path, provisional documentation; for the technical role, authorized accounts only.",
 "Décrivez la demande, le besoin technique ou le comportement anormal.":"Describe the request, the technical need or the abnormal behavior.",
 "Lancer le besoin":"Start the need",
 "Prototypes terminés":"Finished prototypes",
@@ -1300,9 +1300,9 @@ var KINDS=[
   {key:'need',wf:'need',label:'Besoin produit',prefix:'/pilot-need ',hint:'Besoin : la demande devient des entrées de wiki aux critères observables, puis une story.'},
   {key:'plan',wf:'plan',label:'Besoin technique',prefix:'/pilot-plan ',hint:'Conception : le besoin technique devient des tickets prêts à construire.'},
   {key:'report',wf:'report',label:'Signalement',prefix:'/pilot-report ',hint:'Signalement : le comportement anormal est qualifié et envoyé au bon workflow.'},
-  {key:'express',wf:'express',label:'Express',prefix:'/pilot-express ',hint:'Express : chemin court, documentation provisoire ; réservé aux comptes autorisés.'}
+  {key:'express',wf:'express',label:'Express',prefix:'/pilot-express ',hint:'Express : chemin court, documentation provisoire ; réservé au rôle technique, aux comptes autorisés.'}
 ];
-var ROLE_KINDS={produit:['need','report','express'],tech:['plan','report','express']};
+var ROLE_KINDS={produit:['need','report'],tech:['plan','report','express']};
 function kindsNow(){var ok=ROLE_KINDS[S.role]; return KINDS.filter(function(k){return wfOn(k.wf)&&(!ok||ok.indexOf(k.key)>-1);});}
 function kindNow(){var ks=kindsNow(), key=S.ideaKind||(S.role==='tech'?'plan':'need');return ks.filter(function(k){return k.key===key;})[0]||ks[0]||KINDS[0];}
 function ideaText(){var el=document.getElementById('ideaText');return el?el.value.replace(/\s*\n\s*/g,' ').trim():'';}
@@ -1814,7 +1814,7 @@ function vHowPrinciples(){
     wfOn('build')?[L('construire un ticket prêt','build a ready ticket'),code('/pilot-build [n°]'),'tech']:null,
     wfOn('accept')?[L('vérifier un ticket fusionné ou un parcours','verify a merged ticket or a flow'),code('/pilot-accept <n° | parcours>'),'produit']:null,
     wfOn('report')?[L('signaler un comportement anormal','report an abnormal behavior'),code('/pilot-report')]:null,
-    wfOn('express')?[L('aller vite (correctif urgent, fonction cœur)','go fast (hotfix, core feature)'),code('/pilot-express "…"')]:null,
+    wfOn('express')?[L('aller vite (correctif urgent, fonction cœur)','go fast (hotfix, core feature)'),code('/pilot-express "…"'),'tech']:null,
     mv('proto')?[L('tester une fonction avec un prototype','try a feature with a prototype'),code('/pilot-proto')]:null,
     mv('wiki')||mv('architecture')?[L('savoir ce que fait le produit ou pourquoi','know what the product does or why'),code([mv('wiki')?'/pilot-wiki':null,mv('architecture')?'/pilot-architecture':null].filter(Boolean).join(' · '))]:null,
     mv('wiki')?[L('créer ou changer une entrée du cadre fonctionnel (vision, vocabulaire, règles communes)','create or change a functional frame entry (vision, vocabulary, common rules)'),code('/pilot-functional-frame "…"')]:null,
