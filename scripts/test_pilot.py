@@ -4762,6 +4762,8 @@ class LegacyTicketTests(unittest.TestCase):
         m._run_write(2, c, r)
         check = next(c for c in m.doctor(modules={})["checks"] if c["name"] == "express-runs-obsolete")
         self.assertEqual((check["ok"], check["issues"]), (True, [2]))
+        note = next(n for n in m.doctor(modules={})["notes"] if n["name"] == "express-runs-obsolete")
+        self.assertIn("pilot.py run end <n> --result abandoned", note["detail"])  # the note carries its action
 
     def test_doctor_lists_them_without_failing_and_sync_knows_the_label(self):
         m, gh = machine([issue(n, ["legacy"]) for n in range(1, 26)])
@@ -6106,8 +6108,18 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn(".pilot/__pycache__/", (self.project / ".gitignore").read_text())
         self.assertFalse(got["steps"]["labels_migrate"]["ran"])  # no GitHub here: said, not a traceback
         self.assertTrue(any("labels" in t for t in got["todo"]))
-        for note in got["steps"]["doctor"]["notes"]:
-            self.assertEqual(sorted(note), ["detail", "name"])  # the action travels with the note
+
+    def test_the_doctor_notes_keep_their_detail_which_names_the_action(self):
+        sys.path.insert(0, str(self.src / "scripts"))
+        self.addCleanup(sys.path.remove, str(self.src / "scripts"))
+        import pilot_bootstrap
+        note = {"name": "express-runs-obsolete", "detail": "1 run (does not fail): #2; end each with `pilot.py run end <n> --result abandoned`"}
+        real = pilot_bootstrap.call
+        fake = lambda src, project, repo, *args: ({"ran": True, "ok": True, "failed": [], "notes": [note]} if args == ("doctor",) else real(src, project, repo, *args))
+        with unittest.mock.patch.object(pilot_bootstrap, "call", fake):
+            got = pilot_bootstrap.bootstrap(str(self.project), False, False, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+        self.assertEqual(got["steps"]["doctor"]["notes"], [note])
+        self.assertIn("run end <n> --result abandoned", got["steps"]["doctor"]["notes"][0]["detail"])
 
     def test_a_second_run_changes_nothing(self):
         self.run_cli()
