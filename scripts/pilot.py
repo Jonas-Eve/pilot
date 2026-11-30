@@ -6,14 +6,14 @@
   pilot.py pool    <workflow> [--limit N]              # tickets a workflow may take
   pilot.py resolve <workflow> <issue> [--resume]
   pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
-  pilot.py run     start|show|note|advance|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
+  pilot.py run     start|show|note|advance [--override REASON]|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run N]         # validates a judge's answers; --run records the outcome on the run
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
   pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
-  pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
+  pilot.py pr      open [--run N]|ci|merge              # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
   pilot.py labels  sync [--dry-run]|migrate [--apply]   # create the labels; move a v5 project's tickets to v6 (dry run by default)
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
   pilot.py event   <issue>... --action NAME             # those tickets' current state as dashboard events, no write
@@ -392,8 +392,7 @@ PROTO_PART_BYTES = 200_000     # a database document is capped at 256 KiB
 PROTO_FORBIDDEN = pilot_checks.PROTO_FORBIDDEN
 REMOTE_RE = re.compile(r"(?:github\.com[:/]|/git/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 STATE_PATH = os.path.join(".pilot", "state.json")
-WIKI_DIR = "wiki"
-ARCH_DIR = "architecture"
+WIKI_DIR, ARCH_DIR = pilot_checks.INDEX_ROOTS
 # The optional modules a project turns on in .pilot/state.json (`modules`): the skills each owns, the modules
 # it needs, the command that turns it on at first use (`use`) and the folder (if any) `doctor` expects.
 MODULES = {
@@ -409,7 +408,7 @@ WIKI_SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
 WIKI_STATUSES = ("proposed", "specified", "implemented", "provisional")  # the only ones a file holds
 OKF_VERSION = "0.2"  # the Open Knowledge Format the wiki follows (https://github.com/GoogleCloudPlatform/open-knowledge-format)
-WIKI_RESERVED = ("index.md", "log.md")  # OKF: never concept files
+WIKI_RESERVED = (pilot_checks.INDEX_NAME, "log.md")  # OKF: never concept files
 WIKI_OKF_STATUS = {"proposed": "draft", "specified": "draft", "implemented": "stable", "provisional": "draft"}
 WIKI_VERIFIER = "process:pilot-wiki"
 WIKI_VERIFIERS = ("process:pilot-wiki", "process:pilot-dev", "process:pilot-qa")  # who verified: a lint, a Dev PR, a QA run
@@ -1680,10 +1679,22 @@ class Machine:
                 **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}),
                 "event": self._run_event(issue, record, "start")}
 
+    @staticmethod
+    def _step_index(record, steps, step_id=None):
+        """The index of the run's recorded step (or `step_id`) in the workflow, `step-removed` when an update took it away."""
+        want = step_id or record["step"]
+        for i, x in enumerate(steps):
+            if x["id"] == want:
+                return i
+        raise Refused({"ok": False, "reason": "step-removed", "step": want, "workflow": record["workflow"],
+                       "hint": "the workflow no longer has this step: `pilot.py run end` this run, then start it again"})
+
     def run_show(self, number):
         _cid, record = self._run_comment(number)
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
-        return {"ok": True, "run": number, **record, "current": self.step_out(record, step) if step else None}
+        overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
+                     for h in record.get("history", []) if h.get("override")]
+        return {"ok": True, "run": number, "overrides": overrides, **record, "current": self.step_out(record, step) if step else None}
 
     def run_note(self, number, assumption=None, data=None):
         """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
@@ -1709,17 +1720,18 @@ class Machine:
         self._run_write(number, cid, record)
         return record["outcome"]
 
-    def run_advance(self, number, result, note=None, question=None, problems=None):
+    def run_advance(self, number, result, note=None, question=None, problems=None, override=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
         waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here.
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
-        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated."""
+        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
+        `override` (a non-empty reason, with `ok`) is a human advancing past a recorded failing outcome of a check or judge; it is kept in the history with who and when."""
         cid, record = self._run_comment(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
-        index = next(i for i, s in enumerate(steps) if s["id"] == record["step"])
+        index = self._step_index(record, steps)
         cur = steps[index]
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
@@ -1739,12 +1751,17 @@ class Machine:
         if outcome and outcome.get("step") != cur["id"]:
             outcome = None
         if outcome and not outcome["ok"]:
-            if result == "ok" and cur["kind"] in ("check", "judge"):
+            if result == "ok" and cur["kind"] in ("check", "judge") and not (override or "").strip():
                 raise Refused({"ok": False, "reason": "check-failed", "step": cur["id"], "codes": outcome["codes"],
-                               "hint": "the last `--run` outcome of this step failed: `--result fail`, or run it again once corrected"})
+                               "hint": "the last `--run` outcome of this step failed: `--result fail`, run it again once corrected, or a human's `--override \"<reason>\"`"})
             if result == "fail" and not problems:
                 problems = outcome["codes"]
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
+        if (override or "").strip():
+            if result != "ok" or not (outcome and not outcome["ok"]):
+                raise Refused({"ok": False, "reason": "override-not-needed", "step": cur["id"],
+                               "hint": "`--override` goes with `--result ok` after a recorded failing check or judge outcome"})
+            record["history"][-1]["override"] = {"reason": override.strip(), "codes": outcome["codes"], "by": self.gh.me()}
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:
             record["history"][-1]["escalated"] = escalated
@@ -1889,8 +1906,8 @@ class Machine:
         if not (text or "").strip():
             raise Refused({"ok": False, "reason": "text-required"})
         steps = self._wf(record["workflow"])["steps"]
-        ask = next(s for s in steps if s["id"] == record["step"])
-        target = next(s for s in steps if s["id"] == (ask.get("loop_to") or question["step"]))
+        ask = steps[self._step_index(record, steps)]
+        target = steps[self._step_index(record, steps, ask.get("loop_to") or question["step"])]
         record["answers"] = record.get("answers", []) + [{"step": question["step"], "to": target["id"], "question": question["text"],
                                                            "answer": text.strip(), "at": now_iso()}]
         record["history"].append({"step": ask["id"], "result": "answer", "at": now_iso()})
@@ -2036,7 +2053,7 @@ class Machine:
         was = self.awaiting(record)
         fresh = self._new_session(session_id, session_url)
         steps = self._wf(record["workflow"])["steps"]
-        index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
+        index = self._step_index(record, steps)
         waiting = None
         if was is None:
             record["state"] = "running"
@@ -2183,18 +2200,18 @@ class Machine:
         return {"ok": True, "pr": made["number"], "url": made.get("html_url", ""), "head": (made.get("head") or {}).get("sha", "")}
 
     def pr_ci(self, number):
-        """The CI's verdict on a PR now: `pending`, `green` or `red` (no check at all counts as green: a docs-only PR runs none)."""
+        """The CI's verdict on a PR now: `pending`, `green` or `red` (`pilot_checks.ci_verdict`)."""
         pull = self.gh.get_pull(number)
-        runs = self.gh.check_runs(pull["head"]["sha"])
-        failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
-        waiting = [r["name"] for r in runs if r["status"] != "completed"]
-        verdict = "red" if failed else "pending" if waiting else "green"
-        return {"ok": True, "pr": number, "ci": verdict, "failed": failed, "waiting": waiting}
+        return {"ok": True, "pr": number, **pilot_checks.ci_verdict(pull, self.gh.check_runs(pull["head"]["sha"]))}
 
     def pr_merge(self, number, method="squash", require_ticket=False):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one), then mark the
         tickets its body names (`Ticket: #N`; with `require_ticket`, the build's, refused before merging without one) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
-        verdict = self.pr_ci(number)
+        verdict, waited = self.pr_ci(number), 0
+        while verdict.get("ci_reason") and waited < pilot_checks.CI_WAIT:  # no check registered yet (a young PR): wait for the grace period, bounded
+            pilot_checks._sleep(pilot_checks.CI_POLL)
+            waited += pilot_checks.CI_POLL
+            verdict = self.pr_ci(number)
         if verdict["ci"] != "green":
             raise Refused({"ok": False, "reason": "ci-not-green", **verdict})
         body = self.gh.get_pull(number).get("body") or ""
@@ -2785,7 +2802,7 @@ class Bundle:
 
     # ---- folder descriptions --------------------------------------------------------------
     def _folder_description(self, folder):
-        path = os.path.join(self.root, folder, "index.md")
+        path = os.path.join(self.root, folder, pilot_checks.INDEX_NAME)
         if not os.path.exists(path):
             return ""
         with open(path, encoding="utf-8") as handle:
@@ -2810,7 +2827,7 @@ class Bundle:
         return {"ok": True, "folder": folder, "description": description, "changed": self.reindex(entries)}
 
     def _set_folder_description(self, folder, description):
-        path = os.path.join(self.root, folder, "index.md")
+        path = os.path.join(self.root, folder, pilot_checks.INDEX_NAME)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(self._index_head(folder, description) + "\n")
@@ -2915,7 +2932,7 @@ class Bundle:
         entries = self.parse() if entries is None else entries
         wanted, changed = self._generated_indexes(entries), []
         for d, text in wanted.items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             old = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
@@ -2928,9 +2945,9 @@ class Bundle:
         for base, _dirs, names in os.walk(self.root, topdown=False):
             d = os.path.relpath(base, self.root).replace(os.sep, "/")
             d = "" if d == "." else d
-            if "index.md" in names and d not in wanted:
-                os.remove(os.path.join(base, "index.md"))
-                changed.append(posixpath.join(d, "index.md"))
+            if pilot_checks.INDEX_NAME in names and d not in wanted:
+                os.remove(os.path.join(base, pilot_checks.INDEX_NAME))
+                changed.append(posixpath.join(d, pilot_checks.INDEX_NAME))
             if d and not os.listdir(base):
                 os.rmdir(base)
         return sorted(changed)
@@ -3014,7 +3031,7 @@ class Bundle:
                         findings.append({**where, "code": "implemented-but-reopened",
                                          "message": f"#{number} is back at {status_of(t['labels'])}"})
         for d, text in self._generated_indexes(entries).items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             current = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
@@ -3485,7 +3502,7 @@ class Architecture(Bundle):
             if sup and (sup not in by_id or by_id[sup]["status"] != "superseded" or by_id[sup]["fm"]["pilot"].get("supersededBy") != e["id"]):
                 findings.append({**where, "code": "supersession-mismatch", "message": f"{sup} is not a superseded entry pointing back here"})
         for d, text in self._generated_indexes(entries).items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             current = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
@@ -3620,6 +3637,7 @@ def build_parser():
     w.add_argument("issue", type=int)
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
+    w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
     w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
@@ -3664,6 +3682,7 @@ def build_parser():
     w.add_argument("--title", required=True)
     w.add_argument("--body", default="")
     w.add_argument("--base", default="main")
+    w.add_argument("--run", type=int, help="the run to note the PR number in (`data.pr`), which a `*.pr-ci` check then reads")
     w = ps.add_parser("ci", parents=[common])
     w.add_argument("number", type=int)
     w = ps.add_parser("merge", parents=[common])
@@ -3922,7 +3941,7 @@ def run_runs(args, gh):
     if cmd == "note":
         return machine.run_note(args.issue, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
-        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem)
+        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem, args.override)
     if cmd == "answer":
         return machine.run_answer(args.issue, args.text)
     if cmd == "park":
@@ -4073,7 +4092,14 @@ def run(args, gh):
         return machine.reconcile()
     if args.cmd == "pr":
         if args.pr_cmd == "open":
-            return machine.pr_open(args.branch, args.title, args.body, args.base)
+            if args.run:
+                _cid, record = machine._run_comment(args.run)  # refused for an absent run, before any PR is opened
+                if record["state"] == "done":
+                    raise Refused({"ok": False, "reason": "run-done", "run": args.run})
+            out = machine.pr_open(args.branch, args.title, args.body, args.base)
+            if args.run:
+                machine.run_note(args.run, data={"pr": out["pr"]})
+            return out
         return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method, args.require_ticket)
     if args.cmd == "labels":
         return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels(args.dry_run)

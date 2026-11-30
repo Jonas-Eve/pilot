@@ -142,54 +142,8 @@
    "loop_to": "implement"
   },
   {
-   "id": "validate",
-   "n": "4",
-   "kind": "validator",
-   "title": "Validator",
-   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
-   "agents": [
-    {
-     "persona": "techlead"
-    }
-   ],
-   "task": "validate",
-   "in": [
-    [
-     "CODE",
-     "Diff"
-    ],
-    [
-     "CRITERIA",
-     "Criteria"
-    ],
-    [
-     "ADR",
-     "Linked ADRs"
-    ],
-    [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's"
-    ],
-    [
-     "TEXT",
-     "Declared hypotheses"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "List of defects, free critique: gap with an ADR or a guideline, readability, duplication, uncovered edge case"
-    ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
-  },
-  {
    "id": "check",
-   "n": "5",
+   "n": "4",
    "kind": "check",
    "title": "Code checks",
    "actor": "Script",
@@ -230,7 +184,7 @@
   },
   {
    "id": "judge",
-   "n": "6",
+   "n": "5",
    "kind": "judge",
    "title": "Judge",
    "actor": "AI, two fixed questions, citation required",
@@ -268,6 +222,52 @@
     [
      "REPORT",
      "Yes or no, each with a quote: the value or limit and the lines of the criteria and hypotheses that should hold it; the entry point no criterion names"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "validate",
+   "n": "6",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "CRITERIA",
+     "Criteria"
+    ],
+    [
+     "ADR",
+     "Linked ADRs"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "Guidelines whose scope overlaps the ticket's"
+    ],
+    [
+     "TEXT",
+     "Declared hypotheses"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique: gap with an ADR or a guideline, readability, duplication, uncovered edge case"
     ]
    ],
    "on_fail": {
@@ -442,45 +442,8 @@
    }
   },
   {
-   "id": "judge-2",
-   "only_if": "build.e2e-required",
-   "n": "11",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, fixed question, citation required",
-   "task": "judge",
-   "judge": "build.judge-2",
-   "questions": [
-    {
-     "q": "Does each e2e test express its criterion, no more, no less?",
-     "fail_on": "no"
-    }
-   ],
-   "in": [
-    [
-     "CRITERIA",
-     "Criteria"
-    ],
-    [
-     "TEST",
-     "e2e tests"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no: does each e2e test express its criterion, no more, no less?"
-    ]
-   ],
-   "on_fail": {
-    "to": "e2e",
-    "max": 2,
-    "then": "wait"
-   }
-  },
-  {
    "id": "pr-ci",
-   "n": "12",
+   "n": "11",
    "kind": "check",
    "title": "PR opening and CI",
    "actor": "Script",
@@ -573,7 +536,7 @@
      "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
     ]
    ],
-   "n": "13"
+   "n": "12"
   },
   {
    "id": "report",
@@ -615,7 +578,7 @@
      "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
     ]
    ],
-   "n": "14"
+   "n": "13"
   },
   {
    "id": "final-gate",
@@ -659,11 +622,11 @@
      "note": true
     }
    ],
-   "n": "15"
+   "n": "14"
   },
   {
    "id": "merge",
-   "n": "16",
+   "n": "15",
    "kind": "end",
    "title": "Merge on main",
    "in": [

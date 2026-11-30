@@ -136,25 +136,6 @@
     "out": "${write_out}"
    },
    {
-    "id": "validate",
-    "kind": "validator",
-    "title": "Validator",
-    "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
-    "agents": [
-     {
-      "persona": "${validator}"
-     }
-    ],
-    "task": "validate",
-    "in": "${validate_in}",
-    "out": "${validate_out}",
-    "on_fail": {
-     "to": "${write}",
-     "max": 2,
-     "then": "${fail_then}"
-    }
-   },
-   {
     "id": "check",
     "kind": "check",
     "title": "Code checks",
@@ -178,6 +159,25 @@
     "questions": "${judge_questions}",
     "in": "${judge_in}",
     "out": "${judge_out}",
+    "on_fail": {
+     "to": "${write}",
+     "max": 2,
+     "then": "${fail_then}"
+    }
+   },
+   {
+    "id": "validate",
+    "kind": "validator",
+    "title": "Validator",
+    "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+    "agents": [
+     {
+      "persona": "${validator}"
+     }
+    ],
+    "task": "validate",
+    "in": "${validate_in}",
+    "out": "${validate_out}",
     "on_fail": {
      "to": "${write}",
      "max": 2,

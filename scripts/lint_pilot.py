@@ -376,8 +376,8 @@ class Linter:
     def check_claude_run_list(self, subs):
         """CLAUDE.md's `run (…)` list of the `pilot.py` paragraph names exactly the subcommands of `pilot.py run`."""
         text = (self.root / "CLAUDE.md").read_text() if (self.root / "CLAUDE.md").exists() else ""
-        m = re.search(r"`run` \(([a-z, ]+)[:)]", text)
-        listed = set(re.split(r",\s*", m.group(1).strip())) if m else None
+        m = re.search(r"`run` \(([a-z, ]+(?:\[[^\]]*\][a-z, ]*)*)[:)]", text)
+        listed = set(re.split(r",\s*", re.sub(r"\s*\[[^\]]*\]", "", m.group(1)).strip())) if m else None  # a `[--flag]` after a name is not part of it
         if listed is not None and listed != set(subs):
             self.add("error", "run-call", "CLAUDE.md", f"lists the run commands {sorted(listed)} but `pilot.py run` has {sorted(subs)}")
 

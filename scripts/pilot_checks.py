@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 XREF_RE = re.compile(r"^[a-z0-9-]+#[A-Z]\d+$")
@@ -351,6 +352,35 @@ PROTO_FORBIDDEN = (
     (re.compile(r"<\s*meta[^>]+http-equiv\s*=\s*[\"']?refresh", re.I), "a meta refresh"),
 )
 PROTO_BYTES = 200_000
+
+
+INDEX_NAME = "index.md"  # the file `reindex` writes in every folder of the wiki and architecture bundles
+INDEX_ROOTS = ("wiki", "architecture")  # the bundles' folders: an `index.md` under one is generated, never a ticket's work
+
+
+def is_generated_index(path):
+    """The `index.md` that `reindex` generates in `wiki/` and `architecture/` (any depth): not a ticket's work, so the diff check ignores it."""
+    return os.path.basename(path) == INDEX_NAME and path.split("/")[0] in INDEX_ROOTS
+
+
+CI_GRACE = 90  # seconds a PR whose head is younger than this waits for its first check run: none registered yet is not "no check"
+
+
+def ci_verdict(pull, runs, now=None):
+    """The CI's verdict on a PR now, from its `pull` and the check `runs` of its head: {ci: pending|green|red, failed, waiting, ci_reason?}. No check at all counts as green
+    (a docs-only PR runs none) once the PR's last update (`updated_at`, which a push moves) is older than `CI_GRACE`; before, `pending` with `ci_reason: no-check-yet`."""
+    failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
+    waiting = [r["name"] for r in runs if r["status"] != "completed"]
+    out = {"ci": "red" if failed else "pending" if waiting else "green", "failed": failed, "waiting": waiting}
+    stamps = [pull.get(k) for k in ("created_at", "updated_at") if pull.get(k)]
+    if not runs and stamps:
+        try:
+            since = max(datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) for t in stamps)
+        except ValueError:
+            return out
+        if ((now or datetime.datetime.now(datetime.timezone.utc)) - since).total_seconds() < CI_GRACE:
+            out.update(ci="pending", ci_reason="no-check-yet")
+    return out
 
 
 def check(cid, gh=False):
@@ -821,7 +851,7 @@ def build_check(ctx):
     root = os.path.realpath(ctx.root)
     results_arg = str(ctx.args.get("results", ""))
     own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
-    diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/")]
+    diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/") and not is_generated_index(p)]
     problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})
     problems += [problem("criterion-without-test", id=c) for c in res.get("criteria", []) if not refs.get(c)]
@@ -835,12 +865,15 @@ def build_check(ctx):
 
 @check("build.check-2")
 def e2e_check(ctx):
-    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>"""
+    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>: each test reference of a criterion carries that id (`<entry>#C<n>`) in its name (`path::name`: a reference without `::` is a problem)"""
     res = jsonarg(ctx, "results")
     problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
     if "e2e" not in ran:
         problems += _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
-    return problems + [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not res.get("e2e_refs", {}).get(c)]
+    refs = res.get("e2e_refs", {})
+    problems += [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not refs.get(c)]
+    return problems + [problem("e2e-test-without-criterion-id", id=c, ref=ref) for c in res.get("criteria_e2e", []) for ref in refs.get(c) or []
+                       if "::" not in str(ref) or not re.search(r"(?<![\w-])" + re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[1])]
 
 
 @check("build.decision")
@@ -848,6 +881,34 @@ def review_decision(ctx):
     """--arg reviews=<json: [{persona, verdict, defects: [{class, blocking, text}]}]>: the blocking defects, by class"""
     return [problem("blocking-defect", persona=r.get("persona"), class_=d.get("class"), text=str(d.get("text", ""))[:120])
             for r in jsonarg(ctx, "reviews", []) for d in r.get("defects", []) if d.get("blocking")]
+
+
+CI_WAIT, CI_POLL = 600, 15  # seconds: how long a `*.pr-ci` check waits for the CI, and the interval between two reads
+_sleep = time.sleep  # replaced by the tests
+
+
+@check("build.pr-ci", gh=True)
+def pr_ci_check(ctx):
+    """[--arg pr=N: else the PR `pr open --run` noted in the run] [--arg wait=<seconds>, default `CI_WAIT`]: waits while the CI is pending or has no check yet, then the
+    verdict of `pilot.py pr ci`: green (ok), `ci-red` (`failed` lists the checks, at once), `ci-timeout` (still not settled when `wait` is spent), `ci-no-pr` (no PR known)."""
+    number = ctx.args.get("pr") or ctx.run.get("pr")
+    if not number:
+        return [problem("ci-no-pr", hint="`pilot.py pr open --run <run>` notes the PR in the run, or pass --arg pr=<n>")]
+    wait, waited = int(ctx.args.get("wait", CI_WAIT)), 0
+    while True:
+        verdict = ctx.machine.pr_ci(int(number))
+        if verdict["ci"] == "green":
+            return []
+        if verdict["ci"] == "red":
+            return [problem("ci-red", failed=verdict["failed"])]
+        if waited >= wait:
+            return [problem("ci-timeout", last="ci-no-check-yet" if verdict.get("ci_reason") else "ci-pending", waiting=verdict["waiting"], waited=waited)]
+        _sleep(CI_POLL)
+        waited += CI_POLL
+
+
+CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
+NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
 
 
 @check("express.lock", gh=True)

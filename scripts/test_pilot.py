@@ -1665,7 +1665,7 @@ class WorkflowDataTests(unittest.TestCase):
     def test_express_is_an_intake_that_ends_at_the_story_the_build_then_builds(self):
         wfs = pilot.load_workflows()
         express = [s["id"] for s in wfs["express"]["steps"]]
-        self.assertEqual(express, ["start", "audit", "challenge", "write", "ask", "validate", "check", "judge", "gate", "lock", "end"])
+        self.assertEqual(express, ["start", "audit", "challenge", "write", "ask", "check", "judge", "validate", "gate", "lock", "end"])
         self.assertFalse([i for i in express if i.startswith("build-")])  # the build is the build workflow, not steps of this one
         self.assertEqual(pilot.workflow_contract(wfs, "express")["produces"], ["status:ready"])
         self.assertEqual(next(s for s in wfs["express"]["steps"] if s["id"] == "check")["check"], "express.check")
@@ -1700,7 +1700,7 @@ class WorkflowDataTests(unittest.TestCase):
 
     def test_a_step_view_carries_no_prose(self):
         wfs = pilot.load_workflows()
-        view = pilot.Machine.step_view(wfs["build"]["steps"][3])
+        view = pilot.Machine.step_view(wfs["build"]["steps"][5])
         self.assertNotIn("doc", view)
         self.assertEqual(view["kind"], "validator")
         out = pilot.run_workflow(types.SimpleNamespace(action="show", id="build", step="validate"))
@@ -2101,28 +2101,28 @@ class RunTests(unittest.TestCase):
     def test_a_failing_validator_returns_twice_then_opens_the_gate(self):
         m, gh, out = self.start()
         n = out["run"]
-        self.advance_to(m, n, "validate", ["ok", "ok", "skip", "ok"])  # the question step is skipped by the engine
+        self.advance_to(m, n, "check", ["ok", "ok", "skip", "ok"])  # the question step is skipped by the engine
         for expected in (1, 2):
             out = m.run_advance(n, "fail")
-            self.assertEqual((out["step"]["id"], out["loops"]["validate"]), ("write", expected))
+            self.assertEqual((out["step"]["id"], out["loops"]["check"]), ("write", expected))
             m.run_advance(n, "ok")
         out = m.run_advance(n, "fail")
         self.assertEqual(out["step"]["id"], "gate")
         self.assertEqual((out["state"], out["waiting"]), ("waiting-human", {"kind": "gate", "step": "gate"}))  # the gate is a human's
-        self.assertEqual(m.run_show(n)["data"]["escalated"], {"from": "validate", "failures": 3})  # the gate shows the failures
+        self.assertEqual(m.run_show(n)["data"]["escalated"], {"from": "check", "failures": 3})  # the gate shows the failures
         self.assertEqual(m.run_advance(n, "ok")["state"], "running")
         self.assertNotIn("escalated", m.run_show(n)["data"])  # the human decided: history only
 
     def test_without_a_gate_the_escalation_waits_for_a_human(self):
         m, gh = machine([ticket(1)])
         n = m.run_start("build", 1)["run"]
-        self.advance_to(m, n, "validate", ["ok", "ok"])
+        self.advance_to(m, n, "check", ["ok", "ok"])
         for _ in range(2):
             m.run_advance(n, "fail")
             m.run_advance(n, "ok")
         out = m.run_advance(n, "fail")
         self.assertEqual(out["state"], "waiting-human")
-        self.assertEqual(out["escalated"]["from"], "validate")
+        self.assertEqual(out["escalated"]["from"], "check")
         self.assertNotIn("step", out)
 
     def test_a_gate_sends_the_work_where_its_label_says(self):
@@ -2366,7 +2366,7 @@ class RunQuestionTests(unittest.TestCase):
         self.assertIn("at", shown["answers"][0])
         resumed = m.run_resume(n)  # a session loss loses nothing: the record has the answer
         self.assertEqual((resumed["state"], resumed["current"]["answers"][0]["answer"]), ("running", "Round half up"))
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "validate")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "check")
         self.assertNotIn("answers", m.run_show(n)["current"])  # only the step that asked receives them
 
     def test_an_answer_needs_a_question_and_a_text(self):
@@ -2405,12 +2405,12 @@ class RunQuestionTests(unittest.TestCase):
 
     def test_the_engine_skips_a_step_only_blocked_opens(self):
         m, gh, n = self.build_run()
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "validate")  # implement -> ask is skipped
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "check")  # implement -> ask is skipped
         m2, gh2 = machine([])
         n2 = m2.run_start("express", title="x")["run"]
         for result in ("ok", "ok", "skip"):
             m2.run_advance(n2, result)
-        self.assertEqual(m2.run_advance(n2, "ok")["step"]["id"], "validate")  # write -> ask is skipped
+        self.assertEqual(m2.run_advance(n2, "ok")["step"]["id"], "check")  # write -> ask is skipped
 
     def test_each_asking_workflow_routes_the_question_and_the_answer(self):
         cases = (("plan", "write", "ask"), ("proto", "build", "ask"), ("technical-frame", "implement", "ask"),
@@ -2576,7 +2576,7 @@ class ParkTests(unittest.TestCase):
         out = self.m.run_advance(self.n, "ok")
         self.assertEqual((out["ok"], out["checkpoint"]["pushed"], out["checkpoint"]["push_error"]), (True, False, "no-remote"))
         self.assertEqual(self.sh(self.work, "show", f"pilot-run/{self.n}:a.txt"), "three")
-        self.assertEqual(self.m.run_show(self.n)["step"], "check")  # the run moved on all the same
+        self.assertEqual(self.m.run_show(self.n)["step"], "judge")  # the run moved on all the same
 
     def test_a_checkpoint_before_restoring_is_reported_not_raised(self):
         self.write(self.work, "a.txt", "parked work\n")
@@ -2852,7 +2852,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.advance(n, ("ok", "implement"))
         s.ok("note", n, "--assumption", "- locale fr-FR | question: which locale? | default: fr-FR")
         s.ok("note", n, "--data", '{"executant": "ai", "scope": "checkout"}')
-        s.advance(n, ("ok", "validate"), ("fail", "implement"))  # one loop spent
+        s.advance(n, ("ok", "check"), ("fail", "implement"))  # one loop spent
         three = s.ok("note", n, "--assumption", "- A | question: a | default: a", "--assumption", "- B | question: b | default: b",
                      "--assumption", "- C | question: c | default: c")
         self.assertEqual(three["assumptions"], 4)  # the first one, then A, B, C: none dropped
@@ -2864,8 +2864,8 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))  # the draft is saved by the advance itself
         return n
 
-    BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
-                  ("ok", "check-2"), ("ok", "judge-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
+    BUILD_REST = (("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
+                  ("ok", "check-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
 
     # ---- a. the whole protocol across a lost session ------------------------------------------------------------
     def test_a_question_answered_in_a_new_session_resumes_with_nothing_lost(self):
@@ -2902,7 +2902,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual(resumed["current"]["id"], "implement")
         self.assertEqual([(a["step"], a["question"], a["answer"]) for a in resumed["current"]["answers"]],
                          [("implement", "Which rounding for amounts: half up or banker's?", "Half up, always")])
-        self.assertEqual(resumed["loops"], {"validate": 1})
+        self.assertEqual(resumed["loops"], {"check": 1})
         self.kept(before, s2.ok("show", n))
         self.assertEqual(s2.ok("show", n)["assumptions"], before["assumptions"])
         self.assertEqual(s2.ok("show", n)["data"], {"executant": "ai", "scope": "checkout"})
@@ -2911,7 +2911,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertNotIn("answers", s2.ok("show", n)["current"])
         s2.ok("end", n, "--result", "ok")
         final = s2.ok("show", n)
-        self.assertEqual((final["state"], final["assumptions"], final["loops"]), ("done", before["assumptions"], {"validate": 1}))
+        self.assertEqual((final["state"], final["assumptions"], final["loops"]), ("done", before["assumptions"], {"check": 1}))
         self.assertEqual(len(final["answers"]), 1)
 
     def test_the_two_assumptions_are_still_shown_at_the_gate_after_a_lost_session(self):
@@ -2929,7 +2929,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2.ok("restore", n)
         self.assertTrue(s2.exists("wiki/draft.md"))
         s2.ok("note", n, "--assumption", "- tone neutral | question: which tone? | default: neutral")
-        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        s2.advance(n, ("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "gate"))
         gate = s2.ok("show", n)
         self.assertEqual(gate["current"]["kind"], "human-gate")
         self.assertEqual([a.split(" |")[0] for a in gate["assumptions"]], ["- audience adults", "- tone neutral"])
@@ -3089,9 +3089,9 @@ class CrossSessionResumeTests(unittest.TestCase):
     def test_an_escalation_resumes_in_a_new_session_at_the_failed_step_with_its_counters(self):
         s1 = self.session()
         n = s1.ok("start", "build", "--issue", 1)["run"]
-        s1.advance(n, ("ok", "implement"), ("ok", "validate"), ("ok", "check"))
+        s1.advance(n, ("ok", "implement"), ("ok", "check"))
         s1.ok("note", n, "--assumption", "- default retry 3 | question: how many? | default: 3")
-        s1.advance(n, ("fail", "implement"), ("ok", "validate"), ("ok", "check"), ("fail", "implement"), ("ok", "validate"), ("ok", "check"))
+        s1.advance(n, ("fail", "implement"), ("ok", "check"), ("fail", "implement"), ("ok", "check"))
         self.drafted(s1)
         out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
         self.assertEqual((out["state"], out["checkpoint"]["pushed"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
@@ -3129,7 +3129,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.write("src/one.py", "1\n")
         self.assertTrue(s.ok("advance", n, "--result", "blocked", "--question", "Q?")["checkpoint"]["pushed"])  # a question
         self.assertNotIn("park", s.ok("answer", n, "--text", "A"))
-        s.advance(n, ("ok", "validate"), ("fail", "implement"), ("ok", "validate"), ("fail", "implement"), ("ok", "validate"))
+        s.advance(n, ("ok", "check"), ("fail", "implement"), ("ok", "check"), ("fail", "implement"), ("ok", "check"))
         s.write("src/two.py", "2\n")
         self.assertTrue(s.ok("advance", n, "--result", "fail")["checkpoint"]["pushed"])  # an escalation
         text = (pathlib.Path(pilot.__file__).resolve().parent.parent / "assets/docs/pilot-link-runner.md").read_text()
@@ -3164,7 +3164,7 @@ class CrossSessionResumeTests(unittest.TestCase):
     def test_a_step_without_ask_refuses_blocked_and_the_assumption_path_works_across_sessions(self):
         s1 = self.session()
         n = s1.ok("start", "build", "--issue", 1)["run"]
-        s1.advance(n, ("ok", "implement"), ("ok", "validate"))
+        s1.advance(n, ("ok", "implement"), ("ok", "check"))
         refused = s1.run("advance", n, "--result", "blocked", "--question", "Which one?")
         self.assertEqual((refused["ok"], refused["reason"]), (False, "no-ask-here"))
         self.assertNotIn("needs-human", self.labels())
@@ -3173,7 +3173,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.end(s1)
         s2 = self.session()
         shown = s2.ok("show", n)
-        self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "validate", False))
+        self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "check", False))
         self.assertEqual(s2.ok("resume", 1)["assumptions"], ["- took the default | question: which one? | default: A"])
         s2.advance(n, *self.BUILD_REST[1:])
         s2.ok("end", n, "--result", "ok")
@@ -3295,7 +3295,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2 = self.session()
         s2.ok("resume", n)  # the lost session still looks alive
         s2.ok("restore", n)
-        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        s2.advance(n, ("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "gate"))
         self.assertEqual([a.split(" |")[0] for a in s2.ok("show", n)["assumptions"]], ["- glossary in French"])
         self.assertTrue(s2.exists("wiki/frame.md"))
 
@@ -3544,7 +3544,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((out["state"], out["step"]["id"], out["waiting"]["kind"]), ("waiting-human", "gate", "gate"))
         self.assertNotIn("signal", out)  # a gate needs no flag: the cockpit shows it
         resumed = m.run_resume(n)
-        self.assertEqual(resumed["ask_human"], {"kind": "gate", "step": "gate", "failures": {"from": "validate", "failures": 3}})
+        self.assertEqual(resumed["ask_human"], {"kind": "gate", "step": "gate", "failures": {"from": "check", "failures": 3}})
         self.assertEqual((resumed["state"], resumed["current"]["id"]), ("waiting-human", "gate"))
         self.assertEqual(m.run_advance(n, "reject:wording")["state"], "running")
 
@@ -3676,6 +3676,37 @@ class RecordedOutcomeTests(unittest.TestCase):
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["codes"]), ("check-failed", ["not-to-plan"]))
         self.assertEqual(m.run_show(n)["step"], "eligibility")
 
+    def test_an_override_with_a_reason_advances_past_a_failing_outcome_and_is_recorded(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])
+        for bad in (None, "  "):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.run_advance(n, "ok", override=bad)
+            self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "fail", override="billing")
+        self.assertEqual(caught.exception.payload["reason"], "override-not-needed")
+        m.run_advance(n, "ok", override="job could not start: billing")
+        self.assertNotEqual(m.run_show(n)["step"], "eligibility")
+        entry = next(h for h in m.run_show(n)["history"] if h.get("override"))
+        self.assertEqual((entry["step"], entry["override"]["reason"], entry["override"]["by"], entry["override"]["codes"]),
+                         ("eligibility", "job could not start: billing", "bot", ["not-to-plan"]))
+        self.assertTrue(entry["at"])
+        shown = m.run_show(n)["overrides"]
+        self.assertEqual([(o["step"], o["reason"], o["codes"]) for o in shown], [("eligibility", "job could not start: billing", ["not-to-plan"])])
+        self.assertTrue(shown[0]["at"])
+
+    def test_a_run_stopped_at_a_step_the_workflow_no_longer_has_is_refused_cleanly(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        cid, record = m._run_comment(n)
+        record["step"] = "gone"
+        record["question"] = {"step": "gone", "text": "q", "at": "x"}
+        m._run_write(n, cid, record)
+        for call in (lambda: m.run_advance(n, "ok"), lambda: m.run_resume(n), lambda: m.run_answer(n, "a")):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "step-removed")
+
     def test_a_passing_record_accepts_ok_and_no_record_keeps_today_s_behaviour(self):
         m, gh, n = self.at("plan", "eligibility", ["status:planning"])
         self.assertTrue(self.eligibility(gh, n)["ok"])
@@ -3721,12 +3752,14 @@ class RecordedOutcomeTests(unittest.TestCase):
         with self.assertRaises(pilot.Refused) as caught:
             m.run_advance(n, "ok")
         self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        m.run_advance(n, "ok", override="the judge agents were unavailable")  # a judge step accepts the override too
+        self.assertEqual(next(h for h in m.run_show(n)["history"] if h.get("override"))["step"], "judge")
         self.assertTrue(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x", "--run", "1"])))
         self.assertFalse(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x"])))
 
 
 class E2eRequiredTests(unittest.TestCase):
-    """The build's e2e steps (`e2e`, `check-2`, `judge-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
+    """The build's e2e steps (`e2e`, `check-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
 
     def setUp(self):
         self.here = os.getcwd()
@@ -3751,9 +3784,10 @@ class E2eRequiredTests(unittest.TestCase):
         m._run_write(n, cid, record)
         return m.run_advance(n, "ok")["step"]["id"], m, n
 
-    def test_the_three_e2e_steps_carry_the_condition(self):
+    def test_the_two_e2e_steps_carry_the_condition(self):
         steps = {s["id"]: s for s in pilot.load_workflows()["build"]["steps"]}
-        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2", "judge-2")], ["build.e2e-required"] * 3)
+        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2")], ["build.e2e-required"] * 2)
+        self.assertNotIn("judge-2", steps)
         self.assertIs(pilot_checks.CONDITIONS["build.e2e-required"], pilot_checks.CHECKS["build.e2e-required"])
 
     def test_a_ticket_with_an_e2e_criterion_keeps_the_e2e_steps(self):
@@ -3765,7 +3799,7 @@ class E2eRequiredTests(unittest.TestCase):
         step, m, n = self.after_decision()
         self.assertEqual(step, "pr-ci")
         skipped = [h["step"] for h in m.run_show(n)["history"] if h.get("auto") == "build.e2e-required"]
-        self.assertEqual(skipped, ["e2e", "check-2", "judge-2"])
+        self.assertEqual(skipped, ["e2e", "check-2"])
 
     def test_the_criteria_of_a_cited_adr_count_and_a_task_keeps_its_subset(self):
         self.entry("test")
@@ -3857,10 +3891,10 @@ class FinalGateTests(unittest.TestCase):
     def test_a_modification_request_returns_to_the_implementer_with_the_remark_and_the_loops_are_kept(self):
         m, n = self.at("final-gate")
         cid, record = m._run_comment(n)
-        record["loops"] = {"validate": 1}
+        record["loops"] = {"check": 1}
         m._run_write(n, cid, record)
         out = m.run_advance(n, "reject:modification", note="Rename the filter label")
-        self.assertEqual((out["step"]["id"], out["loops"]), ("implement", {"validate": 1}))
+        self.assertEqual((out["step"]["id"], out["loops"]), ("implement", {"check": 1}))
         self.assertEqual([(a["from"], a["text"]) for a in out["step"]["answers"]], [("final-gate", "Rename the filter label")])
         m, n = self.at("final-gate")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")  # an approval carries no remark
@@ -3986,7 +4020,7 @@ class RunLifecycleTests(unittest.TestCase):
             m.run_answer(n, "x")
         self.assertEqual(caught.exception.payload["reason"], "no-question")
         resumed = m.run_resume(n)  # shown to the human present: the run keeps waiting, the flag stays
-        self.assertEqual((resumed["state"], resumed["ask_human"]["kind"], resumed["ask_human"]["failures"]), ("waiting-human", "escalation", {"from": "validate", "failures": 3}))
+        self.assertEqual((resumed["state"], resumed["ask_human"]["kind"], resumed["ask_human"]["failures"]), ("waiting-human", "escalation", {"from": "check", "failures": 3}))
         self.assertIn("needs-human", names(gh.store[1]))
         out = m.run_advance(n, "ok")  # the human decided: the run goes on and the signal is lifted
         self.assertEqual((out["state"], "escalated" in m.run_show(n)["data"]), ("running", False))
@@ -4006,7 +4040,7 @@ class RunLifecycleTests(unittest.TestCase):
         problems = out["waiting"]["problems"]
         self.assertEqual((len(problems), len(problems[0]), problems[1]), (5, 120, "p0: m"))  # the last failure's, capped and cut
         self.assertEqual(out["waiting"]["failures"], 3)
-        self.assertEqual(out["loops"], {"validate": 2})  # retries spent: the escalating failure is the third, not a retry
+        self.assertEqual(out["loops"], {"check": 2})  # retries spent: the escalating failure is the third, not a retry
         shown = m.run_resume(n)["ask_human"]["failures"]
         self.assertEqual((shown["failures"], shown["problems"]), (3, problems))
         self.assertTrue(any("p0: m" in text for _n, text in gh.posted if "pilot:run" not in text))  # the needs-human mirror comment
@@ -4232,6 +4266,101 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(self.machine([done, {"name": "b", "status": "in_progress", "conclusion": None}]).pr_ci(7)["ci"], "pending")
         red = self.machine([done, {"name": "b", "status": "completed", "conclusion": "failure"}]).pr_ci(7)
         self.assertEqual((red["ci"], red["failed"]), ("red", ["b"]))
+
+    def test_no_check_yet_on_a_young_pr_is_pending_and_on_an_old_one_green(self):
+        now = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        young = {"created_at": "2026-01-01T11:59:30Z", "updated_at": "2026-01-01T11:59:30Z"}
+        old = {"created_at": "2026-01-01T11:00:00Z", "updated_at": "2026-01-01T11:00:00Z"}
+        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["ci"], "pending")
+        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["ci_reason"], "no-check-yet")
+        self.assertEqual(pilot_checks.ci_verdict(old, [], now)["ci"], "green")
+        self.assertEqual(pilot_checks.ci_verdict({**old, "updated_at": "2026-01-01T11:59:59Z"}, [], now)["ci"], "pending")  # a recent push
+        done = {"name": "t", "status": "completed", "conclusion": "success"}
+        self.assertEqual(pilot_checks.ci_verdict(young, [done], now)["ci"], "green")
+        m = self.machine([])
+        stamp = pilot.now_iso()
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "created_at": stamp, "updated_at": stamp}
+        self.assertEqual((m.pr_ci(7)["ci"], m.pr_ci(7)["ci_reason"]), ("pending", "no-check-yet"))
+
+    def ci_check(self, runs, pull=None, run=None, **args):
+        m = self.machine(runs)
+        m.gh.get_pull = lambda n, pull=pull: {"number": n, "head": {"sha": "abc"}, **(pull or {})}
+        slept = []
+        with unittest.mock.patch.object(pilot_checks, "_sleep", slept.append):
+            got = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx(args, ".", run, m))
+        return [p["code"] for p in got], slept
+
+    def test_the_pr_ci_check_waits_itself_and_fails_on_red_timeout_or_no_pr(self):
+        ok = [{"name": "t", "status": "completed", "conclusion": "success"}]
+        bad = [{"name": "t", "status": "completed", "conclusion": "failure"}]
+        queued = [{"name": "t", "status": "queued", "conclusion": None}]
+        stamp = pilot.now_iso()
+        self.assertEqual(self.ci_check(ok, pr="7"), ([], []))
+        self.assertEqual(self.ci_check(bad, pr="7"), (["ci-red"], []))  # red is immediate: no wait
+        self.assertEqual(self.ci_check(queued, pr="7", wait="30"), (["ci-timeout"], [pilot_checks.CI_POLL] * 2))
+        self.assertEqual(self.ci_check([], {"created_at": stamp, "updated_at": stamp}, pr="7", wait="15")[0], ["ci-timeout"])
+        self.assertEqual(self.ci_check([], pr="7"), ([], []))  # an old PR with no check at all is green
+        self.assertEqual(self.ci_check(ok, run={"pr": 7}), ([], []))  # the PR `pr open --run` noted
+        self.assertEqual(self.ci_check(ok), (["ci-no-pr"], []))
+        # pending, then green: the check polls and passes
+        m = self.machine(queued)
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}}
+        slept = []
+        def settle(seconds):
+            slept.append(seconds)
+            m.gh.check_runs = lambda sha: ok
+        with unittest.mock.patch.object(pilot_checks, "_sleep", settle):
+            self.assertEqual(pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, m)), [])
+        self.assertEqual(len(slept), 1)
+        for cid in ("build.pr-ci", "design-system.pr-ci", "technical-frame.pr-ci"):
+            self.assertIn(cid, pilot_checks.CHECKS)
+            self.assertIn(cid, pilot_checks.NEEDS_GH)
+
+    def test_pr_open_with_a_run_notes_the_pr_in_it(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        gh.create_pull = lambda title, body, head, base: {"number": 9, "html_url": "u", "head": {"sha": "abc"}}
+        out = pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "b", "--title", "t", "--run", str(n)]), gh)
+        self.assertEqual(out["pr"], 9)
+        self.assertEqual(m.run_show(n)["data"]["pr"], 9)
+        made = []
+        gh.create_pull = lambda title, body, head, base: made.append(1) or {"number": 10, "html_url": "u", "head": {"sha": "abc"}}
+        with self.assertRaises(pilot.Refused):
+            pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "c", "--title", "t", "--run", "999"]), gh)
+        m.run_end(n, "ok")
+        with self.assertRaises(pilot.Refused) as caught:
+            pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "c", "--title", "t", "--run", str(n)]), gh)
+        self.assertEqual(caught.exception.payload["reason"], "run-done")
+        self.assertEqual(made, [])  # no PR was created for an unknown or finished run
+
+    def test_a_merge_refused_for_the_ci_keeps_ci_not_green_and_names_the_cause_apart(self):
+        m = self.machine([])
+        stamp = pilot.now_iso()
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", "created_at": stamp, "updated_at": stamp}
+        with unittest.mock.patch.object(pilot_checks, "_sleep", lambda s: None), unittest.mock.patch.object(pilot_checks, "CI_WAIT", 0):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.pr_merge(7)
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["ci_reason"]), ("ci-not-green", "no-check-yet"))
+
+    def test_the_merge_waits_out_the_no_check_yet_period_and_refuses_when_it_never_ends(self):
+        stamp = pilot.now_iso()
+        young = {"created_at": stamp, "updated_at": stamp}
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", **young}
+        slept = []
+        def settle(seconds):
+            slept.append(seconds)
+            m.gh.check_runs = lambda sha: [{"name": "t", "status": "completed", "conclusion": "success"}]
+        with unittest.mock.patch.object(pilot_checks, "_sleep", settle):
+            self.assertTrue(m.pr_merge(7)["merged"])
+        self.assertEqual(len(slept), 1)
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", **young}
+        slept = []
+        with unittest.mock.patch.object(pilot_checks, "_sleep", slept.append), unittest.mock.patch.object(pilot_checks, "CI_WAIT", 30):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.pr_merge(7)
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["ci_reason"], len(slept)), ("ci-not-green", "no-check-yet", 2))
 
     def merging(self, body, issues):
         m, gh = machine(issues)
@@ -5122,6 +5251,13 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(sorted(self.run_check("build.check", results="r.json")), ["criterion-without-test", "outside-scope", "tests-failing"])
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
+        for ref, want in (("e2e/f.spec.js::f#C1 keeps the filter", []), ("e2e/f.spec.js::keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", ["e2e-test-without-criterion-id"]),  # the id in the path alone does not count
+                          ("e2e/f.spec.js::f#C10 keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js::af#C1 keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js::prefix-f#C1 keeps the filter", ["e2e-test-without-criterion-id"])):
+            self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {"f#C1": [ref]}})
+            self.assertEqual(self.run_check("build.check-2", results="e.json"), want, ref)
 
     def commands(self, **cmds):
         self.write(".pilot/state.json", {"commands": cmds})
@@ -5291,12 +5427,15 @@ class ChecksTests(unittest.TestCase):
         self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js"],
                               "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
         self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
+        for generated in ("wiki/index.md", "wiki/search/index.md", "architecture/index.md", "architecture/adr/index.md"):
+            self.write(generated, "# generated")  # the index.md of the bundles' reindex are not the work either
+        self.write("docs/index.md", "# a real file")  # outside the bundles, an index.md is the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
-        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py")])
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py"), ("outside-scope", "docs/index.md")])
         ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py", "docs/index.md"])
         ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py", "docs/index.md"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
         self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
         self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so
