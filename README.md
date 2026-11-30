@@ -53,9 +53,10 @@ yet to invoke one. Instead:
 
 Everything PILOT ships is a plain file copy living in your project's own git tree —
 there's no separate plugin-update mechanism to think about. Run `/pilot-update` in your
-project whenever you want to pick up a change made here: it re-clones this repo fresh,
-diffs every PILOT-owned skill/agent/doc/workflow/label against your project's copy, and
-asks for confirmation before overwriting anything that differs.
+project whenever you want to pick up a change made here: it re-clones this repo fresh and runs
+`pilot.py bootstrap` (dry run first): one idempotent script that moves a project from any older
+version in one jump, replaces and removes PILOT-owned files, never overwrites one you edited, and
+migrates labels and tickets. Details: `docs/migration.md`.
 
 ## Developing this repo
 
