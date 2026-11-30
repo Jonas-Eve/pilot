@@ -287,19 +287,19 @@
    "judge": "plan.judge",
    "questions": [
     {
-     "q": "Does a local ADR contradict a criterion?",
+     "q": "Does a decision (`decision`) state the opposite of a criterion's `then`?",
      "fail_on": "yes"
     },
     {
-     "q": "Does the decision linked to a criterion really cover it?",
-     "fail_on": "no"
+     "q": "Is there a criterion whose `covers`-linked decision states no action that produces the result its `then` names? Quote the decision and the criterion.",
+     "fail_on": "yes"
     },
     {
-     "q": "Does each decision respect every guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`), and is every `waives` reason true for its ticket?",
-     "fail_on": "no"
+     "q": "Is there a decision whose text contradicts a guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`)?",
+     "fail_on": "yes"
     },
     {
-     "q": "Does a visible behavior change?",
+     "q": "Does a line of a ticket or ADR describe a change to what a user sees or does (a text, an element, a state, a count)?",
      "fail_on": "yes",
      "when": "entry-2"
     }
@@ -316,12 +316,16 @@
     [
      "ADR",
      "Local ADRs"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "The guideline statements the decisions `apply`. Selected by script"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Yes or no: does a local ADR contradict a criterion? does the decision linked to a criterion really cover it? does decision Dn respect each statement En it applies, and is each waiver's reason true? Entry 2: does a visible behavior change? If so, switch to the Need workflow"
+     "Yes or no, with a quote: a decision opposite to a criterion? a criterion whose linked decision produces nothing of its result? a decision contradicting a statement it applies? Entry 2: a line describing a change to what a user sees or does?"
     ]
    ],
    "on_fail": {

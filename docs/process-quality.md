@@ -18,8 +18,8 @@ It lists their numbers: code merged outside the workflow is not covered by the c
 
 `python3 scripts/seeded_defects.py` (maintainers only, never copied; tested in `scripts/test_pilot.py`) builds each seeded defect as a fixture in a temp directory, runs the deterministic checks on it and prints
 defect → the check and problem code that caught it, or `none: needs agent/judge`. Seeded: a rule violation (stub `commands.rules`), a file outside the scope, a criterion with no test, a cited test file that does not exist,
-a `Need` sentence without criterion, a plan whose scope meets a guideline no decision cites, an ADR waiver without reason, a surviving mutant (stub `commands.mutation`), added code no test executes (stub `commands.coverage`), plus two that code cannot see
-(behavior added inside the scope but outside the criteria; a test that passes whatever the code does). It measures the share of seeded defects code alone catches (9/11 today): a lower number after a change means a check regressed;
+a `Need` sentence without criterion, a plan whose scope meets a guideline no decision cites, an ADR waiver without reason, a surviving mutant (stub `commands.mutation`), added code no test executes (stub `commands.coverage`), a log reason or a discarded alternative that restates the decision, a persona that copies another or prescribes a behavior, a screen no parcours crosses, a sentence of the intent no Source sentence carries, a Source sentence no statement cites, a component that duplicates another, a component state with no capture, plus two that code cannot see
+(behavior added inside the scope but outside the criteria; a test that passes whatever the code does). It measures the share of seeded defects code alone catches (18/20 today): a lower number after a change means a check regressed;
 a defect to add is one a real build let through.
 
 Measuring the AI layers is a manual protocol, not automated: take a ready ticket, inject the same defects (especially the two the code lets through) into the implementer's output of a real build, run the workflow to the end,

@@ -15,7 +15,7 @@ Do:
 - Start from the delta: the entry or criterion it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave
   alone), never silently.
 - With a prototype: criteria describe what the human accepted in it; anything the prototype does not show is not a criterion.
-- On a modified entry, add one Journal line J<n> (today's date, origin, the decision, the alternatives discarded, the reason). Never edit or delete an
+- On a modified entry, add one Journal line J<n> (today's date, origin, the decision, the alternatives discarded, the reason); the reason and each discarded alternative (separated by `;`) add words the decision does not contain. Never edit or delete an
   existing line, nor a criterion's id; a criterion that no longer holds is replaced by a new id and the Journal says so.
 - A criterion that came from a candidate request of a user flow keeps that flow in `flow`.
 - A criterion you cannot make verifiable without a choice of the human's goes to `QUESTION:`; a choice of wording, grain or order goes to `ASSUMPTION:`.

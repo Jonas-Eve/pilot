@@ -192,11 +192,11 @@
    "judge": "build.judge",
    "questions": [
     {
-     "q": "Does a value or limit coded in the diff (a constant, a threshold, a default) appear in no criterion and in no declared hypothesis?",
+     "q": "Is there a numeric or string literal added by the diff (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion and no declared hypothesis?",
      "fail_on": "yes"
     },
     {
-     "q": "Does the diff add an entry point (route, command, exported function, screen control) that no criterion of the ticket names?",
+     "q": "Is there an entry point added by the diff (a route, a command, an exported function, a screen control; quote it) that no criterion of the ticket names?",
      "fail_on": "yes"
     }
    ],
@@ -210,10 +210,6 @@
      "Diff"
     ],
     [
-     "TEST",
-     "Diff tests"
-    ],
-    [
      "TEXT",
      "Declared hypotheses"
     ]
@@ -221,7 +217,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no, each with a quote: the value or limit and the lines of the criteria and hypotheses that should hold it; the entry point no criterion names"
+     "Yes or no, each with a quote: the diff line of the literal and the closest criterion or hypothesis; the entry point and the closest criterion"
     ]
    ],
    "on_fail": {

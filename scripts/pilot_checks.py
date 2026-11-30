@@ -6,6 +6,7 @@ ticket) and returns a list of problems, each `{"code": …}`; none means it pass
 """
 import datetime
 import glob
+import html.parser
 import json
 import os
 import re
@@ -340,6 +341,119 @@ def has_cycle(edges):
     return any(visit(n) for n in edges)
 
 
+# ---- lexical comparisons: the checks that stand in for subjective judge questions (their choices: docs/judge-questions.md) ----
+STOP_WORDS = frozenset("""le la les un une des du de et ou au aux en dans sur pour par avec ce cet cette ces sa son ses qui que dont est sont
+être été il elle ils elles on se the an of to in on for by with and or is are be been it its this that these those as at from if then than""".split())
+TOKEN_MIN = 3
+RESTATE_JACCARD = 0.8
+INTENT_COVERAGE = 0.7
+PERSONA_JACCARD = 0.8
+PRESCRIPTIVE = (r"\b(?:va|vont|doit|doivent|devra|devront)\s+(?:cliquer|taper|appuyer|ouvrir|saisir|sélectionner|choisir)\b",
+                r"\b(?:will|must|should|shall)\s+(?:click|tap|press|open|type|enter|select|choose)\b")
+PRESCRIPTIVE_START = r"(?:click|tap|press|cliquez|appuyez|tapez|ouvrez|saisissez|sélectionnez|choisissez)\b"
+
+
+def tokens(text):
+    """The set of content words of a text: lowercase, at least `TOKEN_MIN` letters, without the French and English stop words."""
+    return {w for w in re.findall(r"[^\W_]+", text.lower()) if len(w) >= TOKEN_MIN and w not in STOP_WORDS}
+
+
+def norm(text):
+    return " ".join(re.findall(r"[^\W_]+", text.lower()))
+
+
+def jaccard(a, b):
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
+def restates(words, base):
+    """Whether the words add nothing to the base: all contained in it, or overlapping it by at least `RESTATE_JACCARD`."""
+    return words <= base or jaccard(words, base) >= RESTATE_JACCARD
+
+
+def journal_restates(doc, previous, discarded=False):
+    """For each Journal line the document adds to `previous` (all of them when there is none): `log-reason-restates-decision` when its reason says nothing the decision's words do not;
+    with `discarded`, `discarded-restates-decision` for each alternative the decision's words already hold."""
+    found = []
+    for line in doc["sections"].get("Journal", [])[len((previous or {"sections": {}})["sections"].get("Journal", [])):]:
+        f = line["fields"]
+        decision = tokens(f.get("decision", ""))
+        if restates(tokens(f.get("reason", "")), decision):
+            found.append(problem("log-reason-restates-decision", id=line["id"]))
+        if discarded:
+            for alt in re.split(r"[;\n]", f.get("discarded", "")):
+                words = tokens(alt)
+                if words and restates(words, decision):
+                    found.append(problem("discarded-restates-decision", id=line["id"], alternative=alt.strip()[:80]))
+    return found
+
+
+def frame_intent_problems(doc, intent):
+    """`intent-sentence-not-in-source` for each sentence of the intent that no Source sentence carries (contained in one, or `INTENT_COVERAGE` of its words found in the Sources together),
+    `source-without-statement` for each Source sentence no statement cites (but one that names an entry the frontmatter `replaces`)."""
+    sources = [s["fields"].get("text", "") for s in doc["sections"].get("Source", [])]
+    joined, pool, found = " ".join(norm(s) for s in sources), tokens(" ".join(sources)), []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", intent):
+        words = tokens(sentence)
+        if words and norm(sentence) not in joined and len(words & pool) / len(words) < INTENT_COVERAGE:
+            found.append(problem("intent-sentence-not-in-source", sentence=sentence.strip()[:120]))
+    cited = {x.strip() for s in doc["sections"].get("Statements", []) for x in (s["fields"].get("source") or "").split(",")}
+    replaced = [norm(r) for r in (front_value(doc["front"], "replaces") or "").strip("[]").split(",") if r.strip()]
+    for s in doc["sections"].get("Source", []):
+        if s["id"] not in cited and not any(r in norm(s["fields"].get("text", "")) for r in replaced):
+            found.append(problem("source-without-statement", id=s["id"]))
+    return found
+
+
+def intent_arg(ctx):
+    """The `intent` argument: the text itself, or the path of a file holding it."""
+    value = ctx.need("intent")
+    path = os.path.join(ctx.root, value)
+    if "\n" not in value and len(value) < 255 and os.path.isfile(path):
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    return value
+
+
+class _Screens(html.parser.HTMLParser):
+    """The `data-screen` elements of a page, each with whether a `data-parcours` marker sits on it or inside it."""
+    VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.screens = [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        screen = {"name": a["data-screen"], "marked": "data-parcours" in a} if a.get("data-screen") else None
+        if screen:
+            self.screens.append(screen)
+        if "data-parcours" in a:
+            for _tag, open_screen in self.stack:
+                if open_screen:
+                    open_screen["marked"] = True
+        if tag not in self.VOID:
+            self.stack.append((tag, screen))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+
+def screens_without_parcours(page):
+    """The names of the screens no parcours crosses: no `data-parcours` marker on or inside the screen, and its name quoted nowhere else in the page (nothing links to it)."""
+    parser = _Screens()
+    parser.feed(page)
+    return [s["name"] for s in parser.screens
+            if not s["marked"] and len(re.findall(r"[\"']" + re.escape(s["name"]) + r"[\"']", page)) <= 1]
+
+
 # ---- the registry --------------------------------------------------------------------------------------
 CHECKS = {}
 NEEDS_GH = set()  # checks that read a ticket
@@ -454,7 +568,9 @@ def need_check(ctx):
     if ctx.no_vocabulary():
         return ctx.no_vocabulary()
     problems = validate_markdown("need-entry", doc, ctx)
-    problems += journal_problems(doc, ctx.previous("entry", ctx.args.get("previous_ref", "origin/main")))
+    previous = ctx.previous("entry", ctx.args.get("previous_ref", "origin/main"))
+    problems += journal_problems(doc, previous)
+    problems += journal_restates(doc, previous, discarded=True)
     criteria = doc["sections"].get("Criteria", [])
     problems += uncited_need_problems(doc)
     flows = {c["fields"].get("flow") for c in criteria}
@@ -485,8 +601,9 @@ def need_group_check(ctx):
 
 
 def frame_check(ctx):
+    """--arg entry=<path> --arg intent=<the intent's text, or the path of a file holding it> [--arg accepted=<json: [{id, scope}]>]"""
     doc = ctx.doc("entry")
-    return validate_markdown("frame", doc, ctx) + no_undeclared_overlap(doc, ctx)
+    return validate_markdown("frame", doc, ctx) + no_undeclared_overlap(doc, ctx) + frame_intent_problems(doc, intent_arg(ctx))
 
 
 CHECKS["functional-frame.check"] = frame_check
@@ -941,7 +1058,9 @@ def express_check(ctx):
         problems += uncited_need_problems(doc)
         if front_value(doc["front"], "pilot.status") != "provisional":
             problems.append(problem("not-provisional"))
-        problems += journal_problems(doc, ctx.previous("entry"))
+        previous = ctx.previous("entry")
+        problems += journal_problems(doc, previous)
+        problems += journal_restates(doc, previous, discarded=True)
         problems += no_undeclared_overlap(doc, ctx)
         problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [entry])]
     adr = read_doc(ctx.path("adr"))
@@ -963,8 +1082,26 @@ def express_check(ctx):
 
 @check("persona.check")
 def persona_check(ctx):
-    """--arg entry=<path>"""
-    return validate_markdown("persona", ctx.doc("entry"), ctx)
+    """--arg entry=<path>: the format, then `persona-near-duplicate` (its Usage words overlap another persona's of wiki/persona/ by `PERSONA_JACCARD` or more) and
+    `persona-prescribes-behavior` (a phrase of `PRESCRIPTIVE`, or a line starting with one of `PRESCRIPTIVE_START`)"""
+    doc = ctx.doc("entry")
+    problems = validate_markdown("persona", doc, ctx)
+    own = os.path.splitext(os.path.basename(ctx.need("entry")))[0]
+
+    def usage(d):
+        return tokens(" ".join(u["fields"].get("text", "") for u in d["sections"].get("Usage", [])))
+    words = usage(doc)
+    for path in sorted(glob.glob(os.path.join(ctx.root, "wiki", "persona", "*.md"))):
+        other = os.path.splitext(os.path.basename(path))[0]
+        if other != own and words and jaccard(words, usage(read_doc(path))) >= PERSONA_JACCARD:
+            problems.append(problem("persona-near-duplicate", persona=other))
+    for lines in doc["prose"].values():
+        for line in lines.splitlines():
+            text = (line.split("text:", 1)[-1] if line.startswith("- ") else line).strip().lower()
+            hit = next((m.group(0) for m in (re.search(p, text) for p in PRESCRIPTIVE) if m), None) or (re.match(PRESCRIPTIVE_START, text) or [None])[0]
+            if hit:
+                problems.append(problem("persona-prescribes-behavior", phrase=hit))
+    return problems
 
 
 @check("user-flow.check")
@@ -1058,6 +1195,17 @@ def accept_dossier(ctx):
     return problems
 
 
+def component_duplicates(doc, previous):
+    """`component-duplicate` for each pair of components of one category with the same non-empty tokens, when one of the two is new or changed since `previous`."""
+    def shape(d):
+        return {c["id"]: (c["fields"].get("category"), frozenset(x.strip() for x in c["fields"].get("tokens", "").split(",") if x.strip()))
+                for c in (d or {"sections": {}})["sections"].get("Components", [])}
+    now, before = shape(doc), shape(previous)
+    ids = sorted(now)
+    return [problem("component-duplicate", components=[a, b]) for i, a in enumerate(ids) for b in ids[i + 1:]
+            if now[a] == now[b] and now[a][1] and (before.get(a) != now[a] or before.get(b) != now[b])]
+
+
 @check("design-system.check")
 def design_check(ctx):
     """--arg entry=<path>"""
@@ -1091,15 +1239,22 @@ def design_check(ctx):
             problems.append(problem("states-missing", component=c["id"], states=missing))
         problems += [problem("unknown-token", component=c["id"], token=t.strip()) for t in c["fields"].get("tokens", "").split(",")
                      if t.strip() and t.strip() not in tokens]
+    problems += component_duplicates(doc, ctx.previous("entry"))
     return problems
 
 
 @check("design-system.check-2")
 def design_results_check(ctx):
-    """--arg results=<json: build_ok, theme_identical, a11y_violations [], rules_ok, examples_ok, rule_nonempty>"""
+    """--arg results=<json: build_ok, theme_identical, a11y_violations [], rules_ok, examples_ok, rule_nonempty> --arg entry=<path> --arg captures=<json list of the capture file names>:
+    `capture-missing` for each state of each component of the entry with no capture whose name starts with `<Component>-<state>` (any case, any extension)"""
     res = jsonarg(ctx, "results")
     problems = _results_problems(ctx, (("build_ok", "build-failing"), ("theme_identical", "theme-edited-by-hand"),
                                        ("rules_ok", "rules-failing"), ("examples_ok", "examples-failing"), ("rule_nonempty", "empty-rule")))
+    names = [os.path.splitext(os.path.basename(str(c)))[0].lower() for c in ctx.json("captures")]
+    for c in ctx.doc("entry")["sections"].get("Components", []):
+        for state in (s.strip() for s in c["fields"].get("states", "").split(",") if s.strip()):
+            if not any(n.startswith(f"{c['id']}-{state}".lower()) for n in names):
+                problems.append(problem("capture-missing", component=c["id"], state=state))
     return problems + [problem("a11y-violation", detail=v) for v in res.get("a11y_violations", [])]
 
 
@@ -1120,6 +1275,7 @@ def proto_check(ctx):
     covered = set(re.findall(r'data-parcours="([^"]+)"', html))
     covered = {p for group in covered for p in group.split()}
     problems += [problem("parcours-without-screen", parcours=p) for p in csv(ctx, "parcours") if p not in covered]
+    problems += [problem("screen-without-parcours", screen=s) for s in screens_without_parcours(html)]
     render = jsonarg(ctx, "render", None)
     if render is None:
         problems.append(problem("not-rendered"))

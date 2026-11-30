@@ -142,15 +142,15 @@
    "judge": "report.judge",
    "questions": [
     {
-     "q": "Does the cited criterion, step or decision really concern the reported behavior?",
-     "fail_on": "no"
+     "q": "Is there a cited item whose `when` or `then` describes a different behavior than the form's `expected` and `observed`?",
+     "fail_on": "yes"
     },
     {
-     "q": "Is the cited duplicate really one?",
-     "fail_on": "no"
+     "q": "Do the report and the cited duplicate state different `expected` results?",
+     "fail_on": "yes"
     },
     {
-     "q": "Does the report's expectation contradict an option discarded in a log?",
+     "q": "Does the report's `expected` result state an option that a Journal `discarded` field records as discarded?",
      "fail_on": "yes"
     }
    ],
@@ -162,12 +162,20 @@
     [
      "REPORT",
      "Proposed qualification"
+    ],
+    [
+     "WIKI",
+     "The criteria, steps and decisions the qualification cites (`cites`), and the Journal lines of their entries. Selected by script"
+    ],
+    [
+     "REPORT",
+     "The report cited as duplicate, if any"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Yes or no: does the cited criterion, step or decision really concern the reported behavior? is a cited duplicate really one? does the report's expectation contradict an option discarded in a log?"
+     "Yes or no, with a quote: a cited item describing another behavior than the report's? a cited duplicate stating another expected result? an expectation that a log discarded?"
     ]
    ],
    "on_fail": {

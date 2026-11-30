@@ -93,30 +93,7 @@
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope from the vocabulary, AA contrast computed for each color pair, complete light and dark themes, referenced tokens exist, each component declares all states required by its category, no duplicate name or value, naming respected"
-   ]
-  ],
-  "judge_actor": "AI, fixed question, citation required",
-  "judge_questions": [
-   {
-    "q": "Does the component duplicate, by its function, an existing one?",
-    "fail_on": "yes"
-   }
-  ],
-  "judge_in": [
-   [
-    "TEXT",
-    "Design intent"
-   ],
-   [
-    "DESIGN",
-    "Proposed entry"
-   ]
-  ],
-  "judge_out": [
-   [
-    "REPORT",
-    "Yes or no: does the component duplicate, by its function, an existing one?"
+    "Valid schema, scope from the vocabulary, AA contrast computed for each color pair, complete light and dark themes, referenced tokens exist, each component declares all states required by its category, no duplicate name or value, naming respected, no component duplicating another (same category and same tokens)"
    ]
   ],
   "gate_title": "Gate 1 · Review",
@@ -135,7 +112,7 @@
    ],
    [
     "REPORT",
-    "Code checks and judge, all green"
+    "Code checks, all green"
    ]
   ],
   "gate_out": [
@@ -245,6 +222,10 @@
    "check": "design-system.check-2",
    "in": [
     [
+     "DESIGN",
+     "Validated entry"
+    ],
+    [
      "RULE",
      "The rule"
     ],
@@ -260,7 +241,7 @@
    "out": [
     [
      "REPORT",
-     "Build green, theme identical to the one the script produces, automatic accessibility, each rule tied to a statement, examples ok, non-empty rule"
+     "Build green, theme identical to the one the script produces, automatic accessibility, each rule tied to a statement, examples ok, non-empty rule, a capture named `<Component>-<state>` for each state of each component"
     ],
     [
      "REPORT",
@@ -269,45 +250,6 @@
     [
      "PROOF",
      "Captures of each component, in each theme and each state"
-    ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "gate"
-   }
-  },
-  {
-   "id": "judge-2",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, fixed question, citation required",
-   "task": "judge",
-   "judge": "design-system.judge-2",
-   "questions": [
-    {
-     "q": "Does each capture show the described component in the announced state?",
-     "fail_on": "no"
-    }
-   ],
-   "in": [
-    [
-     "DESIGN",
-     "Validated entry"
-    ],
-    [
-     "PROOF",
-     "Captures"
-    ],
-    [
-     "RULE",
-     "The rule and its examples"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no: does each capture show the described component in the announced state?"
     ]
    ],
    "on_fail": {
@@ -511,5 +453,8 @@
   ],
   "lede": "The design system is how the product looks and behaves in shared parts: brand, colors, typography, components, usage rules. A human F decides what the design is. This becomes an accepted design-system entry, translated into a theme and components in the code, with a rule that forbids hard-coded values.",
   "eyebrow": "Admin · design system"
- }
+ },
+ "drop": [
+  "judge"
+ ]
 }

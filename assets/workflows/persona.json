@@ -73,38 +73,16 @@
    [
     "WIKI GLOBAL",
     "Proposed persona"
+   ],
+   [
+    "WIKI GLOBAL",
+    "The other personas"
    ]
   ],
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope from the vocabulary, ambiguous words, no duplicate of an existing persona, way of using the product filled in"
-   ]
-  ],
-  "judge_questions": [
-   {
-    "q": "Is the persona distinct from the other personas?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Is the persona free of prescribed behavior?",
-    "fail_on": "no"
-   }
-  ],
-  "judge_in": [
-   [
-    "TEXT",
-    "Intent"
-   ],
-   [
-    "WIKI GLOBAL",
-    "Proposed persona"
-   ]
-  ],
-  "judge_out": [
-   [
-    "REPORT",
-    "Yes or no: is the persona distinct from the other personas? is the persona free of prescribed behavior?"
+    "Valid schema, scope from the vocabulary, ambiguous words, no duplicate of an existing persona, way of using the product filled in, no prescribed behavior"
    ]
   ],
   "gate_in": [
@@ -118,7 +96,7 @@
    ],
    [
     "REPORT",
-    "Code checks and judge, all green"
+    "Code checks, all green"
    ]
   ],
   "gate_out": [
@@ -187,5 +165,8 @@
   ],
   "lede": "A human F describes a type of user. The result is a persona entry of the wiki that the Recette uses to steer what it plays. The AI rephrases, it does not invent.",
   "eyebrow": "Admin · persona"
- }
+ },
+ "drop": [
+  "judge"
+ ]
 }

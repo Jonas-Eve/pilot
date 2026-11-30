@@ -8,7 +8,7 @@ You receive a validated design entry (tokens, components with their category, st
 3. No color, spacing, size, radius, shadow or typography value is written in a component or screen: only theme tokens. Dark and light both come from the theme.
 4. Write the rule "tokens only": any hard-coded value of those kinds in the interface is reported. It is limited to the entry's `pilot.scope`; it never fires outside it.
 5. Examples, written first: components using tokens must pass; a component with one hard-coded value must fail. Inject one such value in a scratch copy, confirm the rule reports it, then remove it.
-6. Each component has a test per state (rendered, accessible name and role present, focus visible where the category has focus).
+6. Each component has a test per state (rendered, accessible name and role present, focus visible where the category has focus), and one capture per state of each component, named `<Component>-<state>` (a theme suffix and any extension allowed).
 7. Run the rule on the existing interface code in scope. A pre-existing hard-coded value is not fixed by you: list it as an ASSUMPTION with its paths.
 8. A choice the entry and guidelines do not cover whose options differ in effect or cost: QUESTION; otherwise ASSUMPTION.
 
