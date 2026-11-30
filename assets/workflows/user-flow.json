@@ -97,18 +97,14 @@
     "Log: previous lines unchanged, a new line if the user flow already exists, full format"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, two fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is each step observable?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Does the flow contradict an existing criterion?",
+    "q": "Is there a step whose `result` contains no phrase naming a text, an element, a state or a count shown to the user?",
     "fail_on": "yes"
    },
    {
-    "q": "Is a cited persona irrelevant to this flow?",
+    "q": "Does a step's `result` state the opposite of an existing criterion's `then`?",
     "fail_on": "yes"
    }
   ],
@@ -120,12 +116,16 @@
    [
     "WIKI",
     "Proposed user flow"
+   ],
+   [
+    "WIKI",
+    "The criteria of the need entries whose scope overlaps the flow's. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: is each step observable? does the flow contradict an existing criterion? is a cited persona irrelevant to this flow?"
+    "Yes or no, with a quote: a step whose result names nothing shown to the user? a step opposite to an existing criterion?"
    ]
   ],
   "gate_in": [

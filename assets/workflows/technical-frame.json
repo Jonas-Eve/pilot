@@ -72,6 +72,10 @@
   ],
   "check_in": [
    [
+    "TEXT",
+    "Technical intent"
+   ],
+   [
     "GLOBAL ARCHITECTURE",
     "Proposed guideline"
    ]
@@ -79,25 +83,21 @@
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope present and from the vocabulary, cited identifiers exist, each statement cites its source, ambiguous words, verification filled in, no scope overlap with an accepted guideline without \"replaces\""
+    "Valid schema, scope present and from the vocabulary, cited identifiers exist, each statement cites its source, ambiguous words, verification filled in, no scope overlap with an accepted guideline without \"replaces\", each sentence of the intent carried by a Source sentence, each Source sentence cited by a statement"
    ]
   ],
-  "judge_actor": "AI, four fixed questions, citation required",
+  "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is each sentence of the intent carried?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Is a statement unsupported by its cited source?",
+    "q": "Is there a statement whose `says` asserts something (a term, a number, a condition) that its cited `source` sentence does not state?",
     "fail_on": "yes"
    },
    {
-    "q": "Is there a contradiction with a cited guideline?",
+    "q": "Does a statement assert the opposite of a statement of a guideline listed in the inputs?",
     "fail_on": "yes"
    },
    {
-    "q": "Do two statements contradict each other?",
+    "q": "Is there a pair of statements of this guideline that cannot both hold?",
     "fail_on": "yes"
    }
   ],
@@ -109,12 +109,16 @@
    [
     "GLOBAL ARCHITECTURE",
     "Proposed guideline"
+   ],
+   [
+    "GLOBAL ARCHITECTURE",
+    "Guidelines whose scope overlaps the proposed guideline's: their statements. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with citation: is each sentence of the intent carried? a statement unsupported by its cited source? contradiction with a cited guideline? two statements contradicting each other?"
+    "Yes or no, with a quote: a statement saying more than its cited source? a statement opposite to a listed guideline's? two statements that cannot both hold?"
    ]
   ],
   "gate_title": "Gate 1 · Review",
@@ -226,41 +230,6 @@
     [
      "REPORT",
      "One-page case file: replay on history (changes that would have been blocked), existing violations per folder"
-    ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "gate"
-   }
-  },
-  {
-   "id": "judge-2",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, fixed question, citation required",
-   "task": "judge",
-   "judge": "technical-frame.judge-2",
-   "questions": [
-    {
-     "q": "Do the examples illustrate the statement?",
-     "fail_on": "no"
-    }
-   ],
-   "in": [
-    [
-     "GLOBAL ARCHITECTURE",
-     "Validated guideline"
-    ],
-    [
-     "RULE",
-     "The rule and its examples"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no: do the examples illustrate the statement?"
     ]
    ],
    "on_fail": {

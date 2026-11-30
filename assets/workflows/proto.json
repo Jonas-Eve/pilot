@@ -110,7 +110,7 @@
   "check_out": [
    [
     "REPORT",
-    "A single self-contained document with no external resource, under 200 KB, readable from 360 px wide, touch targets of at least 44 px, AA contrast, keyboard usable, screens and links reachable, each listed parcours has its screens, scope from the vocabulary"
+    "A single self-contained document with no external resource, under 200 KB, readable from 360 px wide, touch targets of at least 44 px, AA contrast, keyboard usable, screens and links reachable, each listed parcours has its screens, each screen crossed by a parcours, scope from the vocabulary"
    ],
    [
     "REPORT",
@@ -119,11 +119,7 @@
   ],
   "judge_questions": [
    {
-    "q": "Is each parcours of the intent present in the parcours list?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Is a screen outside the intent?",
+    "q": "Is there a parcours named in the intent that is absent from the list of parcours?",
     "fail_on": "yes"
    }
   ],
@@ -144,7 +140,7 @@
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: is each parcours of the intent present? a screen outside the intent?"
+    "Yes or no, with a quote: is there a parcours of the intent absent from the list of parcours?"
    ]
   ],
   "gate_title": "Gate · Acceptance",
@@ -193,7 +189,8 @@
     "label": "wording",
     "to": "build"
    }
-  ]
+  ],
+  "judge_actor": "AI, fixed question, citation required"
  },
  "steps": [
   {

@@ -154,32 +154,22 @@
    ],
    [
     "REPORT",
-    "Log: previous lines unchanged, a new line if an existing entry is modified, full format (date, originating need, decision, discarded alternative, reason)"
+    "Log: previous lines unchanged, a new line if an existing entry is modified, full format (date, originating need, decision, discarded alternative, reason; the reason and the discarded alternative are not restatements of the decision)"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, plus two if an existing entry is modified, citation required",
+  "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is a criterion unsupported by the need sentence it cites?",
+    "q": "Is there a criterion whose `when` or `then` asserts something (a condition, a value, a result) that its cited `source` Need sentence does not state?",
     "fail_on": "yes"
    },
    {
-    "q": "Is a criterion non-observable?",
+    "q": "Is there a criterion whose `then` contains no phrase naming a text, an element, a state or a count shown to the user?",
     "fail_on": "yes"
    },
    {
-    "q": "Do two criteria contradict each other?",
+    "q": "Is there a pair of criteria of this entry that cannot both hold?",
     "fail_on": "yes"
-   },
-   {
-    "q": "Is the reason distinct from the decision?",
-    "fail_on": "no",
-    "when": "existing-entry-modified"
-   },
-   {
-    "q": "Is a discarded alternative really different?",
-    "fail_on": "no",
-    "when": "existing-entry-modified"
    }
   ],
   "judge_in": [
@@ -190,20 +180,12 @@
    [
     "WIKI",
     "Proposed entry"
-   ],
-   [
-    "LOG",
-    "New log line, if any"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: a criterion unsupported by the need sentence it cites? a non-observable criterion? two criteria contradicting each other?"
-   ],
-   [
-    "REPORT",
-    "If an existing entry is modified: is the reason distinct from the decision? is a discarded alternative really different?"
+    "Yes or no, with a quote: a criterion saying more than its cited need sentence? a criterion whose `then` names nothing shown to the user? two criteria that cannot both hold?"
    ]
   ],
   "gate_title": "Gate · Criteria",

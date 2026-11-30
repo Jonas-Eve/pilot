@@ -123,16 +123,12 @@
    "n": "4",
    "kind": "judge",
    "title": "Judge",
-   "actor": "AI, two fixed questions, citation required",
+   "actor": "AI, fixed question, citation required",
    "task": "judge",
    "judge": "accept.judge",
    "questions": [
     {
-     "q": "Does each case express its criterion, no more, no less?",
-     "fail_on": "no"
-    },
-    {
-     "q": "Does the persona change the way of playing without changing the expectation?",
+     "q": "Is there a case whose `expected` states a result that no `then` (or step `result`) of its `source` criterion states?",
      "fail_on": "yes"
     }
    ],
@@ -149,7 +145,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no: does each case express its criterion, no more, no less? does the persona change the way of playing without changing the expectation?"
+     "Yes or no, with a quote: is there a case whose expected result is stated by no `then` (or step `result`) of its source criterion?"
     ]
    ],
    "on_fail": {
@@ -300,14 +296,22 @@
    "judge": "accept.judge-2",
    "questions": [
     {
-     "q": "For each case, does the proof show the described behavior?",
-     "fail_on": "no"
+     "q": "Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its source criterion states?",
+     "fail_on": "yes"
     }
    ],
    "in": [
     [
      "CRITERIA",
      "Criteria or steps"
+    ],
+    [
+     "TEST",
+     "Test plan: each case with its source criterion"
+    ],
+    [
+     "REPORT",
+     "Result per case, with its comment"
     ],
     [
      "PROOF",
@@ -317,7 +321,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no: for each case, does the proof show the described behavior?"
+     "Yes or no, with a quote: is there a case whose proof names no result its criterion states?"
     ]
    ],
    "on_fail": {

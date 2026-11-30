@@ -1,6 +1,6 @@
 ---
 name: pilot-design-system
-description: "Creates or revises the project's design system (brand, colors, typography, components, usage rules) from a human's design intention: runs the `design-system` workflow (designer leads the discussion, code checks, judge, validator, a first gate on the design, then theme and components, a second gate, one PR). Works no ticket; the runner opens a run issue. A command launched by a human."
+description: "Creates or revises the project's design system (brand, colors, typography, components, usage rules) from a human's design intention: runs the `design-system` workflow (designer leads the discussion, code checks, validator, a first gate on the design, then theme and components, a second gate, one PR). Works no ticket; the runner opens a run issue. A command launched by a human."
 argument-hint: "[what to create or change, in free text] | --resume <run issue>"
 disable-model-invocation: true
 ---

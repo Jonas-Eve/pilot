@@ -166,21 +166,17 @@
   "check_out": [
    [
     "REPORT",
-    "Need side, if there is an entry: schema, provisional status, ambiguous words, each sentence of the need carried by a criterion, log format, no open ticket on the criteria concerned. Technique side: ADR provisional, a single story, each criterion in the ticket and covered by a decision, no unknown reference, guideline statements applied or waived. No frame (Admin) modified"
+    "Need side, if there is an entry: schema, provisional status, ambiguous words, each sentence of the need carried by a criterion, log format, log reason not a restatement of the decision, no open ticket on the criteria concerned. Technique side: ADR provisional, a single story, each criterion in the ticket and covered by a decision, no unknown reference, guideline statements applied or waived. No frame (Admin) modified"
    ]
   ],
   "judge_questions": [
    {
-    "q": "Is each provisional criterion (the entry's, or the ADR's `Criteria` section when there is no entry) observable?",
-    "fail_on": "no"
+    "q": "Is there a criterion (the entry's, or the ADR's `Criteria` section when there is no entry) whose `then` contains no phrase naming a text, an element, a state or a count shown to the user?",
+    "fail_on": "yes"
    },
    {
-    "q": "Is the log's reason distinct from the decision?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Does each decision respect every guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`), and is every `waives` reason true for its change?",
-    "fail_on": "no"
+    "q": "Is there a decision whose text contradicts a guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`)?",
+    "fail_on": "yes"
    }
   ],
   "judge_in": [
@@ -193,10 +189,6 @@
     "Provisional criteria, if any"
    ],
    [
-    "LOG",
-    "Log line, if any"
-   ],
-   [
     "ADR",
     "Provisional ADR: its decisions, guideline statements and, with no entry, its criteria"
    ]
@@ -204,7 +196,7 @@
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: is each provisional criterion observable? is the log's reason distinct from the decision? does decision Dn respect each statement En it applies, and is each waiver's reason true?"
+    "Yes or no, with a quote: a criterion whose `then` names nothing shown to the user? a decision contradicting a statement it applies?"
    ]
   ],
   "gate_in": [
@@ -257,7 +249,7 @@
     "to": "write"
    }
   ],
-  "judge_actor": "AI, three fixed questions, citation required"
+  "judge_actor": "AI, two fixed questions, citation required"
  },
  "patch": {
   "start": {

@@ -1,6 +1,6 @@
 ---
 name: pilot-persona
-description: "Creates, changes or removes a persona of the wiki (wiki/persona/): who an end user is, their goals, constraints and way of using the product, used to steer a Recette. \"<description>\" creates one; --edit <id> \"<change>\" changes persona <id>; --remove <id> deletes one nothing cites. Runs the `persona` workflow (designer leads the discussion, code checks, judge, PM validates, a gate, one wiki PR); --remove is one PR with no run. Works no ticket. A user flow is /pilot-user-flow; testing a flow as a persona is /pilot-accept."
+description: "Creates, changes or removes a persona of the wiki (wiki/persona/): who an end user is, their goals, constraints and way of using the product, used to steer a Recette. \"<description>\" creates one; --edit <id> \"<change>\" changes persona <id>; --remove <id> deletes one nothing cites. Runs the `persona` workflow (designer leads the discussion, code checks, PM validates, a gate, one wiki PR); --remove is one PR with no run. Works no ticket. A user flow is /pilot-user-flow; testing a flow as a persona is /pilot-accept."
 argument-hint: "\"<description>\" | --edit <id> \"<change>\" | --remove <id> | --resume <run issue>"
 disable-model-invocation: true
 ---

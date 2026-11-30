@@ -75,6 +75,10 @@
   ],
   "check_in": [
    [
+    "TEXT",
+    "Functional intent"
+   ],
+   [
     "WIKI GLOBAL",
     "Proposed entry"
    ]
@@ -82,21 +86,17 @@
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope from the vocabulary, ambiguous words, vocabulary without duplicates, each statement cites its source, no scope overlap with an accepted entry without \"replaces\""
+    "Valid schema, scope from the vocabulary, ambiguous words, vocabulary without duplicates, each statement cites its source, no scope overlap with an accepted entry without \"replaces\", each sentence of the intent carried by a Source sentence, each Source sentence cited by a statement"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, two fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is each sentence of the intent carried?",
-    "fail_on": "no"
-   },
-   {
-    "q": "Is a statement unsupported by its cited source?",
+    "q": "Is there a statement whose `says` asserts something (a term, a number, a condition) that its cited `source` sentence does not state?",
     "fail_on": "yes"
    },
    {
-    "q": "Is there a contradiction with a cited entry?",
+    "q": "Does a statement assert the opposite of a statement or criterion of an entry listed in the inputs?",
     "fail_on": "yes"
    }
   ],
@@ -108,12 +108,16 @@
    [
     "WIKI GLOBAL",
     "Proposed entry"
+   ],
+   [
+    "WIKI GLOBAL",
+    "Entries whose scope overlaps the proposed entry's: their statements and criteria. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no: is each sentence of the intent carried? a statement unsupported by its cited source? a contradiction with a cited entry?"
+    "Yes or no, with a quote: a statement saying more than its cited source? a statement opposite to an entry's?"
    ]
   ],
   "gate_in": [
