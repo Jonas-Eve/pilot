@@ -4891,8 +4891,10 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(len(step["questions"]), 2)
         text = " ".join(q["q"] for q in step["questions"]).lower()
         self.assertNotIn("have no test", text)  # criterion-without-test is a code check (build.check)
-        self.assertNotIn("hypothes", text)
+        self.assertIn("hypothes", text)  # the value-or-limit question reads the declared hypotheses
+        self.assertIn("entry point", text)
         self.assertNotIn("no more, no less", text)
+        self.assertNotIn("criterion id", text)  # a test name is a string match for a code check
 
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()
