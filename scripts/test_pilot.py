@@ -1164,6 +1164,13 @@ class LanguageTests(unittest.TestCase):
         self.assertIn("fall back to `index --depth 1`", doc)
 
 
+class ExpressSkillStatesWhereStateLivesTests(unittest.TestCase):
+    def test_the_skill_names_the_run_note_keys_the_plan_file_and_the_delta_rule(self):
+        text = (pathlib.Path(__file__).resolve().parent.parent / ".claude" / "skills" / "pilot-express" / "SKILL.md").read_text(encoding="utf-8")
+        for needed in ('"intent"', '"scope"', '"delta"', ".pilot/express-<run>-plan.json", "--arg plan=", "Delta: nothing", "no-scope-vocabulary"):
+            self.assertIn(needed, text)
+
+
 class VersionBumpTests(unittest.TestCase):
     """A change to what projects copy must raise VERSION (CLAUDE.md §4). Compares with origin/main;
     skipped where that ref or git is not available."""
