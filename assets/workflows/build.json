@@ -442,45 +442,8 @@
    }
   },
   {
-   "id": "judge-2",
-   "only_if": "build.e2e-required",
-   "n": "11",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, fixed question, citation required",
-   "task": "judge",
-   "judge": "build.judge-2",
-   "questions": [
-    {
-     "q": "Is there an e2e test of the diff whose name carries no criterion id of the ticket (`<entry>#C<n>`)?",
-     "fail_on": "yes"
-    }
-   ],
-   "in": [
-    [
-     "CRITERIA",
-     "Criteria"
-    ],
-    [
-     "TEST",
-     "e2e tests"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no: is there an e2e test of the diff whose name carries no criterion id of the ticket?"
-    ]
-   ],
-   "on_fail": {
-    "to": "e2e",
-    "max": 2,
-    "then": "wait"
-   }
-  },
-  {
    "id": "pr-ci",
-   "n": "12",
+   "n": "11",
    "kind": "check",
    "title": "PR opening and CI",
    "actor": "Script",
@@ -573,7 +536,7 @@
      "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
     ]
    ],
-   "n": "13"
+   "n": "12"
   },
   {
    "id": "report",
@@ -615,7 +578,7 @@
      "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
     ]
    ],
-   "n": "14"
+   "n": "13"
   },
   {
    "id": "final-gate",
@@ -659,11 +622,11 @@
      "note": true
     }
    ],
-   "n": "15"
+   "n": "14"
   },
   {
    "id": "merge",
-   "n": "16",
+   "n": "15",
    "kind": "end",
    "title": "Merge on main",
    "in": [

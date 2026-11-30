@@ -16,7 +16,7 @@ PM:
 Architect:
 - Always write a local ADR in the `adr-local` format, `pilot.status: provisional`. One decision D<n> per choice (also "follows the existing decisions", citing them), `covers` the criteria it serves, with the reason; every guideline statement whose scope overlaps the change's is listed in `applies`, or in `waives` with a `waiver`.
 - With no need entry, the ADR has a `Criteria` section (`then`, `by`, `source` a `Why`) and is the trace of the need.
-- Also write the one-story plan (`plan` format, JSON): one ticket, `level` story, its `type` (mandatory), every criterion of the entry and of the ADR, the ADR's decisions, the scope, and `globs` (the path globs the build may change). The generated `index.md` of `wiki/` and `architecture/` need not be listed.
+- Also write the one-story plan (`plan` format, JSON): one ticket, `level` story, its `type` (mandatory), every criterion of the entry and of the ADR, the ADR's decisions, the scope, and `globs` (the path globs the build may change).
 - Never contradict an accepted ADR or guideline: name it in an `ASSUMPTION:` and keep the change inside it.
 
 Both:

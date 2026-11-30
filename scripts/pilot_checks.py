@@ -863,12 +863,15 @@ def build_check(ctx):
 
 @check("build.check-2")
 def e2e_check(ctx):
-    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>"""
+    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>: each test reference of a criterion carries that id (`<entry>#C<n>`) in its name (`path::name`, else the whole reference)"""
     res = jsonarg(ctx, "results")
     problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
     if "e2e" not in ran:
         problems += _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
-    return problems + [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not res.get("e2e_refs", {}).get(c)]
+    refs = res.get("e2e_refs", {})
+    problems += [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not refs.get(c)]
+    return problems + [problem("e2e-test-without-criterion-id", id=c, ref=ref) for c in res.get("criteria_e2e", []) for ref in refs.get(c) or []
+                       if c not in str(ref).split("::", 1)[-1]]
 
 
 @check("build.decision")

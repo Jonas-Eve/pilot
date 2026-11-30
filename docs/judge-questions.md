@@ -4,7 +4,7 @@ Human-only document: no agent reads it.
 
 **Rule.** A judge question must be closed (yes or no) and its answer provable by a quote from the documents given to the judge. A question that no quote can settle is subjective and is rewritten; a question a code check can answer is moved to that check. Questions are added as gaps are found.
 
-Audit of the 38 questions of the 12 workflows: 2 code-decidable, 13 quotable-closed, 23 subjective. Proposed rewrites are not applied (except build judge-2, rewritten): they await the human's review.
+Audit of the 37 questions of the 12 workflows: 1 code-decidable, 13 quotable-closed, 23 subjective. Proposed rewrites are not applied: they await the human's review. The build `judge-2` question (a test name carries no criterion id) was code-decidable: it is now the `e2e-test-without-criterion-id` problem of `build.check-2` and the step is gone.
 
 | Workflow | Step | # | Question | fail_on | Class | Proposed rewrite or check |
 |---|---|---|---|---|---|---|
@@ -13,7 +13,6 @@ Audit of the 38 questions of the 12 workflows: 2 code-decidable, 13 quotable-clo
 | accept | judge-2 | 0 | For each case, does the proof show the described behavior? | no | subjective | Does the proof of a case contain no quote of the result its criterion's `then` names? (fail on yes) |
 | build | judge | 0 | Does a value or limit coded in the diff (a constant, a threshold, a default) appear in no criterion and in no declared hypothesis? | yes | quotable-closed | Quote the constant in the diff and search it in the criteria and hypotheses. |
 | build | judge | 1 | Does the diff add an entry point (route, command, exported function, screen control) that no criterion of the ticket names? | yes | quotable-closed | Quote the entry point and the criteria searched. |
-| build | judge-2 | 0 | Is there an e2e test of the diff whose name carries no criterion id of the ticket (`<entry>#C<n>`)? | yes | code-decidable (also quotable) | `build.check-2` could match each `e2e_refs` test name against the criterion id (string match), then the judge drops. |
 | design-system | judge | 0 | Does the component duplicate, by its function, an existing one? | yes | subjective | Does an existing component carry the same `category` and the same `states` as the new one? Quote both lines. |
 | design-system | judge-2 | 0 | Does each capture show the described component in the announced state? | no | subjective | Is there a capture whose file name or caption names no component or no state of the entry? (fail on yes) |
 | express | judge | 0 | Is each provisional criterion (the entry's, or the ADR's `Criteria` section when there is no entry) observable? | no | subjective | Is there a criterion whose `then` names no visible result (a text, an element, a state, a count)? Quote it (fail on yes). |

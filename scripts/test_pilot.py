@@ -2865,7 +2865,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         return n
 
     BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
-                  ("ok", "check-2"), ("ok", "judge-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
+                  ("ok", "check-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
 
     # ---- a. the whole protocol across a lost session ------------------------------------------------------------
     def test_a_question_answered_in_a_new_session_resumes_with_nothing_lost(self):
@@ -3738,12 +3738,14 @@ class RecordedOutcomeTests(unittest.TestCase):
         with self.assertRaises(pilot.Refused) as caught:
             m.run_advance(n, "ok")
         self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        m.run_advance(n, "ok", override="the judge agents were unavailable")  # a judge step accepts the override too
+        self.assertEqual(next(h for h in m.run_show(n)["history"] if h.get("override"))["step"], "judge")
         self.assertTrue(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x", "--run", "1"])))
         self.assertFalse(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x"])))
 
 
 class E2eRequiredTests(unittest.TestCase):
-    """The build's e2e steps (`e2e`, `check-2`, `judge-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
+    """The build's e2e steps (`e2e`, `check-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
 
     def setUp(self):
         self.here = os.getcwd()
@@ -3768,9 +3770,10 @@ class E2eRequiredTests(unittest.TestCase):
         m._run_write(n, cid, record)
         return m.run_advance(n, "ok")["step"]["id"], m, n
 
-    def test_the_three_e2e_steps_carry_the_condition(self):
+    def test_the_two_e2e_steps_carry_the_condition(self):
         steps = {s["id"]: s for s in pilot.load_workflows()["build"]["steps"]}
-        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2", "judge-2")], ["build.e2e-required"] * 3)
+        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2")], ["build.e2e-required"] * 2)
+        self.assertNotIn("judge-2", steps)
         self.assertIs(pilot_checks.CONDITIONS["build.e2e-required"], pilot_checks.CHECKS["build.e2e-required"])
 
     def test_a_ticket_with_an_e2e_criterion_keeps_the_e2e_steps(self):
@@ -3782,7 +3785,7 @@ class E2eRequiredTests(unittest.TestCase):
         step, m, n = self.after_decision()
         self.assertEqual(step, "pr-ci")
         skipped = [h["step"] for h in m.run_show(n)["history"] if h.get("auto") == "build.e2e-required"]
-        self.assertEqual(skipped, ["e2e", "check-2", "judge-2"])
+        self.assertEqual(skipped, ["e2e", "check-2"])
 
     def test_the_criteria_of_a_cited_adr_count_and_a_task_keeps_its_subset(self):
         self.entry("test")
@@ -4278,7 +4281,9 @@ class PullRequestTests(unittest.TestCase):
             got = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, m))
             self.assertEqual([p["code"] for p in got], want)
         self.assertEqual(got, [])
-        self.assertIn("build.pr-ci", pilot_checks.NEEDS_GH)
+        for cid in ("build.pr-ci", "design-system.pr-ci", "technical-frame.pr-ci"):
+            self.assertIn(cid, pilot_checks.CHECKS)
+            self.assertIn(cid, pilot_checks.NEEDS_GH)
 
     def merging(self, body, issues):
         m, gh = machine(issues)
@@ -4943,17 +4948,6 @@ class JudgeTests(unittest.TestCase):
         self.assertNotIn("no more, no less", text)
         self.assertNotIn("criterion id", text)  # a test name is a string match for a code check
 
-    def test_the_build_e2e_judge_asks_one_closed_question_the_e2e_task_doc_backs(self):
-        wfs = pilot.load_workflows()
-        step = next(s for s in wfs["build"]["steps"] if s.get("judge") == "build.judge-2")
-        self.assertEqual([(q["fail_on"], "criterion id" in q["q"]) for q in step["questions"]], [("yes", True)])
-        self.assertNotIn("no more", step["questions"][0]["q"])
-        self.assertIn("carries the criterion id", (pathlib.Path(__file__).resolve().parent.parent / "assets/docs/pilot-task-write-e2e.md").read_text(encoding="utf-8"))  # rule 1 requires what the question checks
-        row = [{"q": 0, "answer": "no", "quote": "x"}]
-        self.assertTrue(pilot.judge_check(wfs, "build.judge-2", [row, row])["passed"])
-        row = [{"q": 0, "answer": "yes", "quote": "x"}]
-        self.assertFalse(pilot.judge_check(wfs, "build.judge-2", [row, row])["passed"])
-
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()
         step = next(s for s in wfs["express"]["steps"] if s.get("judge") == "express.judge")
@@ -5180,6 +5174,10 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(sorted(self.run_check("build.check", results="r.json")), ["criterion-without-test", "outside-scope", "tests-failing"])
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
+        for ref, want in (("e2e/f.spec.js::f#C1 keeps the filter", []), ("e2e/f.spec.js::keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", [])):
+            self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {"f#C1": [ref]}})
+            self.assertEqual(self.run_check("build.check-2", results="e.json"), want, ref)
 
     def commands(self, **cmds):
         self.write(".pilot/state.json", {"commands": cmds})
