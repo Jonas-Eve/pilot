@@ -1157,7 +1157,7 @@ class Machine:
             absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
                       if modules.get(name) and not os.path.exists(path)]
             check("scope-vocabulary", True, "present" if not absent else
-                  "missing (does not fail): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
+                  "missing (does not fail, but need.check, plan.check and express.check refuse with `no-scope-vocabulary` while no term exists): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
                   "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
             checks[-1]["missing"] = absent
         try:
@@ -1181,7 +1181,8 @@ class Machine:
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
         failed = [c for c in checks if not c["ok"]]
-        return {"ok": not failed, "login": login, "failed": failed, "checks": checks}
+        notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
+        return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}  # `notes`: what passes but wants a human's eye, shown without --verbose
 
     # ---- dashboard payloads --------------------------------------------------------------
     def _event(self, issue, action, phase=None, pr=None):

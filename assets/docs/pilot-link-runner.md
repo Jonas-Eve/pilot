@@ -6,7 +6,7 @@ JSON: `pilot.py` serves one step at a time.
 
 ## Start (once per run)
 
-1. `python3 .pilot/pilot.py doctor` once per session; stop on a failure and say which.
+1. `python3 .pilot/pilot.py doctor` once per session; stop on a failure and say which; relay its `notes` (they pass but want a human's eye).
 2. A workflow that works a ticket takes the number given, else `pilot.py pool <workflow>` and its `pick`; `pilot.py resolve <workflow> <issue>` says what to do with it:
    `claim-fresh` or `resume-cleared` (`pilot.py claim <workflow> <issue> --mode …` before any work; `resume-cleared` then goes on with `run resume`), `descend`,
    `ask-resume` (in progress and assigned, so possibly still running: report it and ask the human to re-run with `--resume <issue>` or to add `can-resume`),

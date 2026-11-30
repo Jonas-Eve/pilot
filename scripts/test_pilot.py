@@ -4310,6 +4310,7 @@ class LegacyDocumentTests(unittest.TestCase):
         self.assertEqual(check["count"], 5)
         self.assertIn("wiki/persona/marie.md", check["paths"])
         self.assertIn("/pilot-user-flow", check["detail"])
+        self.assertIn("legacy-documents", [n["name"] for n in got["notes"]])  # shown without --verbose
         self.assertTrue(got["ok"], got)
 
     def test_doctor_lists_at_most_ten_paths_and_says_none_when_all_conform(self):
@@ -4797,6 +4798,18 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
         self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
         self.assertEqual(self.run_check("need.check", entry="wiki/search/g.md"), [])
+
+    def test_a_project_with_no_scope_vocabulary_gets_one_clear_problem_not_an_unknown_scope_per_term(self):
+        os.remove(os.path.join(self.root, "wiki", "vocabulary.md"))
+        self.write("wiki/search/f.md", NEED)
+        self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: provisional\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n")
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "type": "feature", "criteria": ["f#C1"], "scope": ["search"]}]})
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["no-scope-vocabulary"])
+        self.assertEqual(self.run_check("plan.check", plan="p.json", entries="wiki/search/f.md", adrs="architecture/adr/0001-x.md", orientation="none"), ["no-scope-vocabulary"])
+        self.assertEqual(self.run_check("express.check", adr="architecture/adr/0001-x.md", plan="p.json"), ["no-scope-vocabulary"])
+        message = pilot_checks.Ctx({}, self.root).no_vocabulary()[0]["message"]
+        for named in ("wiki/vocabulary.md", "architecture/scopes.md", "/pilot-functional-frame", "/pilot-technical-frame"):
+            self.assertIn(named, message)
 
     def test_ambiguous_words_are_found_in_a_text_field(self):
         self.write("wiki/search/f.md", NEED.replace("see only step-free places", "quickly see step-free places"))
@@ -5385,6 +5398,14 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         self.assertEqual(check["missing"], ["wiki/vocabulary.md", "architecture/scopes.md"])
         self.assertIn("/pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it", check["detail"])
         self.assertTrue(got["ok"], got)
+
+    def test_the_notes_are_in_the_default_output_not_only_with_verbose(self):
+        got = self.doctor({"wiki": True, "architecture": True})
+        names = {n["name"] for n in got["notes"]}
+        self.assertIn("scope-vocabulary", names)
+        self.assertIn("no-scope-vocabulary", next(n for n in got["notes"] if n["name"] == "scope-vocabulary")["detail"])
+        clean = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
+        self.assertNotIn("scope-vocabulary", {n["name"] for n in clean["notes"]})
 
     def test_present_files_and_modules_off(self):
         got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
