@@ -1679,6 +1679,16 @@ class Machine:
                 **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}),
                 "event": self._run_event(issue, record, "start")}
 
+    @staticmethod
+    def _step_index(record, steps, step_id=None):
+        """The index of the run's recorded step (or `step_id`) in the workflow, `step-removed` when an update took it away."""
+        want = step_id or record["step"]
+        for i, x in enumerate(steps):
+            if x["id"] == want:
+                return i
+        raise Refused({"ok": False, "reason": "step-removed", "step": want, "workflow": record["workflow"],
+                       "hint": "the workflow no longer has this step: `pilot.py run end` this run, then start it again"})
+
     def run_show(self, number):
         _cid, record = self._run_comment(number)
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
@@ -1719,7 +1729,7 @@ class Machine:
         cid, record = self._run_comment(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
-        index = next(i for i, s in enumerate(steps) if s["id"] == record["step"])
+        index = self._step_index(record, steps)
         cur = steps[index]
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
@@ -1894,8 +1904,8 @@ class Machine:
         if not (text or "").strip():
             raise Refused({"ok": False, "reason": "text-required"})
         steps = self._wf(record["workflow"])["steps"]
-        ask = next(s for s in steps if s["id"] == record["step"])
-        target = next(s for s in steps if s["id"] == (ask.get("loop_to") or question["step"]))
+        ask = steps[self._step_index(record, steps)]
+        target = steps[self._step_index(record, steps, ask.get("loop_to") or question["step"])]
         record["answers"] = record.get("answers", []) + [{"step": question["step"], "to": target["id"], "question": question["text"],
                                                            "answer": text.strip(), "at": now_iso()}]
         record["history"].append({"step": ask["id"], "result": "answer", "at": now_iso()})
@@ -2041,7 +2051,7 @@ class Machine:
         was = self.awaiting(record)
         fresh = self._new_session(session_id, session_url)
         steps = self._wf(record["workflow"])["steps"]
-        index = next(i for i, x in enumerate(steps) if x["id"] == record["step"])
+        index = self._step_index(record, steps)
         waiting = None
         if was is None:
             record["state"] = "running"

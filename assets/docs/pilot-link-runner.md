@@ -41,7 +41,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 - **A QUESTION**: `pilot.py run advance <run> --result blocked --question TEXT` (the card: point, options with effect and cost, recommendation). Ask the human now when one is live: `run answer` with the reply, then go on with the step it returns (the next advance makes the run `running` again). No human present → stop, the engine already saved the work; `needs-human` signals the question, and a later session `run resume`s, which shows it (`ask_human`). A refusal `no-ask-here`: the step cannot ask, record the choice as an assumption.
 - **A defect list or a verdict**: a validator's or reviewer's defects go back to the producer (`fail`); the producer corrects or contests with arguments, and a contested defect goes to the gate (or to the human where there is none).
 - **A failed check or judge that is not the change's fault** (a CI job that could not start): `run advance <run> --result ok --override "<reason>"` passes the recorded outcome, kept in the history; only on a human's explicit instruction in the conversation.
-- Outputs are files in the working tree; a document workflow ends by one docs PR (`pilot.py pr open`, then `pr merge` once the gate has passed; a docs-only PR has no CI: retry `pr merge` while it answers `reason: no-check-yet`).
+- Outputs are files in the working tree; a document workflow ends by one docs PR (`pilot.py pr open`, then `pr merge` once the gate has passed; a docs-only PR has no CI: retry `pr merge` while it answers `ci-not-green` with `ci_reason: no-check-yet`).
 
 ## Finish
 

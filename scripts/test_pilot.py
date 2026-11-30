@@ -3693,6 +3693,17 @@ class RecordedOutcomeTests(unittest.TestCase):
                          ("eligibility", "job could not start: billing", "bot", ["not-to-plan"]))
         self.assertTrue(entry["at"])
 
+    def test_a_run_stopped_at_a_step_the_workflow_no_longer_has_is_refused_cleanly(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        cid, record = m._run_comment(n)
+        record["step"] = "gone"
+        record["question"] = {"step": "gone", "text": "q", "at": "x"}
+        m._run_write(n, cid, record)
+        for call in (lambda: m.run_advance(n, "ok"), lambda: m.run_resume(n), lambda: m.run_answer(n, "a")):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "step-removed")
+
     def test_a_passing_record_accepts_ok_and_no_record_keeps_today_s_behaviour(self):
         m, gh, n = self.at("plan", "eligibility", ["status:planning"])
         self.assertTrue(self.eligibility(gh, n)["ok"])
@@ -4258,7 +4269,7 @@ class PullRequestTests(unittest.TestCase):
         young = {"created_at": "2026-01-01T11:59:30Z", "updated_at": "2026-01-01T11:59:30Z"}
         old = {"created_at": "2026-01-01T11:00:00Z", "updated_at": "2026-01-01T11:00:00Z"}
         self.assertEqual(pilot_checks.ci_verdict(young, [], now)["ci"], "pending")
-        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["reason"], "no-check-yet")
+        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["ci_reason"], "no-check-yet")
         self.assertEqual(pilot_checks.ci_verdict(old, [], now)["ci"], "green")
         self.assertEqual(pilot_checks.ci_verdict({**old, "updated_at": "2026-01-01T11:59:59Z"}, [], now)["ci"], "pending")  # a recent push
         done = {"name": "t", "status": "completed", "conclusion": "success"}
@@ -4266,7 +4277,7 @@ class PullRequestTests(unittest.TestCase):
         m = self.machine([])
         stamp = pilot.now_iso()
         m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "created_at": stamp, "updated_at": stamp}
-        self.assertEqual((m.pr_ci(7)["ci"], m.pr_ci(7)["reason"]), ("pending", "no-check-yet"))
+        self.assertEqual((m.pr_ci(7)["ci"], m.pr_ci(7)["ci_reason"]), ("pending", "no-check-yet"))
 
     def test_the_build_pr_ci_check_reports_red_pending_and_no_check_yet(self):
         stamp = pilot.now_iso()
@@ -4287,6 +4298,14 @@ class PullRequestTests(unittest.TestCase):
         pending = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "queued", "conclusion": None}])))
         red = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "completed", "conclusion": "failure"}])))
         self.assertNotEqual(pending[0]["code"], red[0]["code"])  # the runner waits on the first, fails only on `ci-red`
+
+    def test_a_merge_refused_for_the_ci_keeps_ci_not_green_and_names_the_cause_apart(self):
+        m = self.machine([])
+        stamp = pilot.now_iso()
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", "created_at": stamp, "updated_at": stamp}
+        with self.assertRaises(pilot.Refused) as caught:
+            m.pr_merge(7)
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["ci_reason"]), ("ci-not-green", "no-check-yet"))
 
     def merging(self, body, issues):
         m, gh = machine(issues)
@@ -5178,7 +5197,7 @@ class ChecksTests(unittest.TestCase):
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
         for ref, want in (("e2e/f.spec.js::f#C1 keeps the filter", []), ("e2e/f.spec.js::keeps the filter", ["e2e-test-without-criterion-id"]),
-                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", []),
+                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", ["e2e-test-without-criterion-id"]),  # the id in the path alone does not count
                           ("e2e/f.spec.js::f#C10 keeps the filter", ["e2e-test-without-criterion-id"])):
             self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {"f#C1": [ref]}})
             self.assertEqual(self.run_check("build.check-2", results="e.json"), want, ref)

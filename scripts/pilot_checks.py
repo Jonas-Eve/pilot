@@ -366,7 +366,7 @@ CI_GRACE = 90  # seconds a PR whose head is younger than this waits for its firs
 
 def ci_verdict(pull, runs, now=None):
     """The CI's verdict on a PR now, from its `pull` and the check `runs` of its head: {ci: pending|green|red, failed, waiting, reason?}. No check at all counts as green
-    (a docs-only PR runs none) once the PR's last update (`updated_at`, which a push moves) is older than `CI_GRACE`; before, `pending` with `reason: no-check-yet`."""
+    (a docs-only PR runs none) once the PR's last update (`updated_at`, which a push moves) is older than `CI_GRACE`; before, `pending` with `ci_reason: no-check-yet`."""
     failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
     waiting = [r["name"] for r in runs if r["status"] != "completed"]
     out = {"ci": "red" if failed else "pending" if waiting else "green", "failed": failed, "waiting": waiting}
@@ -377,7 +377,7 @@ def ci_verdict(pull, runs, now=None):
         except ValueError:
             return out
         if ((now or datetime.datetime.now(datetime.timezone.utc)) - since).total_seconds() < CI_GRACE:
-            out.update(ci="pending", reason="no-check-yet")
+            out.update(ci="pending", ci_reason="no-check-yet")
     return out
 
 
@@ -863,7 +863,7 @@ def build_check(ctx):
 
 @check("build.check-2")
 def e2e_check(ctx):
-    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>: each test reference of a criterion carries that id (`<entry>#C<n>`) in its name (`path::name`, else the whole reference)"""
+    """--arg results=<json: e2e_ok, criteria_e2e (the ids whose `by` is e2e), e2e_refs {id: [tests]}>: each test reference of a criterion carries that id (`<entry>#C<n>`) in its name (`path::name`: a reference without `::` is a problem)"""
     res = jsonarg(ctx, "results")
     problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
     if "e2e" not in ran:
@@ -871,7 +871,7 @@ def e2e_check(ctx):
     refs = res.get("e2e_refs", {})
     problems += [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not refs.get(c)]
     return problems + [problem("e2e-test-without-criterion-id", id=c, ref=ref) for c in res.get("criteria_e2e", []) for ref in refs.get(c) or []
-                       if not re.search(re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[-1])]
+                       if "::" not in str(ref) or not re.search(re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[1])]
 
 
 @check("build.decision")
@@ -889,7 +889,7 @@ def pr_ci_check(ctx):
         return []
     if verdict["ci"] == "red":
         return [problem("ci-red", failed=verdict["failed"])]
-    return [problem("ci-no-check-yet" if verdict.get("reason") else "ci-pending", waiting=verdict["waiting"])]
+    return [problem("ci-no-check-yet" if verdict.get("ci_reason") else "ci-pending", waiting=verdict["waiting"])]
 
 
 CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
