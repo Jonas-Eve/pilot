@@ -212,6 +212,13 @@ class LintTests(unittest.TestCase):
         self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
         self.assertTrue(self.errors("adapter"))
 
+    def test_the_judge_audit_doc_lists_every_question_with_its_fail_on(self):
+        data = {(w, s["id"], str(i)): q["fail_on"] for w, wf in lint.load_pilot(self.root).load_workflows().items()
+                for s in wf["steps"] if s.get("judge") for i, q in enumerate(s["questions"])}
+        rows = [[c.strip() for c in l.split("|")[1:-1]] for l in (pathlib.Path(__file__).resolve().parent.parent / "docs/judge-questions.md").read_text().splitlines()
+                if l.startswith("| ") and not l.startswith("| Workflow")]
+        self.assertEqual({tuple(r[:3]): r[4] for r in rows}, data)
+
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
         self.edit("CLAUDE.md", lambda t: t.replace("answer, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))

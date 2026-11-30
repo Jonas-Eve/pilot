@@ -9,7 +9,7 @@ Audit of the workflows as they now stand: 37 questions (the build's former `judg
 | Workflow | Step | # | Question | fail_on | Class | Proposed rewrite or check |
 |---|---|---|---|---|---|---|
 | accept | judge | 0 | Does each case express its criterion, no more, no less? | no | subjective | Is there a case whose expected result states something no `then` of its criterion states? (fail on yes; a case without criterion id is already code-decidable) |
-| accept | judge | 1 | Does the persona change the way of playing without changing the expectation? | no | subjective | Does a case's expectation differ from its criterion's `then` only by a persona-specific wording? Quote both (fail on no) |
+| accept | judge | 1 | Does the persona change the way of playing without changing the expectation? | yes | subjective | Does a persona's case expect a result that differs from its criterion's `then`? Quote both (fail on yes) |
 | accept | judge-2 | 0 | For each case, does the proof show the described behavior? | no | subjective | Does the proof of a case contain no quote of the result its criterion's `then` names? (fail on yes) |
 | build | judge | 0 | Does a value or limit coded in the diff (a constant, a threshold, a default) appear in no criterion and in no declared hypothesis? | yes | quotable-closed | Quote the constant in the diff and search it in the criteria and hypotheses. |
 | build | judge | 1 | Does the diff add an entry point (route, command, exported function, screen control) that no criterion of the ticket names? | yes | quotable-closed | Quote the entry point and the criteria searched. |
