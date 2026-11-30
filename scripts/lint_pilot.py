@@ -493,6 +493,18 @@ class Linter:
                 if n > SIZE_WARN[kind]:
                     self.add("warning", "size", p, f"{n} bytes > {SIZE_WARN[kind]} — read on every run; keep it essential-only")
 
+    def check_command_lists(self):
+        """Every command of the parser is in the docstring of `pilot.py` and in CLAUDE.md's list of its commands."""
+        mod = load_pilot(self.root)
+        known = sorted(next(a for a in mod.build_parser()._actions if isinstance(a, argparse._SubParsersAction)).choices)
+        doc = mod.__doc__ or ""
+        text = (self.root / "CLAUDE.md").read_text() if (self.root / "CLAUDE.md").exists() else ""
+        for cmd in known:
+            if not re.search(rf"^\s+pilot\.py\s+{re.escape(cmd)}\b", doc, re.M):
+                self.add("error", "command-list", "scripts/pilot.py", f"the docstring does not list the command `{cmd}`")
+            if f"`{cmd}`" not in text:
+                self.add("error", "command-list", "CLAUDE.md", f"§2 does not list the command `{cmd}` of pilot.py")
+
     def check_claude_md(self, skills):
         text = (self.root / "CLAUDE.md").read_text() if (self.root / "CLAUDE.md").exists() else ""
         for p in skills:
@@ -511,6 +523,7 @@ class Linter:
         self.check_labels(llm_read)
         self.check_commands(llm_read)
         self.check_command_keys()
+        self.check_command_lists()
         self.check_run_calls(llm_read)
         mentions = llm_read + [p for p in (self.root / "CLAUDE.md", self.root / "README.md") if p.exists()]
         self.check_named_lists(skills, agents, mentions)

@@ -223,6 +223,10 @@ class LintTests(unittest.TestCase):
         self.edit("CLAUDE.md", lambda t: t.replace("answer, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))
 
+    def test_every_command_of_the_parser_is_listed_in_the_docstring_and_claude_md(self):
+        self.edit("CLAUDE.md", lambda t: t.replace("`bootstrap`", "bootstrap"))
+        self.assertTrue(self.errors("command-list"))
+
     def test_the_repo_has_no_warning_either(self):
         self.assertEqual(lint.Linter(REPO).run(), [])  # sizes of the LLM-read files, orphans, unlisted skills
 
