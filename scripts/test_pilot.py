@@ -4852,23 +4852,32 @@ class JudgeTests(unittest.TestCase):
 
     def test_two_agreeing_passes_with_quotes_pass(self):
         wfs = pilot.load_workflows()
-        out = pilot.judge_check(wfs, "build.judge", self.passes([["no", "no", "yes"], ["no", "no", "yes"]]))
+        out = pilot.judge_check(wfs, "build.judge", self.passes([["no", "no", "no"], ["no", "no", "no"]]))
         self.assertTrue(out["passed"], out)
 
     def test_a_failing_answer_is_listed_by_its_polarity(self):
         wfs = pilot.load_workflows()
         out = pilot.judge_check(wfs, "build.judge", self.passes([["yes", "no", "yes"], ["yes", "no", "yes"]]))
         self.assertTrue(out["ok"])
-        self.assertEqual([f["q"] for f in out["failing"]], [0])
+        self.assertEqual([f["q"] for f in out["failing"]], [0, 2])
         self.assertFalse(out["passed"])
 
     def test_disagreement_a_missing_quote_and_a_bad_answer_are_problems(self):
         wfs = pilot.load_workflows()
-        rows = self.passes([["no", "no", "yes"], ["yes", "no", "yes"]])
+        rows = self.passes([["no", "no", "no"], ["yes", "no", "no"]])
         rows[1][1]["quote"] = ""
         rows[0][2]["answer"] = "maybe"
         codes = {p["code"] for p in pilot.judge_check(wfs, "build.judge", rows)["problems"]}
         self.assertEqual(codes, {"passes-disagree", "no-quote", "answer-not-yes-or-no"})
+
+    def test_the_build_judge_asks_three_closed_questions_all_failing_on_yes(self):
+        step = next(s for s in pilot.load_workflows()["build"]["steps"] if s.get("judge") == "build.judge")
+        self.assertEqual([q["fail_on"] for q in step["questions"]], ["yes"] * 3)
+        self.assertIn("three", step["actor"])
+        self.assertEqual(len(step["questions"]), 3)
+        text = " ".join(q["q"] for q in step["questions"]).lower()
+        self.assertNotIn("hypothes", text)
+        self.assertNotIn("no more, no less", text)
 
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()
