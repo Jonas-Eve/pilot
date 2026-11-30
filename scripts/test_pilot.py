@@ -4279,25 +4279,47 @@ class PullRequestTests(unittest.TestCase):
         m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "created_at": stamp, "updated_at": stamp}
         self.assertEqual((m.pr_ci(7)["ci"], m.pr_ci(7)["ci_reason"]), ("pending", "no-check-yet"))
 
-    def test_the_build_pr_ci_check_reports_red_pending_and_no_check_yet(self):
+    def ci_check(self, runs, pull=None, run=None, **args):
+        m = self.machine(runs)
+        m.gh.get_pull = lambda n, pull=pull: {"number": n, "head": {"sha": "abc"}, **(pull or {})}
+        slept = []
+        with unittest.mock.patch.object(pilot_checks, "_sleep", slept.append):
+            got = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx(args, ".", run, m))
+        return [p["code"] for p in got], slept
+
+    def test_the_pr_ci_check_waits_itself_and_fails_on_red_timeout_or_no_pr(self):
+        ok = [{"name": "t", "status": "completed", "conclusion": "success"}]
+        bad = [{"name": "t", "status": "completed", "conclusion": "failure"}]
+        queued = [{"name": "t", "status": "queued", "conclusion": None}]
         stamp = pilot.now_iso()
-        for runs, pull, want in (
-                ([{"name": "t", "status": "completed", "conclusion": "success"}], {}, []),
-                ([{"name": "t", "status": "completed", "conclusion": "failure"}], {}, ["ci-red"]),
-                ([{"name": "t", "status": "queued", "conclusion": None}], {}, ["ci-pending"]),
-                ([], {"created_at": stamp, "updated_at": stamp}, ["ci-no-check-yet"]),
-                ([], {}, [])):
-            m = self.machine(runs)
-            m.gh.get_pull = lambda n, pull=pull: {"number": n, "head": {"sha": "abc"}, **pull}
-            got = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, m))
-            self.assertEqual([p["code"] for p in got], want)
-        self.assertEqual(got, [])
+        self.assertEqual(self.ci_check(ok, pr="7"), ([], []))
+        self.assertEqual(self.ci_check(bad, pr="7"), (["ci-red"], []))  # red is immediate: no wait
+        self.assertEqual(self.ci_check(queued, pr="7", wait="30"), (["ci-timeout"], [pilot_checks.CI_POLL] * 2))
+        self.assertEqual(self.ci_check([], {"created_at": stamp, "updated_at": stamp}, pr="7", wait="15")[0], ["ci-timeout"])
+        self.assertEqual(self.ci_check([], pr="7"), ([], []))  # an old PR with no check at all is green
+        self.assertEqual(self.ci_check(ok, run={"pr": 7}), ([], []))  # the PR `pr open --run` noted
+        self.assertEqual(self.ci_check(ok), (["ci-no-pr"], []))
+        # pending, then green: the check polls and passes
+        m = self.machine(queued)
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}}
+        slept = []
+        def settle(seconds):
+            slept.append(seconds)
+            m.gh.check_runs = lambda sha: ok
+        with unittest.mock.patch.object(pilot_checks, "_sleep", settle):
+            self.assertEqual(pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, m)), [])
+        self.assertEqual(len(slept), 1)
         for cid in ("build.pr-ci", "design-system.pr-ci", "technical-frame.pr-ci"):
             self.assertIn(cid, pilot_checks.CHECKS)
             self.assertIn(cid, pilot_checks.NEEDS_GH)
-        pending = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "queued", "conclusion": None}])))
-        red = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "completed", "conclusion": "failure"}])))
-        self.assertNotEqual(pending[0]["code"], red[0]["code"])  # the runner waits on the first, fails only on `ci-red`
+
+    def test_pr_open_with_a_run_notes_the_pr_in_it(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        gh.create_pull = lambda title, body, head, base: {"number": 9, "html_url": "u", "head": {"sha": "abc"}}
+        out = pilot.run(pilot.build_parser().parse_args(["pr", "open", "--branch", "b", "--title", "t", "--run", str(n)]), gh)
+        self.assertEqual(out["pr"], 9)
+        self.assertEqual(m.run_show(n)["data"]["pr"], 9)
 
     def test_a_merge_refused_for_the_ci_keeps_ci_not_green_and_names_the_cause_apart(self):
         m = self.machine([])

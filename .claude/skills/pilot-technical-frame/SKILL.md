@@ -17,7 +17,6 @@ Run `python3 .pilot/pilot.py doctor --no-wiki` instead of the runner's first ste
 Runs the **`technical-frame`** workflow: `python3 .pilot/pilot.py run start technical-frame` (no `--issue`: no ticket is worked); `--resume <run issue>` is `run resume <issue>` instead, then the runner's loop.
 
 - **Intention.** The human's text: the rule, or the change to entry `<id>` (`arch show <id>` first; a `superseded` entry is history, say so and stop), or, for `--accept`, the wish to put the `proposed` entry `<id>` in force. A free text with no flag is the same run; ask for the intention when none was given. An ADR is not written here: point at `/pilot-plan`.
-- **CI.** After the PR is opened, wait for it with `python3 .pilot/pilot.py check technical-frame.pr-ci --arg pr=<n> --run <run>`: run it again on `ci-pending` or `ci-no-check-yet`, `fail` only on `ci-red`.
 - Specific to it: the run ends by one PR, merged only after its second gate; the gates replace any separate acceptance.
 
 ## `--remove <id>`

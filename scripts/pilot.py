@@ -3676,6 +3676,7 @@ def build_parser():
     w.add_argument("--title", required=True)
     w.add_argument("--body", default="")
     w.add_argument("--base", default="main")
+    w.add_argument("--run", type=int, help="the run to note the PR number in (`data.pr`), which a `*.pr-ci` check then reads")
     w = ps.add_parser("ci", parents=[common])
     w.add_argument("number", type=int)
     w = ps.add_parser("merge", parents=[common])
@@ -4085,7 +4086,10 @@ def run(args, gh):
         return machine.reconcile()
     if args.cmd == "pr":
         if args.pr_cmd == "open":
-            return machine.pr_open(args.branch, args.title, args.body, args.base)
+            out = machine.pr_open(args.branch, args.title, args.body, args.base)
+            if args.run:
+                machine.run_note(args.run, data={"pr": out["pr"]})
+            return out
         return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method, args.require_ticket)
     if args.cmd == "labels":
         return machine.migrate_labels(args.apply) if args.action == "migrate" else machine.sync_labels(args.dry_run)

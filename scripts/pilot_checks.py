@@ -10,6 +10,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 XREF_RE = re.compile(r"^[a-z0-9-]+#[A-Z]\d+$")
@@ -881,15 +882,28 @@ def review_decision(ctx):
             for r in jsonarg(ctx, "reviews", []) for d in r.get("defects", []) if d.get("blocking")]
 
 
+CI_WAIT, CI_POLL = 600, 15  # seconds: how long a `*.pr-ci` check waits for the CI, and the interval between two reads
+_sleep = time.sleep  # replaced by the tests
+
+
 @check("build.pr-ci", gh=True)
 def pr_ci_check(ctx):
-    """--arg pr=N: the CI of the PR is green (the verdict of `pilot.py pr ci`), else `ci-red` (`failed` lists the checks), `ci-pending` or `ci-no-check-yet`."""
-    verdict = ctx.machine.pr_ci(int(ctx.need("pr")))
-    if verdict["ci"] == "green":
-        return []
-    if verdict["ci"] == "red":
-        return [problem("ci-red", failed=verdict["failed"])]
-    return [problem("ci-no-check-yet" if verdict.get("ci_reason") else "ci-pending", waiting=verdict["waiting"])]
+    """[--arg pr=N: else the PR `pr open --run` noted in the run] [--arg wait=<seconds>, default `CI_WAIT`]: waits while the CI is pending or has no check yet, then the
+    verdict of `pilot.py pr ci`: green (ok), `ci-red` (`failed` lists the checks, at once), `ci-timeout` (still not settled when `wait` is spent), `ci-no-pr` (no PR known)."""
+    number = ctx.args.get("pr") or ctx.run.get("pr")
+    if not number:
+        return [problem("ci-no-pr", hint="`pilot.py pr open --run <run>` notes the PR in the run, or pass --arg pr=<n>")]
+    wait, waited = int(ctx.args.get("wait", CI_WAIT)), 0
+    while True:
+        verdict = ctx.machine.pr_ci(int(number))
+        if verdict["ci"] == "green":
+            return []
+        if verdict["ci"] == "red":
+            return [problem("ci-red", failed=verdict["failed"])]
+        if waited >= wait:
+            return [problem("ci-timeout", last="ci-no-check-yet" if verdict.get("ci_reason") else "ci-pending", waiting=verdict["waiting"], waited=waited)]
+        _sleep(CI_POLL)
+        waited += CI_POLL
 
 
 CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
