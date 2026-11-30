@@ -1741,6 +1741,19 @@ class PatternTests(unittest.TestCase):
         self.assertEqual(wf["steps"][1]["on_fail"], {"to": "start", "max": 2, "then": "q"})  # on_fail merges
         self.assertEqual(wf["steps"][1]["title"], "T")
 
+    def test_a_workflow_drops_a_step_of_the_pattern_and_the_parameters_only_that_step_used(self):
+        patterns = {"doc": {"params": {"a": {}, "b": {}}, "steps": [{"id": "s", "kind": "human-start", "title": "${a}"}, {"id": "j", "kind": "judge", "questions": "${b}", "on_fail": {"to": "s"}},
+                                                                   {"id": "g", "kind": "human-gate"}]}}
+        raw = {"x": {"id": "x", "title": "X", "category": "admin", "pattern": "doc", "params": {"a": "t"}, "drop": ["j"], "steps": []}}
+        wf = pilot.expand(raw, "x", patterns)
+        self.assertEqual([(s["id"], s["n"]) for s in wf["steps"]], [("s", "1"), ("g", "2")])
+        self.assertNotIn("_problems", wf)
+        self.assertNotIn("drop", wf)
+        raw["x"]["drop"] = ["ghost"]
+        self.assertIn({"code": "unknown-anchor", "anchor": "ghost", "field": "drop"}, pilot.expand(raw, "x", patterns)["_problems"])
+        raw["x"]["drop"] = []
+        self.assertIn({"code": "missing-parameter", "parameter": "b"}, pilot.expand(raw, "x", patterns)["_problems"])
+
     def test_errors_are_reported_as_problems(self):
         def codes(**wf):
             raw = {"x": {"id": "x", "title": "X", "category": "admin", **{"steps": [], **wf}}}
@@ -5028,20 +5041,50 @@ class JudgeTests(unittest.TestCase):
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()
         step = next(s for s in wfs["express"]["steps"] if s.get("judge") == "express.judge")
-        self.assertEqual(len(step["questions"]), 3)
+        self.assertEqual(len(step["questions"]), 2)
         self.assertIn("ADR", [i[0] for i in step["in"]])
-        self.assertIn("three", step["actor"])
-        row = [{"q": i, "answer": "yes", "quote": "x"} for i in range(3)]
+        self.assertIn("two", step["actor"])
+        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(2)]
         self.assertTrue(pilot.judge_check(wfs, "express.judge", [row, row])["passed"])
+
+    JUDGE_INPUTS = {("accept", "judge"): ("CRITERIA", "TEST"), ("accept", "judge-2"): ("CRITERIA", "TEST", "REPORT", "PROOF"), ("build", "judge"): ("CRITERIA", "CODE", "TEXT"),
+                    ("express", "judge"): ("TEXT", "CRITERIA", "ADR"), ("functional-frame", "judge"): ("TEXT", "WIKI GLOBAL", "WIKI GLOBAL"),
+                    ("technical-frame", "judge"): ("TEXT", "GLOBAL ARCHITECTURE", "GLOBAL ARCHITECTURE"), ("need", "judge"): ("TEXT", "WIKI"),
+                    ("plan", "judge"): ("WIKI", "TICKET", "ADR", "GLOBAL ARCHITECTURE"), ("proto", "judge"): ("TEXT", "PROTO", "TEXT"),
+                    ("report", "judge"): ("REPORT", "REPORT", "WIKI", "REPORT"), ("user-flow", "judge"): ("TEXT", "WIKI", "WIKI")}
+
+    def test_every_judge_step_is_given_the_documents_its_questions_quote(self):
+        steps = {(wid, s["id"]): s for wid, wf in pilot.load_workflows().items() for s in wf["steps"] if s.get("judge")}
+        self.assertEqual(set(steps), set(self.JUDGE_INPUTS))
+        for key, step in steps.items():
+            self.assertEqual([t for t, _ in step["in"]], list(self.JUDGE_INPUTS[key]), key)
+            self.assertTrue(all(q["fail_on"] == "yes" for q in step["questions"]), key)
+        text = lambda *key: " ".join(d for _, d in steps[key]["in"]).lower()
+        self.assertIn("test plan", text("accept", "judge-2"))
+        self.assertIn("guideline", text("plan", "judge"))
+        self.assertIn("cites", text("report", "judge"))
+        self.assertIn("duplicate", text("report", "judge"))
+        self.assertIn("journal", text("report", "judge"))
+        self.assertIn("criteria", text("user-flow", "judge"))
+        self.assertIn("statements", text("technical-frame", "judge"))
+        self.assertNotIn("Diff tests", [d for _, d in steps["build", "judge"]["in"]])
+
+    def test_the_judge_questions_left_to_judgment_are_those_no_code_check_decides(self):
+        wfs = pilot.load_workflows()
+        self.assertNotIn("persona.judge", [s.get("judge") for s in wfs["persona"]["steps"]])
+        self.assertEqual([s["id"] for s in wfs["design-system"]["steps"] if s["kind"] == "judge"], [])
+        self.assertEqual([s["id"] for s in wfs["technical-frame"]["steps"] if s["kind"] == "judge"], ["judge"])
+        self.assertEqual([len(s["questions"]) for wid in ("accept", "build", "express", "functional-frame", "need", "plan", "proto", "report", "technical-frame", "user-flow")
+                          for s in wfs[wid]["steps"] if s["kind"] == "judge"], [1, 1, 2, 2, 2, 3, 4, 1, 3, 3, 2])
 
     def test_a_question_that_applies_only_sometimes_may_stay_unanswered(self):
         wfs = pilot.load_workflows()
-        n = len(next(s for s in wfs["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
-        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(3)]  # the last two are conditional
-        self.assertTrue(pilot.judge_check(wfs, "need.judge", [row, row])["ok"])
-        self.assertEqual(n, 5)
+        n = len(next(s for s in wfs["plan"]["steps"] if s.get("judge") == "plan.judge")["questions"])
+        row = [{"q": i, "answer": "no", "quote": "x"} for i in range(3)]  # the last one is conditional
+        self.assertTrue(pilot.judge_check(wfs, "plan.judge", [row, row])["ok"])
+        self.assertEqual(n, 4)
         with self.assertRaises(pilot.Refused):
-            pilot.judge_check(wfs, "need.judge", [row])
+            pilot.judge_check(wfs, "plan.judge", [row])
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(wfs, "nope", [row, row])
 
@@ -5557,9 +5600,9 @@ class ChecksTests(unittest.TestCase):
         text = ("---\npilot:\n  scope: [search]\n---\n\n## Source\n- S1 | text: from the human\n\n## Statements\n- E1 | says: filters exist | source: S1 | by: judgment\n")
         self.write("wiki/search/fr.md", text)
         accepted = '[{"id": "old", "scope": ["search"]}]'
-        self.assertEqual(self.run_check("functional-frame.check", entry="wiki/search/fr.md", accepted=accepted), ["overlaps-accepted"])
+        self.assertEqual(self.run_check("functional-frame.check", entry="wiki/search/fr.md", intent="From the human.", accepted=accepted), ["overlaps-accepted"])
         self.write("wiki/search/fr.md", text.replace("pilot:", "replaces: [old]\npilot:"))
-        self.assertEqual(self.run_check("functional-frame.check", entry="wiki/search/fr.md", accepted=accepted), [])
+        self.assertEqual(self.run_check("functional-frame.check", entry="wiki/search/fr.md", intent="From the human.", accepted=accepted), [])
 
     def test_a_persona_needs_its_usage_lines(self):
         self.write("wiki/persona/marie.md", "## Usage\n- U1 | text: zoom at 200 percent on a phone\n")
@@ -5576,6 +5619,110 @@ class ChecksTests(unittest.TestCase):
         self.write("wiki/persona/marie.md", "## Usage\n- U1 | text: zoom\n")
         self.write("wiki/user-flow/find.md", flow + "\n## Candidates\n- K1 | from: P1 | request: focus the search field | state: candidate\n")
         self.assertEqual(self.run_check("user-flow.check", entry="wiki/user-flow/find.md"), [])
+
+    def journal(self, decision, discarded, reason):
+        return NEED + f"\n## Journal\n- J1 | date: 2025-01-01 | origin: S1 | decision: {decision} | discarded: {discarded} | reason: {reason}\n"
+
+    def test_a_log_reason_and_a_discarded_alternative_must_add_something_to_the_decision(self):
+        def codes(*line):
+            self.write("wiki/search/f.md", self.journal(*line))
+            return self.run_check("need.check", entry="wiki/search/f.md")
+        self.assertEqual(codes("use a filter", "a sort", "one control is enough"), [])
+        self.assertEqual(codes("use a filter on access", "a sort", "use a filter"), ["log-reason-restates-decision"])
+        self.assertEqual(codes("use a filter on access", "a sort", "Filter on access, use it"), ["log-reason-restates-decision"])
+        self.assertEqual(codes("use a filter", "use a filter", "one control is enough"), ["discarded-restates-decision"])
+        self.assertEqual(codes("use a filter", "a sort; a filter use", "one control is enough"), ["discarded-restates-decision"])
+        self.assertEqual(codes("utiliser un filtre", "un tri par distance", "un seul contrôle suffit"), [])
+        self.assertEqual(codes("utiliser un filtre", "un tri", "utiliser le filtre"), ["log-reason-restates-decision"])
+
+    def test_only_the_lines_a_modification_adds_to_the_log_are_compared(self):
+        self.write("wiki/search/f.md", self.journal("use a filter", "a sort", "use a filter") + "- J2 | date: 2025-02-01 | origin: S1 | decision: add a tag | discarded: a badge | reason: it reads faster\n")
+        ctx = pilot_checks.Ctx({"entry": "wiki/search/f.md"}, self.root)
+        ctx.previous = lambda key, ref="origin/main": pilot_checks.parse_document(self.journal("use a filter", "a sort", "use a filter"))
+        self.assertEqual([p["code"] for p in pilot_checks.CHECKS["need.check"](ctx)], [])
+        ctx.previous = lambda key, ref="origin/main": None
+        self.assertEqual([p["code"] for p in pilot_checks.CHECKS["need.check"](ctx)], ["log-reason-restates-decision"])
+
+    def test_an_express_log_reason_is_compared_with_its_decision_too(self):
+        self.write("architecture/adr/0001-x.md", self.EXPRESS_ADR)
+        self.write("p.json", self.EXPRESS_PLAN)
+        prov = NEED.replace("status: proposed", "status: provisional")
+        self.write("wiki/search/f.md", prov + "\n## Journal\n- J1 | date: 2025-01-01 | origin: S1 | decision: use a filter | discarded: a sort | reason: use a filter\n")
+        self.assertEqual(self.express(), ["log-reason-restates-decision"])
+        self.write("wiki/search/f.md", prov + "\n## Journal\n- J1 | date: 2025-01-01 | origin: S1 | decision: use a filter | discarded: a sort | reason: one control is enough\n")
+        self.assertEqual(self.express(), [])
+
+    FRAME = ("---\n{front}pilot:\n  scope: [search]\n---\n\n## Source\n{source}\n## Statements\n"
+             "- E1 | says: places can be filtered | source: S1 | by: judgment\n")
+
+    def frame(self, source, intent, front=""):
+        self.write("wiki/search/fr.md", self.FRAME.format(front=front, source=source))
+        return self.run_check("functional-frame.check", entry="wiki/search/fr.md", intent=intent)
+
+    def test_every_sentence_of_the_intent_is_carried_by_a_source_sentence_and_every_source_is_cited(self):
+        one = "- S1 | text: Places can be filtered by access.\n"
+        self.assertEqual(self.frame(one, "Places can be filtered by access."), [])
+        self.assertEqual(self.frame(one, "Places can be filtered by access. Results are sorted by distance."), ["intent-sentence-not-in-source"])
+        self.assertEqual(self.frame(one, "places CAN be filtered, by access!"), [])
+        self.assertEqual(self.frame(one + "- S2 | text: Results are sorted by distance.\n", "Places can be filtered by access."), ["source-without-statement"])
+        self.assertEqual(self.frame(one + "- S2 | text: Replaces the entry old.\n", "Places can be filtered by access.", front="replaces: [old]\n"), [])
+        self.write("intent.txt", "Places can be filtered by access.\nResults are sorted by distance.\n")
+        self.assertEqual(self.run_check("technical-frame.check", entry="wiki/search/fr.md", intent="intent.txt"), ["intent-sentence-not-in-source"])
+        with self.assertRaises(KeyError):
+            self.run_check("technical-frame.check", entry="wiki/search/fr.md")
+
+    def test_a_persona_is_not_a_near_duplicate_and_prescribes_no_behavior(self):
+        usage = "## Usage\n- U1 | text: reads on a phone at 200 percent zoom with a screen reader\n"
+        self.write("wiki/persona/marie.md", usage)
+        self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: uses a desktop keyboard only, no pointer\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), [])
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/marie.md"), [])  # never its own twin
+        self.write("wiki/persona/paul.md", usage.replace("reads", "Reads"))
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), ["persona-near-duplicate"])
+        for text in ("will click the first result", "doit cliquer sur le premier résultat", "Click the first result", "Cliquez sur le lien"):
+            self.write("wiki/persona/paul.md", f"## Usage\n- U1 | text: {text}\n")
+            self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), ["persona-prescribes-behavior"], text)
+        self.write("wiki/persona/paul.md", "## Usage\n- U1 | text: never uses a mouse; Type 2 diabetes, tires after an hour at the screen\n")
+        self.assertEqual(self.run_check("persona.check", entry="wiki/persona/paul.md"), [])
+
+    def test_every_screen_of_a_proto_is_crossed_by_a_parcours(self):
+        def codes(page):
+            self.write("p.html", '<meta name="viewport" content="x">' + page)
+            self.write("rd.json", {"tap_ok": True, "contrast_ok": True, "keyboard_ok": True})
+            return self.run_check("proto.check", html="p.html", parcours="find", render="rd.json")
+        home = '<div data-screen="home"><br><input><button data-parcours="find">go</button></div>'
+        self.assertEqual(codes(home), [])
+        self.assertEqual(codes(home + '<div data-screen="orphan"><p>x</p></div>'), ["screen-without-parcours"])
+        self.assertEqual(codes(home + '<div data-screen="done"><p>x</p></div><script>show("done")</script>'), [])  # a screen something links to
+        self.assertEqual(codes('<div data-screen="home" data-parcours="find"><p>x</p></div>'), [])
+        self.assertEqual(codes('<div data-screen="home"><div><section><b>x</b></section></div></div><button data-parcours="find">go</button>'), ["screen-without-parcours"])
+
+    DESIGN = ("---\npilot:\n  scope: [search]\n---\n\n## Tokens\n- color.text | light: #000000 | dark: #ffffff\n- color.bg | light: #ffffff | dark: #000000\n"
+              "- color.mark | light: #111111 | dark: #eeeeee\n\n## Components\n- Button | category: feedback | states: default | tokens: color.text,color.bg\n{extra}")
+
+    def test_two_components_of_one_category_with_the_same_tokens_are_a_duplicate_when_one_is_new(self):
+        def codes(extra):
+            self.write("d.md", self.DESIGN.format(extra=extra))
+            return self.run_check("design-system.check", entry="d.md")
+        self.assertEqual(codes("- Chip | category: feedback | states: default | tokens: color.mark,color.bg\n"), [])
+        self.assertEqual(codes("- Chip | category: feedback | states: default | tokens: color.bg,color.text\n"), ["component-duplicate"])
+        self.assertEqual(codes("- Chip | category: container | states: default | tokens: color.bg,color.text\n"), [])
+        self.write("d.md", self.DESIGN.format(extra="- Chip | category: feedback | states: default | tokens: color.bg,color.text\n"))
+        ctx = pilot_checks.Ctx({"entry": "d.md"}, self.root)
+        ctx.previous = lambda key, ref="origin/main": pilot_checks.read_doc(os.path.join(self.root, "d.md"))  # both already there: not the change's fault
+        self.assertEqual([p["code"] for p in pilot_checks.CHECKS["design-system.check"](ctx)], [])
+
+    def test_each_state_of_each_component_has_a_capture_named_after_it(self):
+        self.write("d.md", self.DESIGN.format(extra="- Field | category: input | states: default,focus | tokens: color.bg\n"))
+        self.write("res.json", {"build_ok": True, "theme_identical": True, "rules_ok": True, "examples_ok": True, "rule_nonempty": True, "a11y_violations": []})
+
+        def codes(*names):
+            return self.run_check("design-system.check-2", results="res.json", entry="d.md", captures=json.dumps(list(names)))
+        self.assertEqual(codes("shots/Button-default-dark.png", "field-default.png", "Field-focus.PNG"), [])
+        self.assertEqual(codes("Button-default.png", "Field-default.png"), ["capture-missing"])
+        self.assertEqual(codes("Button-default.png", "Fieldset-focus.png", "Field-default.png"), ["capture-missing"])
+        with self.assertRaises(KeyError):
+            self.run_check("design-system.check-2", results="res.json", entry="d.md")
 
     def test_every_check_a_workflow_names_is_implemented_or_an_action(self):
         wfs = pilot.load_workflows()
@@ -5603,7 +5750,11 @@ class SeededDefectsTests(unittest.TestCase):
     def test_each_seeded_defect_is_caught_by_the_expected_code_or_left_to_the_agents(self):
         expected = {"a rule violation": "rules-failing", "outside the ticket's scope": "outside-scope", "a criterion with no test": "criterion-without-test",
                     "does not exist": "test-ref-missing", "no criterion": "need-sentence-without-criterion", "no decision cites": "guideline-without-decision",
-                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived", "no test executes": "changed-lines-uncovered"}
+                    "waiver without a reason": "waiver-without-reason", "surviving mutant": "mutants-survived", "no test executes": "changed-lines-uncovered",
+                    "restates the decision": "log-reason-restates-decision", "decision already holds": "discarded-restates-decision", "copies another": "persona-near-duplicate",
+                    "prescribes a behavior": "persona-prescribes-behavior", "no parcours crosses": "screen-without-parcours",
+                    "no Source sentence carries": "intent-sentence-not-in-source", "no statement cites": "source-without-statement",
+                    "duplicates another": "component-duplicate", "no capture": "capture-missing"}
         rows = self.sd.measure()
         for name, cid, codes in rows:
             want = next((c for k, c in expected.items() if k in name), None)
@@ -5622,7 +5773,7 @@ class SeededDefectsTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.sd.main([])
         self.assertIn("none: needs agent/judge", out.getvalue())
-        self.assertIn("caught by code: 9/11", out.getvalue())
+        self.assertIn("caught by code: 18/20", out.getvalue())
 
 
 class FormatsTests(unittest.TestCase):

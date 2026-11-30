@@ -123,15 +123,20 @@ def fill(node, values, missing):
     return node
 
 
-def pattern_steps(definition, wid, params, patch, problems):
-    """The steps of a pattern with the workflow's params filled in (`id` is the workflow's) and its `patch` applied by step id."""
+def pattern_steps(definition, wid, params, patch, problems, drop=()):
+    """The steps of a pattern with the workflow's params filled in (`id` is the workflow's), the steps it `drop`s removed and its `patch` applied by step id."""
     declared = definition.get("params", {})
+    for sid in drop:
+        if sid not in {s["id"] for s in definition["steps"]}:
+            problems.append({"code": "unknown-anchor", "anchor": sid, "field": "drop"})
+    kept = [s for s in definition["steps"] if s["id"] not in drop]
+    used = set(re.findall(r"\$\{(\w+)\}", json.dumps(kept)))
     for name in sorted(set(params) - set(declared)):
         problems.append({"code": "unknown-parameter", "parameter": name})
-    for name in sorted(n for n, d in declared.items() if "default" not in d and n not in params):
+    for name in sorted(n for n, d in declared.items() if "default" not in d and n not in params and n in used):
         problems.append({"code": "missing-parameter", "parameter": name})
     values = {"id": wid, **{n: d["default"] for n, d in declared.items() if "default" in d}, **params}
-    steps = fill(copy.deepcopy(definition["steps"]), values, set())
+    steps = fill(copy.deepcopy(kept), values, set())
     for sid, changes in patch.items():
         step = next((s for s in steps if s["id"] == sid), None)
         if step is None:
@@ -143,9 +148,9 @@ def pattern_steps(definition, wid, params, patch, problems):
 
 def expand(raw, wid, patterns=None):
     """A workflow as the runner sees it. With a `pattern`, its own `steps` are added to the pattern's, each run after its `after` step
-    (default: after the one before it, the first at the end). `pattern`, `params` and `patch` are consumed (the pattern's name stays as `built_on`); errors go in `_problems`."""
+    (default: after the one before it, the first at the end); the pattern's steps it lists in `drop` are left out. `pattern`, `params`, `patch` and `drop` are consumed (the pattern's name stays as `built_on`); errors go in `_problems`."""
     wf, problems = copy.deepcopy(raw[wid]), []
-    pattern, params, patch = wf.pop("pattern", None), wf.pop("params", {}), wf.pop("patch", {})
+    pattern, params, patch, drop = wf.pop("pattern", None), wf.pop("params", {}), wf.pop("patch", {}), wf.pop("drop", [])
     own = wf["steps"]
     steps = own
     if pattern is not None:
@@ -153,7 +158,7 @@ def expand(raw, wid, patterns=None):
         if definition is None:
             problems.append({"code": "unknown-pattern", "pattern": pattern})
         else:
-            steps, anchor = pattern_steps(definition, wid, params, patch, problems), None
+            steps, anchor = pattern_steps(definition, wid, params, patch, problems, drop), None
             for step in own:
                 anchor = step.pop("after", anchor if anchor is not None else steps[-1]["id"])
                 at = next((i for i, s in enumerate(steps) if s["id"] == anchor), None)
