@@ -1180,6 +1180,9 @@ class Machine:
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
+        if not pilot_checks.project_command(".", "test"):
+            check("test-command", True, "`commands.test` is not configured (does not fail): the build then trusts the agent's `tests_ok` instead of running the tests; "
+                  'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}  # `notes`: what passes but wants a human's eye, shown without --verbose

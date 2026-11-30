@@ -4688,6 +4688,20 @@ class DoctorTests(unittest.TestCase):
         got = self.report()
         self.assertTrue(got["ok"], got)
 
+    def test_an_unconfigured_test_command_is_noted_with_its_fix_and_a_configured_one_is_not(self):
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                got = self.report()
+                note = next(n for n in got["notes"] if n["name"] == "test-command")
+                self.assertTrue(got["ok"])
+                self.assertIn("config set commands.test", note["detail"])
+                pilot.config_set("commands.test", "pytest -q")
+                self.assertNotIn("test-command", [n["name"] for n in self.report()["notes"]])
+            finally:
+                os.chdir(here)
+
     def test_a_merged_ticket_closed_by_github_is_noted_without_failing(self):
         m, gh = machine([ticket(1, status="merged", state="closed"), ticket(2, status="merged")])
         got = m.doctor(modules={})
