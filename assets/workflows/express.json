@@ -166,7 +166,7 @@
   "check_out": [
    [
     "REPORT",
-    "Need side, if there is an entry: schema, provisional status, ambiguous words, each sentence of the need carried by a criterion, log format, log reason not a restatement of the decision, no open ticket on the criteria concerned. Technique side: ADR provisional, a single story, each criterion in the ticket and covered by a decision, no unknown reference, guideline statements applied or waived. No frame (Admin) modified"
+    "Need side, if there is an entry: schema, provisional status, ambiguous words, each sentence of the need carried by a criterion, log format, log reason and discarded alternatives not restatements of the decision, no open ticket on the criteria concerned. Technique side: ADR provisional, a single story, each criterion in the ticket and covered by a decision, no unknown reference, guideline statements applied or waived. No frame (Admin) modified"
    ]
   ],
   "judge_questions": [

@@ -5651,6 +5651,8 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.express(), ["log-reason-restates-decision"])
         self.write("wiki/search/f.md", prov + "\n## Journal\n- J1 | date: 2025-01-01 | origin: S1 | decision: use a filter | discarded: a sort | reason: one control is enough\n")
         self.assertEqual(self.express(), [])
+        self.write("wiki/search/f.md", prov + "\n## Journal\n- J1 | date: 2025-01-01 | origin: S1 | decision: use a filter | discarded: use a filter | reason: one control is enough\n")
+        self.assertEqual(self.express(), ["discarded-restates-decision"])
 
     FRAME = ("---\n{front}pilot:\n  scope: [search]\n---\n\n## Source\n{source}\n## Statements\n"
              "- E1 | says: places can be filtered | source: S1 | by: judgment\n")

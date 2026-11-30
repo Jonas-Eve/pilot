@@ -1060,7 +1060,7 @@ def express_check(ctx):
             problems.append(problem("not-provisional"))
         previous = ctx.previous("entry")
         problems += journal_problems(doc, previous)
-        problems += journal_restates(doc, previous)
+        problems += journal_restates(doc, previous, discarded=True)
         problems += no_undeclared_overlap(doc, ctx)
         problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [entry])]
     adr = read_doc(ctx.path("adr"))
