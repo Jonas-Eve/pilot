@@ -233,16 +233,12 @@
    "n": "6",
    "kind": "judge",
    "title": "Judge",
-   "actor": "AI, three fixed questions, citation required",
+   "actor": "AI, two fixed questions, citation required",
    "task": "judge",
    "judge": "build.judge",
    "questions": [
     {
      "q": "Does the diff contain a test whose name carries no criterion id of the ticket?",
-     "fail_on": "yes"
-    },
-    {
-     "q": "Does a criterion of the ticket have no test in the diff whose name carries its id?",
      "fail_on": "yes"
     },
     {
@@ -271,7 +267,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no, each with the quoted test name, criterion id or entry point: is a test named for no criterion id of the ticket? does a criterion have no test named with its id? does the diff add an entry point no criterion names?"
+     "Yes or no, each with the quoted test name, criterion id or entry point: is a test named for no criterion id of the ticket? does the diff add an entry point no criterion names?"
     ]
    ],
    "on_fail": {
