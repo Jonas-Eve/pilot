@@ -5384,7 +5384,7 @@ class CheckArgumentTests(unittest.TestCase):
 
 
 class DoctorScopeVocabularyTests(unittest.TestCase):
-    def doctor(self, modules, files=()):
+    def doctor(self, modules, files=(), empty=()):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()
             os.chdir(d)
@@ -5392,7 +5392,7 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
                 os.makedirs("wiki")
                 os.makedirs("architecture")
                 for rel in files:
-                    pathlib.Path(rel).write_text("## Terms\n", encoding="utf-8")
+                    pathlib.Path(rel).write_text("## Terms\n" if rel in empty else "## Terms\n- search | meaning: finding places\n", encoding="utf-8")
                 m, _gh = machine([])
                 return m.doctor(modules=modules)
             finally:
@@ -5421,6 +5421,12 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         got = self.doctor({"wiki": True}, [])
         self.assertEqual(next(c for c in got["checks"] if c["name"] == "scope-vocabulary")["missing"], ["wiki/vocabulary.md"])
         self.assertNotIn("scope-vocabulary", [c["name"] for c in self.doctor({})["checks"]])
+
+    def test_an_existing_vocabulary_without_terms_is_absent(self):
+        got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"], empty=("wiki/vocabulary.md",))
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertEqual(check["missing"], ["wiki/vocabulary.md"])
+        self.assertTrue(check["ok"])
 
     def test_a_tracked_pycache_is_noted_without_failing(self):
         with tempfile.TemporaryDirectory() as d:

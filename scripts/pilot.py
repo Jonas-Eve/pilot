@@ -1155,9 +1155,9 @@ class Machine:
             checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
         if modules.get("wiki") or modules.get("architecture"):
             absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
-                      if modules.get(name) and not os.path.exists(path)]
+                      if modules.get(name) and not pilot_checks.scope_terms(".", (path,))]
             check("scope-vocabulary", True, "present" if not absent else
-                  "missing (does not fail, but need.check, plan.check and express.check refuse with `no-scope-vocabulary` while no term exists): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
+                  "missing or without any term (does not fail, but need.check, plan.check and express.check refuse with `no-scope-vocabulary` while no term exists): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
                   "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
             checks[-1]["missing"] = absent
         try:

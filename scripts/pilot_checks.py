@@ -209,6 +209,19 @@ class BadArg(Exception):
         self.arg, self.detail = arg, detail
 
 
+SCOPE_FILES = ("wiki/vocabulary.md", "architecture/scopes.md")
+
+
+def scope_terms(root, rels=SCOPE_FILES):
+    """The scope terms (`Terms` entry ids) of the vocabulary files that exist under `root`; a missing file and a file with no entry both give none."""
+    terms = set()
+    for rel in rels:
+        path = os.path.join(root, rel)
+        if os.path.exists(path):
+            terms |= {x["id"] for x in read_doc(path)["sections"].get("Terms", [])}
+    return terms
+
+
 class Ctx:
     """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data (when given)."""
 
@@ -248,11 +261,7 @@ class Ctx:
 
     def scopes(self):
         if self._scopes is None:
-            terms = set()
-            for rel in ("wiki/vocabulary.md", "architecture/scopes.md"):
-                path = os.path.join(self.root, rel)
-                if os.path.exists(path):
-                    terms |= {x["id"] for x in read_doc(path)["sections"].get("Terms", [])}
+            terms = scope_terms(self.root)
             self._scopes = terms
         return self._scopes
 
