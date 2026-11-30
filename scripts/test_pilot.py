@@ -5338,12 +5338,15 @@ class ChecksTests(unittest.TestCase):
         self.write("r.json", {"tests_ok": True, "rules_ok": True, "hypotheses_declared": True, "scope_globs": ["web/*", "t.js"],
                               "diff_paths": ["web/b.js"], "criteria": ["f#C1"], "test_refs": {"f#C1": ["t.js"]}})
         self.write(".pilot/state.json", {})  # PILOT's own files and the results file read by the check are not the work
+        for generated in ("wiki/index.md", "wiki/search/index.md", "architecture/index.md", "architecture/adr/index.md"):
+            self.write(generated, "# generated")  # the index.md of the bundles' reindex are not the work either
+        self.write("docs/index.md", "# a real file")  # outside the bundles, an index.md is the work
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "main"}, self.root)
-        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py")])
+        self.assertEqual([(p["code"], p.get("path")) for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], [("outside-scope", "api/x.py"), ("outside-scope", "docs/index.md")])
         ctx = pilot_checks.Ctx({"results": os.path.join(os.path.realpath(self.root), "r.json"), "base": "main"}, self.root)  # absolute path inside the repo
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py", "docs/index.md"])
         ctx = pilot_checks.Ctx({"results": "./r.json", "base": "main"}, self.root)
-        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py"])
+        self.assertEqual([p.get("path") for p in pilot_checks.CHECKS["build.check"](ctx) if p["code"] != "scope-not-stored"], ["api/x.py", "docs/index.md"])
         ctx = pilot_checks.Ctx({"results": "r.json", "base": "no-such-ref"}, self.root)  # git cannot answer: the supplied list stands in
         self.assertEqual([p["code"] for p in pilot_checks.CHECKS["build.check"](ctx) if not p.get("info")], [])
         self.assertIn("diff-from-supplied-paths", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])  # and it says so

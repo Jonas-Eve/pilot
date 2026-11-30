@@ -392,8 +392,7 @@ PROTO_PART_BYTES = 200_000     # a database document is capped at 256 KiB
 PROTO_FORBIDDEN = pilot_checks.PROTO_FORBIDDEN
 REMOTE_RE = re.compile(r"(?:github\.com[:/]|/git/)([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 STATE_PATH = os.path.join(".pilot", "state.json")
-WIKI_DIR = "wiki"
-ARCH_DIR = "architecture"
+WIKI_DIR, ARCH_DIR = pilot_checks.INDEX_ROOTS
 # The optional modules a project turns on in .pilot/state.json (`modules`): the skills each owns, the modules
 # it needs, the command that turns it on at first use (`use`) and the folder (if any) `doctor` expects.
 MODULES = {
@@ -409,7 +408,7 @@ WIKI_SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
 WIKI_STATUSES = ("proposed", "specified", "implemented", "provisional")  # the only ones a file holds
 OKF_VERSION = "0.2"  # the Open Knowledge Format the wiki follows (https://github.com/GoogleCloudPlatform/open-knowledge-format)
-WIKI_RESERVED = ("index.md", "log.md")  # OKF: never concept files
+WIKI_RESERVED = (pilot_checks.INDEX_NAME, "log.md")  # OKF: never concept files
 WIKI_OKF_STATUS = {"proposed": "draft", "specified": "draft", "implemented": "stable", "provisional": "draft"}
 WIKI_VERIFIER = "process:pilot-wiki"
 WIKI_VERIFIERS = ("process:pilot-wiki", "process:pilot-dev", "process:pilot-qa")  # who verified: a lint, a Dev PR, a QA run
@@ -2787,7 +2786,7 @@ class Bundle:
 
     # ---- folder descriptions --------------------------------------------------------------
     def _folder_description(self, folder):
-        path = os.path.join(self.root, folder, "index.md")
+        path = os.path.join(self.root, folder, pilot_checks.INDEX_NAME)
         if not os.path.exists(path):
             return ""
         with open(path, encoding="utf-8") as handle:
@@ -2812,7 +2811,7 @@ class Bundle:
         return {"ok": True, "folder": folder, "description": description, "changed": self.reindex(entries)}
 
     def _set_folder_description(self, folder, description):
-        path = os.path.join(self.root, folder, "index.md")
+        path = os.path.join(self.root, folder, pilot_checks.INDEX_NAME)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(self._index_head(folder, description) + "\n")
@@ -2917,7 +2916,7 @@ class Bundle:
         entries = self.parse() if entries is None else entries
         wanted, changed = self._generated_indexes(entries), []
         for d, text in wanted.items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             old = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
@@ -2930,9 +2929,9 @@ class Bundle:
         for base, _dirs, names in os.walk(self.root, topdown=False):
             d = os.path.relpath(base, self.root).replace(os.sep, "/")
             d = "" if d == "." else d
-            if "index.md" in names and d not in wanted:
-                os.remove(os.path.join(base, "index.md"))
-                changed.append(posixpath.join(d, "index.md"))
+            if pilot_checks.INDEX_NAME in names and d not in wanted:
+                os.remove(os.path.join(base, pilot_checks.INDEX_NAME))
+                changed.append(posixpath.join(d, pilot_checks.INDEX_NAME))
             if d and not os.listdir(base):
                 os.rmdir(base)
         return sorted(changed)
@@ -3016,7 +3015,7 @@ class Bundle:
                         findings.append({**where, "code": "implemented-but-reopened",
                                          "message": f"#{number} is back at {status_of(t['labels'])}"})
         for d, text in self._generated_indexes(entries).items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             current = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
@@ -3487,7 +3486,7 @@ class Architecture(Bundle):
             if sup and (sup not in by_id or by_id[sup]["status"] != "superseded" or by_id[sup]["fm"]["pilot"].get("supersededBy") != e["id"]):
                 findings.append({**where, "code": "supersession-mismatch", "message": f"{sup} is not a superseded entry pointing back here"})
         for d, text in self._generated_indexes(entries).items():
-            path = os.path.join(self.root, d, "index.md")
+            path = os.path.join(self.root, d, pilot_checks.INDEX_NAME)
             current = None
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as handle:
