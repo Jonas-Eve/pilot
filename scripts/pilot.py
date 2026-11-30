@@ -13,7 +13,7 @@
   pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
-  pilot.py pr      open [--run N]|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
+  pilot.py pr      open [--run N]|ci|merge              # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
   pilot.py labels  sync [--dry-run]|migrate [--apply]   # create the labels; move a v5 project's tickets to v6 (dry run by default)
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
   pilot.py event   <issue>... --action NAME             # those tickets' current state as dashboard events, no write

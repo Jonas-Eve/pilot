@@ -27,3 +27,5 @@ and count, per defect, which layer stopped it (code check, judge, validator, arc
 by a new check if code can decide it, by a sharper question otherwise.
 
 `run advance --override "<reason>"` is a rule of trust: nothing can tell that a human, rather than the agent, typed it. The engine guarantees only that the reason and the discarded outcome (its codes) are recorded in the run's history, and the skills' written rule limits its use to a human's explicit instruction.
+
+Known gap: no layer any longer checks that an e2e test says what its criterion says; only the criterion id in the test name is checked (`build.check-2`). Measure it with `seeded_defects.py`.

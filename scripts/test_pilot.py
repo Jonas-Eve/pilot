@@ -5253,7 +5253,9 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
         for ref, want in (("e2e/f.spec.js::f#C1 keeps the filter", []), ("e2e/f.spec.js::keeps the filter", ["e2e-test-without-criterion-id"]),
                           ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", ["e2e-test-without-criterion-id"]),  # the id in the path alone does not count
-                          ("e2e/f.spec.js::f#C10 keeps the filter", ["e2e-test-without-criterion-id"])):
+                          ("e2e/f.spec.js::f#C10 keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js::af#C1 keeps the filter", ["e2e-test-without-criterion-id"]),
+                          ("e2e/f.spec.js::prefix-f#C1 keeps the filter", ["e2e-test-without-criterion-id"])):
             self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {"f#C1": [ref]}})
             self.assertEqual(self.run_check("build.check-2", results="e.json"), want, ref)
 

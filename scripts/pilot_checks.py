@@ -873,7 +873,7 @@ def e2e_check(ctx):
     refs = res.get("e2e_refs", {})
     problems += [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not refs.get(c)]
     return problems + [problem("e2e-test-without-criterion-id", id=c, ref=ref) for c in res.get("criteria_e2e", []) for ref in refs.get(c) or []
-                       if "::" not in str(ref) or not re.search(re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[1])]
+                       if "::" not in str(ref) or not re.search(r"(?<![\w-])" + re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[1])]
 
 
 @check("build.decision")
