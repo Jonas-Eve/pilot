@@ -3643,6 +3643,88 @@ class WaitConditionTests(unittest.TestCase):
         self.assertEqual(out["waiting"]["reason"], "design-system-missing")
 
 
+class RecordedOutcomeTests(unittest.TestCase):
+    """`check`/`judge --run N` record their outcome on the run's current step: `ok` after a failure is refused, `fail` takes the codes."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+
+    def at(self, workflow, step, labels):
+        m, gh = machine([issue(1, [*labels, "level:story", "type:feature"], assignees=["bot"])])
+        n = m.run_start(workflow, 1)["run"]
+        cid, record = m._run_comment(n)
+        record["step"] = step
+        m._run_write(n, cid, record)
+        return m, gh, n
+
+    def cli(self, gh, *argv):
+        return pilot.run(pilot.build_parser().parse_args(list(argv)), gh)
+
+    def eligibility(self, gh, n):
+        return self.cli(gh, "check", "plan.eligibility", "--arg", "ticket=1", "--arg", "entries=", "--run", str(n))
+
+    def test_a_failing_check_refuses_ok_and_the_record_is_cleared_by_the_next_advance(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])
+        self.assertEqual(m.run_show(n)["outcome"], {"step": "eligibility", "id": "plan.eligibility", "ok": False, "codes": ["not-to-plan"]})
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "ok")
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["codes"]), ("check-failed", ["not-to-plan"]))
+        self.assertEqual(m.run_show(n)["step"], "eligibility")
+
+    def test_a_passing_record_accepts_ok_and_no_record_keeps_today_s_behaviour(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:planning"])
+        self.assertTrue(self.eligibility(gh, n)["ok"])
+        self.assertTrue(m.run_show(n)["outcome"]["ok"])
+        self.assertEqual(m.run_advance(n, "ok")["from"], "eligibility")
+        self.assertNotIn("outcome", m.run_show(n))
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertTrue(m.run_advance(n, "ok")["ok"])  # no `--run` call: the result is the runner's, as before
+
+    def test_a_check_of_another_step_records_nothing_and_a_later_pass_replaces_a_failure(self):
+        m, gh, n = self.at("plan", "check", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])  # not this step's check
+        self.assertNotIn("outcome", m.run_show(n))
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.eligibility(gh, n)
+        gh.store[1]["labels"] = [{"name": "status:planning"}, {"name": "level:story"}]
+        self.eligibility(gh, n)
+        self.assertTrue(m.run_advance(n, "ok")["ok"])
+
+    def test_fail_without_problem_takes_the_recorded_codes(self):
+        m, gh, n = self.at("build", "check", ["status:building"])
+        cid, record = m._run_comment(n)
+        record["loops"]["check"] = 2  # the retries are spent: the escalation shows the problems
+        m._run_write(n, cid, record)
+        m.run_outcome(n, "build.check", False, ["tests-failing", "scope-outside-globs"])
+        out = m.run_advance(n, "fail")
+        self.assertEqual(out["escalated"]["problems"], ["tests-failing", "scope-outside-globs"])
+        m, gh, n = self.at("build", "check", ["status:building"])
+        cid, record = m._run_comment(n)
+        record["loops"]["check"] = 2
+        m._run_write(n, cid, record)
+        m.run_outcome(n, "build.check", False, ["tests-failing"])
+        self.assertEqual(m.run_advance(n, "fail", problems=["mine"])["escalated"]["problems"], ["mine"])  # an explicit --problem wins
+
+    def test_a_judge_that_does_not_pass_is_recorded_too(self):
+        m, gh, n = self.at("build", "judge", ["status:building"])
+        rows = [[{"q": i, "answer": a, "quote": "x"} for i, a in enumerate(["yes", "no", "no"])]] * 2
+        with open("in.json", "w") as handle:
+            json.dump(rows, handle)
+        out = self.cli(gh, "judge", "build.judge", "--input", "in.json", "--run", str(n))
+        self.assertFalse(out["passed"])
+        self.assertFalse(m.run_show(n)["outcome"]["ok"])
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "ok")
+        self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        self.assertTrue(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x", "--run", "1"])))
+        self.assertFalse(pilot.needs_github(pilot.build_parser().parse_args(["judge", "build.judge", "--input", "x"])))
+
+
 class E2eRequiredTests(unittest.TestCase):
     """The build's e2e steps (`e2e`, `check-2`, `judge-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
 
