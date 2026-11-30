@@ -1669,8 +1669,8 @@ function vWiki(){
 }
 
 /* ---------- architecture tab: the project's `architecture` document (built by `pilot.py arch snapshot`), read-only ---------- */
-var ARCH_FR={proposed:'proposé',accepted:'accepté',superseded:'remplacé'};
-var ARCH_CLS={proposed:'',accepted:'ok',superseded:'warn'};
+var ARCH_FR={proposed:'proposé',provisional:'provisoire',accepted:'accepté',superseded:'remplacé'};
+var ARCH_CLS={proposed:'',provisional:'',accepted:'ok',superseded:'warn'};
 var ARCH_GROUPS={overview:'Vue d’ensemble',guidelines:'Règles',reference:'Référence',adr:'Décisions',runbooks:'Procédures'};
 function archEntries(){return S.arch&&Array.isArray(S.arch.entries)?S.arch.entries.slice(0,2000):[];}
 function archGroup(e){var p=str(e.path,200).split('/'); if(p[0]==='apps'&&p.length>2)return 'app:'+str(p[1],60); return p.length>1&&ARCH_GROUPS[p[0]]?p[0]:'overview';}

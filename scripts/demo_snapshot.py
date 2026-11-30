@@ -280,6 +280,7 @@ def architecture_document():
         entry("stack", "Pile technique", "reference/stack.md", "accepted", [], "Node 22, TypeScript 5.6, Vitest 2."),
         entry("0001-compute", "Catalogue calculé", "adr/0001-compute.md", "superseded", [5], "Le catalogue est recalculé à chaque appel.", "", "0002-store"),
         entry("0002-store", "Catalogue stocké", "adr/0002-store.md", "accepted", [12], "Le catalogue est stocké, pas calculé.", "0001-compute", verified=iso(90), by="process:pilot-wiki"),
+        entry("0003-cache", "Cache des recherches", "adr/0003-cache.md", "provisional", [], "Provisoire : les recherches récentes sont mises en cache."),
         entry("web-overview", "Application web", "apps/web/web-overview.md", "accepted", [], "L'interface web, en React."),
         entry("a11y", "Accessible par défaut", "apps/web/guidelines/a11y.md", "accepted", [], "Chaque contrôle a un nom accessible."),
     ]

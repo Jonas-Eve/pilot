@@ -1155,9 +1155,9 @@ class Machine:
             checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
         if modules.get("wiki") or modules.get("architecture"):
             absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
-                      if modules.get(name) and not os.path.exists(path)]
+                      if modules.get(name) and not pilot_checks.scope_terms(".", (path,))]
             check("scope-vocabulary", True, "present" if not absent else
-                  "missing (does not fail): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
+                  "missing or without any term (does not fail, but need.check, plan.check and express.check refuse with `no-scope-vocabulary` while no term exists): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
                   "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
             checks[-1]["missing"] = absent
         try:
@@ -1181,7 +1181,8 @@ class Machine:
         check("state-keys", not unknown, "all known" if not unknown else
               "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
         failed = [c for c in checks if not c["ok"]]
-        return {"ok": not failed, "login": login, "failed": failed, "checks": checks}
+        notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
+        return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}  # `notes`: what passes but wants a human's eye, shown without --verbose
 
     # ---- dashboard payloads --------------------------------------------------------------
     def _event(self, issue, action, phase=None, pr=None):
@@ -1684,19 +1685,21 @@ class Machine:
     def run_note(self, number, assumption=None, data=None):
         """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
         cid, record = self._run_comment(number)
-        if assumption:
-            record["assumptions"].append(assumption)
+        for a in ([assumption] if isinstance(assumption, str) else assumption or []):
+            record["assumptions"].append(a)
         record["data"].update(data or {})
         self._touch(record)
         checkpoint = self.checkpoint(number, record, record["step"])
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
 
-    def run_advance(self, number, result, note=None, question=None):
+    def run_advance(self, number, result, note=None, question=None, problems=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
-        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here."""
+        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here.
+        `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
+        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated."""
         cid, record = self._run_comment(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
@@ -1750,6 +1753,7 @@ class Machine:
                 raise Refused({"ok": False, "reason": "no-loop", "step": cur["id"]})
             target = jump(cur["loop_to"])
         elif result == "fail":
+            kept = trim_problems(problems)
             rule = cur.get("on_fail")
             if not rule:
                 raise Refused({"ok": False, "reason": "no-on-fail", "step": cur["id"]})
@@ -1759,12 +1763,12 @@ class Machine:
                 target = jump(rule["to"])
             elif rule.get("then") == "gate":
                 target = next((i for i in range(index + 1, len(steps)) if steps[i]["kind"] == "human-gate"), None)
-                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
                 if target is None:
                     record["state"] = "waiting-human"
             else:
                 record["state"] = "waiting-human"
-                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1}
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
         elif result.startswith("reject:"):
             label = result.split(":", 1)[1]
             rule = next((r for r in cur.get("on_reject", []) if r["label"] == label), None)
@@ -1833,7 +1837,7 @@ class Machine:
         if want and was["kind"] == "escalation":
             e = record["data"].get("escalated") or {}
             comment = (f"PILOT run {record['workflow']} stopped at `{record['step']}`: `{e.get('from')}` failed {e.get('failures')} times, "
-                       f"beyond its loops.\n\nA human decides in a session: `--resume {number}` of the workflow shows it "
+                       f"beyond its loops.\n\n" + "".join(f"- {p}\n" for p in e.get("problems") or []) + f"\nA human decides in a session: `--resume {number}` of the workflow shows it "
                        f"(`python3 .pilot/pilot.py run resume {number}`), and the run goes on from its record.")
         elif want and was["kind"] == "question":
             q = record["question"]
@@ -2473,6 +2477,11 @@ def dump_frontmatter(data):
         else:
             out.append(f"{key}: {_y_value(value)}")
     return "\n".join(out) + "\n"
+
+
+def trim_problems(problems, most=5, width=120):
+    """The last problems an escalation shows the human: at most `most`, each cut to `width` characters."""
+    return [p if len(p) <= width else p[:width - 1] + "…" for p in (str(x).strip() for x in (problems or [])) if p][:most]
 
 
 class Bundle:
@@ -3253,8 +3262,8 @@ class Wiki(Bundle):
         return self.FOLDER_TYPES.get(rel.split("/")[0], self.DEFAULT_TYPE) if "/" in rel else self.DEFAULT_TYPE
 
 
-ARCH_STATUSES = ("proposed", "accepted", "superseded")
-ARCH_OKF_STATUS = {"proposed": "draft", "accepted": "stable", "superseded": "deprecated"}  # OKF has no "superseded": a replaced entry is `deprecated` there
+ARCH_STATUSES = ("proposed", "provisional", "accepted", "superseded")  # `provisional`: an express ADR, not in force until its catch-up
+ARCH_OKF_STATUS = {"proposed": "draft", "provisional": "draft", "accepted": "stable", "superseded": "deprecated"}  # OKF has no "superseded": a replaced entry is `deprecated` there
 
 
 class Architecture(Bundle):
@@ -3370,7 +3379,7 @@ class Architecture(Bundle):
             return ("superseded-is-history", "a superseded ADR stays as the history of the decision that replaced it")
         return None
     ACTIVE_LEFT_OUT = ("Runbook",)
-    ACTIVE_LEFT_OUT_STATUS = ("proposed",)
+    ACTIVE_LEFT_OUT_STATUS = ("proposed", "provisional")
 
     def _type_of(self, rel):
         parts = rel.split("/")
@@ -3577,13 +3586,14 @@ def build_parser():
     w.add_argument("issue", type=int)
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
     w.add_argument("issue", type=int)
-    w.add_argument("--assumption")
+    w.add_argument("--assumption", action="append", help="repeatable: every one is kept, in order")
     w.add_argument("--data", help="JSON object merged into the run's data")
     w = rs.add_parser("advance", parents=[common], help="the next step, decided by the workflow's data")
     w.add_argument("issue", type=int)
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
     w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
+    w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
     w.add_argument("issue", type=int)
     w.add_argument("--text", required=True)
@@ -3881,7 +3891,7 @@ def run_runs(args, gh):
     if cmd == "note":
         return machine.run_note(args.issue, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
-        return machine.run_advance(args.issue, args.result, args.note, args.question)
+        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem)
     if cmd == "answer":
         return machine.run_answer(args.issue, args.text)
     if cmd == "park":

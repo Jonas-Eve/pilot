@@ -13,7 +13,7 @@ Read `.pilot/pilot-link-knowledge.md` (how to read the bundle) and `.pilot/pilot
 `python3 .pilot/pilot.py module list` tells whether the `architecture` module is on. Off, or `architecture/` missing: say so, point at `/pilot-technical-frame` (it turns the module on), and stop.
 
 1. Read per `.pilot/pilot-link-knowledge.md`: `arch index --depth 1`, then `arch search` or a folder, then `arch show` only those that bear on the question (`--all` for history).
-2. Answer from them, citing each as its `path` and status. A `proposed` entry is not yet a rule: say so; a `superseded` one is history, point at its successor.
+2. Answer from them, citing each as its `path` and status. A `proposed` or `provisional` entry is not yet a rule: say so; a `superseded` one is history, point at its successor.
    Where the architecture is silent, say it is not covered; do not fill the gap from the code.
    Asked for a global ADR: there is none in the technical frame; ADRs are local, written by the plan workflow.
 3. A request to add, change, accept or remove an entry is not answered here: name the skill above that does it.

@@ -872,6 +872,13 @@ class ArchitectureTests(unittest.TestCase):
         self.assertIn("draft", [e["id"] for e in self.arch.search("nobody")["results"]])  # still found on demand
         self.assertEqual(self.arch.show("draft")["status"], "proposed")
 
+    def test_a_provisional_adr_is_valid_draft_and_not_in_force(self):
+        self.add("adr/0001-x.md", "provisional")
+        self.add("guidelines/layering.md", "accepted")
+        self.assertEqual(self.codes(), [])
+        self.assertEqual([r["id"] for r in self.arch.index(active=True)["entries"]], ["layering"])
+        self.assertEqual(self.arch.show("0001-x")["status"], "provisional")
+
     def test_active_index_grows_one_row_per_entry_without_bodies(self):
         for n in range(30):
             self.arch.add("guidelines/rule-%02d.md" % n, "T", "One rule.", "accepted", [], "B" * 2000)
@@ -1155,6 +1162,13 @@ class LanguageTests(unittest.TestCase):
         doc = (pathlib.Path(__file__).resolve().parent.parent / "assets/docs/pilot-link-knowledge.md").read_text(encoding="utf-8")
         self.assertIn("write its terms in the project's language", doc)
         self.assertIn("fall back to `index --depth 1`", doc)
+
+
+class ExpressSkillStatesWhereStateLivesTests(unittest.TestCase):
+    def test_the_skill_names_the_run_note_keys_the_plan_file_and_the_delta_rule(self):
+        text = (pathlib.Path(__file__).resolve().parent.parent / ".claude" / "skills" / "pilot-express" / "SKILL.md").read_text(encoding="utf-8")
+        for needed in ('"intent"', '"scope"', '"delta"', ".pilot/express-<run>-plan.json", "--arg plan=", "Delta: nothing", "no-scope-vocabulary"):
+            self.assertIn(needed, text)
 
 
 class VersionBumpTests(unittest.TestCase):
@@ -2827,6 +2841,9 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.ok("note", n, "--assumption", "- locale fr-FR | question: which locale? | default: fr-FR")
         s.ok("note", n, "--data", '{"executant": "ai", "scope": "checkout"}')
         s.advance(n, ("ok", "validate"), ("fail", "implement"))  # one loop spent
+        three = s.ok("note", n, "--assumption", "- A | question: a | default: a", "--assumption", "- B | question: b | default: b",
+                     "--assumption", "- C | question: c | default: c")
+        self.assertEqual(three["assumptions"], 4)  # the first one, then A, B, C: none dropped
         s.ok("note", n, "--assumption", "- keep the legacy field | question: drop it? | default: keep")
         self.drafted(s)
         out = s.ok("advance", n, "--result", "blocked", "--question", "Which rounding for amounts: half up or banker's?")
@@ -3822,6 +3839,24 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertNotIn("needs-human", names(gh.store[1]))
         self.assertEqual(m.run_resume(n)["state"], "running")
 
+    def test_an_escalation_keeps_the_last_problems_truncated_and_shows_them_where_the_human_looks(self):
+        m, gh = machine([ticket(1, status="building", assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        m.run_advance(n, "ok")
+        for _ in range(2):
+            m.run_advance(n, "ok")
+            m.run_advance(n, "fail", problems=["old-problem: earlier"])
+        m.run_advance(n, "ok")
+        long = "missing-test: " + "x" * 300
+        out = m.run_advance(n, "fail", problems=[long] + ["p%d: m" % i for i in range(8)])
+        problems = out["waiting"]["problems"]
+        self.assertEqual((len(problems), len(problems[0]), problems[1]), (5, 120, "p0: m"))  # the last failure's, capped and cut
+        self.assertEqual(out["waiting"]["failures"], 3)
+        self.assertEqual(out["loops"], {"validate": 2})  # retries spent: the escalating failure is the third, not a retry
+        shown = m.run_resume(n)["ask_human"]["failures"]
+        self.assertEqual((shown["failures"], shown["problems"]), (3, problems))
+        self.assertTrue(any("p0: m" in text for _n, text in gh.posted if "pilot:run" not in text))  # the needs-human mirror comment
+
     def test_the_failure_rule_names_gate_or_wait_only(self):
         wfs = pilot.load_workflows()
         wfs["build"]["steps"][3]["on_fail"]["then"] = "ask"
@@ -4282,6 +4317,7 @@ class LegacyDocumentTests(unittest.TestCase):
         self.assertEqual(check["count"], 5)
         self.assertIn("wiki/persona/marie.md", check["paths"])
         self.assertIn("/pilot-user-flow", check["detail"])
+        self.assertIn("legacy-documents", [n["name"] for n in got["notes"]])  # shown without --verbose
         self.assertTrue(got["ok"], got)
 
     def test_doctor_lists_at_most_ten_paths_and_says_none_when_all_conform(self):
@@ -4769,6 +4805,18 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["need-sentence-without-criterion"])
         self.write("wiki/search/g.md", two.replace("source: S1", "source: S1, S2"))
         self.assertEqual(self.run_check("need.check", entry="wiki/search/g.md"), [])
+
+    def test_a_project_with_no_scope_vocabulary_gets_one_clear_problem_not_an_unknown_scope_per_term(self):
+        os.remove(os.path.join(self.root, "wiki", "vocabulary.md"))
+        self.write("wiki/search/f.md", NEED)
+        self.write("architecture/adr/0001-x.md", "---\npilot:\n  status: provisional\n  scope: [search]\n---\n\n## Decisions\n- D1 | decision: x | covers: f#C1 | reason: y\n")
+        self.write("p.json", {"tickets": [{"id": "T1", "title": "a", "level": "story", "type": "feature", "criteria": ["f#C1"], "scope": ["search"]}]})
+        self.assertEqual(self.run_check("need.check", entry="wiki/search/f.md"), ["no-scope-vocabulary"])
+        self.assertEqual(self.run_check("plan.check", plan="p.json", entries="wiki/search/f.md", adrs="architecture/adr/0001-x.md", orientation="none"), ["no-scope-vocabulary"])
+        self.assertEqual(self.run_check("express.check", adr="architecture/adr/0001-x.md", plan="p.json"), ["no-scope-vocabulary"])
+        message = pilot_checks.Ctx({}, self.root).no_vocabulary()[0]["message"]
+        for named in ("wiki/vocabulary.md", "architecture/scopes.md", "/pilot-functional-frame", "/pilot-technical-frame"):
+            self.assertIn(named, message)
 
     def test_ambiguous_words_are_found_in_a_text_field(self):
         self.write("wiki/search/f.md", NEED.replace("see only step-free places", "quickly see step-free places"))
@@ -5336,7 +5384,7 @@ class CheckArgumentTests(unittest.TestCase):
 
 
 class DoctorScopeVocabularyTests(unittest.TestCase):
-    def doctor(self, modules, files=()):
+    def doctor(self, modules, files=(), empty=()):
         with tempfile.TemporaryDirectory() as d:
             old = os.getcwd()
             os.chdir(d)
@@ -5344,7 +5392,7 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
                 os.makedirs("wiki")
                 os.makedirs("architecture")
                 for rel in files:
-                    pathlib.Path(rel).write_text("## Terms\n", encoding="utf-8")
+                    pathlib.Path(rel).write_text("## Terms\n" if rel in empty else "## Terms\n- search | meaning: finding places\n", encoding="utf-8")
                 m, _gh = machine([])
                 return m.doctor(modules=modules)
             finally:
@@ -5358,6 +5406,14 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         self.assertIn("/pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it", check["detail"])
         self.assertTrue(got["ok"], got)
 
+    def test_the_notes_are_in_the_default_output_not_only_with_verbose(self):
+        got = self.doctor({"wiki": True, "architecture": True})
+        names = {n["name"] for n in got["notes"]}
+        self.assertIn("scope-vocabulary", names)
+        self.assertIn("no-scope-vocabulary", next(n for n in got["notes"] if n["name"] == "scope-vocabulary")["detail"])
+        clean = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
+        self.assertNotIn("scope-vocabulary", {n["name"] for n in clean["notes"]})
+
     def test_present_files_and_modules_off(self):
         got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"])
         check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
@@ -5365,6 +5421,12 @@ class DoctorScopeVocabularyTests(unittest.TestCase):
         got = self.doctor({"wiki": True}, [])
         self.assertEqual(next(c for c in got["checks"] if c["name"] == "scope-vocabulary")["missing"], ["wiki/vocabulary.md"])
         self.assertNotIn("scope-vocabulary", [c["name"] for c in self.doctor({})["checks"]])
+
+    def test_an_existing_vocabulary_without_terms_is_absent(self):
+        got = self.doctor({"wiki": True, "architecture": True}, ["wiki/vocabulary.md", "architecture/scopes.md"], empty=("wiki/vocabulary.md",))
+        check = next(c for c in got["checks"] if c["name"] == "scope-vocabulary")
+        self.assertEqual(check["missing"], ["wiki/vocabulary.md"])
+        self.assertTrue(check["ok"])
 
     def test_a_tracked_pycache_is_noted_without_failing(self):
         with tempfile.TemporaryDirectory() as d:

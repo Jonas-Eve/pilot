@@ -209,6 +209,19 @@ class BadArg(Exception):
         self.arg, self.detail = arg, detail
 
 
+SCOPE_FILES = ("wiki/vocabulary.md", "architecture/scopes.md")
+
+
+def scope_terms(root, rels=SCOPE_FILES):
+    """The scope terms (`Terms` entry ids) of the vocabulary files that exist under `root`; a missing file and a file with no entry both give none."""
+    terms = set()
+    for rel in rels:
+        path = os.path.join(root, rel)
+        if os.path.exists(path):
+            terms |= {x["id"] for x in read_doc(path)["sections"].get("Terms", [])}
+    return terms
+
+
 class Ctx:
     """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data (when given)."""
 
@@ -248,13 +261,16 @@ class Ctx:
 
     def scopes(self):
         if self._scopes is None:
-            terms = set()
-            for rel in ("wiki/vocabulary.md", "architecture/scopes.md"):
-                path = os.path.join(self.root, rel)
-                if os.path.exists(path):
-                    terms |= {x["id"] for x in read_doc(path)["sections"].get("Terms", [])}
-            self._scopes = terms | set(filter(None, self.args.get("extra_scopes", "").split(",")))
+            terms = scope_terms(self.root)
+            self._scopes = terms
         return self._scopes
+
+    def no_vocabulary(self):
+        """The one blocking problem of a project with no scope term at all (every `scope` would read as `unknown-scope`), else `[]`."""
+        if self.scopes():
+            return []
+        return [problem("no-scope-vocabulary", message="no scope vocabulary: neither wiki/vocabulary.md nor architecture/scopes.md holds a term; "
+                        "create them with /pilot-functional-frame (wiki/vocabulary.md) and /pilot-technical-frame (architecture/scopes.md), then rerun")]
 
     def ticket(self, number):
         return self.machine.gh.get_issue(int(number)) if self.machine else None
@@ -405,6 +421,8 @@ def uncited_need_problems(doc):
 def need_check(ctx):
     """--arg entry=<path> [--arg parcours=a,b] [--arg previous_ref=origin/main]"""
     doc = ctx.doc("entry")
+    if ctx.no_vocabulary():
+        return ctx.no_vocabulary()
     problems = validate_markdown("need-entry", doc, ctx)
     problems += journal_problems(doc, ctx.previous("entry", ctx.args.get("previous_ref", "origin/main")))
     criteria = doc["sections"].get("Criteria", [])
@@ -463,7 +481,7 @@ def rule_check(ctx):
 
 
 def load_guidelines(root):
-    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, not `superseded`; no `pilot.status` counts as in force)
+    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, `provisional` or `superseded`; no `pilot.status` counts as in force)
     in architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
     guidelines, ambiguous = {}, set()
     for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md"))
@@ -472,7 +490,7 @@ def load_guidelines(root):
             doc = read_doc(path)
         except (OSError, ValueError):
             continue
-        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
+        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "provisional", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
             continue
         scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
         gid = os.path.splitext(os.path.basename(path))[0]
@@ -502,6 +520,8 @@ def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
 @check("plan.check")
 def plan_check(ctx):
     """--arg plan=<json or path to a JSON file> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json or path to a JSON file> --arg threshold=N]"""
+    if ctx.no_vocabulary():
+        return ctx.no_vocabulary()
     plan = jsonarg(ctx, "plan")
     problems = validate_json(plan, formats()["formats"]["plan"]["json"])
     if problems:
@@ -816,6 +836,8 @@ def express_check(ctx):
     Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a `type` (`plan-type-missing`), and `plan.check` runs on it (every ticket's `scope` non-empty: `plan-scope-empty`, checked before `express.lock` creates anything)
     (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
     entry, problems = ctx.args.get("entry"), []
+    if ctx.no_vocabulary():
+        return ctx.no_vocabulary()
     if entry:
         doc = ctx.doc("entry")
         problems += validate_markdown("need-entry", doc, ctx)
