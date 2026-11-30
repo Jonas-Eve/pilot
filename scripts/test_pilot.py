@@ -6106,6 +6106,8 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn(".pilot/__pycache__/", (self.project / ".gitignore").read_text())
         self.assertFalse(got["steps"]["labels_migrate"]["ran"])  # no GitHub here: said, not a traceback
         self.assertTrue(any("labels" in t for t in got["todo"]))
+        for note in got["steps"]["doctor"]["notes"]:
+            self.assertEqual(sorted(note), ["detail", "name"])  # the action travels with the note
 
     def test_a_second_run_changes_nothing(self):
         self.run_cli()

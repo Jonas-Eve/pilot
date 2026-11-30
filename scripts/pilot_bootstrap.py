@@ -281,7 +281,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     if apply:
         report = call(src, project, repo, "doctor")
         steps["doctor"] = {k: report.get(k) for k in ("ran", "error", "ok")} | {"failed": [c["name"] for c in report.get("failed", [])],
-                                                                                "notes": [n["name"] for n in report.get("notes", [])]}
+                                                                                "notes": report.get("notes", [])}  # each note: name and detail (the action)
     old_major = int((state_report["from"] or "0").split(".")[0]) if re.match(r"^\d+\.", state_report["from"] or "") else 0
     removed_skills = sorted({p.split("/")[2] for p in [d["path"] for d in files["delete"]] + [k["path"] for k in files["keep"]] if p.startswith(".claude/skills/")})
     replaced = {s: SUCCESSORS[s] for s in removed_skills if s in SUCCESSORS}
