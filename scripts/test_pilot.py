@@ -4943,6 +4943,17 @@ class JudgeTests(unittest.TestCase):
         self.assertNotIn("no more, no less", text)
         self.assertNotIn("criterion id", text)  # a test name is a string match for a code check
 
+    def test_the_build_e2e_judge_asks_one_closed_question_the_e2e_task_doc_backs(self):
+        wfs = pilot.load_workflows()
+        step = next(s for s in wfs["build"]["steps"] if s.get("judge") == "build.judge-2")
+        self.assertEqual([(q["fail_on"], "criterion id" in q["q"]) for q in step["questions"]], [("yes", True)])
+        self.assertNotIn("no more", step["questions"][0]["q"])
+        self.assertIn("carries the criterion id", (pathlib.Path(__file__).resolve().parent.parent / "assets/docs/pilot-task-write-e2e.md").read_text(encoding="utf-8"))  # rule 1 requires what the question checks
+        row = [{"q": 0, "answer": "no", "quote": "x"}]
+        self.assertTrue(pilot.judge_check(wfs, "build.judge-2", [row, row])["passed"])
+        row = [{"q": 0, "answer": "yes", "quote": "x"}]
+        self.assertFalse(pilot.judge_check(wfs, "build.judge-2", [row, row])["passed"])
+
     def test_the_express_judge_reads_the_adr_and_asks_the_guideline_question(self):
         wfs = pilot.load_workflows()
         step = next(s for s in wfs["express"]["steps"] if s.get("judge") == "express.judge")

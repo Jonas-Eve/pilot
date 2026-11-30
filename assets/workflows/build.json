@@ -452,8 +452,8 @@
    "judge": "build.judge-2",
    "questions": [
     {
-     "q": "Does each e2e test express its criterion, no more, no less?",
-     "fail_on": "no"
+     "q": "Is there an e2e test of the diff whose name carries no criterion id of the ticket (`<entry>#C<n>`)?",
+     "fail_on": "yes"
     }
    ],
    "in": [
@@ -469,7 +469,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no: does each e2e test express its criterion, no more, no less?"
+     "Yes or no: is there an e2e test of the diff whose name carries no criterion id of the ticket?"
     ]
    ],
    "on_fail": {
