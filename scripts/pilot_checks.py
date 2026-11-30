@@ -367,7 +367,7 @@ CI_GRACE = 90  # seconds a PR whose head is younger than this waits for its firs
 
 
 def ci_verdict(pull, runs, now=None):
-    """The CI's verdict on a PR now, from its `pull` and the check `runs` of its head: {ci: pending|green|red, failed, waiting, reason?}. No check at all counts as green
+    """The CI's verdict on a PR now, from its `pull` and the check `runs` of its head: {ci: pending|green|red, failed, waiting, ci_reason?}. No check at all counts as green
     (a docs-only PR runs none) once the PR's last update (`updated_at`, which a push moves) is older than `CI_GRACE`; before, `pending` with `ci_reason: no-check-yet`."""
     failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
     waiting = [r["name"] for r in runs if r["status"] != "completed"]
