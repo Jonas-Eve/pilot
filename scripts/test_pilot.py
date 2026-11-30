@@ -6121,6 +6121,18 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(got["steps"]["doctor"]["notes"], [note])
         self.assertIn("run end <n> --result abandoned", got["steps"]["doctor"]["notes"][0]["detail"])
 
+    def test_a_state_with_unexpected_types_still_ends_in_a_json_report(self):
+        for version, modules in ((5, None), (None, "wiki"), ([5], [])):
+            self.make_project()
+            state = json.loads((self.project / ".pilot/state.json").read_text())
+            state.update(pilotVersion=version, modules=modules, repo=7)
+            self.write(".pilot/state.json", json.dumps(state))
+            code, got = self.run_cli()
+            self.assertEqual((code, got["ok"]), (0, True), got)
+            self.assertEqual(got["version"]["to"], (self.src / "VERSION").read_text().strip())
+            self.assertEqual(json.loads((self.project / ".pilot/state.json").read_text())["pilotVersion"], got["version"]["to"])
+            self.assertIsInstance(json.loads((self.project / ".pilot/state.json").read_text())["modules"], dict)
+
     def test_a_second_run_changes_nothing(self):
         self.run_cli()
         after_first = self.snapshot()

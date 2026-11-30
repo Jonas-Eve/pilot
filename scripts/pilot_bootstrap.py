@@ -162,6 +162,8 @@ def plan_state(src, project, state_keys):
     with open(os.path.join(src, "VERSION"), encoding="utf-8") as handle:
         version = handle.read().strip()
     new = {k: v for k, v in state.items() if k in state_keys}
+    if not isinstance(new.get("modules"), dict):  # absent or of an unexpected type: derived below
+        new.pop("modules", None)
     removed = {k: v for k, v in state.items() if k not in state_keys}
     derived = False
     if "modules" not in new:  # predates the modules
@@ -169,7 +171,7 @@ def plan_state(src, project, state_keys):
         new["modules"] = {"wiki": False, "architecture": bool(state.get("archInitialized")), "dashboard": has_dashboard, "design": has_dashboard, "proto": has_dashboard}
         derived = True
     new["pilotVersion"] = version
-    return path, state, new, {"from": state.get("pilotVersion"), "to": version, "removed_keys": removed, "modules_derived": derived,
+    return path, state, new, {"from": None if state.get("pilotVersion") is None else str(state.get("pilotVersion")), "to": version, "removed_keys": removed, "modules_derived": derived,
                               "changed": new != state}
 
 
@@ -258,7 +260,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
                 handle.write("\n")
     blocks = plan_blocks(src, project, apply)
     modules = new_state.get("modules", {})
-    repo = repo or new_state.get("repo")
+    repo = repo or (new_state.get("repo") if isinstance(new_state.get("repo"), str) else None)
     steps = {}
     steps["labels_sync"] = call(src, project, repo, "labels", "sync", *(["--dry-run"] if dry_run else []))
     steps["labels_migrate"] = call(src, project, repo, "labels", "migrate", *([] if dry_run else ["--apply"]))
@@ -282,7 +284,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         report = call(src, project, repo, "doctor")
         steps["doctor"] = {k: report.get(k) for k in ("ran", "error", "ok")} | {"failed": [c["name"] for c in report.get("failed", [])],
                                                                                 "notes": report.get("notes", [])}  # each note: name and detail (the action)
-    old_major = int((state_report["from"] or "0").split(".")[0]) if re.match(r"^\d+\.", state_report["from"] or "") else 0
+    old_major = int(re.match(r"\d+", str(state_report["from"] or "")).group()) if re.match(r"\d+", str(state_report["from"] or "")) else 0
     removed_skills = sorted({p.split("/")[2] for p in [d["path"] for d in files["delete"]] + [k["path"] for k in files["keep"]] if p.startswith(".claude/skills/")})
     replaced = {s: SUCCESSORS[s] for s in removed_skills if s in SUCCESSORS}
     if 0 < old_major < 6:
