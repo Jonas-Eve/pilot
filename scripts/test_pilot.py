@@ -4284,6 +4284,9 @@ class PullRequestTests(unittest.TestCase):
         for cid in ("build.pr-ci", "design-system.pr-ci", "technical-frame.pr-ci"):
             self.assertIn(cid, pilot_checks.CHECKS)
             self.assertIn(cid, pilot_checks.NEEDS_GH)
+        pending = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "queued", "conclusion": None}])))
+        red = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, self.machine([{"name": "t", "status": "completed", "conclusion": "failure"}])))
+        self.assertNotEqual(pending[0]["code"], red[0]["code"])  # the runner waits on the first, fails only on `ci-red`
 
     def merging(self, body, issues):
         m, gh = machine(issues)
@@ -5175,7 +5178,8 @@ class ChecksTests(unittest.TestCase):
         self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {}})
         self.assertEqual(self.run_check("build.check-2", results="e.json"), ["criterion-without-e2e"])
         for ref, want in (("e2e/f.spec.js::f#C1 keeps the filter", []), ("e2e/f.spec.js::keeps the filter", ["e2e-test-without-criterion-id"]),
-                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", [])):
+                          ("e2e/f.spec.js", ["e2e-test-without-criterion-id"]), ("e2e/f#C1.spec.js", []),
+                          ("e2e/f.spec.js::f#C10 keeps the filter", ["e2e-test-without-criterion-id"])):
             self.write("e.json", {"e2e_ok": True, "criteria_e2e": ["f#C1"], "e2e_refs": {"f#C1": [ref]}})
             self.assertEqual(self.run_check("build.check-2", results="e.json"), want, ref)
 
