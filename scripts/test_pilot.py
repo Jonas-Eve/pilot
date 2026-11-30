@@ -3643,6 +3643,66 @@ class WaitConditionTests(unittest.TestCase):
         self.assertEqual(out["waiting"]["reason"], "design-system-missing")
 
 
+class E2eRequiredTests(unittest.TestCase):
+    """The build's e2e steps (`e2e`, `check-2`, `judge-2`) are skipped by the engine unless a criterion of the ticket is verified by e2e."""
+
+    def setUp(self):
+        self.here = os.getcwd()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.chdir(self.tmp.name)
+        self.addCleanup(os.chdir, self.here)
+
+    def write(self, rel, text):
+        os.makedirs(os.path.dirname(rel), exist_ok=True)
+        with open(rel, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def entry(self, by, tickets="[1]", name="filter"):
+        self.write(f"wiki/search/{name}.md", NEED.replace("by: e2e", f"by: {by}").replace("tickets: []", f"tickets: {tickets}"))
+
+    def after_decision(self, body="", labels=("level:story", "type:feature")):
+        m, gh = machine([issue(1, ["status:building", *labels], body=body, assignees=["bot"])])
+        n = m.run_start("build", 1)["run"]
+        cid, record = m._run_comment(n)
+        record["step"] = "decision"
+        m._run_write(n, cid, record)
+        return m.run_advance(n, "ok")["step"]["id"], m, n
+
+    def test_the_three_e2e_steps_carry_the_condition(self):
+        steps = {s["id"]: s for s in pilot.load_workflows()["build"]["steps"]}
+        self.assertEqual([steps[i].get("only_if") for i in ("e2e", "check-2", "judge-2")], ["build.e2e-required"] * 3)
+        self.assertIs(pilot_checks.CONDITIONS["build.e2e-required"], pilot_checks.CHECKS["build.e2e-required"])
+
+    def test_a_ticket_with_an_e2e_criterion_keeps_the_e2e_steps(self):
+        self.entry("e2e")
+        self.assertEqual(self.after_decision()[0], "e2e")
+
+    def test_a_ticket_without_an_e2e_criterion_skips_them_to_the_pr(self):
+        self.entry("test")
+        step, m, n = self.after_decision()
+        self.assertEqual(step, "pr-ci")
+        skipped = [h["step"] for h in m.run_show(n)["history"] if h.get("auto") == "build.e2e-required"]
+        self.assertEqual(skipped, ["e2e", "check-2", "judge-2"])
+
+    def test_the_criteria_of_a_cited_adr_count_and_a_task_keeps_its_subset(self):
+        self.entry("test")
+        adr = "---\npilot:\n  status: accepted\n---\n\n## Criteria\n- C1 | when: w | then: t | by: e2e | source: S1\n"
+        self.write("architecture/adr/0001-x.md", adr)
+        self.assertEqual(self.after_decision()[0], "pr-ci")  # the ADR is not cited by the ticket
+        self.assertEqual(self.after_decision("ADR: architecture/adr/0001-x.md")[0], "e2e")
+        self.assertEqual(self.after_decision("ADR: architecture/adr/0001-x.md\nCriteria: filter#C1")[0], "pr-ci")  # the subset it names has no e2e
+
+    def test_undeterminable_criteria_never_skip(self):
+        self.assertEqual(self.after_decision()[0], "e2e")  # no entry lists the ticket
+        self.entry("test", tickets="[2]")
+        self.assertEqual(self.after_decision()[0], "e2e")  # an entry of another ticket
+        self.entry("test")
+        self.assertEqual(self.after_decision(labels=("type:feature",))[0], "e2e")  # unreadable as a ticket
+        self.write("wiki/search/broken.md", "---\npilot: [\n")
+        self.assertIn(self.after_decision()[0], ("e2e", "pr-ci"))  # a broken document never raises
+
+
 class FinalGateTests(unittest.TestCase):
     """The build's final human gate: `build.gate-required` (config `gate.build`, type, `auto-merge`) decides, the engine skips what does not apply."""
 

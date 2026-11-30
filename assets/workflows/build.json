@@ -373,6 +373,7 @@
   },
   {
    "id": "e2e",
+   "only_if": "build.e2e-required",
    "n": "9",
    "kind": "agent",
    "title": "e2e tests",
@@ -416,6 +417,7 @@
   },
   {
    "id": "check-2",
+   "only_if": "build.e2e-required",
    "n": "10",
    "kind": "check",
    "title": "Code checks",
@@ -445,6 +447,7 @@
   },
   {
    "id": "judge-2",
+   "only_if": "build.e2e-required",
    "n": "11",
    "kind": "judge",
    "title": "Judge",
