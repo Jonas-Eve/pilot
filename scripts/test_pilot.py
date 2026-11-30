@@ -2834,6 +2834,9 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.ok("note", n, "--assumption", "- locale fr-FR | question: which locale? | default: fr-FR")
         s.ok("note", n, "--data", '{"executant": "ai", "scope": "checkout"}')
         s.advance(n, ("ok", "validate"), ("fail", "implement"))  # one loop spent
+        three = s.ok("note", n, "--assumption", "- A | question: a | default: a", "--assumption", "- B | question: b | default: b",
+                     "--assumption", "- C | question: c | default: c")
+        self.assertEqual(three["assumptions"], 4)  # the first one, then A, B, C: none dropped
         s.ok("note", n, "--assumption", "- keep the legacy field | question: drop it? | default: keep")
         self.drafted(s)
         out = s.ok("advance", n, "--result", "blocked", "--question", "Which rounding for amounts: half up or banker's?")

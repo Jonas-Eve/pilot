@@ -1684,8 +1684,8 @@ class Machine:
     def run_note(self, number, assumption=None, data=None):
         """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
         cid, record = self._run_comment(number)
-        if assumption:
-            record["assumptions"].append(assumption)
+        for a in ([assumption] if isinstance(assumption, str) else assumption or []):
+            record["assumptions"].append(a)
         record["data"].update(data or {})
         self._touch(record)
         checkpoint = self.checkpoint(number, record, record["step"])
@@ -3577,7 +3577,7 @@ def build_parser():
     w.add_argument("issue", type=int)
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
     w.add_argument("issue", type=int)
-    w.add_argument("--assumption")
+    w.add_argument("--assumption", action="append", help="repeatable: every one is kept, in order")
     w.add_argument("--data", help="JSON object merged into the run's data")
     w = rs.add_parser("advance", parents=[common], help="the next step, decided by the workflow's data")
     w.add_argument("issue", type=int)
