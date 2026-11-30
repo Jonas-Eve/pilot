@@ -4,7 +4,7 @@ Human-only document: no agent reads it.
 
 **Rule.** A judge question must be closed (yes or no) and its answer provable by a quote from the documents given to the judge. A question that no quote can settle is subjective and is rewritten; a question a code check can answer is moved to that check. Questions are added as gaps are found.
 
-Audit of the 37 questions of the 12 workflows: 1 code-decidable, 13 quotable-closed, 23 subjective. Proposed rewrites are not applied: they await the human's review. The build `judge-2` question (a test name carries no criterion id) was code-decidable: it is now the `e2e-test-without-criterion-id` problem of `build.check-2` and the step is gone.
+Audit of the workflows as they now stand: 37 questions (the build's former `judge-2` step is gone and not counted): 1 code-decidable (`proto.judge` question 0), 13 quotable-closed, 23 subjective. Proposed rewrites are not applied: they await the human's review. The former `build.judge-2` asked "Does each e2e test express its criterion, no more, no less?". Its "carries the criterion id" part moved to code (`e2e-test-without-criterion-id` in `build.check-2`); its "no more, no less" part was dropped on purpose, since no quote can prove it, and remains a writing instruction in `pilot-task-write-e2e.md`.
 
 | Workflow | Step | # | Question | fail_on | Class | Proposed rewrite or check |
 |---|---|---|---|---|---|---|

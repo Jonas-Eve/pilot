@@ -359,6 +359,7 @@ INDEX_ROOTS = ("wiki", "architecture")  # the bundles' folders: an `index.md` un
 
 
 def is_generated_index(path):
+    """The `index.md` that `reindex` generates in `wiki/` and `architecture/` (any depth): not a ticket's work, so the diff check ignores it."""
     return os.path.basename(path) == INDEX_NAME and path.split("/")[0] in INDEX_ROOTS
 
 
@@ -849,7 +850,7 @@ def build_check(ctx):
         problems.append(problem("diff-from-supplied-paths", info=True))  # git could not answer: the diff below is the dev's own list
     root = os.path.realpath(ctx.root)
     results_arg = str(ctx.args.get("results", ""))
-    own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads (absolute, `./x`, symlink) PILOT's own `.pilot/` files and the `index.md` that `reindex` generates in `wiki/` and `architecture/` are not the work
+    own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads (absolute, `./x`, symlink) and PILOT's own `.pilot/` files are not the work
     diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/") and not is_generated_index(p)]
     problems += [problem("outside-scope", path=p) for p in diff if globs and not any(fnmatch(p, g) for g in globs)]
     refs = res.get("test_refs", {})
