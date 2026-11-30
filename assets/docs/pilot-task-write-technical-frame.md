@@ -11,7 +11,7 @@ Creating or changing:
 - A change (`--edit <id>`) is that same file, same id; edit only what the intention changes. An accepted ADR is never edited.
 
 Do:
-- Source: S1, S2… the intention in sentences, one idea each, with its reason in the human's words.
+- Source: S1, S2… the intention in sentences, one idea each, with its reason in the human's words; every sentence of the intention appears in Source, and every Source sentence is cited by at least one statement.
 - Statements E1, E2…: one rule per statement, imperative, with the thing it applies to. Each cites its source and has `by`. A statement that a linter, a test,
   a build step or a script can check is `rule`; only what needs reading is `judgment`. Try `rule` first and say in the statement how it is checked (the command, the
   pattern, the tool).

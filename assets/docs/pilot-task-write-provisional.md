@@ -10,7 +10,7 @@ PM:
 - If the change restores a behavior an existing criterion already describes, write no criterion and say so in the Journal line. Otherwise add or modify
   only the criteria the change needs: `when`, `then` (observable, decidable), `by`, `source`. A modified criterion keeps its id.
 - Set `pilot.status: provisional` on every entry you touch, and only that. Never change the status of an entry to `specified` or `implemented`.
-- Add one Journal line J<n>: date, origin `express`, the decision, the alternatives discarded, the reason. Never edit an existing line.
+- Add one Journal line J<n>: date, origin `express`, the decision, the alternatives discarded, the reason; the reason and each discarded alternative (separated by `;`) add words the decision does not contain. Never edit an existing line.
 - Scope: vocabulary terms only, from the proposed scope.
 
 Architect:

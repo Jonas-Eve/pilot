@@ -11,7 +11,7 @@ Creating or changing:
 - A change (`--edit <id>`) is that same file, same id; edit only what the intention changes.
 
 Do:
-- Source: put the human's intention in sentences S1, S2…, as they said it, one idea each.
+- Source: put the human's intention in sentences S1, S2…, as they said it, one idea each; every sentence of the intention appears in Source, and every Source sentence is cited by at least one statement.
 - Statements E1, E2…: what the product always or never does, from the user's side. Each cites its source sentence and has `by: judgment` unless a
   rule over the product's text or behavior can check it, then `rule`.
 - Examples X<n> only when they remove an ambiguity: a `pass` and a `fail` case of a statement, concrete.
