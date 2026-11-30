@@ -1,6 +1,6 @@
 ---
 name: pilot-build
-description: "Runs the build workflow on a ready ticket: the dev writes its tests first, then the code; a validator, code checks and a judge, then a review of the local diff by the PM, architect and designer where they apply, e2e tests, and finally one PR that only has to pass the CI before the script merges it. Asks a human only when a choice is covered by nothing, and for the final gate before the merge unless the project or the ticket waives it."
+description: "Runs the build workflow on a ready ticket: the dev writes its tests first, then the code; code checks, a judge and a validator, then a review of the local diff by the PM, architect and designer where they apply, e2e tests, and finally one PR that only has to pass the CI before the script merges it. Asks a human only when a choice is covered by nothing, and for the final gate before the merge unless the project or the ticket waives it."
 argument-hint: "[<ticket issue>] | --resume <issue>"
 ---
 

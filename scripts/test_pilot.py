@@ -1665,7 +1665,7 @@ class WorkflowDataTests(unittest.TestCase):
     def test_express_is_an_intake_that_ends_at_the_story_the_build_then_builds(self):
         wfs = pilot.load_workflows()
         express = [s["id"] for s in wfs["express"]["steps"]]
-        self.assertEqual(express, ["start", "audit", "challenge", "write", "ask", "validate", "check", "judge", "gate", "lock", "end"])
+        self.assertEqual(express, ["start", "audit", "challenge", "write", "ask", "check", "judge", "validate", "gate", "lock", "end"])
         self.assertFalse([i for i in express if i.startswith("build-")])  # the build is the build workflow, not steps of this one
         self.assertEqual(pilot.workflow_contract(wfs, "express")["produces"], ["status:ready"])
         self.assertEqual(next(s for s in wfs["express"]["steps"] if s["id"] == "check")["check"], "express.check")
@@ -1700,7 +1700,7 @@ class WorkflowDataTests(unittest.TestCase):
 
     def test_a_step_view_carries_no_prose(self):
         wfs = pilot.load_workflows()
-        view = pilot.Machine.step_view(wfs["build"]["steps"][3])
+        view = pilot.Machine.step_view(wfs["build"]["steps"][5])
         self.assertNotIn("doc", view)
         self.assertEqual(view["kind"], "validator")
         out = pilot.run_workflow(types.SimpleNamespace(action="show", id="build", step="validate"))
@@ -2101,28 +2101,28 @@ class RunTests(unittest.TestCase):
     def test_a_failing_validator_returns_twice_then_opens_the_gate(self):
         m, gh, out = self.start()
         n = out["run"]
-        self.advance_to(m, n, "validate", ["ok", "ok", "skip", "ok"])  # the question step is skipped by the engine
+        self.advance_to(m, n, "check", ["ok", "ok", "skip", "ok"])  # the question step is skipped by the engine
         for expected in (1, 2):
             out = m.run_advance(n, "fail")
-            self.assertEqual((out["step"]["id"], out["loops"]["validate"]), ("write", expected))
+            self.assertEqual((out["step"]["id"], out["loops"]["check"]), ("write", expected))
             m.run_advance(n, "ok")
         out = m.run_advance(n, "fail")
         self.assertEqual(out["step"]["id"], "gate")
         self.assertEqual((out["state"], out["waiting"]), ("waiting-human", {"kind": "gate", "step": "gate"}))  # the gate is a human's
-        self.assertEqual(m.run_show(n)["data"]["escalated"], {"from": "validate", "failures": 3})  # the gate shows the failures
+        self.assertEqual(m.run_show(n)["data"]["escalated"], {"from": "check", "failures": 3})  # the gate shows the failures
         self.assertEqual(m.run_advance(n, "ok")["state"], "running")
         self.assertNotIn("escalated", m.run_show(n)["data"])  # the human decided: history only
 
     def test_without_a_gate_the_escalation_waits_for_a_human(self):
         m, gh = machine([ticket(1)])
         n = m.run_start("build", 1)["run"]
-        self.advance_to(m, n, "validate", ["ok", "ok"])
+        self.advance_to(m, n, "check", ["ok", "ok"])
         for _ in range(2):
             m.run_advance(n, "fail")
             m.run_advance(n, "ok")
         out = m.run_advance(n, "fail")
         self.assertEqual(out["state"], "waiting-human")
-        self.assertEqual(out["escalated"]["from"], "validate")
+        self.assertEqual(out["escalated"]["from"], "check")
         self.assertNotIn("step", out)
 
     def test_a_gate_sends_the_work_where_its_label_says(self):
@@ -2366,7 +2366,7 @@ class RunQuestionTests(unittest.TestCase):
         self.assertIn("at", shown["answers"][0])
         resumed = m.run_resume(n)  # a session loss loses nothing: the record has the answer
         self.assertEqual((resumed["state"], resumed["current"]["answers"][0]["answer"]), ("running", "Round half up"))
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "validate")
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "check")
         self.assertNotIn("answers", m.run_show(n)["current"])  # only the step that asked receives them
 
     def test_an_answer_needs_a_question_and_a_text(self):
@@ -2405,12 +2405,12 @@ class RunQuestionTests(unittest.TestCase):
 
     def test_the_engine_skips_a_step_only_blocked_opens(self):
         m, gh, n = self.build_run()
-        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "validate")  # implement -> ask is skipped
+        self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "check")  # implement -> ask is skipped
         m2, gh2 = machine([])
         n2 = m2.run_start("express", title="x")["run"]
         for result in ("ok", "ok", "skip"):
             m2.run_advance(n2, result)
-        self.assertEqual(m2.run_advance(n2, "ok")["step"]["id"], "validate")  # write -> ask is skipped
+        self.assertEqual(m2.run_advance(n2, "ok")["step"]["id"], "check")  # write -> ask is skipped
 
     def test_each_asking_workflow_routes_the_question_and_the_answer(self):
         cases = (("plan", "write", "ask"), ("proto", "build", "ask"), ("technical-frame", "implement", "ask"),
@@ -2576,7 +2576,7 @@ class ParkTests(unittest.TestCase):
         out = self.m.run_advance(self.n, "ok")
         self.assertEqual((out["ok"], out["checkpoint"]["pushed"], out["checkpoint"]["push_error"]), (True, False, "no-remote"))
         self.assertEqual(self.sh(self.work, "show", f"pilot-run/{self.n}:a.txt"), "three")
-        self.assertEqual(self.m.run_show(self.n)["step"], "check")  # the run moved on all the same
+        self.assertEqual(self.m.run_show(self.n)["step"], "judge")  # the run moved on all the same
 
     def test_a_checkpoint_before_restoring_is_reported_not_raised(self):
         self.write(self.work, "a.txt", "parked work\n")
@@ -2852,7 +2852,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.advance(n, ("ok", "implement"))
         s.ok("note", n, "--assumption", "- locale fr-FR | question: which locale? | default: fr-FR")
         s.ok("note", n, "--data", '{"executant": "ai", "scope": "checkout"}')
-        s.advance(n, ("ok", "validate"), ("fail", "implement"))  # one loop spent
+        s.advance(n, ("ok", "check"), ("fail", "implement"))  # one loop spent
         three = s.ok("note", n, "--assumption", "- A | question: a | default: a", "--assumption", "- B | question: b | default: b",
                      "--assumption", "- C | question: c | default: c")
         self.assertEqual(three["assumptions"], 4)  # the first one, then A, B, C: none dropped
@@ -2864,7 +2864,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual((out["checkpoint"]["ok"], out["checkpoint"]["pushed"]), (True, True))  # the draft is saved by the advance itself
         return n
 
-    BUILD_REST = (("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
+    BUILD_REST = (("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "review"), ("ok", "decision"), ("ok", "e2e"),
                   ("ok", "check-2"), ("ok", "pr-ci"), ("ok", "report"), ("ok", "final-gate"), ("ok", "merge"))
 
     # ---- a. the whole protocol across a lost session ------------------------------------------------------------
@@ -2902,7 +2902,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertEqual(resumed["current"]["id"], "implement")
         self.assertEqual([(a["step"], a["question"], a["answer"]) for a in resumed["current"]["answers"]],
                          [("implement", "Which rounding for amounts: half up or banker's?", "Half up, always")])
-        self.assertEqual(resumed["loops"], {"validate": 1})
+        self.assertEqual(resumed["loops"], {"check": 1})
         self.kept(before, s2.ok("show", n))
         self.assertEqual(s2.ok("show", n)["assumptions"], before["assumptions"])
         self.assertEqual(s2.ok("show", n)["data"], {"executant": "ai", "scope": "checkout"})
@@ -2911,7 +2911,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.assertNotIn("answers", s2.ok("show", n)["current"])
         s2.ok("end", n, "--result", "ok")
         final = s2.ok("show", n)
-        self.assertEqual((final["state"], final["assumptions"], final["loops"]), ("done", before["assumptions"], {"validate": 1}))
+        self.assertEqual((final["state"], final["assumptions"], final["loops"]), ("done", before["assumptions"], {"check": 1}))
         self.assertEqual(len(final["answers"]), 1)
 
     def test_the_two_assumptions_are_still_shown_at_the_gate_after_a_lost_session(self):
@@ -2929,7 +2929,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2.ok("restore", n)
         self.assertTrue(s2.exists("wiki/draft.md"))
         s2.ok("note", n, "--assumption", "- tone neutral | question: which tone? | default: neutral")
-        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        s2.advance(n, ("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "gate"))
         gate = s2.ok("show", n)
         self.assertEqual(gate["current"]["kind"], "human-gate")
         self.assertEqual([a.split(" |")[0] for a in gate["assumptions"]], ["- audience adults", "- tone neutral"])
@@ -3089,9 +3089,9 @@ class CrossSessionResumeTests(unittest.TestCase):
     def test_an_escalation_resumes_in_a_new_session_at_the_failed_step_with_its_counters(self):
         s1 = self.session()
         n = s1.ok("start", "build", "--issue", 1)["run"]
-        s1.advance(n, ("ok", "implement"), ("ok", "validate"), ("ok", "check"))
+        s1.advance(n, ("ok", "implement"), ("ok", "check"))
         s1.ok("note", n, "--assumption", "- default retry 3 | question: how many? | default: 3")
-        s1.advance(n, ("fail", "implement"), ("ok", "validate"), ("ok", "check"), ("fail", "implement"), ("ok", "validate"), ("ok", "check"))
+        s1.advance(n, ("fail", "implement"), ("ok", "check"), ("fail", "implement"), ("ok", "check"))
         self.drafted(s1)
         out = s1.ok("advance", n, "--result", "fail")  # third failure: beyond max loops
         self.assertEqual((out["state"], out["checkpoint"]["pushed"], out["waiting"]["kind"], out["waiting"]["from"]), ("waiting-human", True, "escalation", "check"))
@@ -3129,7 +3129,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s.write("src/one.py", "1\n")
         self.assertTrue(s.ok("advance", n, "--result", "blocked", "--question", "Q?")["checkpoint"]["pushed"])  # a question
         self.assertNotIn("park", s.ok("answer", n, "--text", "A"))
-        s.advance(n, ("ok", "validate"), ("fail", "implement"), ("ok", "validate"), ("fail", "implement"), ("ok", "validate"))
+        s.advance(n, ("ok", "check"), ("fail", "implement"), ("ok", "check"), ("fail", "implement"), ("ok", "check"))
         s.write("src/two.py", "2\n")
         self.assertTrue(s.ok("advance", n, "--result", "fail")["checkpoint"]["pushed"])  # an escalation
         text = (pathlib.Path(pilot.__file__).resolve().parent.parent / "assets/docs/pilot-link-runner.md").read_text()
@@ -3164,7 +3164,7 @@ class CrossSessionResumeTests(unittest.TestCase):
     def test_a_step_without_ask_refuses_blocked_and_the_assumption_path_works_across_sessions(self):
         s1 = self.session()
         n = s1.ok("start", "build", "--issue", 1)["run"]
-        s1.advance(n, ("ok", "implement"), ("ok", "validate"))
+        s1.advance(n, ("ok", "implement"), ("ok", "check"))
         refused = s1.run("advance", n, "--result", "blocked", "--question", "Which one?")
         self.assertEqual((refused["ok"], refused["reason"]), (False, "no-ask-here"))
         self.assertNotIn("needs-human", self.labels())
@@ -3173,7 +3173,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         self.end(s1)
         s2 = self.session()
         shown = s2.ok("show", n)
-        self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "validate", False))
+        self.assertEqual((shown["state"], shown["step"], "question" in shown), ("running", "check", False))
         self.assertEqual(s2.ok("resume", 1)["assumptions"], ["- took the default | question: which one? | default: A"])
         s2.advance(n, *self.BUILD_REST[1:])
         s2.ok("end", n, "--result", "ok")
@@ -3295,7 +3295,7 @@ class CrossSessionResumeTests(unittest.TestCase):
         s2 = self.session()
         s2.ok("resume", n)  # the lost session still looks alive
         s2.ok("restore", n)
-        s2.advance(n, ("ok", "validate"), ("ok", "check"), ("ok", "judge"), ("ok", "gate"))
+        s2.advance(n, ("ok", "check"), ("ok", "judge"), ("ok", "validate"), ("ok", "gate"))
         self.assertEqual([a.split(" |")[0] for a in s2.ok("show", n)["assumptions"]], ["- glossary in French"])
         self.assertTrue(s2.exists("wiki/frame.md"))
 
@@ -3544,7 +3544,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual((out["state"], out["step"]["id"], out["waiting"]["kind"]), ("waiting-human", "gate", "gate"))
         self.assertNotIn("signal", out)  # a gate needs no flag: the cockpit shows it
         resumed = m.run_resume(n)
-        self.assertEqual(resumed["ask_human"], {"kind": "gate", "step": "gate", "failures": {"from": "validate", "failures": 3}})
+        self.assertEqual(resumed["ask_human"], {"kind": "gate", "step": "gate", "failures": {"from": "check", "failures": 3}})
         self.assertEqual((resumed["state"], resumed["current"]["id"]), ("waiting-human", "gate"))
         self.assertEqual(m.run_advance(n, "reject:wording")["state"], "running")
 
@@ -3888,10 +3888,10 @@ class FinalGateTests(unittest.TestCase):
     def test_a_modification_request_returns_to_the_implementer_with_the_remark_and_the_loops_are_kept(self):
         m, n = self.at("final-gate")
         cid, record = m._run_comment(n)
-        record["loops"] = {"validate": 1}
+        record["loops"] = {"check": 1}
         m._run_write(n, cid, record)
         out = m.run_advance(n, "reject:modification", note="Rename the filter label")
-        self.assertEqual((out["step"]["id"], out["loops"]), ("implement", {"validate": 1}))
+        self.assertEqual((out["step"]["id"], out["loops"]), ("implement", {"check": 1}))
         self.assertEqual([(a["from"], a["text"]) for a in out["step"]["answers"]], [("final-gate", "Rename the filter label")])
         m, n = self.at("final-gate")
         self.assertEqual(m.run_advance(n, "ok")["step"]["id"], "merge")  # an approval carries no remark
@@ -4017,7 +4017,7 @@ class RunLifecycleTests(unittest.TestCase):
             m.run_answer(n, "x")
         self.assertEqual(caught.exception.payload["reason"], "no-question")
         resumed = m.run_resume(n)  # shown to the human present: the run keeps waiting, the flag stays
-        self.assertEqual((resumed["state"], resumed["ask_human"]["kind"], resumed["ask_human"]["failures"]), ("waiting-human", "escalation", {"from": "validate", "failures": 3}))
+        self.assertEqual((resumed["state"], resumed["ask_human"]["kind"], resumed["ask_human"]["failures"]), ("waiting-human", "escalation", {"from": "check", "failures": 3}))
         self.assertIn("needs-human", names(gh.store[1]))
         out = m.run_advance(n, "ok")  # the human decided: the run goes on and the signal is lifted
         self.assertEqual((out["state"], "escalated" in m.run_show(n)["data"]), ("running", False))
@@ -4037,7 +4037,7 @@ class RunLifecycleTests(unittest.TestCase):
         problems = out["waiting"]["problems"]
         self.assertEqual((len(problems), len(problems[0]), problems[1]), (5, 120, "p0: m"))  # the last failure's, capped and cut
         self.assertEqual(out["waiting"]["failures"], 3)
-        self.assertEqual(out["loops"], {"validate": 2})  # retries spent: the escalating failure is the third, not a retry
+        self.assertEqual(out["loops"], {"check": 2})  # retries spent: the escalating failure is the third, not a retry
         shown = m.run_resume(n)["ask_human"]["failures"]
         self.assertEqual((shown["failures"], shown["problems"]), (3, problems))
         self.assertTrue(any("p0: m" in text for _n, text in gh.posted if "pilot:run" not in text))  # the needs-human mirror comment

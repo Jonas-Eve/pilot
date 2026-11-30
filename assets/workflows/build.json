@@ -142,54 +142,8 @@
    "loop_to": "implement"
   },
   {
-   "id": "validate",
-   "n": "4",
-   "kind": "validator",
-   "title": "Validator",
-   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
-   "agents": [
-    {
-     "persona": "techlead"
-    }
-   ],
-   "task": "validate",
-   "in": [
-    [
-     "CODE",
-     "Diff"
-    ],
-    [
-     "CRITERIA",
-     "Criteria"
-    ],
-    [
-     "ADR",
-     "Linked ADRs"
-    ],
-    [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's"
-    ],
-    [
-     "TEXT",
-     "Declared hypotheses"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "List of defects, free critique: gap with an ADR or a guideline, readability, duplication, uncovered edge case"
-    ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
-  },
-  {
    "id": "check",
-   "n": "5",
+   "n": "4",
    "kind": "check",
    "title": "Code checks",
    "actor": "Script",
@@ -230,7 +184,7 @@
   },
   {
    "id": "judge",
-   "n": "6",
+   "n": "5",
    "kind": "judge",
    "title": "Judge",
    "actor": "AI, two fixed questions, citation required",
@@ -268,6 +222,52 @@
     [
      "REPORT",
      "Yes or no, each with a quote: the value or limit and the lines of the criteria and hypotheses that should hold it; the entry point no criterion names"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "validate",
+   "n": "6",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "CRITERIA",
+     "Criteria"
+    ],
+    [
+     "ADR",
+     "Linked ADRs"
+    ],
+    [
+     "GLOBAL ARCHITECTURE",
+     "Guidelines whose scope overlaps the ticket's"
+    ],
+    [
+     "TEXT",
+     "Declared hypotheses"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique: gap with an ADR or a guideline, readability, duplication, uncovered edge case"
     ]
    ],
    "on_fail": {

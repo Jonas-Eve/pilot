@@ -238,47 +238,6 @@
    "loop_to": "implement"
   },
   {
-   "id": "validate-2",
-   "kind": "validator",
-   "title": "Validator",
-   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
-   "agents": [
-    {
-     "persona": "techlead"
-    }
-   ],
-   "task": "validate",
-   "in": [
-    [
-     "DESIGN",
-     "Validated entry"
-    ],
-    [
-     "CODE",
-     "Components"
-    ],
-    [
-     "RULE",
-     "The rule"
-    ],
-    [
-     "TEST",
-     "Examples"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "List of defects, free critique: do the components respect the entry, and does the rule do what it says?"
-    ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "gate"
-   }
-  },
-  {
    "id": "check-2",
    "kind": "check",
    "title": "Code checks and case file",
@@ -349,6 +308,47 @@
     [
      "REPORT",
      "Yes or no: does each capture show the described component in the announced state?"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "validate-2",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "DESIGN",
+     "Validated entry"
+    ],
+    [
+     "CODE",
+     "Components"
+    ],
+    [
+     "RULE",
+     "The rule"
+    ],
+    [
+     "TEST",
+     "Examples"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique: do the components respect the entry, and does the rule do what it says?"
     ]
    ],
    "on_fail": {

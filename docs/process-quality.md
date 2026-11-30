@@ -23,5 +23,5 @@ a `Need` sentence without criterion, a plan whose scope meets a guideline no dec
 a defect to add is one a real build let through.
 
 Measuring the AI layers is a manual protocol, not automated: take a ready ticket, inject the same defects (especially the two the code lets through) into the implementer's output of a real build, run the workflow to the end,
-and count, per defect, which layer stopped it (validator, judge, architect/PM/designer reviewer, human gate) or that none did. Repeat over several tickets and report catches per layer; a defect no layer stops is the gap to close
+and count, per defect, which layer stopped it (code check, judge, validator, architect/PM/designer reviewer, human gate) or that none did. Repeat over several tickets and report catches per layer; a defect no layer stops is the gap to close
 by a new check if code can decide it, by a sharper question otherwise.

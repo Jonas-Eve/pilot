@@ -241,55 +241,8 @@
    "loop_to": "write"
   },
   {
-   "id": "validate",
-   "n": "7",
-   "kind": "validator",
-   "title": "Validator",
-   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
-   "agents": [
-    {
-     "persona": "pm",
-     "when": "entry 1: the criteria are covered, the need is not distorted"
-    },
-    {
-     "persona": "dev",
-     "when": "entry 2: the ADRs are applicable, the tasks autonomous"
-    }
-   ],
-   "task": "validate",
-   "in": [
-    [
-     "WIKI",
-     "Entry 1: need entries"
-    ],
-    [
-     "TEXT",
-     "Entry 2: the technical need and its why"
-    ],
-    [
-     "ADR",
-     "Local ADRs"
-    ],
-    [
-     "TICKET",
-     "Proposed tickets"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "List of defects, free critique. Entry 1: are the criteria covered, is the need distorted? Entry 2: are the ADRs applicable, the tasks autonomous?"
-    ]
-   ],
-   "on_fail": {
-    "to": "write",
-    "max": 2,
-    "then": "gate"
-   }
-  },
-  {
    "id": "check",
-   "n": "8",
+   "n": "7",
    "kind": "check",
    "title": "Code checks",
    "actor": "Script",
@@ -326,7 +279,7 @@
   },
   {
    "id": "judge",
-   "n": "9",
+   "n": "8",
    "kind": "judge",
    "title": "Judge",
    "actor": "AI, fixed questions, citation required",
@@ -369,6 +322,53 @@
     [
      "REPORT",
      "Yes or no: does a local ADR contradict a criterion? does the decision linked to a criterion really cover it? does decision Dn respect each statement En it applies, and is each waiver's reason true? Entry 2: does a visible behavior change? If so, switch to the Need workflow"
+    ]
+   ],
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "validate",
+   "n": "9",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "pm",
+     "when": "entry 1: the criteria are covered, the need is not distorted"
+    },
+    {
+     "persona": "dev",
+     "when": "entry 2: the ADRs are applicable, the tasks autonomous"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "WIKI",
+     "Entry 1: need entries"
+    ],
+    [
+     "TEXT",
+     "Entry 2: the technical need and its why"
+    ],
+    [
+     "ADR",
+     "Local ADRs"
+    ],
+    [
+     "TICKET",
+     "Proposed tickets"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique. Entry 1: are the criteria covered, is the need distorted? Entry 2: are the ADRs applicable, the tasks autonomous?"
     ]
    ],
    "on_fail": {
