@@ -1716,6 +1716,9 @@ class Machine:
                                "hint": "this step cannot ask: record an assumption with `run note --assumption` and go on"})
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
+        if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
+            raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
+                           "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:

@@ -2078,6 +2078,18 @@ class RunTests(unittest.TestCase):
         self.assertEqual(m.run_show(n)["step"], target)
         return out
 
+    def test_skip_is_refused_on_any_step_but_a_human_optional_one(self):
+        m, gh, out = self.start()
+        n = out["run"]
+        m.run_advance(n, "ok")  # audit: an agent step
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "skip")
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["step"], caught.exception.payload["kind"]),
+                         ("skip-not-allowed", "audit", "agent"))
+        self.assertEqual(m.run_show(n)["step"], "audit")
+        self.advance_to(m, n, "challenge", ["ok"])
+        self.assertEqual(m.run_advance(n, "skip")["state"], "running")  # human-optional: the runner's to skip
+
     def test_ok_skip_and_loop_follow_the_data(self):
         m, gh, out = self.start()
         n = out["run"]
@@ -2712,8 +2724,8 @@ class WorkflowGraphEngineTests(unittest.TestCase):
                             self.assertLessEqual(got, edges[(s["id"], result)])
                 # the graph offers no transition the engine would refuse, and no result goes unmodelled
                 m, gh = machine([])
-                for result in ("loop", "blocked", "fail"):
-                    if (s["id"], result) not in edges:
+                for result in ("loop", "blocked", "fail", "skip"):
+                    if (s["id"], result) not in edges and not (result == "skip" and s["kind"] == "human-optional"):
                         n = self.land(m, wid, s["id"])
                         with self.assertRaises(pilot.Refused, msg=f"{wid}.{s['id']} {result}"):
                             m.run_advance(n, result, **({"question": "Q?"} if result == "blocked" else {}))
