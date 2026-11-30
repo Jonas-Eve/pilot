@@ -481,7 +481,7 @@ def rule_check(ctx):
 
 
 def load_guidelines(root):
-    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, not `superseded`; no `pilot.status` counts as in force)
+    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, `provisional` or `superseded`; no `pilot.status` counts as in force)
     in architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
     guidelines, ambiguous = {}, set()
     for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md"))
