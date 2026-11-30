@@ -3676,6 +3676,23 @@ class RecordedOutcomeTests(unittest.TestCase):
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["codes"]), ("check-failed", ["not-to-plan"]))
         self.assertEqual(m.run_show(n)["step"], "eligibility")
 
+    def test_an_override_with_a_reason_advances_past_a_failing_outcome_and_is_recorded(self):
+        m, gh, n = self.at("plan", "eligibility", ["status:ready"])
+        self.assertFalse(self.eligibility(gh, n)["ok"])
+        for bad in (None, "  "):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.run_advance(n, "ok", override=bad)
+            self.assertEqual(caught.exception.payload["reason"], "check-failed")
+        with self.assertRaises(pilot.Refused) as caught:
+            m.run_advance(n, "fail", override="billing")
+        self.assertEqual(caught.exception.payload["reason"], "override-not-needed")
+        m.run_advance(n, "ok", override="job could not start: billing")
+        self.assertNotEqual(m.run_show(n)["step"], "eligibility")
+        entry = next(h for h in m.run_show(n)["history"] if h.get("override"))
+        self.assertEqual((entry["step"], entry["override"]["reason"], entry["override"]["by"], entry["override"]["codes"]),
+                         ("eligibility", "job could not start: billing", "bot", ["not-to-plan"]))
+        self.assertTrue(entry["at"])
+
     def test_a_passing_record_accepts_ok_and_no_record_keeps_today_s_behaviour(self):
         m, gh, n = self.at("plan", "eligibility", ["status:planning"])
         self.assertTrue(self.eligibility(gh, n)["ok"])
@@ -4232,6 +4249,36 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(self.machine([done, {"name": "b", "status": "in_progress", "conclusion": None}]).pr_ci(7)["ci"], "pending")
         red = self.machine([done, {"name": "b", "status": "completed", "conclusion": "failure"}]).pr_ci(7)
         self.assertEqual((red["ci"], red["failed"]), ("red", ["b"]))
+
+    def test_no_check_yet_on_a_young_pr_is_pending_and_on_an_old_one_green(self):
+        now = datetime.datetime(2026, 1, 1, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        young = {"created_at": "2026-01-01T11:59:30Z", "updated_at": "2026-01-01T11:59:30Z"}
+        old = {"created_at": "2026-01-01T11:00:00Z", "updated_at": "2026-01-01T11:00:00Z"}
+        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["ci"], "pending")
+        self.assertEqual(pilot_checks.ci_verdict(young, [], now)["reason"], "no-check-yet")
+        self.assertEqual(pilot_checks.ci_verdict(old, [], now)["ci"], "green")
+        self.assertEqual(pilot_checks.ci_verdict({**old, "updated_at": "2026-01-01T11:59:59Z"}, [], now)["ci"], "pending")  # a recent push
+        done = {"name": "t", "status": "completed", "conclusion": "success"}
+        self.assertEqual(pilot_checks.ci_verdict(young, [done], now)["ci"], "green")
+        m = self.machine([])
+        stamp = pilot.now_iso()
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "created_at": stamp, "updated_at": stamp}
+        self.assertEqual((m.pr_ci(7)["ci"], m.pr_ci(7)["reason"]), ("pending", "no-check-yet"))
+
+    def test_the_build_pr_ci_check_reports_red_pending_and_no_check_yet(self):
+        stamp = pilot.now_iso()
+        for runs, pull, want in (
+                ([{"name": "t", "status": "completed", "conclusion": "success"}], {}, []),
+                ([{"name": "t", "status": "completed", "conclusion": "failure"}], {}, ["ci-red"]),
+                ([{"name": "t", "status": "queued", "conclusion": None}], {}, ["ci-pending"]),
+                ([], {"created_at": stamp, "updated_at": stamp}, ["ci-no-check-yet"]),
+                ([], {}, [])):
+            m = self.machine(runs)
+            m.gh.get_pull = lambda n, pull=pull: {"number": n, "head": {"sha": "abc"}, **pull}
+            got = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"pr": "7"}, ".", None, m))
+            self.assertEqual([p["code"] for p in got], want)
+        self.assertEqual(got, [])
+        self.assertIn("build.pr-ci", pilot_checks.NEEDS_GH)
 
     def merging(self, body, issues):
         m, gh = machine(issues)

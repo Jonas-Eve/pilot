@@ -353,6 +353,26 @@ PROTO_FORBIDDEN = (
 PROTO_BYTES = 200_000
 
 
+CI_GRACE = 90  # seconds a PR whose head is younger than this waits for its first check run: none registered yet is not "no check"
+
+
+def ci_verdict(pull, runs, now=None):
+    """The CI's verdict on a PR now, from its `pull` and the check `runs` of its head: {ci: pending|green|red, failed, waiting, reason?}. No check at all counts as green
+    (a docs-only PR runs none) once the PR's last update (`updated_at`, which a push moves) is older than `CI_GRACE`; before, `pending` with `reason: no-check-yet`."""
+    failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
+    waiting = [r["name"] for r in runs if r["status"] != "completed"]
+    out = {"ci": "red" if failed else "pending" if waiting else "green", "failed": failed, "waiting": waiting}
+    stamps = [pull.get(k) for k in ("created_at", "updated_at") if pull.get(k)]
+    if not runs and stamps:
+        try:
+            since = max(datetime.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) for t in stamps)
+        except ValueError:
+            return out
+        if ((now or datetime.datetime.now(datetime.timezone.utc)) - since).total_seconds() < CI_GRACE:
+            out.update(ci="pending", reason="no-check-yet")
+    return out
+
+
 def check(cid, gh=False):
     def register(fn):
         CHECKS[cid] = fn
@@ -848,6 +868,21 @@ def review_decision(ctx):
     """--arg reviews=<json: [{persona, verdict, defects: [{class, blocking, text}]}]>: the blocking defects, by class"""
     return [problem("blocking-defect", persona=r.get("persona"), class_=d.get("class"), text=str(d.get("text", ""))[:120])
             for r in jsonarg(ctx, "reviews", []) for d in r.get("defects", []) if d.get("blocking")]
+
+
+@check("build.pr-ci", gh=True)
+def pr_ci_check(ctx):
+    """--arg pr=N: the CI of the PR is green (the verdict of `pilot.py pr ci`), else `ci-red` (`failed` lists the checks), `ci-pending` or `ci-no-check-yet`."""
+    verdict = ctx.machine.pr_ci(int(ctx.need("pr")))
+    if verdict["ci"] == "green":
+        return []
+    if verdict["ci"] == "red":
+        return [problem("ci-red", failed=verdict["failed"])]
+    return [problem("ci-no-check-yet" if verdict.get("reason") else "ci-pending", waiting=verdict["waiting"])]
+
+
+CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
+NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
 
 
 @check("express.lock", gh=True)

@@ -1709,13 +1709,14 @@ class Machine:
         self._run_write(number, cid, record)
         return record["outcome"]
 
-    def run_advance(self, number, result, note=None, question=None, problems=None):
+    def run_advance(self, number, result, note=None, question=None, problems=None, override=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
         waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here.
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
-        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated."""
+        when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
+        `override` (a non-empty reason, with `ok`) is a human advancing past a recorded failing outcome of a check or judge; it is kept in the history with who and when."""
         cid, record = self._run_comment(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
@@ -1739,12 +1740,17 @@ class Machine:
         if outcome and outcome.get("step") != cur["id"]:
             outcome = None
         if outcome and not outcome["ok"]:
-            if result == "ok" and cur["kind"] in ("check", "judge"):
+            if result == "ok" and cur["kind"] in ("check", "judge") and not (override or "").strip():
                 raise Refused({"ok": False, "reason": "check-failed", "step": cur["id"], "codes": outcome["codes"],
-                               "hint": "the last `--run` outcome of this step failed: `--result fail`, or run it again once corrected"})
+                               "hint": "the last `--run` outcome of this step failed: `--result fail`, run it again once corrected, or a human's `--override \"<reason>\"`"})
             if result == "fail" and not problems:
                 problems = outcome["codes"]
         record["history"].append({"step": cur["id"], "result": result, "at": now_iso(), **({"note": note} if note else {})})
+        if (override or "").strip():
+            if result != "ok" or not (outcome and not outcome["ok"]):
+                raise Refused({"ok": False, "reason": "override-not-needed", "step": cur["id"],
+                               "hint": "`--override` goes with `--result ok` after a recorded failing check or judge outcome"})
+            record["history"][-1]["override"] = {"reason": override.strip(), "codes": outcome["codes"], "by": self.gh.me()}
         escalated = record["data"].pop("escalated", None)  # a human decided: the failures stay in the history only
         if escalated:
             record["history"][-1]["escalated"] = escalated
@@ -2183,13 +2189,9 @@ class Machine:
         return {"ok": True, "pr": made["number"], "url": made.get("html_url", ""), "head": (made.get("head") or {}).get("sha", "")}
 
     def pr_ci(self, number):
-        """The CI's verdict on a PR now: `pending`, `green` or `red` (no check at all counts as green: a docs-only PR runs none)."""
+        """The CI's verdict on a PR now: `pending`, `green` or `red` (`pilot_checks.ci_verdict`)."""
         pull = self.gh.get_pull(number)
-        runs = self.gh.check_runs(pull["head"]["sha"])
-        failed = [r["name"] for r in runs if r["status"] == "completed" and r["conclusion"] not in ("success", "neutral", "skipped")]
-        waiting = [r["name"] for r in runs if r["status"] != "completed"]
-        verdict = "red" if failed else "pending" if waiting else "green"
-        return {"ok": True, "pr": number, "ci": verdict, "failed": failed, "waiting": waiting}
+        return {"ok": True, "pr": number, **pilot_checks.ci_verdict(pull, self.gh.check_runs(pull["head"]["sha"]))}
 
     def pr_merge(self, number, method="squash", require_ticket=False):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one), then mark the
@@ -3620,6 +3622,7 @@ def build_parser():
     w.add_argument("issue", type=int)
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
+    w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
     w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
@@ -3922,7 +3925,7 @@ def run_runs(args, gh):
     if cmd == "note":
         return machine.run_note(args.issue, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
-        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem)
+        return machine.run_advance(args.issue, args.result, args.note, args.question, args.problem, args.override)
     if cmd == "answer":
         return machine.run_answer(args.issue, args.text)
     if cmd == "park":
