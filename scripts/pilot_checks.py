@@ -796,13 +796,17 @@ def review_decision(ctx):
 
 @check("express.lock", gh=True)
 def express_lock(ctx):
-    """--arg ticket=N: the story the express created is a `level:story` at `status:ready` labelled `express`, and its body stores a `Scope:` (the build reads its scope from it)."""
+    """--arg ticket=N [--arg entry=<path of the provisional need entry: absent for a purely technical need>]: the story the express created is a `level:story` at `status:ready` labelled `express`, its body stores a `Scope:` (the build reads its scope from it), and the entry lists it in `pilot.tickets` (`ticket-not-in-entry`: the build finds its entries from there)."""
     raw = ctx.ticket(ctx.need("ticket")) or {}
     labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
     if not any(l.startswith("level:") for l in labels):
         return [problem("ticket-unreadable", ticket=ctx.need("ticket"))]
     problems = [problem(code) for code, ok in (("not-a-story", "level:story" in labels), ("not-ready", "status:ready" in labels),
                                                ("not-express", "express" in labels)) if not ok]
+    if ctx.args.get("entry"):
+        listed = re.findall(r"\d+", front_value(read_doc(ctx.path("entry"))["front"], "pilot.tickets") or "")
+        if str(int(ctx.need("ticket"))) not in listed:
+            problems.append(problem("ticket-not-in-entry"))
     return problems + ([] if ticket_scope(raw.get("body")).get("scope") else [problem("scope-not-stored")])
 
 

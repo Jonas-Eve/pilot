@@ -4998,6 +4998,16 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(codes([], ""), ["ticket-unreadable"])
         self.assertIn("express.lock", pilot_checks.NEEDS_GH)
 
+    def test_the_express_lock_needs_the_entry_to_list_the_story(self):
+        def codes(tickets):
+            self.write("e.md", f"---\npilot:\n  tickets: {tickets}\n---\n\n## Need\n")
+            ctx = pilot_checks.Ctx({"ticket": "7", "entry": "e.md"}, self.root)
+            ctx.ticket = lambda n: {"labels": [{"name": l} for l in ("level:story", "status:ready", "express")], "body": "Scope: search"}
+            return [p["code"] for p in pilot_checks.CHECKS["express.lock"](ctx)]
+        self.assertEqual(codes("[3, 7]"), [])
+        self.assertEqual(codes("[3, 17]"), ["ticket-not-in-entry"])
+        self.assertEqual(codes("[]"), ["ticket-not-in-entry"])
+
     def test_the_build_reads_its_scope_from_the_ticket(self):
         body = {"body": "Entries: f\nScope: search\nGlobs: web/*, t.js"}
         self.guideline("naming", "search", [("no console log", "rule")])
