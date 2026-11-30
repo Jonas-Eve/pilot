@@ -2205,7 +2205,11 @@ class Machine:
     def pr_merge(self, number, method="squash", require_ticket=False):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one), then mark the
         tickets its body names (`Ticket: #N`; with `require_ticket`, the build's, refused before merging without one) `merged` and derive their parents. A ticket not in `building`/`reviewing` is listed in `left`."""
-        verdict = self.pr_ci(number)
+        verdict, waited = self.pr_ci(number), 0
+        while verdict.get("ci_reason") and waited < pilot_checks.CI_WAIT:  # no check registered yet (a young PR): wait for the grace period, bounded
+            pilot_checks._sleep(pilot_checks.CI_POLL)
+            waited += pilot_checks.CI_POLL
+            verdict = self.pr_ci(number)
         if verdict["ci"] != "green":
             raise Refused({"ok": False, "reason": "ci-not-green", **verdict})
         body = self.gh.get_pull(number).get("body") or ""

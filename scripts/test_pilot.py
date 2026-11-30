@@ -4325,9 +4325,30 @@ class PullRequestTests(unittest.TestCase):
         m = self.machine([])
         stamp = pilot.now_iso()
         m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", "created_at": stamp, "updated_at": stamp}
-        with self.assertRaises(pilot.Refused) as caught:
-            m.pr_merge(7)
+        with unittest.mock.patch.object(pilot_checks, "_sleep", lambda s: None), unittest.mock.patch.object(pilot_checks, "CI_WAIT", 0):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.pr_merge(7)
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["ci_reason"]), ("ci-not-green", "no-check-yet"))
+
+    def test_the_merge_waits_out_the_no_check_yet_period_and_refuses_when_it_never_ends(self):
+        stamp = pilot.now_iso()
+        young = {"created_at": stamp, "updated_at": stamp}
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", **young}
+        slept = []
+        def settle(seconds):
+            slept.append(seconds)
+            m.gh.check_runs = lambda sha: [{"name": "t", "status": "completed", "conclusion": "success"}]
+        with unittest.mock.patch.object(pilot_checks, "_sleep", settle):
+            self.assertTrue(m.pr_merge(7)["merged"])
+        self.assertEqual(len(slept), 1)
+        m = self.machine([])
+        m.gh.get_pull = lambda n: {"number": n, "head": {"sha": "abc"}, "body": "", **young}
+        slept = []
+        with unittest.mock.patch.object(pilot_checks, "_sleep", slept.append), unittest.mock.patch.object(pilot_checks, "CI_WAIT", 30):
+            with self.assertRaises(pilot.Refused) as caught:
+                m.pr_merge(7)
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["ci_reason"], len(slept)), ("ci-not-green", "no-check-yet", 2))
 
     def merging(self, body, issues):
         m, gh = machine(issues)

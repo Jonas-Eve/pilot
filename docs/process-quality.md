@@ -25,3 +25,5 @@ a defect to add is one a real build let through.
 Measuring the AI layers is a manual protocol, not automated: take a ready ticket, inject the same defects (especially the two the code lets through) into the implementer's output of a real build, run the workflow to the end,
 and count, per defect, which layer stopped it (code check, judge, validator, architect/PM/designer reviewer, human gate) or that none did. Repeat over several tickets and report catches per layer; a defect no layer stops is the gap to close
 by a new check if code can decide it, by a sharper question otherwise.
+
+`run advance --override "<reason>"` is a rule of trust: nothing can tell that a human, rather than the agent, typed it. The engine guarantees only that the reason and the discarded outcome (its codes) are recorded in the run's history, and the skills' written rule limits its use to a human's explicit instruction.
