@@ -3692,6 +3692,9 @@ class RecordedOutcomeTests(unittest.TestCase):
         self.assertEqual((entry["step"], entry["override"]["reason"], entry["override"]["by"], entry["override"]["codes"]),
                          ("eligibility", "job could not start: billing", "bot", ["not-to-plan"]))
         self.assertTrue(entry["at"])
+        shown = m.run_show(n)["overrides"]
+        self.assertEqual([(o["step"], o["reason"], o["codes"]) for o in shown], [("eligibility", "job could not start: billing", ["not-to-plan"])])
+        self.assertTrue(shown[0]["at"])
 
     def test_a_run_stopped_at_a_step_the_workflow_no_longer_has_is_refused_cleanly(self):
         m, gh, n = self.at("plan", "eligibility", ["status:ready"])

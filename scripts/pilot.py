@@ -6,14 +6,14 @@
   pilot.py pool    <workflow> [--limit N]              # tickets a workflow may take
   pilot.py resolve <workflow> <issue> [--resume]
   pilot.py claim   <workflow> <issue> --mode fresh|resume-orphaned|resume-cleared
-  pilot.py run     start|show|note|advance|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
+  pilot.py run     start|show|note|advance [--override REASON]|answer|park|restore|resume|end|session   # a run: its state is one JSON comment on its issue; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run N]         # validates a judge's answers; --run records the outcome on the run
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
   pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
-  pilot.py pr      open|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
+  pilot.py pr      open [--run N]|ci|merge                        # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
   pilot.py labels  sync [--dry-run]|migrate [--apply]   # create the labels; move a v5 project's tickets to v6 (dry run by default)
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
   pilot.py event   <issue>... --action NAME             # those tickets' current state as dashboard events, no write
@@ -1692,7 +1692,9 @@ class Machine:
     def run_show(self, number):
         _cid, record = self._run_comment(number)
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
-        return {"ok": True, "run": number, **record, "current": self.step_out(record, step) if step else None}
+        overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
+                     for h in record.get("history", []) if h.get("override")]
+        return {"ok": True, "run": number, "overrides": overrides, **record, "current": self.step_out(record, step) if step else None}
 
     def run_note(self, number, assumption=None, data=None):
         """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""

@@ -213,7 +213,7 @@ class LintTests(unittest.TestCase):
         self.assertTrue(self.errors("adapter"))
 
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
-        self.edit("CLAUDE.md", lambda t: t.replace("advance, answer, park, restore, resume", "advance, resume", 1))
+        self.edit("CLAUDE.md", lambda t: t.replace("answer, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))
 
     def test_the_repo_has_no_warning_either(self):
