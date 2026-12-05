@@ -29,7 +29,7 @@ step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`
 | `human-optional` | `delta-not-empty` (the audit's delta is not empty): open it, else `skip`; `delta-not-empty-or-overcost` (plan): the same, and also open it when the audit names an extra cost or an impossible criterion. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
 | `human-gate` | show the documents of `in`, the recorded assumptions and `overrides` (`pilot.py run show`) and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject`, with the human's remark as `--note`: the step it returns to receives it |
 | `wait` | the engine evaluates its `condition`: `run advance` and `run resume` answer `waiting` with the `reason` until it is met, then go on; park the run and say what is missing | `ok` |
-| `end` | write what `out` says; `pilot.py run end <run> --result …` | — |
+| `end` | write what `out` says; `pilot.py run end <run> --result …`, then offer the human its `next` (each entry: `command`, and `waits_on` for a ticket that will wait): to start each in a new session, as many in parallel as there are entries | — |
 
 An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipped. A challenge is a loop: each turn gives the auditor the delta and the messages since its last turn.
 

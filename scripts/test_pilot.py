@@ -663,6 +663,12 @@ class RunEngineTests(unittest.TestCase):
         write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
         self.assertEqual(m.run_resume("build/TICKET-002")["step"], "claim")
 
+    def test_a_finished_run_names_what_it_makes_startable(self):
+        Project(self, remote=False)
+        m = pilot.Machine(None)
+        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("plan")], [("/pilot-build TICKET-001", None), ("/pilot-build TICKET-002", ["TICKET-001"])])
+        self.assertEqual(m._next("accept"), [])
+
     def test_a_failed_dependency_is_not_waited_for(self):
         Project(self, remote=False, tickets=(("TICKET-001", "failed", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**")))
         m = pilot.Machine(None)

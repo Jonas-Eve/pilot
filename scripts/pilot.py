@@ -1074,7 +1074,36 @@ class Machine:
         released = self.release(record)
         record["claims_released"] = released
         self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "result": result, "released": released, "event": self._run_event(number, record, "end")}
+        return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]),
+                "event": self._run_event(number, record, "end")}
+
+    NEXT = {"need": ("plan",), "plan": ("build",), "build": ("build", "accept")}  # workflow -> the workflows its products feed
+
+    def _next(self, workflow):
+        """What a finished `workflow` run makes startable, from the files: `[{workflow, target, command, waits_on?}]`, free targets only. Plan: a user flow whose
+        features are all `specified` is one entry (one RFC for its coherent set), any other feature its own; build: one per ready ticket (a ticket whose
+        dependencies are open waits); accept: the built targets."""
+        out = []
+        for nxt in self.NEXT.get(workflow, ()):
+            held = {c["target"] for c in self.claims(nxt)}
+            if nxt == "plan":
+                wiki = pilot_checks.wiki_docs(".")
+                feats = [t for t in self._candidates("plan") if t not in held]
+                flows = {}
+                for f in feats:
+                    flows.setdefault(pilot_checks.front_value(wiki[f][1]["front"], "userflow"), []).append(f)
+                for flow, members in flows.items():
+                    whole = flow and flow != "null" and members == pilot_checks.feature_ids(wiki, [flow])
+                    out += [{"workflow": "plan", "target": flow, "command": f"/pilot-plan {flow}"}] if whole else \
+                           [{"workflow": "plan", "target": f, "command": f"/pilot-plan {f}"} for f in members]
+            else:
+                for target in self._candidates(nxt):
+                    if target in held:
+                        continue
+                    step = self.resolve(nxt, target)
+                    if step["action"] == "start":
+                        out.append({"workflow": nxt, "target": target, "command": f"/pilot-{nxt} {target}", **({"waits_on": step["waits_on"]} if step.get("waits_on") else {})})
+        return out
 
     def pr_merge(self, number, method="squash", run=None):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one). A build run's PR is refused
