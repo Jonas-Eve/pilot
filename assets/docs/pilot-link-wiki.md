@@ -15,7 +15,7 @@ Functional only: *what* — behavior, rules — never *how*; technical decisions
 
 The frontmatter is flat: `id`, `title`, `status`, plus `userflow` (feature) or `personas` (user flow). Only the feature points to its flow: a flow's features, and a persona's flows, are derived (`wiki show <id>`). A rule shared by several features lives in the vision's Principles, a rule of one feature in its Rules.
 
-**Statuses.** Feature and user flow: `draft` (written, not validated), `specified` (validated at the need gate), `in_build`, `verified` (the Recette passed), `deprecated`. Persona: `active`, `draft`, `deprecated`. Vision: `draft`, `active`, `deprecated`. Nothing is ever deleted: a retired entry is `deprecated`. Only the script writes a status (`python3 .pilot/pilot.py wiki set <id> --status …`).
+**Statuses.** Feature and user flow: `specified` (validated at the need gate: an entry reaches `main` only after it), `in_build`, `verified` (the Recette passed), `deprecated`. Persona and vision: `active`, `deprecated`. There is no draft on `main`: a work in progress is the need run's state. Nothing is ever deleted: a retired entry is `deprecated`. Only the script writes a status (`python3 .pilot/pilot.py wiki set <id> --status …`).
 
 **Reading.** `wiki index [--type feat|uf|persona|vision]` (one line per entry), `wiki search "<words>"`, `wiki show <id>`, `wiki next-id <feat|uf|persona>` (a number is never reused), `wiki lint` (formats, ids, links). A `draft` or `specified` entry is a promise, not behavior.
 

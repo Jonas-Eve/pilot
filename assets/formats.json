@@ -207,7 +207,7 @@
    "frontmatter": {
     "id": "re:PERSONA-\\d{3,}",
     "title": "text",
-    "status": "enum:active,draft,deprecated"
+    "status": "enum:active,deprecated"
    },
    "sections": {
     "Profile": {
@@ -551,7 +551,7 @@
    "frontmatter": {
     "id": "re:VISION",
     "title": "text",
-    "status": "enum:draft,active,deprecated"
+    "status": "enum:active,deprecated"
    },
    "sections": {
     "Intent": {
@@ -575,7 +575,7 @@
    "frontmatter": {
     "id": "re:UF-\\d{3,}",
     "title": "text",
-    "status": "enum:draft,specified,in_build,verified,deprecated",
+    "status": "enum:specified,in_build,verified,deprecated",
     "personas": "list:re:PERSONA-\\d{3,}?"
    },
    "sections": {
@@ -609,7 +609,7 @@
    "frontmatter": {
     "id": "re:FEAT-\\d{3,}",
     "title": "text",
-    "status": "enum:draft,specified,in_build,verified,deprecated",
+    "status": "enum:specified,in_build,verified,deprecated",
     "userflow": "re:UF-\\d{3,}|null"
    },
    "sections": {

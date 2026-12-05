@@ -91,7 +91,7 @@
   "write_out": [
    [
     "WIKI",
-    "Every entry of the proposal, written in its format: features (`FEAT`), user flow (`UF`), persona (`PERSONA`), and the vision's change, all at status `draft`"
+    "Every entry of the proposal, written in its format: features (`FEAT`), user flow (`UF`), persona (`PERSONA`), and the vision's change, at status `specified` (`active` for a persona and the vision)"
    ],
    [
     "TEXT",
@@ -122,7 +122,7 @@
   "check_out": [
    [
     "REPORT",
-    "Format of each entry, ids unique and in the file name, status `draft`, ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value, each parcours of the accepted prototype named in a user flow's step or a criterion's `when`"
+    "Format of each entry, ids unique and in the file name, status `specified` (`active` for a persona and the vision), ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value, each parcours of the accepted prototype named in a user flow's step or a criterion's `when`"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
@@ -182,7 +182,7 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Entries validated: they pass from `draft` to `specified`, one PR"
+    "Entries validated: one docs PR merges them at `specified`"
    ],
    [
     "TEXT",

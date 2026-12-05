@@ -8,7 +8,7 @@ PILOT runs **workflows**: sequences of steps where a human decides, agents execu
 
 | Object | Lives in | Its status lives in | It moves by |
 |---|---|---|---|
-| Document: vision, user flow, feature, persona (`wiki/`), guideline, ADR, design-system entry (`architecture/`, `design/`) | a file under `wiki/`, `architecture/` | its frontmatter `status` (wiki: `draft`, `specified`, `in_build`, `verified`, `deprecated`; persona `active`, `draft`, `deprecated`; vision `draft`, `active`, `deprecated`; architecture: `proposed`, `provisional`, `accepted`, `superseded`) | the docs PR its workflow ends with, opened and merged by the script |
+| Document: vision, user flow, feature, persona (`wiki/`), guideline, ADR, design-system entry (`architecture/`, `design/`) | a file under `wiki/`, `architecture/` | its frontmatter `status` (wiki: `specified`, `in_build`, `verified`, `deprecated`; persona and vision `active`, `deprecated`; architecture: `proposed`, `provisional`, `accepted`, `superseded`) | the docs PR its workflow ends with, opened and merged by the script |
 | Ticket: epic, story, task | a GitHub issue | a `status:` label | `pilot.py` only |
 | Run | the ticket it works, else a `run` issue the script creates and closes | one JSON comment (`<!-- pilot:run -->`) | `pilot.py run` only |
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing comment of its run (accepted or rejected) | `pilot.py proto-pack` |
