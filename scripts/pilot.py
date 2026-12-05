@@ -928,7 +928,7 @@ class Machine:
               "`.pilot/runs/` is not in .gitignore (does not fail): a run's record would be committed with the work; add it")
         checks[-1]["ok"] = True
         legacy = sorted(glob.glob("architecture/guidelines") + glob.glob("architecture/adr/[0-9]*.md") + glob.glob("wiki/*.md") + glob.glob("wiki/*/*.md") if os.path.isdir("wiki") else [])
-        old = [p for p in legacy if os.path.basename(p) not in ("VISION.md", "index.md") and not pilot_checks.wiki_kind(p) and not pilot_checks.arch_kind(p)]
+        old = [p for p in legacy if "/legacy/" not in p and os.path.basename(p) not in ("VISION.md", "index.md") and not pilot_checks.wiki_kind(p) and not pilot_checks.arch_kind(p)]
         if old:
             check("v12-layout", True, f"{len(old)} files in the layout of version 12 (does not fail): `python3 .pilot/pilot.py bootstrap` migrates them")
             checks[-1]["paths"] = old[:10]

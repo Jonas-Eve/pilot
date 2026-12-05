@@ -1014,6 +1014,15 @@ class BootstrapTests(unittest.TestCase):
         import pilot_bootstrap
         return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
 
+    def test_doctor_does_not_flag_the_legacy_folders_after_the_migration(self):
+        root = self.project()
+        self.boot(root)
+        cwd = os.getcwd()
+        os.chdir(root)
+        self.addCleanup(os.chdir, cwd)
+        out = pilot.Machine().doctor()
+        self.assertNotIn("v12-layout", [n["name"] for n in out.get("notes", [])])
+
     def test_a_dry_run_plans_and_writes_nothing(self):
         root = self.project()
         out = self.boot(root, dry_run=True)
