@@ -1013,6 +1013,7 @@ class BootstrapTests(unittest.TestCase):
         write(os.path.join(root, "architecture/adr/0002-cache.md"), "---\ntitle: Cache\npilot:\n  status: accepted\n  scope: [api]\n---\n\n## Decisions\n- D1 | decision: cache in memory | covers: api#C1 | reason: speed\n")
         write(os.path.join(root, "architecture/adr/0003-wip.md"), "---\npilot:\n  status: provisional\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
         write(os.path.join(root, "architecture/runbooks/deploy.md"), "## How\nrun it\n")
+        write(os.path.join(root, "architecture/scopes.md"), "## Terms\n- api | meaning: the api\n")
         return root
 
     def boot(self, root, **kw):
@@ -1057,7 +1058,7 @@ class BootstrapTests(unittest.TestCase):
         persona = pathlib.Path(root, "wiki/persona/PERSONA-001-marie.md").read_text()
         self.assertIn("- role | text: uses a wheelchair", persona)
         self.assertIn("- frictions | text: hates detours; travels at rush hour", persona)
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines", "runbooks"])
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines", "runbooks", "scopes.md"])
         self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/adr"))), ["ADR-001-cache.md", "ADR-002-layering.md"])
         rfc = pathlib.Path(root, "architecture/rfc/RFC-001-0001-x.md").read_text()
         self.assertIn("status: verified", rfc)  # its target is a verified feature
@@ -1103,6 +1104,15 @@ class BootstrapTests(unittest.TestCase):
         adr = read("architecture/adr/ADR-001-std.md")  # a prose ADR, `proposed` on main: in force
         self.assertIn("- A1 | option: click | why: needs an install.", adr)
         self.assertIn("- R1 | text: Forbidden: any third-party runtime dependency. | by: judgment", adr)
+        write(os.path.join(root, "architecture/runbooks/ship.md"), "---\ntitle: Ship\n---\n\nHow to ship.\n\n## Steps\n\n1. Tag the release -> the tag exists\n2. Run the publish job\n\n## Rollback\n\n- Revert the tag\n")
+        write(os.path.join(root, "architecture/runbooks/notes.md"), "---\ntitle: Notes\n---\n")
+        out = self.boot(root)
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
+        runbook = read("architecture/runbooks/RUNBOOK-002-ship.md")
+        self.assertIn("- S1 | do: Tag the release | expect: the tag exists", runbook)
+        self.assertIn("- S2 | do: Run the publish job | expect: the step completes without error", runbook)
+        self.assertIn("- B1 | do: Revert the tag", runbook)
+        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/runbooks/notes.md")))  # no step in it: kept, not converted
         self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/guidelines/index.md")))  # a generated index is moved, never converted
 
     def test_the_state_and_the_gitignore_follow_the_new_version(self):

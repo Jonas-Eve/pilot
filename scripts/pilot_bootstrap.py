@@ -301,6 +301,12 @@ def _prose_flow(doc):
     return one("Goal"), one("Starts"), steps, [x.strip() for x in re.split(r"[,;]", one("Personas")) if x.strip()]
 
 
+def _items(text):
+    """The numbered or bulleted items of a text, else its paragraphs."""
+    found = [re.sub(r"\*\*", "", m.group(1)).strip() for m in re.finditer(r"^\s*(?:\d+[.)]|[-*])\s+(.+)$", text, re.M)]
+    return found or _paragraphs({"body": text})
+
+
 def convert_wiki(project):
     """The plan for `wiki/`: the version 12 entries that map to a version 13 one are written (`convert`), every other file is moved (`move`).
     Behavior (or an entry without a type) and frame entry -> FEAT (Need or Source -> Goal, Outside -> Out of scope, Criteria kept without `source`), UserFlow -> UF (Frame from its first and last steps),
@@ -386,12 +392,12 @@ def convert_architecture(project, wiki_plan=()):
     """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers or cites (`wiki/<domain>/<id>.md`) converted wiki entries becomes an RFC
     (Decisions -> Decision, the entries -> `targets`); one that names none becomes an ADR. A guideline (`guidelines/`, `apps/<app>/guidelines/`) becomes an ADR
     (its statements, or else the paragraphs of its text, -> Rules; `pilot.scope` -> `applies_to`). The overview becomes `OVERVIEW.md` when its `## <app>` sections
-    carry `Purpose:` and `Stack:`. The runbooks, reference, scopes, apps files and indexes move to `architecture/legacy/`.
+    carry `Purpose:` and `Stack:`. The runbooks become `RUNBOOK`s (their numbered or bulleted items -> `Steps`, `-> result` -> `expect`, a `Rollback` section -> `Rollback`; a runbook with no step moves). Reference, scopes, apps files and indexes move to `architecture/legacy/`.
     A `proposed` or `provisional` entry sits on `main`, so it passed its gate: it counts as in force."""
     def v13(rel):
         return pilot_checks.arch_kind(rel) is not None
     files = _content_files(project, "architecture", v13)
-    taken = {kind: [int(m.group(1)) for i in pilot_checks.arch_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("RFC", "ADR")}
+    taken = {kind: [int(m.group(1)) for i in pilot_checks.arch_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("RFC", "ADR", "RUNBOOK")}
     stem = lambda rel: os.path.splitext(os.path.basename(rel))[0]
     target_of = {stem(i["from"]): i["id"] for i in wiki_plan if i["action"] == "convert" and i["id"] != "VISION"}
     target_status = {i["id"]: (re.search(r"^status: (\w+)", i["text"], re.M) or [None, "specified"])[1] for i in wiki_plan if i["action"] == "convert" and i["id"] != "VISION"}
@@ -423,6 +429,24 @@ def convert_architecture(project, wiki_plan=()):
                 plan.append({"action": "convert", "from": "architecture/overview.md", "to": "architecture/OVERVIEW.md", "id": "OVERVIEW", "archive": f"architecture/{LEGACY}/overview.md",
                              "text": f"---\nid: OVERVIEW\ntitle: \"{title}\"\n---\n\n## Apps\n" + "\n".join(apps) + "\n"})
                 have_overview = True
+                continue
+        if parts[-2:-1] == ["runbooks"] and (len(parts) == 2 or parts[0] == "apps"):
+            blocks = re.split(r"(?m)^##\s+", doc["body"])
+            rollback = [b for b in blocks[1:] if b.lower().startswith("rollback")]
+            steps = _items("\n".join([blocks[0]] + [b for b in blocks[1:] if not b.lower().startswith("rollback")]))
+            if steps:
+                taken["RUNBOOK"].append(max(taken["RUNBOOK"], default=0) + 1)
+                ident = f"RUNBOOK-{taken['RUNBOOK'][-1]:03d}"
+                rows = []
+                for i, t in enumerate(steps, 1):
+                    do, expect = re.split(r"\s(?:->|→)\s", t, maxsplit=1) if re.search(r"\s(?:->|→)\s", t) else (t, "")
+                    rows.append(_row(f"S{i}", do=do, expect=expect or "the step completes without error"))
+                text = f"---\nid: {ident}\ntitle: \"{title}\"\n---\n\n## Steps\n" + "\n".join(rows) + "\n"
+                back = [x for b in rollback for x in _items(b.partition("\n")[2])]
+                if back:
+                    text += "\n## Rollback\n" + "\n".join(_row(f"B{i}", do=t) for i, t in enumerate(back, 1)) + "\n"
+                plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/runbooks/{ident}-{_slug(title)}.md", "id": ident, "text": text,
+                             "archive": f"architecture/{LEGACY}/{rel}"})
                 continue
         rules = [(r["fields"].get("says"), r["fields"].get("by")) for r in sec.get("Statements", [])] or [(t, "judgment") for t in _paragraphs(doc)]
         if guideline and rules:
@@ -566,7 +590,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'convert')} architecture entries were converted (local ADR -> RFC, or ADR when it covers no entry; guideline -> ADR with its Rules): read them once, "
                     "an RFC's Components say they were not recorded, and a guideline's Decision is its title")
     if any(i["action"] == "move" for i in arch_plan):
-        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (reference, runbooks, scopes, indexes, files with no decision in them) were moved to architecture/{LEGACY}/: "
+        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (reference, scopes, indexes, runbooks with no step, files with no decision in them) were moved to architecture/{LEGACY}/: "
                     "`/pilot-technical-frame` writes the overview, the runbooks and any ADR you still want from them")
     todo.append("version 12 tickets and labels are not migrated (version 13 has neither issues nor labels): close the open ones on GitHub, delete the labels (`gh label delete <name>`), "
                 "and run `/pilot-plan` on the features at `specified` that still need building")
