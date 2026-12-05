@@ -9,7 +9,8 @@
   "claims": null,
   "produces": [
    "ready",
-   "accepted"
+   "accepted",
+   "specified"
   ]
  },
  "steps": [
