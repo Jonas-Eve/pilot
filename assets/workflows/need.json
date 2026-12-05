@@ -122,7 +122,7 @@
   "check_out": [
    [
     "REPORT",
-    "Format of each entry, ids unique and in the file name, status `draft`, ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value"
+    "Format of each entry, ids unique and in the file name, status `draft`, ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value, each parcours of the accepted prototype named in a user flow's step or a criterion's `when`"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",

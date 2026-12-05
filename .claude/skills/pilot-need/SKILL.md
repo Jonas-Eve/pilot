@@ -8,7 +8,7 @@ argument-hint: "\"<request>\" [--proto <prototype run issue>] | --rework <run is
 
 Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `need`. Human F decides at the single gate; no human T.
 
-**Input.** The request as the human wrote it. `--proto N`: the prototype run must have ended `accepted` (`pilot.py run show N`). `--rework N`: the run N carries the question card and the entries to rework; start from them. `--from-report`: the report's qualification and form are the request.
+**Input.** The request as the human wrote it. `--proto N`: the prototype run must have ended `accepted` (`pilot.py run show N`); its parcours are the `parcours` the checks read: each must appear in a step of a user flow or in a criterion's `when`. `--rework N`: the run N carries the question card and the entries to rework; start from them. `--from-report`: the report's qualification and form are the request.
 `--edit <id> "<change>"`: the entry's text is part of the need, the change is the request; the run updates that id, never adds one. `--remove <id>`: the entry becomes `deprecated` through the same run (a feature is never deleted).
 
 **Specific.** The `end` step merges the entries at `specified` by the docs PR, then creates one story with `pilot.py ticket create` (`--status to-plan`; the body only lists the features created or changed, one id per line under `Entries:`). No epic, no grouping gate.

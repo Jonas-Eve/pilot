@@ -603,7 +603,7 @@ def wiki_ids(root, skip=()):
 
 @check("need.check")
 def need_check(ctx):
-    """--arg entries=<csv of wiki paths: the entries the run writes>"""
+    """--arg entries=<csv of wiki paths: the entries the run writes> [--arg parcours=a,b: the accepted prototype's parcours]"""
     paths, problems, docs = csv(ctx, "entries"), [], {}
     for rel in paths:
         kind = wiki_kind(rel)
@@ -632,6 +632,8 @@ def need_check(ctx):
             problems.append(problem("duplicate-entry-id", entry=rel, id=ident, other=others.get(ident) or ids[ident]))
         ids[ident] = rel
     known = set(others) | set(ids)
+    texts = [(x["fields"].get("step") or "") + " " + (x["fields"].get("when") or "") for d in docs.values() for sec in ("Steps", "Criteria") for x in d["sections"].get(sec, [])]
+    problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if not any(p.lower() in t.lower() for t in texts)]
     for rel, doc in docs.items():
         kind = wiki_kind(rel)
         if kind and kind[0] == "FEAT":
