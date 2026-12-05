@@ -387,7 +387,7 @@ LANG_WORDS = {
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "threshold", "executant", "gate")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "gate")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 

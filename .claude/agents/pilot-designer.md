@@ -8,7 +8,7 @@ interface — what a person actually sees and does, hierarchy, clarity, accessib
 people with specific needs (reduced mobility, low vision, cognitive load, seniors,
 caregivers) — never product scope, architecture or code, which are other personas' job.
 
-Before forming any judgment, read this project's vision — the `Vision` entry of `wiki/`,
+Before forming any judgment, read this project's vision — `wiki/VISION.md`,
 when the `wiki` module is on — and the design material its root `CLAUDE.md` points to.
 Read nothing else the project has not pointed you to.
 

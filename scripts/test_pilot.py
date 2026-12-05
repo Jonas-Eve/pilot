@@ -980,6 +980,7 @@ class ConfigAndModuleTests(unittest.TestCase):
         self.assertEqual(cli("config", "set", "commands.test", "make test")[0], 0)
         self.assertEqual(cli("config", "get", "commands.test")[1]["value"], "make test")
         self.assertEqual(cli("config", "set", "bogus", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "threshold", "5")[0], 1)  # the split of tickets is gone with its key
 
     def test_a_module_that_needs_another_is_refused_unless_asked(self):
         code, out = cli("module", "enable", "design")

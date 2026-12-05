@@ -17,7 +17,7 @@ The frontmatter is flat: `id`, `title`, `status` (not on the vision), plus `user
 
 **Statuses.** Feature and user flow: `specified` (validated at the need gate: an entry reaches `main` only after it), `in_build`, `verified` (the Recette passed), `deprecated`. Persona: `active`, `deprecated`. The vision is one global file with no status: it is edited, never retired. There is no draft on `main`: a work in progress is the need run's state. Nothing is ever deleted: a retired entry is `deprecated`. Only the script writes a status (`python3 .pilot/pilot.py wiki set <id> --status …`).
 
-**Reading.** `wiki index [--type feat|uf|persona|vision]` (one line per entry), `wiki search "<words>"`, `wiki show <id>`, `wiki next-id <feat|uf|persona>` (a number is never reused), `wiki lint` (formats, ids, links). A `draft` or `specified` entry is a promise, not behavior.
+**Reading.** `wiki index [--type feat|uf|persona|vision]` (one line per entry), `wiki search "<words>"`, `wiki show <id>`, `wiki next-id <feat|uf|persona>` (a number is never reused), `wiki lint` (formats, ids, links). A `specified` or `in_build` entry is a promise, not behavior.
 
 **Who changes what.** Every change of the wiki goes through the need workflow (`/pilot-need`), which ends with one docs PR opened and merged by script after its gate; nothing is committed to `main` directly. A change of the vision is a diff shown at that gate, in the words the human confirmed. Never any credential or secret in an entry.
 

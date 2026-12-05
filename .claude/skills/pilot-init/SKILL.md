@@ -32,14 +32,14 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 }
 ```
 
-`commands`, `threshold`, `gate`, `language`, `projectName` and `dashboardUrl` are written with
+`commands`, `gate`, `language`, `projectName` and `dashboardUrl` are written with
 `python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl` only.
 
 ## Steps
 
 1. **Prior run.** If `.pilot/state.json` exists with `pilotInitialized: true`, stop and report:
    PILOT is already initialized ("<projectName>", <pilotInitializedAt>); `/pilot-update` picks up
-   PILOT's own changes; the vision is the wiki's `Vision` entry. Write nothing.
+   PILOT's own changes; the vision is `wiki/VISION.md`. Write nothing.
 
 2. **Inputs.** Project name and functional vision (2-5 sentences) from the arguments, else ask.
    **Modules** (`.pilot/pilot-process.md` §7): `wiki`, `architecture`, `dashboard`, `design` and `proto`
@@ -47,8 +47,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
-   `version` — ask once for those it has, leave the others unset. Optionally the read-size `threshold`
-   above which a ticket is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   `version` — ask once for those it has, leave the others unset. Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.
@@ -74,7 +73,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    show what would be added and ask. A one-time scaffold: the project's own afterwards, `/pilot-update` never
    touches it.
 
-8. **State.** Write `.pilot/state.json` (schema above; set the commands and threshold with `config set`).
+8. **State.** Write `.pilot/state.json` (schema above; set the commands with `config set`).
 
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
    (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
