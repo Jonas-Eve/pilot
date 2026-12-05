@@ -10,7 +10,7 @@
   pilot.py check   <id> [--arg K=V] [--run N]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run N]         # validates a judge's answers; --run records the outcome on the run
   pilot.py set     <issue> [--status S] [--assign-me|--unassign] [--add L]... [--remove L]... [--close] [--pr N]
-  pilot.py ticket  create|scope|close-forming|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the two human closings, `merged` by hand
+  pilot.py ticket  create|scope|drop|merged # ticket creation (--scope/--globs), scope of an existing ticket, the human dropping, `merged` by hand
   pilot.py reconcile                                    # mark `merged` the tickets whose PR was merged by hand
   pilot.py derive  <issue>                              # a split story's status from its tasks, an epic's from its stories
   pilot.py pr      open [--run N]|ci|merge              # a PR, its CI verdict, the merge once green (which marks its ticket `merged`)
@@ -81,11 +81,11 @@ import pilot_checks  # noqa: E402  (the code checks and the formats, shipped nex
 
 # The model (assets/docs/pilot-process.md §2): levels, statuses per level, flags, and what no workflow does by itself.
 LEVELS = ("epic", "story", "task")
-STATUSES = ("forming", "to-plan", "planning", "planned", "ready", "building", "reviewing", "merged", "done", "wont-do")
-LEVEL_STATUSES = {"epic": ("forming", "to-plan", "planning", "planned", "done", "wont-do"), "story": STATUSES,
+STATUSES = ("to-plan", "planning", "planned", "ready", "building", "reviewing", "merged", "done", "wont-do")
+LEVEL_STATUSES = {"epic": ("to-plan", "planning", "planned", "done", "wont-do"), "story": STATUSES,
                   "task": ("ready", "building", "reviewing", "merged", "done")}
-# Transitions no workflow makes: a human closing a forming ticket or dropping one, or the script deriving a parent from its children.
-EXTERNAL = (("status:forming", "status:to-plan"), ("status:forming", "status:wont-do"), ("status:to-plan", "status:wont-do"),
+# Transitions no workflow makes: a human dropping a ticket, or the script deriving a parent from its children.
+EXTERNAL = (("status:to-plan", "status:wont-do"),
             ("status:planned", "status:building"), ("status:planned", "status:done"), ("status:building", "status:merged"))
 SINKS = ("status:done", "status:wont-do")  # statuses nothing consumes
 PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md
@@ -371,7 +371,7 @@ CONDITIONS = pilot_checks.CONDITIONS  # condition id -> function(Ctx) -> problem
 
 
 # What a v5 label becomes (`labels migrate`); a label with no entry has no equivalent and is reported.
-STATUS_MIGRATION = {"draft": "forming", "backlog": "to-plan", "in-spec": "planning", "dev-ready": "ready", "in-dev": "building",
+STATUS_MIGRATION = {"draft": "to-plan", "forming": "to-plan", "backlog": "to-plan", "in-spec": "planning", "dev-ready": "ready", "in-dev": "building",
                     "review-ready": "reviewing", "in-review": "reviewing", "changes-requested": "reviewing", "approved": "reviewing",
                     "split": "planned", "qa": "merged", "in-qa": "merged", "done": "done", "wont-do": "wont-do"}
 TYPE_MIGRATION = {"type:bug": ("type:tech", "fix"), "type:e2e": ("type:tech", None)}
@@ -387,7 +387,6 @@ LABELS = {
     "priority:P0": ("B60205", "PILOT: highest priority"),
     "priority:P1": ("D93F0B", "PILOT: medium priority"),
     "priority:P2": ("FBCA04", "PILOT: lowest priority"),
-    "status:forming": ("C5DEF5", "PILOT: still takes entries until a human closes it"),
     "status:to-plan": ("BFD4F2", "PILOT: ready for the plan workflow"),
     "status:planning": ("C5DEF5", "PILOT: the plan workflow has claimed it"),
     "status:planned": ("D4C5F9", "PILOT: split into tasks; follows them"),
@@ -447,7 +446,7 @@ WIKI_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 WIKI_IN_DEV = ("status:building",)
 WIKI_IN_REVIEW = ("status:reviewing",)
 WIKI_IN_QA = ("status:merged",)  # merged, waiting for the Recette
-WIKI_PRE_DEV = ("status:forming", "status:to-plan", "status:planning", "status:planned", "status:ready")
+WIKI_PRE_DEV = ("status:to-plan", "status:planning", "status:planned", "status:ready")
 
 
 class GhError(Exception):
@@ -2182,17 +2181,15 @@ class Machine:
             out["parent"] = self.derive(issue["parent"])
         return out
 
-    def ticket_close_forming(self, number, drop=False):
+    def ticket_drop(self, number):
         raw = self.gh.get_issue(number)
         if raw is None:
             raise Refused({"ok": False, "reason": "not-found", "issue": number})
         issue = normalize(raw)
         status = status_of(issue["labels"])
-        allowed = ("status:forming", "status:to-plan") if drop else ("status:forming",)
-        if status not in allowed:
-            raise Refused({"ok": False, "reason": "wrong-status", "issue": number, "status": status, "expected": list(allowed)})
-        new = "wont-do" if drop else "to-plan"
-        return self.set(number, new, None, (), (), close=drop)
+        if status != "status:to-plan":
+            raise Refused({"ok": False, "reason": "wrong-status", "issue": number, "status": status, "expected": ["status:to-plan"]})
+        return self.set(number, "wont-do", None, (), (), close=True)
 
     def derive(self, number):
         """The status of a split story (from its tasks) or of an epic (from its stories), written when it changed."""
@@ -3709,7 +3706,7 @@ def build_parser():
     w.add_argument("issue", type=int)
     w.add_argument("--scope", default="")
     w.add_argument("--globs", default="")
-    for name in ("close-forming", "drop", "merged"):
+    for name in ("drop", "merged"):
         w = ts.add_parser(name, parents=[common])
         w.add_argument("issue", type=int)
     p = sub.add_parser("pr", help="open a PR, read its CI verdict, merge it once the CI is green")
@@ -4136,7 +4133,7 @@ def run(args, gh):
             return machine.ticket_scope(args.issue, split_csv(args.scope), split_csv(args.globs))
         if args.ticket_cmd == "merged":
             return machine.ticket_merged(args.issue)
-        return machine.ticket_close_forming(args.issue, drop=args.ticket_cmd == "drop")
+        return machine.ticket_drop(args.issue)
     if args.cmd == "derive":
         return machine.derive(args.issue)
     if args.cmd == "reconcile":

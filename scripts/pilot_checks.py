@@ -111,6 +111,8 @@ def check_type(kind, value, doc, ctx):
         return None if DATE_RE.match(value) else "not-a-date"
     if kind.startswith("enum:"):
         return None if value in kind[5:].split(",") else "not-in-enum"
+    if kind.startswith("re:"):
+        return None if re.fullmatch(kind[3:], value.strip()) else "bad-format"
     if kind.startswith("ref:"):
         ids = {x["id"] for x in doc["sections"].get(kind[4:], [])}
         return None if all(v.strip() in ids for v in value.split(",")) else "unknown-ref"
@@ -575,42 +577,70 @@ def uncited_need_problems(doc):
     return [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
 
 
+WIKI_KINDS = (("VISION", "vision", "wiki/VISION.md"), ("FEAT", "feat", "wiki/feat"), ("UF", "uf", "wiki/uf"), ("PERSONA", "persona", "wiki/persona"))
+
+
+def wiki_kind(rel):
+    """(type prefix, format id) of a wiki entry from its file name, or None."""
+    name = os.path.basename(rel)
+    if name == "VISION.md":
+        return "VISION", "vision"
+    m = re.match(r"^(FEAT|UF|PERSONA)-\d+(?:-[a-z0-9-]+)?\.md$", name)
+    return (m.group(1), m.group(1).lower()) if m else None
+
+
+def wiki_ids(root, skip=()):
+    """{id: path} of the vision, features, user flows and personas under `root`/wiki, `skip` paths left out."""
+    found = {}
+    for prefix, _fmt, where in WIKI_KINDS:
+        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
+        for path in paths:
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if os.path.exists(path) and rel not in skip and wiki_kind(rel):
+                found.setdefault(front_value(read_doc(path)["front"], "id") or "", rel)
+    return found
+
+
 @check("need.check")
 def need_check(ctx):
-    """--arg entry=<path> [--arg parcours=a,b] [--arg previous_ref=origin/main]"""
-    doc = ctx.doc("entry")
-    if ctx.no_vocabulary():
-        return ctx.no_vocabulary()
-    problems = validate_markdown("need-entry", doc, ctx)
-    previous = ctx.previous("entry", ctx.args.get("previous_ref", "origin/main"))
-    problems += journal_problems(doc, previous)
-    problems += journal_restates(doc, previous, discarded=True)
-    criteria = doc["sections"].get("Criteria", [])
-    problems += uncited_need_problems(doc)
-    flows = {c["fields"].get("flow") for c in criteria}
-    problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p not in flows]
-    return problems
-
-
-@check("need.check-2", gh=True)
-def need_group_check(ctx):
-    """--arg proposal=<json: story (number|"new"), epic (number|"new"|null), entries [ids], explanation>"""
-    prop, problems = jsonarg(ctx, "proposal"), []
-    if not str(prop.get("explanation") or "").strip():
-        problems.append(problem("explanation-missing"))
-    entries = prop.get("entries") or []
-    if not entries or len(entries) != len(set(entries)):
-        problems.append(problem("entries-not-unique-or-empty"))
-    for key, level in (("story", "level:story"), ("epic", "level:epic")):
-        value = prop.get(key)
-        if value in (None, "new"):
+    """--arg entries=<csv of wiki paths: the entries the run writes>"""
+    paths, problems, docs = csv(ctx, "entries"), [], {}
+    for rel in paths:
+        kind = wiki_kind(rel)
+        if not kind:
+            problems.append(problem("not-a-wiki-entry", entry=rel))
             continue
-        raw = ctx.ticket(value)
-        labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
-        if raw is None or level not in labels:
-            problems.append(problem(f"{key}-not-found", ticket=value))
-        elif key == "story" and "status:forming" not in labels:
-            problems.append(problem("story-not-forming", ticket=value))
+        try:
+            docs[rel] = read_doc(os.path.join(ctx.root, rel))
+        except OSError:
+            problems.append(problem("entry-not-found", entry=rel))
+            continue
+        problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], docs[rel], ctx)]
+        ident = front_value(docs[rel]["front"], "id") or ""
+        if kind[0] != "VISION" and not os.path.basename(rel).startswith(f"{ident}-") and os.path.basename(rel) != f"{ident}.md":
+            problems.append(problem("id-not-in-file-name", entry=rel, id=ident))
+        if front_value(docs[rel]["front"], "status") != "draft":
+            problems.append(problem("status-not-draft", entry=rel))
+        if kind[0] == "VISION":
+            have = {x["id"] for x in docs[rel]["sections"].get("Intent", [])}
+            problems += [problem("vision-lacks", entry=rel, id=i) for i in ("problem", "value") if i not in have]
+    others = wiki_ids(ctx.root, skip=set(paths))
+    ids = {}
+    for rel, doc in docs.items():
+        ident = front_value(doc["front"], "id") or ""
+        if ident in others or ident in ids:
+            problems.append(problem("duplicate-entry-id", entry=rel, id=ident, other=others.get(ident) or ids[ident]))
+        ids[ident] = rel
+    known = set(others) | set(ids)
+    for rel, doc in docs.items():
+        kind = wiki_kind(rel)
+        if kind and kind[0] == "FEAT":
+            flow = front_value(doc["front"], "userflow")
+            if flow not in (None, "", "null") and flow not in known:
+                problems.append(problem("userflow-not-found", entry=rel, userflow=flow))
+        if kind and kind[0] == "UF":
+            raw = front_value(doc["front"], "personas") or ""
+            problems += [problem("persona-not-found", entry=rel, persona=x) for x in re.findall(r"PERSONA-\d+", raw) if x not in known]
     return problems
 
 

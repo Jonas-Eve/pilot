@@ -1,6 +1,6 @@
 {
  "version": 1,
- "doc": "The formats PILOT's checks validate. A markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
+ "doc": "The formats PILOT's checks validate. A markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), re:<regex> (the whole value matches it; a regex never ends with `?`), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
  "ambiguous": [
   "rapidement",
   "facilement",
@@ -203,17 +203,28 @@
    }
   },
   "persona": {
-   "where": "wiki/persona/<id>.md, type Persona",
+   "where": "wiki/persona/PERSONA-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:PERSONA-\\d{3,}",
+    "title": "text",
+    "status": "enum:active,draft,deprecated"
+   },
    "sections": {
-    "Usage": {
+    "Profile": {
      "required": true,
-     "id": "U\\d+",
+     "id": "role|constraints|frictions",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Test angle": {
+     "required": false,
+     "id": "Q\\d+",
      "fields": {
       "text": "text"
      }
     }
-   },
-   "frontmatter": {}
+   }
   },
   "user-flow": {
    "where": "wiki/user-flow/<id>.md, type UserFlow",
@@ -531,6 +542,113 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "vision": {
+   "where": "wiki/VISION.md",
+   "frontmatter": {
+    "id": "re:VISION",
+    "title": "text",
+    "status": "enum:draft,active,deprecated"
+   },
+   "sections": {
+    "Intent": {
+     "required": true,
+     "id": "problem|value|non-goal",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Principles": {
+     "required": false,
+     "id": "G\\d+",
+     "fields": {
+      "text": "text"
+     }
+    }
+   }
+  },
+  "uf": {
+   "where": "wiki/uf/UF-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:UF-\\d{3,}",
+    "title": "text",
+    "status": "enum:draft,specified,in_build,verified,deprecated",
+    "personas": "list:re:PERSONA-\\d{3,}?"
+   },
+   "sections": {
+    "Frame": {
+     "required": true,
+     "id": "entry|success",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Steps": {
+     "required": true,
+     "id": "P\\d+",
+     "fields": {
+      "step": "text",
+      "result": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
+     }
+    }
+   }
+  },
+  "feat": {
+   "where": "wiki/feat/FEAT-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:FEAT-\\d{3,}",
+    "title": "text",
+    "status": "enum:draft,specified,in_build,verified,deprecated",
+    "userflow": "re:UF-\\d{3,}|null"
+   },
+   "sections": {
+    "Goal": {
+     "required": true,
+     "id": "G\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Out of scope": {
+     "required": false,
+     "id": "N\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Criteria": {
+     "required": true,
+     "id": "AC\\d+",
+     "fields": {
+      "when": "text",
+      "then": "text",
+      "by": "enum:e2e,test,human,judgment?"
+     }
+    },
+    "Rules": {
+     "required": false,
+     "id": "R\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
      }
     }
    }

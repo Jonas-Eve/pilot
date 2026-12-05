@@ -29,7 +29,7 @@ Propose `scope:` as terms of the project's vocabulary only (`wiki/vocabulary.md`
 
 ## Need workflow only
 
-State on a last line: `proposal: new entry` or `proposal: modifies <entry id>`, with the reason in one clause. When several entries fit, name the one you recommend and the other.
+No scope line. End with the proposal, one line per entry: `create FEAT | UF | PERSONA: <title>` or `modify <entry id>: <what changes>`, plus `vision: <the principle or intent to add>` when the need teaches the vision something. Say why each fits, in one clause. A feature that belongs to a user flow names it (existing or to create); a persona is proposed only when it changes how the feature is written or tested.
 
 ## Challenge
 

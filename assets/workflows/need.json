@@ -16,17 +16,13 @@
    ],
    [
     "QUESTION",
-    "If reframing: the question card, with its costed options, and the entry at status to reframe"
-   ],
-   [
-    "TEXT",
-    "If it starts from a candidate user flow request: its source, the flow and the step"
+    "If reframing: the question card, with its costed options, and the entries to reframe"
    ]
   ],
   "start_out": [
    [
     "TEXT",
-    "The request text as the human wrote it, or, for a prototype, a sent-back entry, a flow's candidate request or an uncovered report, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+    "The request text as the human wrote it, or, for a prototype, a sent-back entry or an uncovered report, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
    ],
    [
     "TEXT",
@@ -41,25 +37,21 @@
    ],
    [
     "WIKI GLOBAL",
-    "Vision, functional guidelines and vocabulary"
+    "The vision"
    ],
    [
     "WIKI",
-    "Need entries and flows, implemented or recetted, whose scope overlaps the need's, with their log. Selected by script, index first"
+    "The user flows, features and personas the need may touch: the index first, then the entries it names. Selected by script"
    ]
   ],
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, contradiction, impact on an existing flow, option already discarded in a log, gap with the vision, principles or vocabulary (flagged, never blocking), hole"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+    "Delta: duplicate, contradiction, impact on an existing feature or user flow, gap with the vision, hole. Empty if nothing to report"
    ],
    [
     "REPORT",
-    "Proposal: new need entry, or modification of an existing entry, with which"
+    "Proposal: each entry to create (FEAT, UF, PERSONA) or to modify (with its id), and the change to the vision if any"
    ]
   ],
   "challenge_out": [
@@ -73,7 +65,7 @@
    ],
    [
     "REPORT",
-    "The auditor's answer, read-only, quoting the entry concerned. It modifies no document: only a revised intent has an effect"
+    "The auditor's answer, read-only, quoting the entry concerned. It modifies no document: only a revised need has an effect"
    ]
   ],
   "write_task": "write-need",
@@ -85,11 +77,7 @@
    ],
    [
     "REPORT",
-    "Delta"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope"
+    "Delta and proposal"
    ],
    [
     "PROTO",
@@ -103,19 +91,11 @@
   "write_out": [
    [
     "WIKI",
-    "Proposed entry (new, or modification of an existing entry), status framing: intent, non-goals, scope, and its source if the request comes from a candidate request (which then moves to \"launched\")"
-   ],
-   [
-    "CRITERIA",
-    "\"When X, I see Y\", each with its by"
-   ],
-   [
-    "LOG",
-    "If the entry already exists: a new line added, with the decision, discarded alternatives and reason"
+    "Every entry of the proposal, written in its format: features (`FEAT`), user flow (`UF`), persona (`PERSONA`), and the vision's change, all at status `draft`"
    ],
    [
     "TEXT",
-    "Hypotheses made: each point where it chose a default value (a wording, a criterion, a scope), with the question it would have asked and its default value. It continues with that value"
+    "Assumptions made: each point where it chose a default value, with the question it would have asked and its default. It continues with that value"
    ],
    [
     "QUESTION",
@@ -130,37 +110,25 @@
    ],
    [
     "WIKI",
-    "Proposed entry"
+    "Proposed entries"
    ]
   ],
   "check_in": [
    [
     "WIKI",
-    "Proposed entry"
-   ],
-   [
-    "CRITERIA",
-    "Criteria"
-   ],
-   [
-    "LOG",
-    "The entry's log, before and after"
+    "Proposed entries"
    ]
   ],
   "check_out": [
    [
     "REPORT",
-    "Schema, cited source exists, scope from the vocabulary, when / then / by, ambiguous words, each criterion tied to a sentence of the need and each sentence of the need carried by a criterion, each proto parcours covered"
-   ],
-   [
-    "REPORT",
-    "Log: previous lines unchanged, a new line if an existing entry is modified, full format (date, originating need, decision, discarded alternative, reason; the reason and the discarded alternative are not restatements of the decision)"
+    "Format of each entry, ids unique and in the file name, status `draft`, ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is there a criterion whose `when` or `then` asserts something (a condition, a value, a result) that its cited `source` Need sentence does not state?",
+    "q": "Is there a criterion whose `when` or `then` asserts something (a condition, a value, a result) that neither the need nor the request states?",
     "fail_on": "yes"
    },
    {
@@ -168,7 +136,7 @@
     "fail_on": "yes"
    },
    {
-    "q": "Is there a pair of criteria of this entry that cannot both hold?",
+    "q": "Is there a pair of criteria, in the proposed entries or between one and an existing entry, that cannot both hold?",
     "fail_on": "yes"
    }
   ],
@@ -179,40 +147,32 @@
    ],
    [
     "WIKI",
-    "Proposed entry"
+    "Proposed entries"
+   ],
+   [
+    "WIKI",
+    "Existing features whose goal overlaps a proposed one. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a criterion saying more than its cited need sentence? a criterion whose `then` names nothing shown to the user? two criteria that cannot both hold?"
+    "Yes or no, with a quote: a criterion saying more than the need? a criterion whose `then` names nothing shown to the user? two criteria that cannot both hold?"
    ]
   ],
-  "gate_title": "Gate · Criteria",
+  "gate_title": "Gate · Entries",
   "gate_in": [
    [
     "WIKI",
-    "Proposed entry"
-   ],
-   [
-    "CRITERIA",
-    "Coverage view, `pilot.py wiki coverage <entry> --previous-ref origin/main`: each sentence of the need with the criteria citing it, and what changed since main"
+    "Proposed entries, each marked new or modified, with the diff of a modified one"
    ],
    [
     "TEXT",
-    "The request text, `data.request` of the run (`run show`), shown beside the coverage view"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope"
-   ],
-   [
-    "LOG",
-    "New log line, if any"
+    "The request text, `data.request` of the run (`run show`), shown beside the entries"
    ],
    [
     "TEXT",
-    "Hypotheses made by the writer, with their default value"
+    "Assumptions made by the writer, with their default value"
    ],
    [
     "REPORT",
@@ -222,11 +182,11 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Entry at status ready, scope, log, \"new entry or modification\" choice validated"
+    "Entries validated: they pass from `draft` to `specified`, one PR"
    ],
    [
     "TEXT",
-    "Or back to the writer if wording or a hypothesis must be corrected, or to the request if the substance of the need"
+    "Or back to the writer if a wording or an assumption must be corrected, or to the request if the substance of the need"
    ]
   ],
   "reject": [
@@ -263,106 +223,9 @@
    "after": "write"
   },
   {
-   "id": "group",
-   "kind": "agent",
-   "title": "Grouping",
-   "actor": "AI",
-   "agents": [
-    {
-     "persona": "pm"
-    }
-   ],
-   "task": "group-entries",
-   "in": [
-    [
-     "WIKI",
-     "Validated entry, at status ready"
-    ],
-    [
-     "WIKI",
-     "Other ready entries whose scope overlaps its own"
-    ],
-    [
-     "TICKET",
-     "Stories in forming, with their epic, whose scope overlaps the entry's"
-    ]
-   ],
-   "out": [
-    [
-     "TICKET",
-     "Proposal: join story S-n in forming, or create a new story (default choice). If the request is broad: place it in an epic, existing or to create, otherwise no epic"
-    ],
-    [
-     "TEXT",
-     "Short explanation: why these entries go together, in three sentences at most"
-    ]
-   ],
-   "after": "gate"
-  },
-  {
-   "id": "check-2",
-   "kind": "check",
-   "title": "Code checks",
-   "actor": "Script",
-   "check": "need.check-2",
-   "in": [
-    [
-     "TICKET",
-     "Grouping proposal"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Cited story exists and is in forming, cited epic exists, each entry in exactly one story, an explanation present"
-    ]
-   ],
-   "on_fail": {
-    "to": "group",
-    "max": 2,
-    "then": "gate"
-   }
-  },
-  {
-   "id": "gate-2",
-   "kind": "human-gate",
-   "title": "Gate · Grouping",
-   "actor": "Human F",
-   "in": [
-    [
-     "TICKET",
-     "Grouping proposal"
-    ],
-    [
-     "TEXT",
-     "Short explanation"
-    ],
-    [
-     "REPORT",
-     "Code checks, green"
-    ]
-   ],
-   "out": [
-    [
-     "VALIDATION",
-     "Grouping validated: story, and epic if any"
-    ],
-    [
-     "TEXT",
-     "Or correction: another story, a split, an epic. Back to the grouping AI with this correction"
-    ]
-   ],
-   "on_reject": [
-    {
-     "label": "execution",
-     "to": "group"
-    }
-   ]
-  },
-  {
    "id": "end",
    "kind": "end",
-   "title": "Need ready",
+   "title": "Entries specified",
    "in": [
     [
      "VALIDATION",
@@ -372,47 +235,35 @@
    "out": [
     [
      "WIKI",
-     "Entry ready, criteria and scope validated"
+     "Vision, user flows, features and personas created or changed, at status `specified`, merged by one docs PR"
     ],
     [
      "TICKET",
-     "Story: created for this entry, or entry added to a story in forming. A single-entry story is ready to design right away. A multi-entry story stays \"forming\" until human F closes it. Epic: created or joined if the request is broad. Statuses are derived by script, except closing"
+     "One story at `to-plan`, created by script, that points to the features created or changed (the plan reads them). No epic, no grouping gate"
     ]
-   ]
+   ],
+   "after": "gate"
   }
  ],
- "contract": {
-  "consumes": [
-   "forming"
-  ],
-  "produces": [
-   "forming",
-   "to-plan"
-  ]
- },
  "doc": {
   "contract": [
    [
     "Triggered by",
-    "A raw request (with an accepted proto if any), an entry to reframe sent back by Plan, Build or the Recette, a candidate request from a user flow, a report qualified \"uncovered behavior\", or the catch-up of a provisional express criterion."
+    "A raw request (with an accepted proto if any), an entry to reframe sent back by Plan, Build or the Recette, or a report qualified \"uncovered behavior\"."
    ],
    [
     "Produces",
-    "A need entry at status ready, with validated criteria and scope, attached to a story, itself possibly in an epic, after two validations: the criteria, then the grouping."
+    "The wiki entries the request creates or changes (features, user flow, persona, vision) at status `specified`, merged by one docs PR after one validation, and one story at `to-plan` pointing to its features."
    ],
    [
     "Human",
-    "Human F, at two gates: the criteria, then the grouping. No human T."
+    "Human F, at one gate. No human T."
    ]
   ],
   "notes": [
    [
     "When the challenge opens",
     "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
-   ],
-   [
-    "Decision log",
-    "Section of the entry, append-only: each modification of an existing entry adds a line with the decision, discarded alternatives and reason. The auditor reads it to spot a request that revives an already-discarded option. Adopted for now, to revise with use."
    ],
    [
     "What blocks the writer",
@@ -423,31 +274,25 @@
     "Without a block, the writer continues and the checks chain. The human is asked before the gate only if a point blocks the writer. At the gate, they can send everything back to the writer. No maximum number of rounds."
    ],
    [
-    "New entry or modification",
-    "A need that touches an already-described feature modifies its entry, with a log line. Otherwise it creates one. The auditor proposes it in its delta and the human confirms at the gate. A feature is never removed: it evolves, through a regular need."
+    "Create or modify",
+    "The audit proposes which entries to create and which to modify; the human confirms at the gate. A feature is never removed: it evolves through a regular need, or becomes `deprecated`."
    ],
    [
-    "Closing a story or an epic",
-    "While a multi-entry story is forming, it accepts more entries. Human F closes it by an explicit action, and it becomes \"ready to design\". A single-entry story is so by default. An epic closes the same way, once its stories are formed."
-   ],
-   [
-    "Epic, story, task: GitHub issues",
-    "A story is a thin issue pointing to its wiki entries, without copying their text. It groups one or more entries that make sense together and are built together. An epic is the parent issue of several stories. Tasks, sub-issues of a story, come from Plan."
-   ],
-   [
-    "Two gates, two questions",
-    "The first validates the substance: what the feature must do, with its criteria. The second validates the grouping, on already-validated entries, with a short explanation. A grouping can be corrected while the story is forming: so there is no validator or judge, only code checks."
-   ],
-   [
-    "Functional split here, technical elsewhere",
-    "Need groups entries into stories and stories into an epic, by functional meaning. Splitting a story into tasks depends on the code: that is the role of Plan."
+    "One gate, one set",
+    "The writer produces every entry of the proposal at once. There is no grouping phase: the audit sees what exists, the checks verify the links between the entries, the gate validates the set."
    ],
    [
     "Criteria are the tests",
     "Human F validates observable sentences. The Build workflow turns them into tests that fail before any code."
    ]
   ],
-  "lede": "A request becomes a wiki entry with observable criteria, validated by human F. These criteria will become the tests.",
+  "lede": "A request becomes the wiki entries it creates or changes (features, user flows, personas, the vision), validated at one gate by human F.",
   "eyebrow": "Run · functional need"
+ },
+ "contract": {
+  "consumes": [],
+  "produces": [
+   "to-plan"
+  ]
  }
 }

@@ -1,28 +1,23 @@
-# PILOT task — Write a need entry
+# PILOT task — Write the entries of a need
 
 Injected by the `write` step of the need workflow into the `pilot-pm` persona's `Agent` call (the lead, after the audit).
 
-You receive the need, the audit's delta, the proposed scope, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's
-returns. Write or modify one entry in the `need-entry` format.
+You receive the need, the audit's delta and proposal, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write every entry of the proposal, each in its format (`.pilot/formats.json`: `feat`, `uf`, `persona`, `vision`), all at status `draft`.
 
 Do:
-- Write the Need as short sentences S1, S2… in the user's words: who, what, why. One idea per sentence; no solution, no screen, no technology.
-- Write the criteria C1, C2…: `when` is an action the user takes, `then` is what the user sees or obtains, `by` is who verifies it (`e2e`, `test`, `human`,
-  `judgment`), `source` is the sentence it comes from. Every sentence has at least one criterion; every criterion cites its sentence.
-- Make each `then` observable and decidable: a number, a visible text, a state. No word from the format's `ambiguous` list.
-- Set `flow` on a criterion only when it is a step of a user flow you were given.
-- Set `pilot.scope` with terms of the vocabulary only, from the proposed scope; change it only to correct it, and say why in an `ASSUMPTION:`.
-- Start from the delta: the entry or criterion it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave
-  alone), never silently.
-- With a prototype: criteria describe what the human accepted in it; anything the prototype does not show is not a criterion.
-- On a modified entry, add one Journal line J<n> (today's date, origin, the decision, the alternatives discarded, the reason); the reason and each discarded alternative (separated by `;`) add words the decision does not contain. Never edit or delete an
-  existing line, nor a criterion's id; a criterion that no longer holds is replaced by a new id and the Journal says so.
-- A criterion that came from a candidate request of a user flow keeps that flow in `flow`.
+- **Files.** `wiki/feat/FEAT-<nnn>-<keywords>.md`, `wiki/uf/UF-<nnn>-<keywords>.md`, `wiki/persona/PERSONA-<nnn>-<keywords>.md`, `wiki/VISION.md`. A new `nnn` is the next free number of its type (`pilot.py wiki next-id <TYPE>`); the `id` in the frontmatter equals the file name's prefix and never changes.
+- **Feature.** Goal G1…: the result the user gets, in their words, one idea each; no solution, no screen, no technology. Out of scope N…, only to remove an ambiguity. Criteria AC1…: `when` is an action the user takes, `then` what the user sees or obtains: a number, a visible text, a state; no word from the format's `ambiguous` list. `by` (`e2e`, `test`, `human`, `judgment`) only when a criterion needs more than a test; without it, the build tests it. Rules R… and edge cases L… belong to this feature only; what several features share goes in the vision's Principles.
+- **User flow.** `entry` and `success`, the steps P1… each with its result, the flow's edge cases L…. `personas` only when a persona changes how the flow is played. `userflow` of a feature is the flow's id, or `null`; a flow never lists its features.
+- **Persona.** Profile (`role`, `constraints`, `frictions`) and, when useful, the test angle Q….
+- **Vision.** Change it only where the proposal says, with the human's words: `problem`, `value`, `non-goal`, a principle G…. Never rewrite a line the proposal does not name.
+- **A modified entry.** Same file, same id, same ids of lines. A criterion that no longer holds is replaced by a new id, never renumbered; the PR's diff is the history.
+- Start from the delta: the entry it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
+- With a prototype: criteria describe what the human accepted in it; anything it does not show is not a criterion.
 - A criterion you cannot make verifiable without a choice of the human's goes to `QUESTION:`; a choice of wording, grain or order goes to `ASSUMPTION:`.
-- On a later turn, apply the human's answer or the gate's return to the same entry and change nothing else.
+- On a later turn, apply the human's answer or the gate's return to the same entries and change nothing else.
 
 Never:
-- Write a technical decision, a ticket, a split into stories or an estimate: that is not this duty.
+- Write a technical decision, a ticket, a split or an estimate: that is not this duty.
 - Invent a fact about the existing product: cite the entry id you rely on, or say you did not check.
 - Reopen what the human already answered.
-- Leave a criterion without `by`, or put `by: judgment` on one a test or the human could check.
+- Set a status other than `draft`: the gate and the script move it.
