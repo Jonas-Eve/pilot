@@ -3,7 +3,7 @@
 Not copied into projects: it runs from the clone, so it needs nothing the project's frozen `/pilot-update` has. It plans first, then applies
 (`--dry-run` stops after the plan): the PILOT-owned files, the obsolete ones, `.pilot/state.json`, the `PILOT:*` blocks of CLAUDE.md and
 README.md; then the wiki (version 12 entries that map cleanly are converted, the others moved to `wiki/legacy/`) and the architecture
-(version 12 files moved to `architecture/legacy/`), checked by their own lint. A file is overwritten or deleted only when it is byte-identical
+(version 12 ADRs become RFCs, guidelines ADRs, the rest moves to `architecture/legacy/`), checked by their own lint. A file is overwritten or deleted only when it is byte-identical
 to a version PILOT once shipped (the clone's git history says so); one the project edited is kept and reported. Idempotent. No GitHub call:
 version 13 has no issue and no label; the open tickets of version 12 are the human's to close.
 """
@@ -327,10 +327,68 @@ def convert_wiki(project):
     return plan
 
 
-def convert_architecture(project):
-    """The plan for `architecture/`: every version 12 file (`adr/NNNN-*.md`, `guidelines/`, `scopes.md`, `apps/`, the generated indexes) is moved to `architecture/legacy/`."""
-    return [{"action": "move", "from": f"architecture/{rel}", "to": f"architecture/{LEGACY}/{rel}"}
-            for rel, _doc in _content_files(project, "architecture", lambda rel: pilot_checks.arch_kind(rel) is not None)]
+def _list(value):
+    return [x.strip() for x in (value or "").strip().strip("[]").split(",") if x.strip()]
+
+
+def convert_architecture(project, wiki_plan=()):
+    """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers converted wiki entries becomes an RFC (Decisions -> Decision,
+    `covers` -> `targets`); one that covers none, and every guideline (`guidelines/`, `apps/<app>/guidelines/`) in force or superseded, becomes an ADR
+    (Source -> Context, Statements -> Rules, `pilot.scope` -> `applies_to`). A `proposed` or `provisional` entry, and every other file (overview, reference,
+    runbooks, scopes, indexes), is moved to `architecture/legacy/`: nothing there is a decision in force, or it has no structure a script can read."""
+    def v13(rel):
+        return pilot_checks.arch_kind(rel) is not None
+    files = _content_files(project, "architecture", v13)
+    taken = {kind: [int(m.group(1)) for i in pilot_checks.arch_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("RFC", "ADR")}
+    stem = lambda rel: os.path.splitext(os.path.basename(rel))[0]
+    target_of = {stem(i["from"]): i["id"] for i in wiki_plan if i["action"] == "convert"}
+    target_status = {i["id"]: (re.search(r"^status: (\w+)", i["text"], re.M) or [None, "specified"])[1] for i in wiki_plan if i["action"] == "convert"}
+    plan = []
+    for rel, doc in files:
+        parts = rel.split("/")
+        old = _scalar(doc, "pilot.status") or "accepted"
+        scope = _list(pilot_checks.front_value(doc["front"], "pilot.scope"))
+        if parts[0] == "apps" and len(parts) > 3 and parts[2] == "guidelines" and parts[1] not in scope:
+            scope.append(parts[1])
+        title = _scalar(doc, "title") or stem(rel)
+        sec = doc["sections"]
+        kind = None
+        if (parts[0] == "guidelines" and len(parts) == 2 or parts[0] == "apps" and len(parts) == 4 and parts[2] == "guidelines") and sec.get("Statements"):
+            kind = "ADR"
+        elif parts[0] == "adr" and len(parts) == 2 and sec.get("Decisions"):
+            refs = [x.split("#")[0] for r in sec["Decisions"] for x in _list(r["fields"].get("covers"))]
+            targets = sorted({target_of[x] for x in refs if x in target_of})
+            kind = "RFC" if targets else "ADR"
+        if not kind or old in ("proposed", "provisional"):
+            plan.append({"action": "move", "from": f"architecture/{rel}", "to": f"architecture/{LEGACY}/{rel}"})
+            continue
+        taken[kind].append(max(taken[kind], default=0) + 1)
+        ident = f"{kind}-{taken[kind][-1]:03d}"
+        why = lambda r: r["fields"].get("reason") or "kept from version 12"
+        if parts[0] == "adr" and kind == "RFC":
+            seen = [target_status[t] for t in targets]
+            status = "deprecated" if old == "superseded" else ("verified" if all(x == "verified" for x in seen) else "in_build" if any(x in ("verified", "in_build") for x in seen) else "specified")
+            body = ("## Decision\n" + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1))
+                    + f"\n\n## Components\n{_row('C1', text=f'migrated from version 12 ({rel}): the components were not recorded, see {LEGACY}/{rel}')}\n")
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {status}\ntargets: [{', '.join(targets)}]"
+            folder = "rfc"
+        elif parts[0] == "adr":  # a local ADR that covers no converted entry: a technical decision
+            ctx = [r["fields"].get("text", "") for r in sec.get("Why", []) if r["fields"].get("text")] or [f"migrated from version 12 ({rel})"]
+            body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n"
+                    + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1)) + "\n")
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
+            folder = "adr"
+        else:  # a guideline
+            ctx = [r["fields"].get("text", "") for r in sec.get("Source", []) if r["fields"].get("text")] or [f"migrated from version 12 ({rel})"]
+            body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n"
+                    + _row("D1", text=title, why=ctx[0]) + "\n\n## Rules\n"
+                    + "\n".join(_row(f"R{i}", text=r["fields"].get("says"), by=r["fields"].get("by") if r["fields"].get("by") in ("rule", "judgment") else "judgment")
+                                for i, r in enumerate(sec["Statements"], 1)) + "\n")
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
+            folder = "adr"
+        plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
+                     "archive": f"architecture/{LEGACY}/{rel}"})
+    return plan
 
 
 def apply_content(project, plan):
@@ -392,7 +450,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     blocks = plan_blocks(src, project, apply)
     modules = new_state.get("modules", {})
     wiki_plan = convert_wiki(project) if os.path.isdir(os.path.join(project, "wiki")) else []
-    arch_plan = convert_architecture(project) if os.path.isdir(os.path.join(project, "architecture")) else []
+    arch_plan = convert_architecture(project, wiki_plan) if os.path.isdir(os.path.join(project, "architecture")) else []
     if apply:
         apply_content(project, wiki_plan + arch_plan)
     steps = {"wiki": summary(wiki_plan), "architecture": summary(arch_plan)}
@@ -421,8 +479,12 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         todo.append(f"{len(moved)} wiki files version 13 does not read were moved to wiki/{LEGACY}/ (vocabulary, indexes, unknown types): `/pilot-need` rewrites what you still want from them")
     if wiki_plan and any(i["action"] == "convert" for i in wiki_plan):
         todo.append(f"{sum(1 for i in wiki_plan if i['action'] == 'convert')} wiki entries were converted (Behavior -> FEAT, UserFlow -> UF, Persona -> PERSONA): read them once, a persona's Usage became role / constraints / frictions in order")
-    if arch_plan:
-        todo.append(f"{len(arch_plan)} architecture files (ADRs, guidelines, scopes) were moved to architecture/{LEGACY}/: `/pilot-technical-frame` writes the overview, the ADRs (with their rules) and the runbooks from them")
+    if any(i["action"] == "convert" for i in arch_plan):
+        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'convert')} architecture entries were converted (local ADR -> RFC, or ADR when it covers no entry; guideline -> ADR with its Rules): read them once, "
+                    "an RFC's Components say they were not recorded, and a guideline's Decision is its title")
+    if any(i["action"] == "move" for i in arch_plan):
+        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (overview, reference, runbooks, scopes, proposed or provisional entries) were moved to architecture/{LEGACY}/: "
+                    "`/pilot-technical-frame` writes the overview, the runbooks and any ADR you still want from them")
     todo.append("version 12 tickets and labels are not migrated (version 13 has neither issues nor labels): close the open ones on GitHub, delete the labels (`gh label delete <name>`), "
                 "and run `/pilot-plan` on the features at `specified` that still need building")
     if old_major and old_major < 6 and (old_state.get("dashboardUrl") or modules.get("design")):

@@ -1007,7 +1007,10 @@ class BootstrapTests(unittest.TestCase):
         write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
         write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
         write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
-        write(os.path.join(root, "architecture/guidelines/g.md"), "## Statements\n- E1 | says: x\n")
+        write(os.path.join(root, "architecture/guidelines/g.md"), "---\ntitle: Layering\npilot:\n  scope: [api, web]\n---\n\n## Source\n- S1 | text: the team agreed\n\n## Statements\n- E1 | says: no db call in a view | by: rule\n- E2 | says: name things well\n")
+        write(os.path.join(root, "architecture/adr/0002-cache.md"), "---\ntitle: Cache\npilot:\n  status: accepted\n  scope: [api]\n---\n\n## Decisions\n- D1 | decision: cache in memory | covers: api#C1 | reason: speed\n")
+        write(os.path.join(root, "architecture/adr/0003-wip.md"), "---\npilot:\n  status: provisional\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
+        write(os.path.join(root, "architecture/runbooks/deploy.md"), "## How\nrun it\n")
         return root
 
     def boot(self, root, **kw):
@@ -1048,8 +1051,20 @@ class BootstrapTests(unittest.TestCase):
         persona = pathlib.Path(root, "wiki/persona/PERSONA-001-marie.md").read_text()
         self.assertIn("- role | text: uses a wheelchair", persona)
         self.assertIn("- frictions | text: hates detours; travels at rush hour", persona)
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines"])
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines", "runbooks"])
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/adr"))), ["ADR-001-cache.md", "ADR-002-layering.md"])
+        rfc = pathlib.Path(root, "architecture/rfc/RFC-001-0001-x.md").read_text()
+        self.assertIn("status: verified", rfc)  # its target is a verified feature
+        self.assertIn("targets: [FEAT-001]", rfc)
+        self.assertIn("- D1 | text: a | why: b", rfc)
+        layering = pathlib.Path(root, "architecture/adr/ADR-002-layering.md").read_text()
+        self.assertIn("applies_to: [api, web]", layering)
+        self.assertIn("- R1 | text: no db call in a view | by: rule", layering)
+        self.assertIn("- R2 | text: name things well | by: judgment", layering)
+        self.assertIn("applies_to: [api]", pathlib.Path(root, "architecture/adr/ADR-001-cache.md").read_text())  # covers no converted entry: an ADR
+        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/adr/0003-wip.md")))  # provisional: not a decision in force
         self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
         self.assertTrue(out["steps"]["arch_lint"]["ok"])
 
     def test_the_state_and_the_gitignore_follow_the_new_version(self):
@@ -1065,6 +1080,7 @@ class BootstrapTests(unittest.TestCase):
         self.boot(root)
         again = self.boot(root)
         self.assertEqual(again["steps"]["wiki"], {"converted": [], "moved": []})
+        self.assertEqual(again["steps"]["architecture"], {"converted": [], "moved": []})
         write(os.path.join(root, "wiki/search/other.md"), OLD_BEHAVIOR.replace("Filter by access", "Other"))
         out = self.boot(root)
         self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-002"])
