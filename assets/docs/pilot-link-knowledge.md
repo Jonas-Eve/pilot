@@ -6,6 +6,8 @@ Read by every agent a workflow step gives a knowledge bundle to, and by `pilot-w
 `python3 .pilot/pilot.py arch …` (`<b>` below). Their format and rules are `.pilot/pilot-link-wiki.md` and
 `.pilot/pilot-link-architecture.md`.
 
+**The wiki is small and flat**: read it with `wiki index [--type feat|uf|persona|vision]`, `wiki search "<words>"` and `wiki show <id>` (`.pilot/pilot-link-wiki.md`); the steps below are for `architecture/`.
+
 **Read through the commands, never through the files.** Do not list the folders, open files, or carry whole
 entries into a prompt: a bundle can be large and its size must not reach your context. Go from the general to the
 particular and stop as soon as you have what the task needs:

@@ -41,6 +41,7 @@ import concurrent.futures
 import contextlib
 import copy
 import datetime
+import glob
 import hashlib
 import json
 import math
@@ -3275,70 +3276,139 @@ class Bundle:
         return {"ok": True, "created": created, "removed": removed, "skipped": skipped, "indexes": changed}
 
 
-class Wiki(Bundle):
-    """The functional wiki: statuses proposed / specified / implemented, derived from tickets. A Vision or a Persona
-    carries no status."""
-    FOLDER_TYPES = {"persona": "Persona", "user-flow": "UserFlow"}
-    LEGACY_FORMATS = {"Behavior": "need-entry", "Persona": "persona", "UserFlow": "user-flow"}
+class Wiki:
+    """The functional wiki: the vision, user flows, features and personas, one markdown file each (formats `vision`, `uf`, `feat`, `persona`
+    of `formats.json`), the file name starting with the id. The frontmatter is flat (`id`, `title`, `status`, + `userflow` or `personas`);
+    this class is the only writer of `status` and `title`. A user flow's features and a persona's flows are derived from the links the
+    features and flows carry, never stored."""
 
-    def _removal_refusal(self, entry):
-        if entry["type"] == "Vision":
-            return ("vision-never-removed", "the vision is edited, never removed")
-        return None
+    FOLDERS = {"FEAT": "feat", "UF": "uf", "PERSONA": "persona"}
 
-    def _extra_citers(self, entry, entries):
-        """A flow names its personas on a `Personas:` line, not with links."""
-        if entry["type"] != "Persona":
-            return []
-        out = []
-        for e in entries:
-            if e["type"] == "UserFlow":
-                for line in e["rest"].splitlines():
-                    if line.strip().startswith("Personas:") and entry["id"] in [x.strip() for x in line.split(":", 1)[1].split(",")]:
-                        out.append(e["id"])
-        return out
+    def __init__(self, root=None):
+        self.root = root or WIKI_DIR
 
-    def coverage(self, ident, previous_ref=None):
-        """The gate's view of a need entry, from the entry alone: each Need sentence with the criteria citing it, the
-        sentences no criterion cites, the criteria citing no known sentence, and, with `previous_ref`, the criteria
-        added, removed or changed (when / then / by / source) versus the entry as that git ref has it. `ident`: an
-        entry id, or its path (with or without the bundle's folder)."""
-        entries = self.parse()
-        want = posixpath.normpath(ident)
-        found = [e for e in entries if e["id"] == want or e["path"] == want or posixpath.join(self.root, e["path"]) == want]
+    def _statuses(self, kind):
+        return pilot_checks.formats()["formats"][kind.lower()]["frontmatter"]["status"][5:].split(",")
+
+    def parse(self):
+        """Every entry: {id, type, path (under the wiki folder), abs, title, status, userflow, personas, text, problems}."""
+        if not os.path.isdir(self.root):
+            raise Refused({"ok": False, "reason": "wiki-absent", "dir": self.root, "hint": "run /pilot-init (it creates wiki/)"})
+        paths = [os.path.join(self.root, "VISION.md")] + [q for d in self.FOLDERS.values() for q in sorted(glob.glob(os.path.join(self.root, d, "*.md")))]
+        entries = []
+        for path in paths:
+            if not os.path.exists(path):
+                continue
+            rel = os.path.relpath(path, self.root).replace(os.sep, "/")
+            kind = pilot_checks.wiki_kind(rel)
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            doc = pilot_checks.parse_document(text)
+            fv = lambda key: pilot_checks.front_value(doc["front"], key)
+            entry = {"id": fv("id") or "", "type": kind[0] if kind else "", "path": rel, "abs": path, "title": fv("title") or "", "status": fv("status") or "",
+                     "userflow": fv("userflow") if fv("userflow") not in (None, "", "null") else None,
+                     "personas": re.findall(r"PERSONA-\d+", fv("personas") or ""), "text": text, "problems": []}
+            if not kind:
+                entry["problems"].append("not-a-wiki-entry")
+            entries.append(entry)
+        return entries
+
+    def _find(self, ident):
+        found = [e for e in self.parse() if e["id"] == ident]
         if not found:
             raise Refused({"ok": False, "reason": "entry-not-found", "id": ident})
-        entry = found[0]
-        doc = pilot_checks.parse_document(open(entry["abs"], encoding="utf-8").read())
-        need, criteria = doc["sections"].get("Need", []), doc["sections"].get("Criteria", [])
-        if not need and not criteria:
-            raise Refused({"ok": False, "reason": "not-a-need-entry", "id": entry["id"]})
+        if len(found) > 1:
+            raise Refused({"ok": False, "reason": "duplicate-id", "id": ident, "paths": sorted(e["path"] for e in found)})
+        return found[0]
 
-        def view(c):
-            return {"id": c["id"], **{k: c["fields"].get(k) for k in ("when", "then", "by")}}
+    @staticmethod
+    def _view(e):
+        return {k: e[k] for k in ("id", "type", "title", "status", "path")} | ({"userflow": e["userflow"]} if e["type"] == "FEAT" else {}) | (
+            {"personas": e["personas"]} if e["type"] == "UF" else {})
 
-        cites = {c["id"]: [x.strip() for x in (c["fields"].get("source") or "").split(",") if x.strip()] for c in criteria}
-        sentences = [{"id": n["id"], "text": n["fields"].get("text"), "criteria": [view(c) for c in criteria if n["id"] in cites[c["id"]]]}
-                     for n in need]
-        known = {n["id"] for n in need}
-        out = {"ok": True, "entry": entry["id"], "path": entry["path"], "sentences": sentences,
-               "uncovered": [x["id"] for x in sentences if not x["criteria"]],
-               "orphans": [view(c) for c in criteria if not set(cites[c["id"]]) & known]}
-        if previous_ref:
-            shown = subprocess.run(["git", "show", f"{previous_ref}:./{entry['path']}"], cwd=self.root, capture_output=True, text=True)
-            if shown.returncode != 0:
-                out["previous"] = {"ref": previous_ref, "exists": False}
-            else:
-                before = {c["id"]: c["fields"] for c in pilot_checks.parse_document(shown.stdout)["sections"].get("Criteria", [])}
-                now = {c["id"]: c["fields"] for c in criteria}
-                out["previous"] = {"ref": previous_ref, "exists": True,
-                                   "added": [view(c) for c in criteria if c["id"] not in before],
-                                   "removed": [{"id": i, **{k: f.get(k) for k in ("when", "then", "by")}} for i, f in before.items() if i not in now],
-                                   "changed": [view(c) for c in criteria if c["id"] in before and before[c["id"]] != c["fields"]]}
+    def index(self, type=None):
+        """Every entry in one line: id, type, title, status, its link (a feature's flow, a flow's personas). No GitHub call."""
+        rows = [self._view(e) for e in self.parse() if not type or e["type"] == type.upper()]
+        return {"ok": True, "total": len(rows), "entries": rows}
+
+    def next_id(self, kind):
+        kind = kind.upper()
+        if kind not in self.FOLDERS:
+            raise Refused({"ok": False, "reason": "unknown-type", "expected": sorted(self.FOLDERS)})
+        used = [int(m.group(1)) for e in self.parse() if e["type"] == kind for m in [re.fullmatch(rf"{kind}-(\d+)", e["id"])] if m]
+        # a number is never reused: the highest of the files in the wiki and of the ids git ever had under the folder
+        log = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", f"{self.root}/{self.FOLDERS[kind]}"], capture_output=True, text=True)
+        used += [int(n) for n in re.findall(rf"{kind}-(\d+)", log.stdout)] if log.returncode == 0 else []
+        n = max(used, default=0) + 1
+        return {"ok": True, "type": kind, "next": f"{kind}-{n:03d}"}
+
+    def show(self, ident, gh=None):
+        e = self._find(ident)
+        out = {"ok": True, **self._view(e), "text": e["text"]}
+        entries = self.parse()
+        if e["type"] == "UF":
+            out["features"] = [x["id"] for x in entries if x["type"] == "FEAT" and x["userflow"] == e["id"]]
+        if e["type"] == "PERSONA":
+            out["flows"] = [x["id"] for x in entries if x["type"] == "UF" and e["id"] in x["personas"]]
         return out
 
-    def _type_of(self, rel):
-        return self.FOLDER_TYPES.get(rel.split("/")[0], self.DEFAULT_TYPE) if "/" in rel else self.DEFAULT_TYPE
+    def search(self, query, limit=8):
+        terms = [t for t in re.findall(r"\w+", query.lower()) if len(t) > 2]
+        scored = []
+        for e in self.parse():
+            low = e["text"].lower()
+            score = sum(low.count(t) + 3 * e["title"].lower().count(t) for t in terms)
+            if score:
+                scored.append((score, e))
+        scored.sort(key=lambda x: (-x[0], x[1]["id"]))
+        return {"ok": True, "query": query, "results": [self._view(e) | {"score": sc} for sc, e in scored[:limit]]}
+
+    def set(self, ident, status=None, title=None):
+        """Rewrite `status` and/or `title` in an entry's frontmatter: the only writer of them."""
+        e = self._find(ident)
+        if status is not None and status not in self._statuses(pilot_checks.wiki_kind(e["path"])[1]):
+            raise Refused({"ok": False, "reason": "bad-status", "id": ident, "expected": self._statuses(pilot_checks.wiki_kind(e["path"])[1])})
+        block, rest = pilot_checks.split_front(e["text"])
+        for key, value in (("status", status), ("title", title)):
+            if value is None:
+                continue
+            line = f'{key}: "{value}"' if key == "title" else f"{key}: {value}"
+            block, n = re.subn(rf"(?m)^{key}\s*:.*$", lambda _m: line, block, count=1)
+            if not n:
+                raise Refused({"ok": False, "reason": "no-frontmatter-key", "id": ident, "key": key})
+        with open(e["abs"], "w", encoding="utf-8") as handle:
+            handle.write(f"---\n{block}\n---\n{rest}")
+        return {"ok": True, **self._view(self._find(ident))}
+
+    def lint(self, gh=None):
+        """The mechanical checks, no judgment: each entry against its format, id in the file name, ids unique, links that resolve."""
+        entries, problems = self.parse(), []
+        ids = {}
+        for e in entries:
+            kind = pilot_checks.wiki_kind(e["path"])
+            if not kind:
+                problems.append({"code": "not-a-wiki-entry", "entry": e["path"]})
+                continue
+            doc = pilot_checks.parse_document(e["text"])
+            problems += [dict(p, entry=e["path"]) for p in pilot_checks.validate_markdown(kind[1], doc, pilot_checks.Ctx())]
+            name = posixpath.basename(e["path"])
+            if kind[0] != "VISION" and not (name.startswith(f"{e['id']}-") or name == f"{e['id']}.md"):
+                problems.append({"code": "id-not-in-file-name", "entry": e["path"], "id": e["id"]})
+            if e["id"] in ids:
+                problems.append({"code": "duplicate-entry-id", "entry": e["path"], "id": e["id"], "other": ids[e["id"]]})
+            ids[e["id"]] = e["path"]
+        for e in entries:
+            if e["userflow"] and e["userflow"] not in ids:
+                problems.append({"code": "userflow-not-found", "entry": e["path"], "userflow": e["userflow"]})
+            problems += [{"code": "persona-not-found", "entry": e["path"], "persona": p} for p in e["personas"] if p not in ids]
+        return {"ok": not problems, "total": len(entries), "problems": problems}
+
+    def snapshot(self, gh=None):
+        rows = [self._view(e) for e in self.parse()]
+        return {"kind": "wiki", "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows}
+
+    def legacy(self):
+        return []
 
 
 ARCH_STATUSES = ("proposed", "provisional", "accepted", "superseded")  # `provisional`: an express ADR, not in force until its catch-up
@@ -3749,42 +3819,22 @@ def build_parser():
     p = sub.add_parser("wiki")
     p.add_argument("--dir", default=WIKI_DIR, help="the wiki directory (default: wiki)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
-    read_cmds(ws)
-    w = ws.add_parser("index", help="every entry: id, path, description, status, tickets, stamp (no GitHub call)")
-    w.add_argument("--ticket", type=int, help="only the entries that list this ticket")
-    index_flags(w)
-    ws.add_parser("reindex", help="write the index.md of every folder (OKF progressive disclosure)")
-    w = ws.add_parser("show", parents=[common], help="one entry's text and derived status")
+    w = ws.add_parser("index", help="every entry in one line: id, type, title, status, its link (no GitHub call)")
+    w.add_argument("--type", choices=["vision", "feat", "uf", "persona"])
+    w = ws.add_parser("show", help="one entry's text, with a flow's features or a persona's flows")
     w.add_argument("id")
-    w = ws.add_parser("status", parents=[common], help="the derived (in-flight) status of entries, from their tickets")
-    w.add_argument("ids", nargs="*")
-    ws.add_parser("lint", parents=[common], help="mechanical checks, no judgment")
-    w = ws.add_parser("snapshot", parents=[common], help="every entry as the dashboard's wiki document")
+    w = ws.add_parser("next-id", help="the next free id of a type (FEAT, UF, PERSONA), never one git ever had")
+    w.add_argument("type", choices=["feat", "uf", "persona"])
+    w = ws.add_parser("search", help="the entries that best match some words")
+    w.add_argument("query")
+    w.add_argument("--limit", type=int, default=8)
+    ws.add_parser("lint", help="mechanical checks, no judgment")
+    w = ws.add_parser("snapshot", help="every entry as the dashboard's wiki document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
-    w = ws.add_parser("add", help="create an entry file <domain>/<id>.md (and refresh the indexes)")
-    w.add_argument("path", help="path under the wiki directory, e.g. search/search-by-name.md (the file name is the id)")
-    w.add_argument("--title", required=True)
-    w.add_argument("--description", required=True, help="one sentence, shown in the index")
-    w.add_argument("--status", choices=list(WIKI_STATUSES), help="required, except for a Vision or a Persona (they carry none)")
-    w.add_argument("--type", default=None, help="default: set by the folder (persona/, user-flow/), else Behavior")
-    w.add_argument("--ticket", type=int, action="append", default=[])
-    w.add_argument("--body", default="")
-    w = ws.add_parser("set", help="rewrite an entry's frontmatter (the only writer of it)")
+    w = ws.add_parser("set", help="rewrite an entry's status or title (the only writer of them)")
     w.add_argument("id")
-    w.add_argument("--status", choices=list(WIKI_STATUSES))
+    w.add_argument("--status")
     w.add_argument("--title")
-    w.add_argument("--description")
-    w.add_argument("--add-ticket", type=int, action="append", default=[])
-    w.add_argument("--remove-ticket", type=int, action="append", default=[])
-    w.add_argument("--stamp", metavar="COMMIT", help="verified = now, pilot.verifiedCommit = COMMIT")
-    w.add_argument("--by", choices=list(WIKI_VERIFIERS), help="who verified the entry (default: process:pilot-wiki, a lint)")
-    w.add_argument("--clear-stamp", action="store_true", help="forget the stamp (the entry's text changed)")
-    w = ws.add_parser("remove", help="delete an entry (refused while another entry cites it)")
-    w.add_argument("id")
-    w = ws.add_parser("coverage", help="a need entry's sentences with the criteria citing them; uncovered sentences, orphan criteria, and the criteria changed since --previous-ref")
-    w.add_argument("id", help="entry id or path")
-    w.add_argument("--previous-ref", help="a git ref: compare the criteria with the entry as it was there")
-    ws.add_parser("migrate", help="convert a wiki from the earlier multi-entry page format to OKF files")
     p = sub.add_parser("arch")
     p.add_argument("--dir", default=ARCH_DIR, help="the architecture directory (default: architecture)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
@@ -3826,8 +3876,32 @@ def build_parser():
     return parser
 
 
+def run_wiki(args, gh):
+    wiki, cmd = Wiki(args.dir), args.bundle_cmd
+    if cmd == "index":
+        return wiki.index(args.type)
+    if cmd == "next-id":
+        return wiki.next_id(args.type)
+    if cmd == "show":
+        return wiki.show(args.id, gh)
+    if cmd == "search":
+        return wiki.search(args.query, args.limit)
+    if cmd == "lint":
+        return wiki.lint(gh)
+    if cmd == "snapshot":
+        doc = wiki.snapshot(gh)
+        if not args.out:
+            return doc
+        with open(args.out, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
+        return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"]}
+    return wiki.set(args.id, args.status, args.title)
+
+
 def run_bundle(args, gh):
-    wiki = (Wiki if args.cmd == "wiki" else Architecture)(args.dir)
+    if args.cmd == "wiki":
+        return run_wiki(args, gh)
+    wiki = Architecture(args.dir)
     if args.bundle_cmd == "coverage":
         return wiki.coverage(args.id, args.previous_ref)
     if args.bundle_cmd == "index":
@@ -4003,9 +4077,9 @@ def needs_github(args):
         return args.id in pilot_checks.NEEDS_GH
     if args.cmd in ("module", "contract", "flow", "workflow", "judge", "config", "bootstrap"):
         return False
-    if args.cmd == "arch":
+    if args.cmd in ("arch", "wiki"):
         return False
-    return args.cmd != "wiki" or args.bundle_cmd in ("show", "status", "lint", "snapshot")
+    return True
 
 
 FLOW_RESULTS = ("passed", "partial", "failed")

@@ -78,9 +78,8 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels; writes nothing to `state.json`).
    If `gh` is unavailable, give the human the command and go on.
 
-9. **Wiki** (module on). If there is no `wiki/`, `python3 .pilot/pilot.py wiki reindex`, then
-   `python3 .pilot/pilot.py wiki add product/vision.md --type Vision --title Vision --description "<one sentence>"
-   --body "<the vision>"` (in the wiki's language). Project-owned afterwards; suggest `/pilot-need` for the first
+9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
+   (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), `status: active`, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
    features, user flows and personas.
 
 10. **Architecture** (module on). `python3 .pilot/pilot.py arch reindex`; project-owned afterwards. Suggest
