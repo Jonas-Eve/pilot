@@ -1004,6 +1004,8 @@ class BootstrapTests(unittest.TestCase):
         write(os.path.join(root, "wiki/search/filter.md"), OLD_BEHAVIOR)
         write(os.path.join(root, "wiki/user-flow/route.md"), OLD_FLOW)
         write(os.path.join(root, "wiki/persona/marie.md"), OLD_PERSONA)
+        write(os.path.join(root, "wiki/search/untyped.md"), "---\ntitle: Sort results\n---\n\n## Need\n- S1 | text: Results are sorted.\n\n## Criteria\n- C1 | when: I sort | then: the order changes | by: e2e | source: S1\n")
+        write(os.path.join(root, "wiki/search/zz-naming.md"), "---\ntype: Frame\ntitle: Naming rules\npilot:\n  status: specified\n---\n\n## Source\n- S1 | text: One word per concept.\n\n## Statements\n- E1 | says: a place is always called a stop | source: S1 | by: rule\n- E2 | says: labels stay short | source: S1 | by: judgment\n")
         write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
         write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
         write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
@@ -1029,7 +1031,7 @@ class BootstrapTests(unittest.TestCase):
     def test_a_dry_run_plans_and_writes_nothing(self):
         root = self.project()
         out = self.boot(root, dry_run=True)
-        self.assertEqual(len(out["steps"]["wiki"]["converted"]), 3)
+        self.assertEqual(len(out["steps"]["wiki"]["converted"]), 5)
         self.assertTrue(os.path.isfile(os.path.join(root, "wiki/search/filter.md")))
         self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))
 
@@ -1038,8 +1040,12 @@ class BootstrapTests(unittest.TestCase):
         out = self.boot(root)
         self.assertTrue(out["ok"])
         files = sorted(os.path.relpath(os.path.join(b, f), root).replace(os.sep, "/") for b, _d, fs in os.walk(os.path.join(root, "wiki")) for f in fs)
-        self.assertEqual(files, ["wiki/VISION.md", "wiki/feat/FEAT-001-filter-by-access.md", "wiki/legacy/persona/marie.md", "wiki/legacy/search/filter.md",
+        self.assertEqual(files, ["wiki/VISION.md", "wiki/feat/FEAT-001-filter-by-access.md", "wiki/feat/FEAT-002-sort-results.md", "wiki/feat/FEAT-003-naming-rules.md",
+                                 "wiki/legacy/persona/marie.md", "wiki/legacy/search/filter.md", "wiki/legacy/search/untyped.md", "wiki/legacy/search/zz-naming.md",
                                  "wiki/legacy/user-flow/route.md", "wiki/legacy/vocabulary.md", "wiki/persona/PERSONA-001-marie.md", "wiki/uf/UF-001-find-a-route.md"])
+        naming = pathlib.Path(root, "wiki/feat/FEAT-003-naming-rules.md").read_text()  # a frame entry: its statements are the criteria
+        self.assertIn("- AC1 | when: the rule applies | then: a place is always called a stop | by: test", naming)
+        self.assertIn("- AC2 | when: the rule applies | then: labels stay short | by: judgment", naming)
         feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
         self.assertIn("status: verified", feat)
         self.assertIn("userflow: UF-001", feat)  # the flow whose step cites `filter#C1`
@@ -1083,7 +1089,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(again["steps"]["architecture"], {"converted": [], "moved": []})
         write(os.path.join(root, "wiki/search/other.md"), OLD_BEHAVIOR.replace("Filter by access", "Other"))
         out = self.boot(root)
-        self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-002"])
+        self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-004"])
 
     def test_the_todo_says_what_is_left_to_the_human(self):
         todo = " ".join(self.boot(self.project())["todo"])

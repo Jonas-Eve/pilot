@@ -271,15 +271,20 @@ def _content_files(project, folder, recognized):
 
 def convert_wiki(project):
     """The plan for `wiki/`: the version 12 entries that map to a version 13 one are written (`convert`), every other file is moved (`move`).
-    Behavior -> FEAT (Need -> Goal, Outside -> Out of scope, Criteria kept without `source`), UserFlow -> UF (Frame from its first and last steps),
+    Behavior (or an entry without a type) and frame entry -> FEAT (Need or Source -> Goal, Outside -> Out of scope, Criteria kept without `source`), UserFlow -> UF (Frame from its first and last steps),
     Persona -> PERSONA (Usage -> Profile). A feature points to the flow whose steps cite it; ids continue after the project's own."""
     def v13(rel):
         return pilot_checks.wiki_kind(rel) and rel.split("/")[0] in ("feat", "uf", "persona")
     files = _content_files(project, "wiki", v13)
     taken = {kind: [int(m.group(1)) for i in pilot_checks.wiki_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("FEAT", "UF", "PERSONA")}
     ids, kinds = {}, {"Persona": "PERSONA", "UserFlow": "UF", "Behavior": "FEAT"}
+
+    def kind_of(doc):
+        """A version 12 entry without a `type` is a Behavior; a frame entry (shared rules: `Statements`) becomes a feature too; the vision and the vocabulary are not entries."""
+        t = _scalar(doc, "type") or ("Behavior" if "Criteria" in doc["sections"] or "Need" in doc["sections"] else "")
+        return kinds.get(t) or ("FEAT" if t != "Vision" and "Statements" in doc["sections"] else None)
     for rel, doc in files:  # a stable id per file, in path order
-        kind = kinds.get(_scalar(doc, "type"))
+        kind = kind_of(doc)
         if kind:
             taken[kind].append(max(taken[kind], default=0) + 1)
             ids[rel] = f"{kind}-{taken[kind][-1]:03d}"
@@ -313,8 +318,10 @@ def convert_wiki(project):
                                                                               for i, r in enumerate(steps, 1)) + "\n"
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {UF_STATUS.get(old_status, 'specified')}" + (f"\npersonas: [{', '.join(personas)}]" if personas else "")
         else:
-            goals = [r["fields"].get("text", "") for r in sec.get("Need", []) if r["fields"].get("text")] or [title]
-            crit = [_row(f"AC{i}", when=r["fields"].get("when"), then=r["fields"].get("then"), by=r["fields"].get("by") or "test") for i, r in enumerate(sec.get("Criteria", []), 1)]
+            frame = "Statements" in sec and "Criteria" not in sec  # a frame entry: each statement becomes a criterion
+            goals = [r["fields"].get("text", "") for r in sec.get("Source" if frame else "Need", []) if r["fields"].get("text")] or [title]
+            crit = ([_row(f"AC{i}", when="the rule applies", then=r["fields"].get("says"), by="test" if r["fields"].get("by") == "rule" else "judgment") for i, r in enumerate(sec["Statements"], 1)]
+                    if frame else [_row(f"AC{i}", when=r["fields"].get("when"), then=r["fields"].get("then"), by=r["fields"].get("by") or "test") for i, r in enumerate(sec.get("Criteria", []), 1)])
             body = "## Goal\n" + "\n".join(_row(f"G{i}", text=t) for i, t in enumerate(goals, 1)) + "\n"
             out = [r["fields"].get("text", "") for r in sec.get("Outside", []) if r["fields"].get("text")]
             if out:
@@ -478,7 +485,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     if moved:
         todo.append(f"{len(moved)} wiki files version 13 does not read were moved to wiki/{LEGACY}/ (vocabulary, indexes, unknown types): `/pilot-need` rewrites what you still want from them")
     if wiki_plan and any(i["action"] == "convert" for i in wiki_plan):
-        todo.append(f"{sum(1 for i in wiki_plan if i['action'] == 'convert')} wiki entries were converted (Behavior -> FEAT, UserFlow -> UF, Persona -> PERSONA): read them once, a persona's Usage became role / constraints / frictions in order")
+        todo.append(f"{sum(1 for i in wiki_plan if i['action'] == 'convert')} wiki entries were converted (Behavior or frame entry -> FEAT, UserFlow -> UF, Persona -> PERSONA): read them once, a persona's Usage became role / constraints / frictions in order")
     if any(i["action"] == "convert" for i in arch_plan):
         todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'convert')} architecture entries were converted (local ADR -> RFC, or ADR when it covers no entry; guideline -> ADR with its Rules): read them once, "
                     "an RFC's Components say they were not recorded, and a guideline's Decision is its title")
