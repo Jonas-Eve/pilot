@@ -8,7 +8,7 @@ This repo packages PILOT — a set of **workflows** where the human decides (thr
 for reuse across projects, as a **plain repo consuming projects clone and copy from**, not a Claude Code plugin. A plugin was tried first, but plugin installation turned out
 to be local to whichever machine/container runs it and never reached Claude Code on the web or the mobile app, so the distribution model is deliberately "clone this repo,
 copy its `.claude/skills/`/`.claude/agents/` into your project's own `.claude/`" — the same mechanism as any other project-local skill, identical on every surface. This repo is
-not itself an application, but it has a vision (`wiki/product/vision.md`, read first by the PM and designer personas).
+not itself an application, but it has a vision (`wiki/VISION.md`, read first by the PM and designer personas).
 
 The canonical spec of what every workflow shares is `assets/docs/pilot-process.md`: where objects live, statuses and flags, the run, claim and resume, isolation, events, modules.
 Read it before changing a skill, an agent, a status or `scripts/pilot.py`; those files must never drift from it. It is genericized on purpose (no reference to a consuming project).
