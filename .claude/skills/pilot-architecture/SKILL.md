@@ -8,7 +8,7 @@ disable-model-invocation: true
 # PILOT architecture — `pilot-architecture`
 
 Read `.pilot/pilot-link-knowledge.md` (how to read the bundle) and `.pilot/pilot-link-architecture.md` (layout, statuses) first. Consultation only: it reads through
-`python3 .pilot/pilot.py arch index|search|describe|show`, writes nothing, claims no ticket, changes no label.
+`python3 .pilot/pilot.py arch index|search|show`, writes nothing and claims no ticket.
 
 `python3 .pilot/pilot.py module list` tells whether the `architecture` module is on. Off, or `architecture/` missing: say so, point at `/pilot-technical-frame` (it turns the module on), and stop.
 

@@ -8,7 +8,7 @@ argument-hint: "[<TICKET-nnn | BUG-nnn>] | --resume <TICKET-nnn>"
 
 Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `build`. No human is needed unless a question is raised or the final gate applies.
 
-**Target.** The id given, else `pilot.py pool build`: a ticket file at `ready` whose `depends_on` are merged and that no claim holds. `resolve` (a ticket whose `depends_on` are open answers `start` with `waits_on`: the run starts and waits), then `claim build <id>` before any work.
+**Target.** The id given, else `pilot.py pool build`: a ticket file at `ready` whose `depends_on` are merged and that no claim holds. `resolve` (a ticket whose `depends_on` are open answers `start` with `waits_on`: the run starts and waits), then `run start build --target <id>` claims it before any work.
 
 **Waiting on dependencies.** When `run advance` answers `waiting` on `ticket-deps-merged`, run `pilot.py run park`, call `subscribe_pr_activity` on the open PR of each ticket in `waits_on` (`pilot-run/build/<ticket>`), tell the human the run is paused on them, and end the turn. On the event that merges the last of them, `run resume <run>` and go on; a dependency that ends `failed` is refused by the claim check, not waited for.
 

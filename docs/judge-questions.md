@@ -6,7 +6,7 @@ Human-only document: no agent reads it.
 
 Audit of the workflows as they now stand: 16 questions, all closed with `fail_on: yes`.
 
-**Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (express 0, need 1, user-flow 0) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
+**Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (need 1) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
 
 | Workflow | Step | # | Question | fail_on | Class | What the quote shows |
 |---|---|---|---|---|---|---|
@@ -35,11 +35,7 @@ Question numbers below are those of the earlier audit. The choices are constants
 
 - design-system, former judge question 0 (duplicate component): `component-duplicate` in `design-system.check`, two components with one `category` and the same non-empty `tokens`, one of them new or changed since `origin/main`. A duplicate with other tokens is left to the validator and the gate.
 - design-system, former judge-2 question 0 (captures): `capture-missing` in `design-system.check-2`, each state of each component needs a capture whose file name starts with `<Component>-<state>` (`--arg entry`, `--arg captures`). A capture of the right name that shows something else is left to the human at gate 2.
-- express question 1 and need question 3 (reason distinct from the decision): `log-reason-restates-decision` in `express.check` and `need.check`, for the Journal lines added since `origin/main`: the reason's words are all in the decision's, or overlap them by 0.8 (Jaccard) or more. A hollow reason in other words passes.
-- need question 4 (discarded alternative): `discarded-restates-decision` in `need.check` and `express.check`, for each alternative (split on `;`) of a new Journal line, under the same rule against the decision. Alternatives of other words that are equivalent pass.
 - technical-frame question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `technical-frame.check`. A statement that cites a Source and says something else is the judge's question 1.
-- persona question 0 (distinct): `persona-near-duplicate` in `persona.check`, the whole text (every section, not only Usage) overlaps that of another persona of `wiki/persona/` by 0.8 (Jaccard) or more; a persona file that cannot be read is skipped, and one with no word after tokenisation matches nothing (Jaccard 0). A paraphrased duplicate passes.
-- persona question 1 (no prescribed behavior): `persona-prescribes-behavior` in `persona.check`, a modal followed by a scripted action ("will click", "doit cliquer"...) or a sentence starting with an imperative ("click", "cliquez"...). Every sentence of a line is checked for a modal plus a scripted action and each hit is reported; a leading imperative is checked on the first sentence of the line only. `always` and `never` are not on the list: they state a fact as often as an order.
 - proto question 1 (screen outside the intent): `screen-without-parcours` in `proto.check`, a `data-screen` with no `data-parcours` on or inside it whose name is quoted nowhere else in the page (nothing links to it). A parcours inflated with an unrelated screen passes.
 
 The persona workflow and the design-system workflow have no judge step left (`drop` in their data).
@@ -48,8 +44,6 @@ The persona workflow and the design-system workflow have no judge step left (`dr
 
 - accept judge question 1 (the persona changes the way of playing, not the expectation): redundant with question 0, which already compares each case's expectation with its criterion.
 - technical-frame judge-2 (examples illustrate the statement): `technical-frame.check-2` runs the rule on the examples (`example-fails`, `injected-violation-not-detected`, `statement-without-rule`); a `pass` example unrelated to its statement is the one thing lost. The step is gone.
-- user-flow question 2 (a cited persona irrelevant to the flow): a semantic call no quote settles; `unknown-persona` (existence) stays in `user-flow.check`.
-- The truth of a `waives` reason (express question 2, plan question 2): no document proves it; `waiver-without-reason` and `unknown-guideline-ref` stay in code, and the gate shows the reason.
 - The build judge's `Diff tests` input: no question reads it.
 
 ## Kept as judge questions on purpose

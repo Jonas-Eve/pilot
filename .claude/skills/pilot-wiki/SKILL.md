@@ -8,7 +8,7 @@ disable-model-invocation: true
 # PILOT wiki — `pilot-wiki`
 
 Read `.pilot/pilot-link-knowledge.md` (how to read the bundle) and `.pilot/pilot-link-wiki.md` (entry format, statuses) first. Consultation only: it reads through
-`python3 .pilot/pilot.py wiki index|search|describe|show|status`, writes nothing, claims no ticket, changes no label.
+`python3 .pilot/pilot.py wiki index|search|show`, writes nothing and claims no ticket.
 
 `python3 .pilot/pilot.py module list` tells whether the `wiki` module is on. Off, or `wiki/` missing: say so, point at `/pilot-init` (it turns the module on), and stop.
 

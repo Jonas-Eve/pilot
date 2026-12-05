@@ -80,7 +80,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
    features, user flows and personas.
 
-10. **Architecture** (module on). Create `architecture/` with an empty `OVERVIEW.md` skeleton only through `/pilot-technical-frame` (it writes the overview, the ADRs and the runbooks); project-owned afterwards. Suggest it.
+10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the ADRs and the runbooks (project-owned afterwards). Suggest it.
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
     from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).

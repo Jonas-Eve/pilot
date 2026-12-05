@@ -7,10 +7,9 @@
 <!-- Leave this whole section out if this PR isn't tied to a PILOT ticket
      (.pilot/pilot-process.md) — not every PR goes through PILOT. -->
 
-Ticket: #
+Ticket: TICKET-nnn
 
-- Type: `type:feature` / `type:tech`
-- Deviations from the plan (if any): none / see ticket comment
+- Deviations from the plan (if any): none / see the ticket file
 
 ## Test plan
 
