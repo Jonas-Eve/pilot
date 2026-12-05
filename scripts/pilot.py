@@ -1837,6 +1837,11 @@ class Architecture(Flat):
         return {"ok": True, "purged": done}
 
 
+def trim_problems(problems, most=5, width=120):
+    """The last problems an escalation shows the human: at most `most`, each cut to `width` characters."""
+    return [p if len(p) <= width else p[:width - 1] + "…" for p in (str(x).strip() for x in (problems or [])) if p][:most]
+
+
 def repo_from_remote(url):
     match = REMOTE_RE.search(url.strip())
     return f"{match.group(1)}/{match.group(2)}" if match else None

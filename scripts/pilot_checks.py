@@ -811,11 +811,18 @@ def e2e_required(ctx):
 
 
 def claim_branches(root):
-    """The ids of the tickets another run claimed (`pilot-claim/build/<id>` on origin), or None when git cannot say."""
-    out = subprocess.run(["git", "ls-remote", "--heads", "origin", "pilot-claim/build/*"], cwd=root, capture_output=True, text=True)
-    if out.returncode != 0:
+    """The ids of the tickets a run claimed (`pilot-claim/build/<id>`: on origin, and here for a project with no remote), or None when git cannot say."""
+    local = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/pilot-claim/build/"], cwd=root, capture_output=True, text=True)
+    if local.returncode != 0:
         return None
-    return [ref.rsplit("/", 1)[-1] for line in out.stdout.splitlines() for ref in line.split()[1:]]
+    found = {ref.rsplit("/", 1)[-1] for ref in local.stdout.split()}
+    has_remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).returncode == 0
+    if has_remote:
+        out = subprocess.run(["git", "ls-remote", "--heads", "origin", "pilot-claim/build/*"], cwd=root, capture_output=True, text=True)
+        if out.returncode != 0:
+            return None
+        found |= {ref.rsplit("/", 1)[-1] for line in out.stdout.splitlines() for ref in line.split()[1:]}
+    return sorted(found)
 
 
 @check("build.claim")
