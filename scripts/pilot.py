@@ -1179,16 +1179,8 @@ class Machine:
                 legacy += [{**l, "path": f"{folder}/{l['path']}"} for l in cls(folder).legacy()]
         if legacy or any(modules.get(n) for n in ("wiki", "architecture")):
             check("legacy-documents", True, "none" if not legacy else
-                  f"{len(legacy)} entries in a pre-v6 format (does not fail): rework each with `--edit <id>` of /pilot-functional-frame, "
-                  "/pilot-technical-frame, /pilot-persona or /pilot-user-flow; `wiki lint`/`arch lint` list the missing parts")
+                  f"{len(legacy)} entries in a pre-v13 format (does not fail): `python3 .pilot/pilot.py bootstrap` migrates them; `wiki lint`/`arch lint` list the missing parts")
             checks[-1].update(count=len(legacy), paths=[l["path"] for l in legacy[:10]])
-        if modules.get("wiki") or modules.get("architecture"):
-            absent = [path for name, path in (("wiki", f"{wiki_dir}/vocabulary.md"), ("architecture", f"{ARCH_DIR}/scopes.md"))
-                      if modules.get(name) and not pilot_checks.scope_terms(".", (path,))]
-            check("scope-vocabulary", True, "present" if not absent else
-                  "missing or without any term (does not fail, but need.check, plan.check and express.check refuse with `no-scope-vocabulary` while no term exists): " + ", ".join(absent) + "; create it through /pilot-functional-frame (wiki/vocabulary.md) "
-                  "and /pilot-technical-frame (architecture/scopes.md): the audits propose scopes from it")
-            checks[-1]["missing"] = absent
         try:
             tracked = subprocess.run(["git", "ls-files", ".pilot/__pycache__"], capture_output=True, text=True, timeout=10).stdout.split()
         except (OSError, subprocess.SubprocessError):

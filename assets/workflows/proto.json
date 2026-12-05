@@ -24,8 +24,8 @@
     "Intent"
    ],
    [
-    "WIKI GLOBAL",
-    "Vision, functional guidelines and vocabulary, plus the entries whose scope overlaps the intent's. Selected by script, index first. Never the code"
+    "WIKI",
+    "The vision, and the features and user flows the idea touches. Selected by script, index first. Never the code"
    ],
    [
     "DESIGN",
@@ -35,11 +35,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, inconsistency with an existing flow, gap with the vision, principles or vocabulary (flagged, never blocking), hole"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+    "Delta: duplicate, inconsistency with an existing flow, gap with the vision (flagged, never blocking), hole"
    ]
   ],
   "write": "build",
@@ -99,10 +95,6 @@
     "List of parcours"
    ],
    [
-    "SCOPE",
-    "Proposed scope"
-   ],
-   [
     "DESIGN",
     "Design-system tokens and components"
    ]
@@ -110,7 +102,7 @@
   "check_out": [
    [
     "REPORT",
-    "A single self-contained document with no external resource, under 200 KB, readable from 360 px wide, touch targets of at least 44 px, AA contrast, keyboard usable, screens and links reachable, each listed parcours has its screens, each screen crossed by a parcours, scope from the vocabulary"
+    "A single self-contained document with no external resource, under 200 KB, readable from 360 px wide, touch targets of at least 44 px, AA contrast, keyboard usable, screens and links reachable, each listed parcours has its screens, each screen crossed by a parcours"
    ],
    [
     "REPORT",
@@ -150,10 +142,6 @@
     "Clickable prototype, to try"
    ],
    [
-    "SCOPE",
-    "Proposed scope"
-   ],
-   [
     "TEXT",
     "The designer's hypotheses, with their default value"
    ],
@@ -169,7 +157,7 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Proto and scope accepted"
+    "Prototype accepted"
    ],
    [
     "TEXT",
@@ -259,7 +247,7 @@
    "out": [
     [
      "WIKI",
-     "Proto entry: parcours, prototype link, scope, status accepted. Local exceptions are recorded there, at status provisional"
+     "The run ends `accepted`: its parcours list and prototype stay with the run, which the need workflow reads. Local exceptions are listed in its closing note"
     ],
     [
      "TICKET",

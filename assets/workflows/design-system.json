@@ -31,18 +31,14 @@
     "Existing design system: named values (tokens), components, usage rules. Selected by script, index first"
    ],
    [
-    "WIKI GLOBAL",
-    "Vision, functional guidelines, vocabulary, personas including their accessibility needs"
+    "WIKI",
+    "The vision, the personas including their accessibility needs"
    ]
   ],
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, component duplicate, gap with the vision, principles or vocabulary (flagged, never blocking), hole, existing components and screens touched"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+    "Delta: overlaps, contradicts, component duplicate, gap with the vision (flagged, never blocking), hole, existing components and screens touched"
    ]
   ],
   "write": "build",
@@ -57,10 +53,6 @@
    [
     "REPORT",
     "Delta"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope"
    ]
   ],
   "write_out": [
@@ -93,7 +85,7 @@
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope from the vocabulary, AA contrast computed for each color pair, complete light and dark themes, referenced tokens exist, each component declares all states required by its category, no duplicate name or value, naming respected, no component duplicating another (same category and same tokens)"
+    "Valid schema, `applies_to` present, AA contrast computed for each color pair, complete light and dark themes, referenced tokens exist, each component declares all states required by its category, no duplicate name or value, naming respected, no component duplicating another (same category and same tokens)"
    ]
   ],
   "gate_title": "Gate 1 · Review",
@@ -107,10 +99,6 @@
     "Demo page"
    ],
    [
-    "SCOPE",
-    "Proposed scope"
-   ],
-   [
     "REPORT",
     "Code checks, all green"
    ]
@@ -118,7 +106,7 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Text, demo and scope validated. The entry stays proposed until the code and the rule are merged"
+    "Text and demo validated"
    ],
    [
     "TEXT",
@@ -186,7 +174,7 @@
     ],
     [
      "RULE",
-     "\"Tokens only\": no color, spacing or typography value hard-coded in the screens, limited to the scope"
+     "\"Tokens only\": no color, spacing or typography value hard-coded in the screens, limited to the entry's `applies_to`"
     ],
     [
      "TEST",
@@ -393,7 +381,7 @@
    "out": [
     [
      "DESIGN",
-     "Entry accepted in the design system, with its scope"
+     "Entry accepted in the design system, with its `applies_to`"
     ],
     [
      "CODE",

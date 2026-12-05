@@ -145,7 +145,7 @@
   "design-entry": {
    "where": "the design system document",
    "frontmatter": {
-    "pilot.scope": "list:scope"
+    "applies_to": "list:text"
    },
    "sections": {
     "Tokens": {

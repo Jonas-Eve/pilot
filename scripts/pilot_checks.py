@@ -125,9 +125,6 @@ def check_type(kind, value, doc, ctx):
         if not parts:
             return "empty"
         inner = kind[5:]
-        if inner == "scope":
-            vocab = ctx.scopes()
-            return None if all(p in vocab for p in parts) else "unknown-scope"
         return next((c for c in (check_type(inner, p, doc, ctx) for p in parts) if c), None)
     return None
 
@@ -213,25 +210,11 @@ class BadArg(Exception):
         self.arg, self.detail = arg, detail
 
 
-SCOPE_FILES = ("wiki/vocabulary.md", "architecture/scopes.md")
-
-
-def scope_terms(root, rels=SCOPE_FILES):
-    """The scope terms (`Terms` entry ids) of the vocabulary files that exist under `root`; a missing file and a file with no entry both give none."""
-    terms = set()
-    for rel in rels:
-        path = os.path.join(root, rel)
-        if os.path.exists(path):
-            terms |= {x["id"] for x in read_doc(path)["sections"].get("Terms", [])}
-    return terms
-
-
 class Ctx:
     """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data (when given)."""
 
     def __init__(self, args=None, root=".", run=None, machine=None):
         self.args, self.root, self.run, self.machine = args or {}, root, run or {}, machine
-        self._scopes = None
 
     def need(self, key):
         if key not in self.args:
@@ -262,19 +245,6 @@ class Ctx:
                 return json.load(handle)
         except (OSError, ValueError) as err:
             raise BadArg(key, str(err)[:200])
-
-    def scopes(self):
-        if self._scopes is None:
-            terms = scope_terms(self.root)
-            self._scopes = terms
-        return self._scopes
-
-    def no_vocabulary(self):
-        """The one blocking problem of a project with no scope term at all (every `scope` would read as `unknown-scope`), else `[]`."""
-        if self.scopes():
-            return []
-        return [problem("no-scope-vocabulary", message="no scope vocabulary: architecture/scopes.md holds no term; "
-                        "create it with /pilot-technical-frame (architecture/scopes.md), then rerun")]
 
     def ticket(self, number):
         return self.machine.gh.get_issue(int(number)) if self.machine else None
