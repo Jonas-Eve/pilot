@@ -954,9 +954,124 @@ class DocsMatchTheEngineTests(unittest.TestCase):
             self.assertIn(f"`{status}`", text, status)
 
     def test_no_shipped_doc_still_speaks_of_issues_labels_or_claim_commands(self):
-        stale = re.compile(r"pilot\.py (?:claim|set|reconcile|derive|labels|event)\b|`needs-human`|`status:[a-z-]+`|GitHub issue")
+        stale = re.compile(r"pilot\.py (?:claim|set|reconcile|derive|labels|event)\b|`needs-human`|`status:[a-z-]+`")
         for path in list((ROOT / ".claude").rglob("*.md")) + list((ROOT / "assets/docs").glob("*.md")):
             self.assertIsNone(stale.search(path.read_text()), str(path))
+
+
+OLD_BEHAVIOR = """---
+type: Behavior
+title: Filter by access
+description: d
+pilot:
+  status: implemented
+  scope: [search]
+  tickets: []
+---
+
+## Need
+- S1 | text: The user filters results by access.
+
+## Criteria
+- C1 | when: I tick the filter | then: I see only step-free places | by: e2e | source: S1
+- C2 | when: I untick it | then: I see every place | by: test | source: S1
+
+## Outside
+- O1 | text: sorting
+"""
+OLD_FLOW = """---
+type: UserFlow
+title: Find a route
+pilot:
+  status: specified
+  scope: [search]
+  personas: [marie]
+---
+
+## Steps
+- P1 | step: open the search | result: the form shows | source: to-create
+- P2 | step: tick the filter | result: only step-free places remain | source: filter#C1
+"""
+OLD_PERSONA = "---\ntype: Persona\ntitle: Marie\n---\n\n## Usage\n- U1 | text: uses a wheelchair\n- U2 | text: reads on a phone\n- U3 | text: hates detours\n- U4 | text: travels at rush hour\n"
+
+
+class BootstrapTests(unittest.TestCase):
+    def project(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = tmp.name
+        write(os.path.join(root, ".pilot/state.json"), json.dumps({"pilotInitialized": True, "pilotVersion": "12.4.0", "modules": {"wiki": True, "architecture": True}, "scopes": ["a"]}))
+        write(os.path.join(root, "wiki/search/filter.md"), OLD_BEHAVIOR)
+        write(os.path.join(root, "wiki/user-flow/route.md"), OLD_FLOW)
+        write(os.path.join(root, "wiki/persona/marie.md"), OLD_PERSONA)
+        write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
+        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
+        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
+        write(os.path.join(root, "architecture/guidelines/g.md"), "## Statements\n- E1 | says: x\n")
+        return root
+
+    def boot(self, root, **kw):
+        import pilot_bootstrap
+        return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+
+    def test_a_dry_run_plans_and_writes_nothing(self):
+        root = self.project()
+        out = self.boot(root, dry_run=True)
+        self.assertEqual(len(out["steps"]["wiki"]["converted"]), 3)
+        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/search/filter.md")))
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))
+
+    def test_version_12_entries_become_version_13_ones_and_the_rest_goes_to_legacy(self):
+        root = self.project()
+        out = self.boot(root)
+        self.assertTrue(out["ok"])
+        files = sorted(os.path.relpath(os.path.join(b, f), root).replace(os.sep, "/") for b, _d, fs in os.walk(os.path.join(root, "wiki")) for f in fs)
+        self.assertEqual(files, ["wiki/VISION.md", "wiki/feat/FEAT-001-filter-by-access.md", "wiki/legacy/persona/marie.md", "wiki/legacy/search/filter.md",
+                                 "wiki/legacy/user-flow/route.md", "wiki/legacy/vocabulary.md", "wiki/persona/PERSONA-001-marie.md", "wiki/uf/UF-001-find-a-route.md"])
+        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
+        self.assertIn("status: verified", feat)
+        self.assertIn("userflow: UF-001", feat)  # the flow whose step cites `filter#C1`
+        self.assertIn("- AC2 | when: I untick it | then: I see every place | by: test", feat)
+        self.assertIn("## Out of scope", feat)
+        uf = pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text()
+        self.assertIn("personas: [PERSONA-001]", uf)
+        self.assertIn("- success | text: only step-free places remain", uf)
+        persona = pathlib.Path(root, "wiki/persona/PERSONA-001-marie.md").read_text()
+        self.assertIn("- role | text: uses a wheelchair", persona)
+        self.assertIn("- frictions | text: hates detours; travels at rush hour", persona)
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines"])
+        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
+        self.assertTrue(out["steps"]["arch_lint"]["ok"])
+
+    def test_the_state_and_the_gitignore_follow_the_new_version(self):
+        root = self.project()
+        self.boot(root)
+        state = json.loads(pathlib.Path(root, ".pilot/state.json").read_text())
+        self.assertNotIn("scopes", state)
+        self.assertEqual(state["pilotVersion"], (ROOT / "VERSION").read_text().strip())
+        self.assertIn(".pilot/runs/", pathlib.Path(root, ".gitignore").read_text().split())
+
+    def test_it_is_idempotent_and_never_reuses_an_id(self):
+        root = self.project()
+        self.boot(root)
+        again = self.boot(root)
+        self.assertEqual(again["steps"]["wiki"], {"converted": [], "moved": []})
+        write(os.path.join(root, "wiki/search/other.md"), OLD_BEHAVIOR.replace("Filter by access", "Other"))
+        out = self.boot(root)
+        self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-002"])
+
+    def test_the_todo_says_what_is_left_to_the_human(self):
+        todo = " ".join(self.boot(self.project())["todo"])
+        for needle in ("wiki/legacy/", "architecture/legacy/", "/pilot-technical-frame", "gh label delete"):
+            self.assertIn(needle, todo)
+
+    def test_a_project_that_never_ran_pilot_is_refused(self):
+        import pilot_bootstrap
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with self.assertRaises(pilot_bootstrap.Refusal) as caught:
+            pilot_bootstrap.bootstrap(tmp.name, True, True, None, pilot.STATE_KEYS)
+        self.assertEqual(caught.exception.payload["reason"], "not-initialized")
 
 
 class SeededDefectsTests(unittest.TestCase):

@@ -2,25 +2,33 @@
 
 Not copied into projects: it runs from the clone, so it needs nothing the project's frozen `/pilot-update` has. It plans first, then applies
 (`--dry-run` stops after the plan): the PILOT-owned files, the obsolete ones, `.pilot/state.json`, the `PILOT:*` blocks of CLAUDE.md and
-README.md; then the steps that call GitHub or the bundles, through this clone's `pilot.py` run in the project (labels, ticket migration,
-reconcile, wiki and architecture indexes). A file is overwritten or deleted only when it is byte-identical to a version PILOT once shipped
-(the clone's git history says so); one the project edited is kept and reported. Idempotent.
+README.md; then the wiki (version 12 entries that map cleanly are converted, the others moved to `wiki/legacy/`) and the architecture
+(version 12 files moved to `architecture/legacy/`), checked by their own lint. A file is overwritten or deleted only when it is byte-identical
+to a version PILOT once shipped (the clone's git history says so); one the project edited is kept and reported. Idempotent. No GitHub call:
+version 13 has no issue and no label; the open tickets of version 12 are the human's to close.
 """
 import hashlib
 import json
+import glob
 import os
+import pathlib
 import re
 import shutil
 import subprocess
 import sys
+import unicodedata
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pilot_checks  # noqa: E402
 
 BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
 OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml",)  # the merge is the workflow's now (`pr merge`, `reconcile`)
 SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-plan", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
               "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
-              "pilot-flow": "/pilot-user-flow, /pilot-persona"}
-LOST_FLAGS = {"pilot-wiki --bootstrap": "/pilot-functional-frame", "pilot-architecture --bootstrap|--scaffold|--verify": "/pilot-technical-frame"}
+              "pilot-flow": "/pilot-need", "pilot-functional-frame": "/pilot-need", "pilot-user-flow": "/pilot-need", "pilot-persona": "/pilot-need",
+              "pilot-express": "/pilot-need then /pilot-plan then /pilot-build", "pilot-report": "/pilot-need (a request) or a BUG ticket from /pilot-accept"}
+LOST_FLAGS = {"pilot-wiki --bootstrap": "/pilot-need", "pilot-architecture --bootstrap|--scaffold|--verify": "/pilot-technical-frame"}
 
 
 class Refusal(Exception):
@@ -144,10 +152,12 @@ def apply_files(project, wanted, plan):
             os.rmdir(folder)
             folder = os.path.dirname(folder)
     ignore = os.path.join(project, ".gitignore")
-    text = open(ignore, encoding="utf-8").read() if os.path.isfile(ignore) else ""
-    if ".pilot/__pycache__/" not in text.split():
-        with open(ignore, "w", encoding="utf-8") as handle:
-            handle.write(text + ("" if not text or text.endswith("\n") else "\n") + ".pilot/__pycache__/\n")
+    text = pathlib.Path(ignore).read_text(encoding="utf-8") if os.path.isfile(ignore) else ""
+    for line in (".pilot/__pycache__/", ".pilot/runs/"):  # the runs' records are committed on their own branches only
+        if line not in text.split():
+            text += ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    with open(ignore, "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def plan_state(src, project, state_keys):
@@ -224,6 +234,127 @@ def plan_blocks(src, project, apply):
     return report
 
 
+LEGACY = "legacy"  # the folder of `wiki/` and `architecture/` that holds what version 12 had and 13 does not read: git keeps the history
+FEAT_STATUS = {"proposed": "specified", "specified": "specified", "provisional": "specified", "implemented": "verified"}
+UF_STATUS = {"proposed": "specified", "specified": "specified", "implemented": "verified"}
+
+
+def _slug(text):
+    plain = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()).strip("-")
+    return plain[:40].strip("-") or "entry"
+
+
+def _cell(text):
+    return " ".join(str(text).replace(" | ", " / ").split())
+
+
+def _row(ident, **fields):
+    return f"- {ident} | " + " | ".join(f"{k}: {_cell(v)}" for k, v in fields.items() if v not in (None, ""))
+
+
+def _scalar(doc, key):
+    return (pilot_checks.front_value(doc["front"], key) or "").strip().strip('"').strip("'")
+
+
+def _content_files(project, folder, recognized):
+    """The `.md` files under `<project>/<folder>` that version 13 does not read (not in `legacy/`, not named like one of its entries): [(relative path, parsed doc)]."""
+    root = os.path.join(project, folder)
+    found = []
+    for path in sorted(glob.glob(os.path.join(root, "**", "*.md"), recursive=True)):
+        rel = os.path.relpath(path, root).replace(os.sep, "/")
+        if rel.split("/")[0] == LEGACY or rel == "VISION.md" or recognized(rel):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            found.append((rel, pilot_checks.parse_document(handle.read())))
+    return found
+
+
+def convert_wiki(project):
+    """The plan for `wiki/`: the version 12 entries that map to a version 13 one are written (`convert`), every other file is moved (`move`).
+    Behavior -> FEAT (Need -> Goal, Outside -> Out of scope, Criteria kept without `source`), UserFlow -> UF (Frame from its first and last steps),
+    Persona -> PERSONA (Usage -> Profile). A feature points to the flow whose steps cite it; ids continue after the project's own."""
+    def v13(rel):
+        return pilot_checks.wiki_kind(rel) and rel.split("/")[0] in ("feat", "uf", "persona")
+    files = _content_files(project, "wiki", v13)
+    taken = {kind: [int(m.group(1)) for i in pilot_checks.wiki_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("FEAT", "UF", "PERSONA")}
+    ids, kinds = {}, {"Persona": "PERSONA", "UserFlow": "UF", "Behavior": "FEAT"}
+    for rel, doc in files:  # a stable id per file, in path order
+        kind = kinds.get(_scalar(doc, "type"))
+        if kind:
+            taken[kind].append(max(taken[kind], default=0) + 1)
+            ids[rel] = f"{kind}-{taken[kind][-1]:03d}"
+    stem = lambda rel: os.path.splitext(os.path.basename(rel))[0]
+    by_stem = {stem(rel): ident for rel, ident in ids.items()}
+    flow_of = {}
+    for rel, doc in files:
+        if ids.get(rel, "").startswith("UF-"):
+            for row in doc["sections"].get("Steps", []):
+                flow_of.setdefault(row["fields"].get("source", "").split("#")[0], ids[rel])
+    plan = []
+    for rel, doc in files:
+        ident = ids.get(rel)
+        if not ident:
+            plan.append({"action": "move", "from": f"wiki/{rel}", "to": f"wiki/{LEGACY}/{rel}"})
+            continue
+        title = _scalar(doc, "title") or stem(rel)
+        old_status = _scalar(doc, "pilot.status")
+        sec = doc["sections"]
+        if ident.startswith("PERSONA-"):
+            texts = [r["fields"].get("text", "") for r in sec.get("Usage", []) if r["fields"].get("text")] or [title]
+            roles = ["role", "constraints", "frictions"]
+            rows = [_row(roles[i], text=t) for i, t in enumerate(texts[:2])] + ([_row("frictions", text="; ".join(texts[2:]))] if texts[2:] else [])
+            body = "## Profile\n" + "\n".join(rows) + "\n"
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: active"
+        elif ident.startswith("UF-"):
+            steps = sec.get("Steps", [])
+            personas = [by_stem[x.strip()] for x in re.split(r",", (pilot_checks.front_value(doc["front"], "pilot.personas") or "").strip("[]")) if x.strip() in by_stem]
+            frame = [_row("entry", text=steps[0]["fields"].get("step") if steps else title), _row("success", text=steps[-1]["fields"].get("result") if steps else title)]
+            body = "## Frame\n" + "\n".join(frame) + "\n\n## Steps\n" + "\n".join(_row(f"P{i}", step=r["fields"].get("step"), result=r["fields"].get("result"))
+                                                                              for i, r in enumerate(steps, 1)) + "\n"
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {UF_STATUS.get(old_status, 'specified')}" + (f"\npersonas: [{', '.join(personas)}]" if personas else "")
+        else:
+            goals = [r["fields"].get("text", "") for r in sec.get("Need", []) if r["fields"].get("text")] or [title]
+            crit = [_row(f"AC{i}", when=r["fields"].get("when"), then=r["fields"].get("then"), by=r["fields"].get("by") or "test") for i, r in enumerate(sec.get("Criteria", []), 1)]
+            body = "## Goal\n" + "\n".join(_row(f"G{i}", text=t) for i, t in enumerate(goals, 1)) + "\n"
+            out = [r["fields"].get("text", "") for r in sec.get("Outside", []) if r["fields"].get("text")]
+            if out:
+                body += "\n## Out of scope\n" + "\n".join(_row(f"N{i}", text=t) for i, t in enumerate(out, 1)) + "\n"
+            body += "\n## Criteria\n" + "\n".join(crit) + "\n"
+            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {FEAT_STATUS.get(old_status, 'specified')}\nuserflow: {flow_of.get(stem(rel), 'null')}"
+        folder = {"PERSONA": "persona", "UF": "uf", "FEAT": "feat"}[ident.split("-")[0]]
+        plan.append({"action": "convert", "from": f"wiki/{rel}", "to": f"wiki/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
+                     "archive": f"wiki/{LEGACY}/{rel}"})
+    return plan
+
+
+def convert_architecture(project):
+    """The plan for `architecture/`: every version 12 file (`adr/NNNN-*.md`, `guidelines/`, `scopes.md`, `apps/`, the generated indexes) is moved to `architecture/legacy/`."""
+    return [{"action": "move", "from": f"architecture/{rel}", "to": f"architecture/{LEGACY}/{rel}"}
+            for rel, _doc in _content_files(project, "architecture", lambda rel: pilot_checks.arch_kind(rel) is not None)]
+
+
+def apply_content(project, plan):
+    for item in plan:
+        src = os.path.join(project, item["from"])
+        dst = os.path.join(project, item["archive"] if item["action"] == "convert" else item["to"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if item["action"] == "convert":
+            path = os.path.join(project, item["to"])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(item["text"])
+        shutil.move(src, dst)
+        folder = os.path.dirname(src)
+        while folder != project and os.path.isdir(folder) and not os.listdir(folder):
+            os.rmdir(folder)
+            folder = os.path.dirname(folder)
+
+
+def summary(plan):
+    return {"converted": [{k: i[k] for k in ("from", "to", "id")} for i in plan if i["action"] == "convert"],
+            "moved": [{k: i[k] for k in ("from", "to")} for i in plan if i["action"] == "move"]}
+
+
 def call(src, project, repo, *args):
     """This clone's pilot.py, run in the project: its one JSON object, or {"ran": False, "error": ...}."""
     cmd = [sys.executable, os.path.join(src, "scripts", "pilot.py"), *(["--repo", repo] if repo else []), *args]
@@ -260,28 +391,17 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
                 handle.write("\n")
     blocks = plan_blocks(src, project, apply)
     modules = new_state.get("modules", {})
-    repo = repo or (new_state.get("repo") if isinstance(new_state.get("repo"), str) else None)
-    steps = {}
-    steps["labels_sync"] = call(src, project, repo, "labels", "sync", *(["--dry-run"] if dry_run else []))
-    steps["labels_migrate"] = call(src, project, repo, "labels", "migrate", *([] if dry_run else ["--apply"]))
-    if apply and steps["labels_migrate"]["ran"]:
-        steps["reconcile"] = call(src, project, repo, "reconcile")
-    wiki, arch = modules.get("wiki") and os.path.isdir(os.path.join(project, "wiki")), modules.get("architecture") and os.path.isdir(os.path.join(project, "architecture"))
+    wiki_plan = convert_wiki(project) if os.path.isdir(os.path.join(project, "wiki")) else []
+    arch_plan = convert_architecture(project) if os.path.isdir(os.path.join(project, "architecture")) else []
     if apply:
-        if wiki:
-            steps["wiki_migrate"] = call(src, project, repo, "wiki", "migrate")
-            steps["wiki_reindex"] = call(src, project, repo, "wiki", "reindex")
-        if arch:
-            steps["arch_reindex"] = call(src, project, repo, "arch", "reindex")
-    rework = []
-    for kind, on in (("wiki", wiki), ("arch", arch)):
-        if on:
-            lint = call(src, project, repo, kind, "lint")
-            steps[f"{kind}_lint"] = {k: lint.get(k) for k in ("ran", "error") if k in lint}
-            rework += [{"kind": kind, "entry": f["entry"], "path": f.get("path"), "missing": f.get("missing")} for f in lint.get("findings", [])
-                       if f.get("code") in ("legacy-format", "no-frontmatter")]
+        apply_content(project, wiki_plan + arch_plan)
+    steps = {"wiki": summary(wiki_plan), "architecture": summary(arch_plan)}
     if apply:
-        report = call(src, project, repo, "doctor")
+        for kind, folder in (("wiki", "wiki"), ("arch", "architecture")):
+            if os.path.isdir(os.path.join(project, folder)):
+                lint = call(src, project, None, kind, "lint")
+                steps[f"{kind}_lint"] = {"ran": lint["ran"], "ok": lint.get("ok"), "problems": [{k: p.get(k) for k in ("code", "entry")} for p in lint.get("problems", [])][:20]}
+        report = call(src, project, None, "doctor")
         steps["doctor"] = {k: report.get(k) for k in ("ran", "error", "ok")} | {"failed": [c["name"] for c in report.get("failed", [])],
                                                                                 "notes": report.get("notes", [])}  # each note: name and detail (the action)
     old_major = int(re.match(r"\d+", str(state_report["from"] or "")).group()) if re.match(r"\d+", str(state_report["from"] or "")) else 0
@@ -296,17 +416,17 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     todo += [f"{f}: no PILOT:* markers (blocks {', '.join(b['block'] for b in blocks if b['file'] == f and b['action'] == 'no-marker')}): "
              "it predates them; PILOT leaves it alone unless you add the markers (assets/templates/CLAUDE.md.tmpl, README.md.tmpl)"
              for f in sorted({b["file"] for b in blocks if b["action"] == "no-marker"})]
-    for key, step in steps.items():
-        if key.startswith(("labels", "reconcile")) and not step["ran"]:
-            todo.append(f"{key}: not run ({step['error']}): once `gh` can reach the repo, run `python3 .pilot/pilot.py labels sync`, `labels migrate --apply`, `reconcile`")
-            break
-    migrate = steps["labels_migrate"]
-    if migrate.get("legacy"):
-        todo.append(f"{len(migrate['legacy'])} tickets are `legacy` (or will be): handled by hand, each with its reasons")
-    if rework:
-        todo.append(f"{len(rework)} wiki/architecture entries in a pre-v6 format: `--edit <id>` of the skill that owns each (/pilot-functional-frame, /pilot-technical-frame, /pilot-persona, /pilot-user-flow)")
+    moved = [i for i in wiki_plan if i["action"] == "move"]
+    if moved:
+        todo.append(f"{len(moved)} wiki files version 13 does not read were moved to wiki/{LEGACY}/ (vocabulary, indexes, unknown types): `/pilot-need` rewrites what you still want from them")
+    if wiki_plan and any(i["action"] == "convert" for i in wiki_plan):
+        todo.append(f"{sum(1 for i in wiki_plan if i['action'] == 'convert')} wiki entries were converted (Behavior -> FEAT, UserFlow -> UF, Persona -> PERSONA): read them once, a persona's Usage became role / constraints / frictions in order")
+    if arch_plan:
+        todo.append(f"{len(arch_plan)} architecture files (ADRs, guidelines, scopes) were moved to architecture/{LEGACY}/: `/pilot-technical-frame` writes the overview, the ADRs (with their rules) and the runbooks from them")
+    todo.append("version 12 tickets and labels are not migrated (version 13 has neither issues nor labels): close the open ones on GitHub, delete the labels (`gh label delete <name>`), "
+                "and run `/pilot-plan` on the features at `specified` that still need building")
     if old_major and old_major < 6 and (old_state.get("dashboardUrl") or modules.get("design")):
         todo.append("design system: v5 kept it in the dashboard's database; `/pilot-update` exports it to design/*.md, else `/pilot-design-system`")
     return {"ok": True, "dry_run": dry_run, "source": src, "project": project, "version": {"from": state_report["from"], "to": state_report["to"]},
             "files": files, "state": {k: v for k, v in state_report.items() if k not in ("from", "to")}, "blocks": blocks, "steps": steps,
-            "rework": rework, "replaced_by": replaced, "todo": todo}
+            "replaced_by": replaced, "todo": todo}
