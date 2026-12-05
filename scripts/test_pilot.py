@@ -1280,6 +1280,15 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "not-initialized")
 
 
+class WorkflowPagesTests(unittest.TestCase):
+    def test_the_generator_writes_one_page_per_workflow_the_pattern_and_the_overview(self):
+        with tempfile.TemporaryDirectory() as out:
+            done = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "workflow_pages.py"), "--out", out], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            names = set(pilot.load_workflows()) | {"document", "overview"}
+            self.assertEqual({n[:-5] for n in os.listdir(out) if n.endswith(".html")} & names, names)
+
+
 class SeededDefectsTests(unittest.TestCase):
     def test_the_code_checks_catch_what_they_claim_and_the_rest_is_left_to_agents(self):
         import seeded_defects

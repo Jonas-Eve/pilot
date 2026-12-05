@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Claude Code hooks for working on this repo (maintainers of PILOT only; never copied into a project).
 
-  repo_hook.py guard   PreToolUse on Edit|Write: refuse an edit of a PILOT-owned copy (`.pilot/`, the synced workflow)
+  repo_hook.py guard   PreToolUse on Edit|Write: refuse an edit of a PILOT-owned copy (`.pilot/`: this repo has none, so the guard stays dormant here)
   repo_hook.py lint    PostToolUse on Edit|Write: after an edit of a file the linter covers, run scripts/lint_pilot.py
                        and hand its errors back to the model
   repo_hook.py review-track  PostToolUse on Agent: a run of the maintainer review (docs/maintainer-review.md) that ended

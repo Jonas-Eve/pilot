@@ -14,7 +14,7 @@ PILOT gives a project a lightweight, agent-driven ticket process, from a raw ide
 
 - The workflows: need, plan, build, accept and the admin workflows (technical-frame, design-system, proto), each run by a skill step by step in isolated agent contexts, with the statuses, the claim and the resumable run that move a ticket between them. The human decides through formatted documents; agents execute; code checks.
 - The personas the workflows delegate to, each with one identity and one task doc per duty.
-- Frames and project commands: the wiki, the architecture bundle, the design system, prototypes, the wiki (vision, user flows, features, personas), the cockpit dashboard, help.
+- Frames and project commands: the wiki (vision, user flows, features, personas), the architecture bundle, the design system, prototypes, the cockpit dashboard, help.
 - Deterministic mechanics as a CLI, so judgment stays with the agents and the rules stay testable.
 - Distribution as a plain repo that projects clone and copy from, with optional modules.
 
