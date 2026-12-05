@@ -46,7 +46,7 @@ yet to invoke one. Instead:
    — that's the only piece that needs manual seeding, since `/pilot-init` copies every
    skill and agent (itself included) from a fresh clone in step 2.
 2. Run `/pilot-init` in your project. It takes care of everything else (skills, agents,
-   docs, labels).
+   docs).
 
 ## Updating
 
@@ -55,7 +55,7 @@ there's no separate plugin-update mechanism to think about. Run `/pilot-update` 
 project whenever you want to pick up a change made here: it re-clones this repo fresh and runs
 `pilot.py bootstrap` (dry run first): one idempotent script that moves a project from any older
 version in one jump, replaces and removes PILOT-owned files, never overwrites one you edited, and
-migrates labels and tickets. Details: `docs/migration.md`.
+converts the wiki and architecture entries (no GitHub issue or label exists any more). Details: `docs/migration.md`.
 
 ## Developing this repo
 
