@@ -66,7 +66,7 @@ def front_value(front, dotted):
 
 
 def parse_document(text):
-    """{"front": raw frontmatter, "sections": {name: [{"id", "fields", "raw"}]}, "prose": {name: text}}: the lines of every section
+    """{"front": raw frontmatter, "body": the text after it, "sections": {name: [{"id", "fields", "raw"}]}, "prose": {name: text}}: the lines of every section
     that look like `- ID | key: value | key: value`."""
     front, body = split_front(text)
     sections, prose, name = {}, {}, None
@@ -88,7 +88,7 @@ def parse_document(text):
                 if _:
                     fields[k.strip()] = v.strip()
             sections[name].append({"id": cells[0], "fields": fields, "raw": line})
-    return {"front": front, "sections": sections, "prose": prose}
+    return {"front": front, "sections": sections, "prose": prose, "body": body}
 
 
 def read_doc(path):

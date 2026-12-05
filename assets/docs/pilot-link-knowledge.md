@@ -18,10 +18,8 @@ put it to the human when one is live, else where the step can ask return a `QUES
 authorizes changes the document in the same flow (an ADR that replaces, `/pilot-technical-frame --edit`, `/pilot-need`), so nothing is left contradicting.
 
 **Language.** The text of an entry (title, description, prose) is in the project's language: `language` in `.pilot/state.json`, English when absent (`python3
-.pilot/pilot.py module list` prints it). Translate what you write rather than mixing; keys, statuses, ids, file and folder names stay English whatever the language. `lint` warns about an
-entry clearly written in English or French when the project's language is the other one. `search` matches words, not meaning:
-write its terms in the project's language whatever language the task is in, and when it returns nothing fall back to `index --depth 1`.
+.pilot/pilot.py module list` prints it). Translate what you write rather than mixing; keys, statuses, ids, file and folder names stay English whatever the language. `search` matches words, not meaning:
+write its terms in the project's language whatever language the task is in, and when it returns nothing fall back to `index`.
 
-**Shapes you can rely on.** `index` and `search` rows carry `id`, `path`, `description`, `status` (`search` also
-`score` and `snippet`); `index --depth 1` returns `folders` (`path`, `description`, `entries`) and `entries`; `show`
-returns the entry's fields, its `text`, `links`, `backlinks` and `external`. Fields may be added, never removed.
+**Shapes you can rely on.** `index` and `search` rows carry `id`, `type`, `title`, `status`, `path` (`search` also
+`score`); `show` returns the entry's fields, its `text` and its links (`personas`, `features`, `targets`, `tickets`, by type). Fields may be added, never removed.

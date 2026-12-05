@@ -954,7 +954,7 @@ class DocsMatchTheEngineTests(unittest.TestCase):
             self.assertIn(f"`{status}`", text, status)
 
     def test_no_shipped_doc_still_speaks_of_issues_labels_or_claim_commands(self):
-        stale = re.compile(r"pilot\.py (?:claim|set|reconcile|derive|labels|event)\b|`needs-human`|`status:[a-z-]+`")
+        stale = re.compile(r"pilot\.py (?:claim|set|reconcile|derive|labels|event)\b|`needs-human`|`status:[a-z-]+`|index --(?:depth|active)")
         for path in list((ROOT / ".claude").rglob("*.md")) + list((ROOT / "assets/docs").glob("*.md")):
             self.assertIsNone(stale.search(path.read_text()), str(path))
 
@@ -1072,6 +1072,38 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
         self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
         self.assertTrue(out["steps"]["arch_lint"]["ok"])
+
+    def test_entries_written_as_prose_are_converted_too(self):
+        root = self.project()
+        shutil_rm = __import__("shutil").rmtree
+        for sub in ("wiki/search", "wiki/user-flow", "wiki/persona", "architecture/adr", "architecture/guidelines", "wiki/vocabulary.md", "wiki/VISION.md"):
+            path = os.path.join(root, sub)
+            shutil_rm(path) if os.path.isdir(path) else os.remove(path)
+        write(os.path.join(root, "wiki/search/by-name.md"), "---\ntype: Behavior\ntitle: Search by name\ndescription: A traveler searches by name.\npilot:\n  status: implemented\n---\n\nThe match ignores case. Only names are searched.\n")
+        write(os.path.join(root, "wiki/persona/marie.md"), "---\ntype: Persona\ntitle: Marie\n---\n\nMarie uses a screen reader. She types short commands. She needs plain words. She hates detours.\n")
+        write(os.path.join(root, "wiki/user-flow/find.md"), "---\ntype: UserFlow\ntitle: Find\ndescription: d\npilot:\n  status: implemented\n---\n\nGoal: find the nearest place. Personas: marie. Starts: the command line. 1. Run a search -> places are listed. 2. Read the first line -> it names the place.\n")
+        write(os.path.join(root, "wiki/product/vision.md"), "---\ntype: Vision\ntitle: Vision\ndescription: It finds accessible places.\n---\n\nbody\n")
+        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## app\n\nPurpose: search places.\n\nStack: Python.\n")
+        write(os.path.join(root, "architecture/guidelines/stdlib.md"), "---\ntype: Guideline\ntitle: Stdlib only\ndescription: No dependency.\n---\n\nAdd no third-party dependency.\n")
+        write(os.path.join(root, "architecture/guidelines/index.md"), "- [stdlib](stdlib.md)\n")
+        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\ntype: ADR\ntitle: Std\ndescription: why\npilot:\n  status: proposed\n---\n\n## Context\n\nIt must run offline.\n\n## Decision\n\nUse the standard library.\n\n## Alternatives rejected\n\n- **click**: needs an install.\n\n## Consequences\n\n- Forbidden: any third-party runtime dependency.\n")
+        out = self.boot(root)
+        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
+        read = lambda rel: pathlib.Path(root, rel).read_text()
+        self.assertIn("- AC2 | when: the feature is used | then: Only names are searched. | by: judgment", read("wiki/feat/FEAT-001-search-by-name.md"))
+        self.assertIn("- frictions | text: She needs plain words; She hates detours", read("wiki/persona/PERSONA-001-marie.md"))
+        flow = read("wiki/uf/UF-001-find.md")
+        self.assertIn("personas: [PERSONA-001]", flow)
+        self.assertIn("- P2 | step: Read the first line | result: it names the place", flow)
+        self.assertIn("- success | text: find the nearest place", flow)
+        self.assertIn("- value | text: It finds accessible places.", read("wiki/VISION.md"))
+        self.assertIn("- app | purpose: search places. | stack: Python. | path: .", read("architecture/OVERVIEW.md"))
+        self.assertIn("- R1 | text: Add no third-party dependency. | by: judgment", read("architecture/adr/ADR-002-stdlib-only.md"))
+        adr = read("architecture/adr/ADR-001-std.md")  # a prose ADR, `proposed` on main: in force
+        self.assertIn("- A1 | option: click | why: needs an install.", adr)
+        self.assertIn("- R1 | text: Forbidden: any third-party runtime dependency. | by: judgment", adr)
+        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/guidelines/index.md")))  # a generated index is moved, never converted
 
     def test_the_state_and_the_gitignore_follow_the_new_version(self):
         root = self.project()

@@ -6,7 +6,7 @@ You read what already exists and tell the human exactly where the intention meet
 
 ## Reading
 
-1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index --active`, the design system's list); read the full text only of the entries the intention meets.
+1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index`, the design system's list); read the full text only of the entries the intention meets.
 2. Search before reading a file whole; stop when every point of the intention is covered. Read code only where the step lists it.
 3. Every claim cites its source (entry id, `entry#ID`, ADR number, ticket, path). What you did not read is said: `not checked: <what>`.
 

@@ -241,7 +241,10 @@ UF_STATUS = {"proposed": "specified", "specified": "specified", "implemented": "
 
 def _slug(text):
     plain = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", text.lower()).encode("ascii", "ignore").decode()).strip("-")
-    return plain[:40].strip("-") or "entry"
+    cut = plain[:40]
+    if len(plain) > 40 and plain[40] != "-" and "-" in cut:
+        cut = cut.rsplit("-", 1)[0]  # no word cut in half
+    return cut.strip("-") or "entry"
 
 
 def _cell(text):
@@ -267,6 +270,35 @@ def _content_files(project, folder, recognized):
         with open(path, encoding="utf-8") as handle:
             found.append((rel, pilot_checks.parse_document(handle.read())))
     return found
+
+
+def description_of(doc):
+    return _scalar(doc, "description")
+
+
+def _paragraphs(doc):
+    """The prose of a version 12 entry as paragraphs: blank-line separated, a bullet list item standing alone, headings left out."""
+    out = []
+    for block in re.split(r"\n\s*\n", doc.get("body", "")):
+        lines = [x.strip() for x in block.splitlines() if x.strip() and not x.startswith("#")]
+        if lines and all(x.startswith(("- ", "* ")) for x in lines):
+            out += [x[2:].strip() for x in lines]
+        elif lines:
+            out.append(" ".join(lines))
+    return out
+
+
+def _sentences(doc):
+    """The prose of a version 12 entry as sentences."""
+    return [x.strip() for p in _paragraphs(doc) for x in re.split(r"(?<=[.!?])\s+(?=[A-Z`*])", p) if x.strip()]
+
+
+def _prose_flow(doc):
+    """(goal, entry, [(step, result)], [persona stems]) of a version 12 flow written as `Goal: … Personas: … Starts: … 1. step -> result. 2. …`."""
+    text = " ".join(_paragraphs(doc))
+    steps = [(a.strip(), b.strip().rstrip(".")) for a, b in re.findall(r"\d+\.\s+(.+?)\s*->\s*(.+?)(?=\s\d+\.\s|$)", text)]
+    one = lambda key: (re.search(rf"{key}:\s*(.+?)\.(?=\s|$)", text) or [None, ""])[1].strip()
+    return one("Goal"), one("Starts"), steps, [x.strip() for x in re.split(r"[,;]", one("Personas")) if x.strip()]
 
 
 def convert_wiki(project):
@@ -296,8 +328,14 @@ def convert_wiki(project):
             for row in doc["sections"].get("Steps", []):
                 flow_of.setdefault(row["fields"].get("source", "").split("#")[0], ids[rel])
     plan = []
+    vision = None if os.path.exists(os.path.join(project, "wiki", "VISION.md")) else next((rel for rel, doc in files if _scalar(doc, "type") == "Vision"), None)
     for rel, doc in files:
         ident = ids.get(rel)
+        if rel == vision:  # the version 12 vision: its description is the `value`; the problem and the non-goals are for `/pilot-need` to write
+            text = _scalar(doc, "description") or next((x.strip() for x in _paragraphs(doc)), "") or _scalar(doc, "title")
+            plan.append({"action": "convert", "from": f"wiki/{rel}", "to": "wiki/VISION.md", "id": "VISION", "archive": f"wiki/{LEGACY}/{rel}",
+                         "text": f"---\nid: VISION\ntitle: \"Vision\"\n---\n\n## Intent\n{_row('value', text=text)}\n"})
+            continue
         if not ident:
             plan.append({"action": "move", "from": f"wiki/{rel}", "to": f"wiki/{LEGACY}/{rel}"})
             continue
@@ -305,23 +343,29 @@ def convert_wiki(project):
         old_status = _scalar(doc, "pilot.status")
         sec = doc["sections"]
         if ident.startswith("PERSONA-"):
-            texts = [r["fields"].get("text", "") for r in sec.get("Usage", []) if r["fields"].get("text")] or [title]
+            texts = [r["fields"].get("text", "") for r in sec.get("Usage", []) if r["fields"].get("text")] or _sentences(doc) or [title]
             roles = ["role", "constraints", "frictions"]
-            rows = [_row(roles[i], text=t) for i, t in enumerate(texts[:2])] + ([_row("frictions", text="; ".join(texts[2:]))] if texts[2:] else [])
+            rows = [_row(roles[i], text=t) for i, t in enumerate(texts[:2])] + ([_row("frictions", text="; ".join(x.rstrip(".") for x in texts[2:]))] if texts[2:] else [])
             body = "## Profile\n" + "\n".join(rows) + "\n"
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: active"
         elif ident.startswith("UF-"):
-            steps = sec.get("Steps", [])
-            personas = [by_stem[x.strip()] for x in re.split(r",", (pilot_checks.front_value(doc["front"], "pilot.personas") or "").strip("[]")) if x.strip() in by_stem]
-            frame = [_row("entry", text=steps[0]["fields"].get("step") if steps else title), _row("success", text=steps[-1]["fields"].get("result") if steps else title)]
-            body = "## Frame\n" + "\n".join(frame) + "\n\n## Steps\n" + "\n".join(_row(f"P{i}", step=r["fields"].get("step"), result=r["fields"].get("result"))
-                                                                              for i, r in enumerate(steps, 1)) + "\n"
+            steps = [(r["fields"].get("step"), r["fields"].get("result")) for r in sec.get("Steps", [])]
+            stems = [x.strip() for x in re.split(r",", (pilot_checks.front_value(doc["front"], "pilot.personas") or "").strip("[]")) if x.strip()]
+            goal, entry = "", ""
+            if not steps:  # a flow written as prose
+                goal, entry, steps, stems = _prose_flow(doc)
+            personas = [by_stem[x] for x in stems if x in by_stem]
+            frame = [_row("entry", text=entry or (steps[0][0] if steps else title)), _row("success", text=goal or (steps[-1][1] if steps else title))]
+            steps = steps or [(title, description_of(doc) or title)]
+            body = "## Frame\n" + "\n".join(frame) + "\n\n## Steps\n" + "\n".join(_row(f"P{i}", step=a, result=b) for i, (a, b) in enumerate(steps, 1)) + "\n"
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {UF_STATUS.get(old_status, 'specified')}" + (f"\npersonas: [{', '.join(personas)}]" if personas else "")
         else:
             frame = "Statements" in sec and "Criteria" not in sec  # a frame entry: each statement becomes a criterion
-            goals = [r["fields"].get("text", "") for r in sec.get("Source" if frame else "Need", []) if r["fields"].get("text")] or [title]
+            goals = [r["fields"].get("text", "") for r in sec.get("Source" if frame else "Need", []) if r["fields"].get("text")] or [description_of(doc) or title]
             crit = ([_row(f"AC{i}", when="the rule applies", then=r["fields"].get("says"), by="test" if r["fields"].get("by") == "rule" else "judgment") for i, r in enumerate(sec["Statements"], 1)]
                     if frame else [_row(f"AC{i}", when=r["fields"].get("when"), then=r["fields"].get("then"), by=r["fields"].get("by") or "test") for i, r in enumerate(sec.get("Criteria", []), 1)])
+            if not crit:  # a feature written as prose: each sentence is a criterion to confirm
+                crit = [_row(f"AC{i}", when="the feature is used", then=t, by="judgment") for i, t in enumerate(_sentences(doc) or [description_of(doc) or title], 1)]
             body = "## Goal\n" + "\n".join(_row(f"G{i}", text=t) for i, t in enumerate(goals, 1)) + "\n"
             out = [r["fields"].get("text", "") for r in sec.get("Outside", []) if r["fields"].get("text")]
             if out:
@@ -339,60 +383,92 @@ def _list(value):
 
 
 def convert_architecture(project, wiki_plan=()):
-    """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers converted wiki entries becomes an RFC (Decisions -> Decision,
-    `covers` -> `targets`); one that covers none, and every guideline (`guidelines/`, `apps/<app>/guidelines/`) in force or superseded, becomes an ADR
-    (Source -> Context, Statements -> Rules, `pilot.scope` -> `applies_to`). A `proposed` or `provisional` entry, and every other file (overview, reference,
-    runbooks, scopes, indexes), is moved to `architecture/legacy/`: nothing there is a decision in force, or it has no structure a script can read."""
+    """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers or cites (`wiki/<domain>/<id>.md`) converted wiki entries becomes an RFC
+    (Decisions -> Decision, the entries -> `targets`); one that names none becomes an ADR. A guideline (`guidelines/`, `apps/<app>/guidelines/`) becomes an ADR
+    (its statements, or else the paragraphs of its text, -> Rules; `pilot.scope` -> `applies_to`). The overview becomes `OVERVIEW.md` when its `## <app>` sections
+    carry `Purpose:` and `Stack:`. The runbooks, reference, scopes, apps files and indexes move to `architecture/legacy/`.
+    A `proposed` or `provisional` entry sits on `main`, so it passed its gate: it counts as in force."""
     def v13(rel):
         return pilot_checks.arch_kind(rel) is not None
     files = _content_files(project, "architecture", v13)
     taken = {kind: [int(m.group(1)) for i in pilot_checks.arch_docs(project) for m in [re.fullmatch(kind + r"-(\d+)", i)] if m] for kind in ("RFC", "ADR")}
     stem = lambda rel: os.path.splitext(os.path.basename(rel))[0]
-    target_of = {stem(i["from"]): i["id"] for i in wiki_plan if i["action"] == "convert"}
-    target_status = {i["id"]: (re.search(r"^status: (\w+)", i["text"], re.M) or [None, "specified"])[1] for i in wiki_plan if i["action"] == "convert"}
+    target_of = {stem(i["from"]): i["id"] for i in wiki_plan if i["action"] == "convert" and i["id"] != "VISION"}
+    target_status = {i["id"]: (re.search(r"^status: (\w+)", i["text"], re.M) or [None, "specified"])[1] for i in wiki_plan if i["action"] == "convert" and i["id"] != "VISION"}
     plan = []
+    have_overview = os.path.exists(os.path.join(project, "architecture", "OVERVIEW.md"))
     for rel, doc in files:
         parts = rel.split("/")
         old = _scalar(doc, "pilot.status") or "accepted"
         scope = _list(pilot_checks.front_value(doc["front"], "pilot.scope"))
-        if parts[0] == "apps" and len(parts) > 3 and parts[2] == "guidelines" and parts[1] not in scope:
+        guideline = parts[0] == "guidelines" and len(parts) == 2 or parts[0] == "apps" and len(parts) == 4 and parts[2] == "guidelines"
+        if guideline and parts[0] == "apps" and parts[1] not in scope:
             scope.append(parts[1])
         title = _scalar(doc, "title") or stem(rel)
+        description = _scalar(doc, "description")
         sec = doc["sections"]
         kind = None
-        if (parts[0] == "guidelines" and len(parts) == 2 or parts[0] == "apps" and len(parts) == 4 and parts[2] == "guidelines") and sec.get("Statements"):
+        if os.path.basename(rel) == "index.md":  # a generated index
+            plan.append({"action": "move", "from": f"architecture/{rel}", "to": f"architecture/{LEGACY}/{rel}"})
+            continue
+        if rel == "overview.md" and not have_overview:
+            apps = []
+            for name, text in doc["prose"].items():
+                purpose = re.search(r"^Purpose:\s*(.+)$", text, re.M)
+                stack = re.search(r"^Stack:\s*(.+)$", text, re.M)
+                if purpose and stack:
+                    where = f"apps/{_slug(name)}" if os.path.isdir(os.path.join(project, "architecture", "apps", _slug(name))) else "."
+                    apps.append(_row(_slug(name), purpose=purpose.group(1), stack=stack.group(1), path=where))
+            if apps:
+                plan.append({"action": "convert", "from": "architecture/overview.md", "to": "architecture/OVERVIEW.md", "id": "OVERVIEW", "archive": f"architecture/{LEGACY}/overview.md",
+                             "text": f"---\nid: OVERVIEW\ntitle: \"{title}\"\n---\n\n## Apps\n" + "\n".join(apps) + "\n"})
+                have_overview = True
+                continue
+        rules = [(r["fields"].get("says"), r["fields"].get("by")) for r in sec.get("Statements", [])] or [(t, "judgment") for t in _paragraphs(doc)]
+        if guideline and rules:
             kind = "ADR"
-        elif parts[0] == "adr" and len(parts) == 2 and sec.get("Decisions"):
-            refs = [x.split("#")[0] for r in sec["Decisions"] for x in _list(r["fields"].get("covers"))]
+        elif parts[0] == "adr" and len(parts) == 2 and (sec.get("Decisions") or "Decision" in doc["prose"]):
+            refs = [x.split("#")[0] for r in sec.get("Decisions", []) for x in _list(r["fields"].get("covers"))]
+            refs += re.findall(r"wiki/(?:[\w-]+/)+([\w-]+)\.md", doc["body"])
             targets = sorted({target_of[x] for x in refs if x in target_of})
             kind = "RFC" if targets else "ADR"
-        if not kind or old in ("proposed", "provisional"):
+        if not kind:
             plan.append({"action": "move", "from": f"architecture/{rel}", "to": f"architecture/{LEGACY}/{rel}"})
             continue
         taken[kind].append(max(taken[kind], default=0) + 1)
         ident = f"{kind}-{taken[kind][-1]:03d}"
         why = lambda r: r["fields"].get("reason") or "kept from version 12"
-        if parts[0] == "adr" and kind == "RFC":
+        adr_front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
+        if kind == "RFC":
             seen = [target_status[t] for t in targets]
             status = "deprecated" if old == "superseded" else ("verified" if all(x == "verified" for x in seen) else "in_build" if any(x in ("verified", "in_build") for x in seen) else "specified")
             body = ("## Decision\n" + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1))
                     + f"\n\n## Components\n{_row('C1', text=f'migrated from version 12 ({rel}): the components were not recorded, see {LEGACY}/{rel}')}\n")
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {status}\ntargets: [{', '.join(targets)}]"
             folder = "rfc"
-        elif parts[0] == "adr":  # a local ADR that covers no converted entry: a technical decision
-            ctx = [r["fields"].get("text", "") for r in sec.get("Why", []) if r["fields"].get("text")] or [f"migrated from version 12 ({rel})"]
+        elif guideline:
+            ctx = [r["fields"].get("text", "") for r in sec.get("Source", []) if r["fields"].get("text")] or [description or f"migrated from version 12 ({rel})"]
+            body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n" + _row("D1", text=title, why=description or ctx[0]) + "\n\n## Rules\n"
+                    + "\n".join(_row(f"R{i}", text=t, by=by if by in ("rule", "judgment") else "judgment") for i, (t, by) in enumerate(rules, 1)) + "\n")
+            front, folder = adr_front, "adr"
+        elif not sec.get("Decisions"):  # a prose ADR (Context, Decision, Alternatives rejected, Consequences)
+            para = lambda name: _paragraphs({"body": doc["prose"].get(name, "")})
+            ctx = para("Context") or [description or f"migrated from version 12 ({rel})"]
+            rows = ["## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)),
+                    "## Decision\n" + "\n".join(_row(f"D{i}", text=t, why=description or ctx[0]) for i, t in enumerate(para("Decision") or [title], 1))]
+            alt = [(re.sub(r"\*\*", "", t).partition(": ")[0], re.sub(r"\*\*", "", t).partition(": ")[2] or t) for t in para("Alternatives rejected") or para("Rejected")]
+            if alt:
+                rows.append("## Rejected\n" + "\n".join(_row(f"A{i}", option=o, why=w) for i, (o, w) in enumerate(alt, 1)))
+            forbidden = [t for t in para("Consequences") if t.startswith("Forbidden:")]
+            if forbidden:
+                rows.append("## Rules\n" + "\n".join(_row(f"R{i}", text=t, by="judgment") for i, t in enumerate(forbidden, 1)))
+            body = "\n\n".join(rows) + "\n"
+            front, folder = adr_front, "adr"
+        else:  # a local ADR that names no converted entry: a technical decision
+            ctx = [r["fields"].get("text", "") for r in sec.get("Why", []) if r["fields"].get("text")] or [description or f"migrated from version 12 ({rel})"]
             body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n"
                     + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1)) + "\n")
-            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
-            folder = "adr"
-        else:  # a guideline
-            ctx = [r["fields"].get("text", "") for r in sec.get("Source", []) if r["fields"].get("text")] or [f"migrated from version 12 ({rel})"]
-            body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n"
-                    + _row("D1", text=title, why=ctx[0]) + "\n\n## Rules\n"
-                    + "\n".join(_row(f"R{i}", text=r["fields"].get("says"), by=r["fields"].get("by") if r["fields"].get("by") in ("rule", "judgment") else "judgment")
-                                for i, r in enumerate(sec["Statements"], 1)) + "\n")
-            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
-            folder = "adr"
+            front, folder = adr_front, "adr"
         plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
                      "archive": f"architecture/{LEGACY}/{rel}"})
     return plan
@@ -490,7 +566,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'convert')} architecture entries were converted (local ADR -> RFC, or ADR when it covers no entry; guideline -> ADR with its Rules): read them once, "
                     "an RFC's Components say they were not recorded, and a guideline's Decision is its title")
     if any(i["action"] == "move" for i in arch_plan):
-        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (overview, reference, runbooks, scopes, proposed or provisional entries) were moved to architecture/{LEGACY}/: "
+        todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (reference, runbooks, scopes, indexes, files with no decision in them) were moved to architecture/{LEGACY}/: "
                     "`/pilot-technical-frame` writes the overview, the runbooks and any ADR you still want from them")
     todo.append("version 12 tickets and labels are not migrated (version 13 has neither issues nor labels): close the open ones on GitHub, delete the labels (`gh label delete <name>`), "
                 "and run `/pilot-plan` on the features at `specified` that still need building")

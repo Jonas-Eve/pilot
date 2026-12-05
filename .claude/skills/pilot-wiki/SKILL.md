@@ -12,7 +12,7 @@ Read `.pilot/pilot-link-knowledge.md` (how to read the bundle) and `.pilot/pilot
 
 `python3 .pilot/pilot.py module list` tells whether the `wiki` module is on. Off, or `wiki/` missing: say so, point at `/pilot-init` (it turns the module on), and stop.
 
-1. Read per `.pilot/pilot-link-knowledge.md`: `wiki index --depth 1`, then `wiki search` or a folder, then `wiki show` only those that bear on the question.
+1. Read per `.pilot/pilot-link-knowledge.md`: `wiki index`, then `wiki search`, then `wiki show` only those that bear on the question.
 2. Answer from them, citing each as its `path` with its `display` status. A `proposed`/`specified` entry is a promise, not behavior: say so.
    Where the wiki is silent, say it is not covered; do not fill the gap from the code.
 3. A request to add, change or remove an entry is not answered here: name the skill above that does it.
