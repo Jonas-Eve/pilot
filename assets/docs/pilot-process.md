@@ -8,7 +8,7 @@ PILOT runs **workflows**: sequences of steps where a human decides, agents execu
 
 | Object | Lives in | Its status lives in | It moves by |
 |---|---|---|---|
-| Document: wiki entry, guideline, ADR, design-system entry, persona, user flow | a file under `wiki/`, `architecture/` | its frontmatter, stable statuses only (wiki: `proposed`, `specified`, `implemented`, `provisional`; architecture: `proposed`, `provisional`, `accepted`, `superseded`); in-flight ones (`rework`, recetted, in gap) are derived from tickets, runs and records (`pilot.py wiki status`) | the docs PR its workflow ends with, opened and merged by the script |
+| Document: vision, user flow, feature, persona (`wiki/`), guideline, ADR, design-system entry (`architecture/`, `design/`) | a file under `wiki/`, `architecture/` | its frontmatter `status` (wiki: `draft`, `specified`, `in_build`, `verified`, `deprecated`; persona `active`, `draft`, `deprecated`; vision `draft`, `active`, `deprecated`; architecture: `proposed`, `provisional`, `accepted`, `superseded`) | the docs PR its workflow ends with, opened and merged by the script |
 | Ticket: epic, story, task | a GitHub issue | a `status:` label | `pilot.py` only |
 | Run | the ticket it works, else a `run` issue the script creates and closes | one JSON comment (`<!-- pilot:run -->`) | `pilot.py run` only |
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing comment of its run (accepted or rejected) | `pilot.py proto-pack` |
@@ -20,15 +20,15 @@ Nobody needs GitHub's UI: `pilot.py` is the only reader and writer of tickets an
 
 - `run:<workflow>` marks a run issue. `level:epic|story|task`, set at creation, never recomputed; a story's tasks and an epic's stories are native GitHub sub-issues. Depth stops at three levels.
 - `type:feature|tech`: who validates and reviews, and who runs the Recette (human F for feature, human T for tech). A task defaults to its story's.
-- `status:`, one at a time, derived by script from the children, the entries and the merge — never set by hand except the two human closings (`pilot.py ticket close-forming`):
+- `status:`, one at a time, derived by script from the children, the entries and the merge — never set by hand except the human dropping (`pilot.py ticket drop`):
 
 | Level | Statuses, in order |
 |---|---|
-| epic | `forming` → `to-plan` → `planning` → `planned` → `done` (or `wont-do`) |
-| story | `forming` → `to-plan` → `planning` → `ready` (unsplit) or `planned` (split) → `building` → `reviewing` → `merged` → `done` (or `wont-do`) |
+| epic | `to-plan` → `planning` → `planned` → `done` (or `wont-do`) |
+| story | `to-plan` → `planning` → `ready` (unsplit) or `planned` (split) → `building` → `reviewing` → `merged` → `done` (or `wont-do`) |
 | task | `ready` → `building` → `reviewing` → `merged` → `done` |
 
-  `forming`: still takes entries until a human closes it. `merged`: the PR is merged (`pilot.py pr merge`; `reconcile` for one merged by hand) and the ticket, still open, awaits the Recette (a split story is `merged` when all its tasks are). `done`: the Recette passed; the script closes the ticket. `wont-do`: a human dropped an epic or story from `forming` or `to-plan`; a task has none.
+  `to-plan`: created by the need workflow, one story per run. `merged`: the PR is merged (`pilot.py pr merge`; `reconcile` for one merged by hand) and the ticket, still open, awaits the Recette (a split story is `merged` when all its tasks are). `done`: the Recette passed; the script closes the ticket. `wont-do`: a human dropped an epic or story from `to-plan`; a task has none.
 - Flags, beside the status: `needs-human` (a GitHub-side signal the engine sets while a run waits at a question, a gate or an escalation, removed when it moves on; the run record is the truth, only `labels migrate` reads it), `on-hold` (paused for something larger), `can-resume` (a human's signal that an interrupted run is safe to continue), `express`, `auto-merge` (set by plan: the build skips its final human gate, with `gate.build` of `state.json`), `fix` (a correction ticket: from a Recette, or a migrated v5 bug), `gap` (depends on a ticket whose Recette is in gap). `legacy`: not auto-migrated; in no workflow, pool or cockpit; handled by hand until a human removes it.
 - `priority:P0|P1|P2` orders the pool; never on an epic.
 - A ticket carrying `on-hold`, or with an open "Depends on #N" (one per line; `merged` counts as met), is in no pool; the gate is `pilot.py`'s, never an agent's.

@@ -80,8 +80,8 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 
 9. **Wiki** (module on). If there is no `wiki/`, `python3 .pilot/pilot.py wiki reindex`, then
    `python3 .pilot/pilot.py wiki add product/vision.md --type Vision --title Vision --description "<one sentence>"
-   --body "<the vision>"` (in the wiki's language). Project-owned afterwards; suggest `/pilot-functional-frame`
-   (vocabulary, shared rules), `/pilot-persona` and `/pilot-user-flow`.
+   --body "<the vision>"` (in the wiki's language). Project-owned afterwards; suggest `/pilot-need` for the first
+   features, user flows and personas.
 
 10. **Architecture** (module on). `python3 .pilot/pilot.py arch reindex`; project-owned afterwards. Suggest
     `/pilot-technical-frame` (guidelines).

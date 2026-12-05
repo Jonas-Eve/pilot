@@ -273,8 +273,8 @@ class Ctx:
         """The one blocking problem of a project with no scope term at all (every `scope` would read as `unknown-scope`), else `[]`."""
         if self.scopes():
             return []
-        return [problem("no-scope-vocabulary", message="no scope vocabulary: neither wiki/vocabulary.md nor architecture/scopes.md holds a term; "
-                        "create them with /pilot-functional-frame (wiki/vocabulary.md) and /pilot-technical-frame (architecture/scopes.md), then rerun")]
+        return [problem("no-scope-vocabulary", message="no scope vocabulary: architecture/scopes.md holds no term; "
+                        "create it with /pilot-technical-frame (architecture/scopes.md), then rerun")]
 
     def ticket(self, number):
         return self.machine.gh.get_issue(int(number)) if self.machine else None

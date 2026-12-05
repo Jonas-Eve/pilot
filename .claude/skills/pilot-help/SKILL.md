@@ -22,7 +22,7 @@ If `.claude/skills/pilot-*/` is absent, PILOT is not installed: point at `/pilot
 **No argument → list mode.** Read every installed skill's frontmatter and report them in these categories, one line each (name, one-sentence summary in plain words, `/pilot-help <name>` for more); skip any not installed, and mention a `pilot-*` skill outside this list as project-local:
 
 1. Ticket workflows: `pilot-need`, `pilot-plan`, `pilot-build`, `pilot-accept`, `pilot-report`, `pilot-express`.
-2. Admin workflows (modules): `pilot-functional-frame`, `pilot-technical-frame`, `pilot-design-system`, `pilot-proto`, `pilot-persona`, `pilot-user-flow`.
+2. Admin workflows (modules): `pilot-technical-frame`, `pilot-design-system`, `pilot-proto`.
 3. Ask the frames (read-only): `pilot-wiki`, `pilot-architecture`.
 4. Bootstrap and maintenance: `pilot-init`, `pilot-update`, `pilot-dashboard`, `pilot-help`.
 

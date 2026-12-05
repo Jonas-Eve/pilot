@@ -425,7 +425,7 @@ WIKI_DIR, ARCH_DIR = pilot_checks.INDEX_ROOTS
 # The optional modules a project turns on in .pilot/state.json (`modules`): the skills each owns, the modules
 # it needs, the command that turns it on at first use (`use`) and the folder (if any) `doctor` expects.
 MODULES = {
-    "wiki": {"skills": ["pilot-wiki", "pilot-functional-frame", "pilot-persona", "pilot-user-flow"], "requires": [],
+    "wiki": {"skills": ["pilot-wiki", "pilot-need"], "requires": [],
              "use": "/pilot-functional-frame", "dir": WIKI_DIR},
     "architecture": {"skills": ["pilot-architecture", "pilot-technical-frame"], "requires": [], "use": "/pilot-technical-frame",
                      "dir": ARCH_DIR},
