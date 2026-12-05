@@ -1171,6 +1171,44 @@ class ExpressSkillStatesWhereStateLivesTests(unittest.TestCase):
             self.assertIn(needed, text)
 
 
+class SocleFormatsTests(unittest.TestCase):
+    """The formats of the v13 socle: wiki (vision, uf, feat, persona) and architecture (rfc, adr, ticket, overview, runbook)."""
+
+    FEAT = "---\nid: FEAT-001\ntitle: \"Filtrer\"\nstatus: specified\nuserflow: null\n---\n\n## Goal\n- G1 | text: filtrer\n\n## Criteria\n- AC1 | when: je coche | then: 3 trajets restent\n"
+    TICKET = ("---\nid: TICKET-001\ntitle: \"T\"\nstatus: ready\nrfc: RFC-001\ndepends_on: []\nallowed_files: [web/**]\nshared_locks: []\n---\n\n"
+              "## Action\n- T1 | text: ajoute\n\n## Covers\n- V1 | ref: RFC-001#C1\n- V2 | ref: FEAT-001#AC1\n\n## Exit\n- X1 | text: 3 trajets\n")
+    RFC = ("---\nid: RFC-001\ntitle: \"R\"\nstatus: specified\ntargets: []\n---\n\n## Decision\n- D1 | text: a | why: b\n\n"
+           "## Components\n- C1 | text: web\n")
+    ADR = ("---\nid: ADR-001\ntitle: \"A\"\nstatus: accepted\napplies_to: [global]\nreplaces: null\n---\n\n## Context\n- C1 | text: x\n\n"
+           "## Decision\n- D1 | text: a | why: b\n\n## Rules\n- R1 | text: un test avant le code | by: judgment\n")
+
+    def problems(self, fmt, text):
+        return pilot_checks.validate_markdown(fmt, pilot_checks.parse_document(text), pilot_checks.Ctx())
+
+    def codes(self, fmt, text):
+        return sorted(p["code"] for p in self.problems(fmt, text))
+
+    def test_well_formed_entries_pass(self):
+        for fmt, text in (("feat", self.FEAT), ("ticket", self.TICKET), ("rfc", self.RFC), ("adr", self.ADR)):
+            self.assertEqual(self.problems(fmt, text), [], fmt)
+
+    def test_a_feature_needs_a_flow_reference_a_criterion_and_a_known_status(self):
+        self.assertEqual(self.codes("feat", self.FEAT.replace("userflow: null", "userflow: flow-1")), ["bad-format"])
+        self.assertIn("missing-section", self.codes("feat", self.FEAT.replace("## Criteria\n- AC1 | when: je coche | then: 3 trajets restent\n", "")))
+        self.assertEqual(self.codes("feat", self.FEAT.replace("status: specified", "status: draft")), ["not-in-enum"])
+        self.assertIn("duplicate-id", self.codes("feat", self.FEAT + "- AC1 | when: a | then: b\n"))
+
+    def test_a_ticket_covers_cite_an_element_of_the_rfc_or_a_criterion_and_it_has_files(self):
+        self.assertEqual(self.codes("ticket", self.TICKET.replace("RFC-001#C1", "C1")), ["bad-format"])
+        self.assertEqual(self.codes("ticket", self.TICKET.replace("allowed_files: [web/**]", "allowed_files: []")), ["missing-frontmatter"])
+        self.assertEqual(self.codes("ticket", self.TICKET.replace("status: ready", "status: closed")), ["not-in-enum"])
+
+    def test_the_rfc_has_no_ticket_fields_and_the_adr_replaces_nothing_or_an_adr(self):
+        self.assertEqual(self.codes("rfc", self.RFC + "\n## Split\n- B1 | text: x\n"), [])  # an unknown section is ignored; the format never asks for one
+        self.assertEqual(self.codes("adr", self.ADR.replace("replaces: null", "replaces: RFC-001")), ["bad-format"])
+        self.assertEqual(self.codes("adr", self.ADR.replace("by: judgment", "by: guess")), ["not-in-enum"])
+
+
 class VersionBumpTests(unittest.TestCase):
     """A change to what projects copy must raise VERSION (CLAUDE.md §4). Compares with origin/main;
     skipped where that ref or git is not available."""

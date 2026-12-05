@@ -651,6 +651,193 @@
      }
     }
    }
+  },
+  "rfc": {
+   "where": "architecture/rfc/RFC-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:RFC-\\d{3,}",
+    "title": "text",
+    "status": "enum:specified,in_build,verified,deprecated",
+    "targets": "list:re:(FEAT|UF)-\\d{3,}?"
+   },
+   "sections": {
+    "Decision": {
+     "required": true,
+     "id": "D\\d+",
+     "fields": {
+      "text": "text",
+      "why": "text"
+     }
+    },
+    "Rejected": {
+     "required": false,
+     "id": "A\\d+",
+     "fields": {
+      "option": "text",
+      "why": "text"
+     }
+    },
+    "Components": {
+     "required": true,
+     "id": "C\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Contracts": {
+     "required": false,
+     "id": "K\\d+",
+     "fields": {
+      "input": "text",
+      "output": "text"
+     }
+    },
+    "States": {
+     "required": false,
+     "id": "S\\d+",
+     "fields": {
+      "state": "text",
+      "fields": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
+     }
+    }
+   }
+  },
+  "adr": {
+   "where": "architecture/adr/ADR-<nnn>-<topic>.md",
+   "frontmatter": {
+    "id": "re:ADR-\\d{3,}",
+    "title": "text",
+    "status": "enum:accepted,superseded",
+    "applies_to": "list:text",
+    "replaces": "re:ADR-\\d{3,}|null"
+   },
+   "sections": {
+    "Context": {
+     "required": true,
+     "id": "C\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Decision": {
+     "required": true,
+     "id": "D\\d+",
+     "fields": {
+      "text": "text",
+      "why": "text"
+     }
+    },
+    "Rejected": {
+     "required": false,
+     "id": "A\\d+",
+     "fields": {
+      "option": "text",
+      "why": "text"
+     }
+    },
+    "Rules": {
+     "required": false,
+     "id": "R\\d+",
+     "fields": {
+      "text": "text",
+      "by": "enum:rule,judgment"
+     }
+    }
+   }
+  },
+  "ticket": {
+   "where": "architecture/tickets/TICKET-<nnn>-<keywords>.md (BUG-<nnn>-<keywords>.md for a correction)",
+   "frontmatter": {
+    "id": "re:(TICKET|BUG)-\\d{3,}",
+    "title": "text",
+    "status": "enum:ready,in_progress,blocked,in_review,merged,failed",
+    "rfc": "re:RFC-\\d{3,}",
+    "depends_on": "list:re:(TICKET|BUG)-\\d{3,}?",
+    "allowed_files": "list:text",
+    "shared_locks": "list:text?"
+   },
+   "sections": {
+    "Action": {
+     "required": true,
+     "id": "T\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Covers": {
+     "required": true,
+     "id": "V\\d+",
+     "fields": {
+      "ref": "re:(RFC|FEAT)-\\d{3,}#[A-Z]+\\d+"
+     }
+    },
+    "Exit": {
+     "required": true,
+     "id": "X\\d+",
+     "fields": {
+      "text": "text"
+     }
+    }
+   }
+  },
+  "overview": {
+   "where": "architecture/OVERVIEW.md",
+   "frontmatter": {
+    "id": "re:OVERVIEW",
+    "title": "text"
+   },
+   "sections": {
+    "Apps": {
+     "required": true,
+     "id": "[a-z0-9][a-z0-9-]*",
+     "fields": {
+      "purpose": "text",
+      "stack": "text",
+      "path": "text"
+     }
+    },
+    "Links": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "from": "text",
+      "to": "text",
+      "how": "text"
+     }
+    }
+   }
+  },
+  "runbook": {
+   "where": "architecture/runbooks/RUNBOOK-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:RUNBOOK-\\d{3,}",
+    "title": "text"
+   },
+   "sections": {
+    "Steps": {
+     "required": true,
+     "id": "S\\d+",
+     "fields": {
+      "do": "text",
+      "expect": "text"
+     }
+    },
+    "Rollback": {
+     "required": false,
+     "id": "B\\d+",
+     "fields": {
+      "do": "text"
+     }
+    }
+   }
   }
  }
 }
