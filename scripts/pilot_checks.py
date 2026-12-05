@@ -619,8 +619,8 @@ def need_check(ctx):
         ident = front_value(docs[rel]["front"], "id") or ""
         if kind[0] != "VISION" and not os.path.basename(rel).startswith(f"{ident}-") and os.path.basename(rel) != f"{ident}.md":
             problems.append(problem("id-not-in-file-name", entry=rel, id=ident))
-        want = "specified" if kind[0] in ("FEAT", "UF") else "active"
-        if front_value(docs[rel]["front"], "status") != want:
+        want = {"FEAT": "specified", "UF": "specified", "PERSONA": "active"}.get(kind[0])
+        if want and front_value(docs[rel]["front"], "status") != want:
             problems.append(problem("status-not-" + want, entry=rel))
         if kind[0] == "VISION":
             have = {x["id"] for x in docs[rel]["sections"].get("Intent", [])}

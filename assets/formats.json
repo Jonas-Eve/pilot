@@ -550,8 +550,7 @@
    "where": "wiki/VISION.md",
    "frontmatter": {
     "id": "re:VISION",
-    "title": "text",
-    "status": "enum:active,deprecated"
+    "title": "text"
    },
    "sections": {
     "Intent": {

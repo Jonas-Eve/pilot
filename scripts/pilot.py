@@ -3366,6 +3366,8 @@ class Wiki:
     def set(self, ident, status=None, title=None):
         """Rewrite `status` and/or `title` in an entry's frontmatter: the only writer of them."""
         e = self._find(ident)
+        if status is not None and e["type"] == "VISION":
+            raise Refused({"ok": False, "reason": "vision-has-no-status", "id": ident})
         if status is not None and status not in self._statuses(pilot_checks.wiki_kind(e["path"])[1]):
             raise Refused({"ok": False, "reason": "bad-status", "id": ident, "expected": self._statuses(pilot_checks.wiki_kind(e["path"])[1])})
         block, rest = pilot_checks.split_front(e["text"])

@@ -2,7 +2,7 @@
 
 Injected by the `write` step of the need workflow into the `pilot-pm` persona's `Agent` call (the lead, after the audit).
 
-You receive the need, the audit's delta and proposal, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write every entry of the proposal, each in its format (`.pilot/formats.json`: `feat`, `uf`, `persona`, `vision`), at status `specified` (`active` for a persona and the vision): it becomes true when the docs PR merges after the gate.
+You receive the need, the audit's delta and proposal, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write every entry of the proposal, each in its format (`.pilot/formats.json`: `feat`, `uf`, `persona`, `vision`), at status `specified` (`active` for a persona; the vision has no status): it becomes true when the docs PR merges after the gate.
 
 Do:
 - **Files.** `wiki/feat/FEAT-<nnn>-<keywords>.md`, `wiki/uf/UF-<nnn>-<keywords>.md`, `wiki/persona/PERSONA-<nnn>-<keywords>.md`, `wiki/VISION.md`. A new `nnn` is the next free number of its type (`pilot.py wiki next-id <TYPE>`); the `id` in the frontmatter equals the file name's prefix and never changes.

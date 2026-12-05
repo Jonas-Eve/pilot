@@ -79,7 +79,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    If `gh` is unavailable, give the human the command and go on.
 
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
-   (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), `status: active`, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
+   (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
    features, user flows and personas.
 
 10. **Architecture** (module on). `python3 .pilot/pilot.py arch reindex`; project-owned afterwards. Suggest
