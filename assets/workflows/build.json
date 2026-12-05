@@ -22,8 +22,28 @@
  },
  "steps": [
   {
+   "id": "wait-deps",
+   "kind": "wait",
+   "condition": "ticket-deps-merged",
+   "title": "Waiting for the dependencies",
+   "actor": "The runner evaluates the condition at entry and at each resume request",
+   "in": [
+    [
+     "TICKET",
+     "The ticket file: `depends_on`"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Every `depends_on` ticket `merged`: the run goes on without a pause. Otherwise the run is paused on the open tickets, and the session subscribes to their PRs and resumes at the merge"
+    ]
+   ],
+   "n": "1"
+  },
+  {
    "id": "claim",
-   "n": "1",
+   "n": "2",
    "kind": "check",
    "title": "Claim",
    "actor": "Script",
@@ -56,7 +76,7 @@
   },
   {
    "id": "implement",
-   "n": "2",
+   "n": "3",
    "kind": "agent",
    "title": "Implementation",
    "actor": "AI: the dev",
@@ -110,7 +130,7 @@
   },
   {
    "id": "ask",
-   "n": "3",
+   "n": "4",
    "kind": "human-optional",
    "title": "Question",
    "actor": "Human T",
@@ -135,7 +155,7 @@
   },
   {
    "id": "check",
-   "n": "4",
+   "n": "5",
    "kind": "check",
    "title": "Code checks",
    "actor": "Script",
@@ -176,7 +196,7 @@
   },
   {
    "id": "judge",
-   "n": "5",
+   "n": "6",
    "kind": "judge",
    "title": "Judge",
    "actor": "Judge",
@@ -224,7 +244,7 @@
   },
   {
    "id": "validate",
-   "n": "6",
+   "n": "7",
    "kind": "validator",
    "title": "Validation",
    "actor": "AI: the tech lead",
@@ -270,7 +290,7 @@
   },
   {
    "id": "review",
-   "n": "7",
+   "n": "8",
    "kind": "validator",
    "title": "Review",
    "actor": "AI: the reviewers",
@@ -328,7 +348,7 @@
   },
   {
    "id": "decision",
-   "n": "8",
+   "n": "9",
    "kind": "check",
    "title": "Decision",
    "actor": "Script",
@@ -357,7 +377,7 @@
   },
   {
    "id": "e2e",
-   "n": "9",
+   "n": "10",
    "kind": "agent",
    "title": "e2e tests",
    "actor": "AI: the e2e tester",
@@ -401,7 +421,7 @@
   },
   {
    "id": "check-2",
-   "n": "10",
+   "n": "11",
    "kind": "check",
    "title": "e2e check",
    "actor": "Script",
@@ -431,7 +451,7 @@
   },
   {
    "id": "pr-ci",
-   "n": "11",
+   "n": "12",
    "kind": "check",
    "title": "PR and CI",
    "actor": "Script",
@@ -465,7 +485,7 @@
   },
   {
    "id": "extra-review",
-   "n": "12",
+   "n": "13",
    "kind": "agent",
    "title": "Extra review",
    "actor": "AI: the persona the human asked for",
@@ -524,7 +544,7 @@
   },
   {
    "id": "report",
-   "n": "13",
+   "n": "14",
    "kind": "agent",
    "title": "Dossier",
    "actor": "AI: the tech lead",
@@ -566,7 +586,7 @@
   },
   {
    "id": "final-gate",
-   "n": "14",
+   "n": "15",
    "kind": "human-gate",
    "title": "Final gate",
    "actor": "Human T",
@@ -610,7 +630,7 @@
   },
   {
    "id": "merge",
-   "n": "15",
+   "n": "16",
    "kind": "end",
    "title": "Merge",
    "actor": "Script",

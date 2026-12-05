@@ -8,7 +8,9 @@ argument-hint: "[<TICKET-nnn | BUG-nnn>] | --resume <TICKET-nnn>"
 
 Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `build`. No human is needed unless a question is raised or the final gate applies.
 
-**Target.** The id given, else `pilot.py pool build`: a ticket file at `ready` whose `depends_on` are merged and that no claim holds. `resolve`, then `claim build <id>` before any work.
+**Target.** The id given, else `pilot.py pool build`: a ticket file at `ready` whose `depends_on` are merged and that no claim holds. `resolve` (a ticket whose `depends_on` are open answers `start` with `waits_on`: the run starts and waits), then `claim build <id>` before any work.
+
+**Waiting on dependencies.** When `run advance` answers `waiting` on `ticket-deps-merged`, run `pilot.py run park`, call `subscribe_pr_activity` on the open PR of each ticket in `waits_on` (`pilot-run/build/<ticket>`), tell the human the run is paused on them, and end the turn. On the event that merges the last of them, `run resume <run>` and go on; a dependency that ends `failed` is refused by the claim check, not waited for.
 
 **Specific.** Write result files under `.pilot/` (the diff ignores it and the generated `index.md`). The checks run the configured `commands.test|rules|mutation|coverage` (build.check) and `commands.e2e` (build.check-2) themselves and ignore the booleans you supply for them; run a command yourself only for a key not configured. Write the JSON `build.check` lists (`--arg ticket=<id>`; `test_refs` as `path` or `path::name`, keyed by criterion id `FEAT-001#AC1`; it reads the diff from git itself). Give the architect reviewer the `rules-to-judge` of `pilot.py check build.rules --arg ticket=<id>`. The e2e tests run locally by script, never in CI.
 

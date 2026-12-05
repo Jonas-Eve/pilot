@@ -32,7 +32,7 @@ One vocabulary, written in the file's frontmatter, never by hand: `pilot.py wiki
 | `TICKET`, `BUG` | `ready` → `in_progress` → `in_review` → `merged`; `blocked`, `failed` | `ready`: written by plan (or by accept for a `BUG`) · `in_progress`: claimed by a build run · `merged`: written in the build PR itself · a ticket of a verified target is purged by the accept PR |
 | Vision, overview, runbook | none | edited, never retired |
 
-A ticket is in no pool while a `depends_on` ticket is not `merged`, or while another run holds a claim on an overlapping `allowed_files` without a shared lock (`pilot.py pool`, `resolve`: the gate is the script's, never an agent's).
+A ticket is in no pool while a `depends_on` ticket is not `merged` (`resolve` still starts it: its run waits on the `wait-deps` step until they are merged), or while another run holds a claim on an overlapping `allowed_files` without a shared lock (`pilot.py pool`, `resolve`: the gate is the script's, never an agent's).
 
 ## 3. The run
 

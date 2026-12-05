@@ -780,6 +780,10 @@ class Machine:
         if resume:
             return {"action": "stop", "reason": "resume-mismatch", **base}
         ok, reason = self._eligible(workflow, target)
+        if reason == "depends-on-open":  # a transient block: the run starts and waits (the `wait-deps` step), it is not refused
+            arch = pilot_checks.arch_docs(".")
+            open_deps = [d for d in pilot_checks.front_list(arch[target][1], "depends_on") if d in arch and pilot_checks.front_value(arch[d][1]["front"], "status") not in ("merged", "failed")]
+            return {"action": "start", "waits_on": open_deps, **base}
         return {"action": "start", **base} if ok else {"action": "stop", "reason": reason, **base}
 
     # ---- the run record: one file, saved on the run's branch ------------------------------------------------

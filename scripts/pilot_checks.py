@@ -1218,6 +1218,15 @@ def proto_check(ctx):
 
 
 # ---- wait conditions (evaluated by the engine at entry and at each resume) -------------------------------
+@condition("ticket-deps-merged")
+def ticket_deps_merged(ctx):
+    """Every `depends_on` ticket of the run's ticket is `merged` (a purged one was). A `failed` one is not waited for: `build.claim` refuses it right after."""
+    tid, doc = find_ticket(ctx)
+    tickets = {i: d for i, (_p, d) in arch_docs(ctx.root, "TICKET").items()}
+    return [problem("depends-on-open", ticket=dep, status=front_value(tickets[dep]["front"], "status")) for dep in front_list(doc, "depends_on")
+            if dep in tickets and front_value(tickets[dep]["front"], "status") not in ("merged", "failed")]
+
+
 @condition("design-system-exists")
 def design_system_exists(ctx):
     """The project has a design system: a document under `design/` in the `design-entry` format with at least one token."""

@@ -467,7 +467,7 @@ class RunStartTests(unittest.TestCase):
 
     def test_start_claims_the_target_and_pushes_the_run_branch_atomically(self):
         out = self.m.run_start("build", "TICKET-001")
-        self.assertEqual((out["run"], out["claimed"], out["step"]["id"]), ("build/TICKET-001", ["pilot-claim/build/TICKET-001"], "claim"))
+        self.assertEqual((out["run"], out["claimed"], out["step"]["id"]), ("build/TICKET-001", ["pilot-claim/build/TICKET-001"], "wait-deps"))
         self.assertTrue({"pilot-claim/build/TICKET-001", "pilot-run/build/TICKET-001"} <= self.p.refs())
         record = json.loads(sh("show", "pilot-run/build/TICKET-001:.pilot/runs/build__TICKET-001.json", cwd=self.p.root).stdout)
         self.assertEqual((record["workflow"], record["target"], record["state"]), ("build", ["TICKET-001"], "running"))
@@ -623,6 +623,7 @@ class RunEngineTests(unittest.TestCase):
         self.m = pilot.Machine(None)
         self.run = "build/TICKET-001"
         self.m.run_start("build", "TICKET-001")
+        self.m.run_advance(self.run, "ok")  # past `wait-deps`: at `claim`
 
     def advance(self, result="ok", **kw):
         return self.m.run_advance(self.run, result, **kw)
@@ -651,6 +652,22 @@ class RunEngineTests(unittest.TestCase):
         out = self.advance(override="the CI job could not start")
         self.assertEqual(out["step"]["id"], "judge")
         self.assertEqual(self.m.run_show(self.run)["overrides"][0]["codes"], ["tests-failing"])
+
+    def test_a_run_whose_dependency_is_open_waits_then_goes_on_when_it_is_merged(self):
+        p = Project(self, remote=False)
+        m = pilot.Machine(None)
+        self.assertEqual(m.resolve("build", "TICKET-002")["waits_on"], ["TICKET-001"])  # started and held, not refused
+        m.run_start("build", "TICKET-002")
+        out = m.run_advance("build/TICKET-002", "ok")
+        self.assertEqual((out["state"], out["waiting"]["condition"], out["waiting"]["reason"]), ("waiting", "ticket-deps-merged", "depends-on-open"))
+        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
+        self.assertEqual(m.run_resume("build/TICKET-002")["step"], "claim")
+
+    def test_a_failed_dependency_is_not_waited_for(self):
+        Project(self, remote=False, tickets=(("TICKET-001", "failed", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**")))
+        m = pilot.Machine(None)
+        m.run_start("build", "TICKET-002")
+        self.assertEqual(m.run_advance("build/TICKET-002", "ok")["step"]["id"], "claim")
 
     def test_an_override_without_a_failure_is_refused(self):
         with self.assertRaises(pilot.Refused) as caught:
@@ -856,6 +873,7 @@ class ChecksTests(unittest.TestCase):
     def test_the_judge_and_check_commands_record_their_outcome_on_the_run(self):
         m = pilot.Machine(None)
         m.run_start("build", "TICKET-001")
+        m.run_advance("build/TICKET-001", "ok")  # past `wait-deps`
         code, out = cli("check", "build.claim", "--arg", "ticket=TICKET-001", "--run", "build/TICKET-001")
         self.assertEqual((code, out["ok"]), (0, True))
         self.assertTrue(m._load("build/TICKET-001")["outcome"]["ok"])
@@ -976,6 +994,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cli("pool", "build")[1]["pick"], {"target": "TICKET-001"})
         code, out = cli("run", "start", "build", "--target", "TICKET-001")
         self.assertEqual((code, out["run"]), (0, "build/TICKET-001"))
+        self.assertEqual(cli("run", "advance", "build/TICKET-001", "--result", "ok")[1]["step"]["id"], "claim")
         self.assertEqual(cli("run", "advance", "build/TICKET-001", "--result", "ok")[1]["step"]["id"], "implement")
         self.assertEqual(cli("run", "list")[1]["runs"][0]["step"], "implement")
         self.assertEqual(cli("run", "end", "build/TICKET-001", "--result", "ok")[0], 0)
