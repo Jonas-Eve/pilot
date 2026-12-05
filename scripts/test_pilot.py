@@ -953,34 +953,6 @@ class ProtoPackTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "not-a-proto-run")
 
 
-class FlowRunDocTests(unittest.TestCase):
-    def setUp(self):
-        self.p = Project(self, remote=False)
-
-    def doc(self, steps, flow="UF-001"):
-        return pilot.flow_run_doc(pilot.Wiki(), "o/r", {"flow": flow, "personas": [{"persona": "PERSONA-001", "steps": steps}], "report": {"bugs": [{"ticket": "BUG-004"}]}})
-
-    def test_a_played_flow_is_summarized_with_its_result_and_hashes(self):
-        pilot.Wiki().set("UF-001", status="in_build")
-        out = self.doc([{"result": "passed"}, {"result": "failed"}])
-        self.assertEqual((out["flow"], out["result"], out["bugs"]), ("UF-001", "failed", ["BUG-004"]))
-        self.assertEqual(out["personas"][0]["steps"], {"passed": 1, "failed": 1, "untestable": 0})
-        self.assertEqual(len(out["hash"]), 12)
-
-    def test_a_flow_not_built_is_not_played(self):
-        with self.assertRaises(pilot.Refused) as caught:
-            self.doc([{"result": "passed"}])
-        self.assertEqual(caught.exception.payload["reason"], "flow-not-playable")
-
-    def test_a_feature_is_not_a_flow_and_nothing_run_is_refused(self):
-        pilot.Wiki().set("UF-001", status="in_build")
-        with self.assertRaises(pilot.Refused):
-            self.doc([{"result": "passed"}], flow="FEAT-001")
-        with self.assertRaises(pilot.Refused) as caught:
-            self.doc([{"result": "untestable"}])
-        self.assertEqual(caught.exception.payload["reason"], "nothing-run")
-
-
 class ConfigAndModuleTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self, remote=False)

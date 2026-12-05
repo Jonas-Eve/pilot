@@ -15,7 +15,6 @@
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack                                   # the prototype bundle
-  pilot.py flow    doc                                  # a user flow run's document
   pilot.py wiki    index|show|next-id|search|lint|snapshot|set  # the wiki (wiki/: VISION, UF, FEAT, PERSONA files)
   pilot.py arch    index|show|next-id|search|lint|snapshot|set  # architecture/ (OVERVIEW, ADR, RFC, RUNBOOK, TICKET files)
   pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a project on any older version to this one (`/pilot-update` step 1)
@@ -2016,65 +2015,6 @@ def run_check(args, gh):
     return {"ok": not failing, "check": args.id, "problems": problems}
 
 
-FLOW_RESULTS = ("passed", "partial", "failed")
-
-
-def persona_result(run):
-    """One persona's run: `failed` if a step failed, `partial` if a step was untestable or the session did not start."""
-    steps = run.get("steps") or []
-    if any(x.get("result") == "failed" for x in steps):
-        return "failed"
-    if run.get("session") == "not-started" or not steps or any(x.get("result") != "passed" for x in steps):
-        return "partial"
-    return "passed"
-
-
-def flow_run_doc(wiki, repo, data):
-    """The `flowRuns` document of a run: what the dashboard shows on the flow (when it was played, by which personas,
-    with what result) and what lets it see the flow or a persona changed since. No GitHub call, no judgment."""
-    if not isinstance(data, dict):
-        raise Refused({"ok": False, "reason": "bad-input", "hint": "the input is one JSON object"})
-    by_id = {e["id"]: e for e in wiki.parse()}
-    flow = by_id.get(data.get("flow"))
-    if flow is None or flow["type"] != "UF":
-        raise Refused({"ok": False, "reason": "not-a-user-flow", "id": data.get("flow")})
-    if flow["status"] not in ("in_build", "verified"):
-        raise Refused({"ok": False, "reason": "flow-not-playable", "id": flow["id"], "hint": "only a flow in_build or verified is played"})
-    personas = []
-    for run in data.get("personas") or []:
-        if not isinstance(run, dict):
-            raise Refused({"ok": False, "reason": "bad-input", "hint": "each persona run is a JSON object"})
-        entry = by_id.get(run.get("persona"))
-        if entry is None or entry["type"] != "PERSONA":
-            raise Refused({"ok": False, "reason": "not-a-persona", "id": run.get("persona")})
-        steps = run.get("steps") or []
-        personas.append({"id": entry["id"], "hash": entry_hash(entry), "result": persona_result(run),
-                         "steps": {k: sum(1 for x in steps if x.get("result") == k) for k in ("passed", "failed", "untestable")}})
-    if not personas:
-        raise Refused({"ok": False, "reason": "no-persona-run"})
-    if not any(x["steps"]["passed"] + x["steps"]["failed"] for x in personas):
-        raise Refused({"ok": False, "reason": "nothing-run", "hint": "no step was played: the flow's last result is kept"})
-    results = [x["result"] for x in personas]
-    bugs = []
-    for b in (data.get("report") or {}).get("bugs") or []:
-        found = re.search(r"BUG-\d+", str(b.get("ticket") if isinstance(b, dict) else b))
-        if found:
-            bugs.append(found.group(0))
-    return {"kind": "flowRun", "repo": repo, "flow": flow["id"], "at": now_iso(), "hash": entry_hash(flow),
-            "result": next(r for r in ("failed", "partial", "passed") if r in results),
-            "personas": personas, "bugs": bugs, "report": str(data.get("reportUrl") or "")}
-
-
-def run_flow(args):
-    data = read_json_arg(args.input, "input")
-    doc = flow_run_doc(Wiki(args.dir), args.repo or repo_or_none(), data)
-    if not args.out:
-        return doc
-    with open(args.out, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
-    return {"ok": True, "file": args.out, "flow": doc["flow"], "result": doc["result"]}
-
-
 def run_module(args):
     if args.action == "list":
         return {"ok": True, "modules": module_registry(read_modules()), "language": read_language()}
@@ -2113,11 +2053,6 @@ def build_parser():
     p = sub.add_parser("doctor")
     p.add_argument("--verbose", action="store_true", help="list every check, not only failures")
     p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (a wiki skill repairing a missing wiki/)")
-    p = sub.add_parser("flow")
-    p.add_argument("action", choices=["doc"], help="doc: the dashboard's `flowRuns` document of a run of a user flow")
-    p.add_argument("--in", dest="input", required=True, metavar="FILE", help='{"flow": ID, "personas": [each persona run], "report": the consolidation, "reportUrl": …}')
-    p.add_argument("--out", help="write the document to this file and print only a summary")
-    p.add_argument("--dir", default=WIKI_DIR, help="the wiki folder")
     p = sub.add_parser("module")
     p.add_argument("action", choices=["list", "enable", "disable"])
     p.add_argument("name", nargs="?", choices=list(MODULES))
@@ -2195,7 +2130,7 @@ def build_parser():
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
     p.add_argument("value", nargs="?")
-    p = sub.add_parser("bootstrap", help="from a clone of PILOT: move a project on any older version to this one (files, state, blocks, tickets)")
+    p = sub.add_parser("bootstrap", help="from a clone of PILOT: move a project on any older version to this one (files, state, blocks, wiki and architecture entries)")
     p.add_argument("--project", required=True, help="the project's root directory")
     p.add_argument("--dry-run", action="store_true", help="list what it would do, write nothing")
     p.add_argument("--force", action="store_true", help="overwrite or delete PILOT-owned files even when the project edited them or the history cannot tell")
@@ -2332,8 +2267,6 @@ def run(args, gh):
             raise Refused(refusal.payload)
     if args.cmd == "contract":
         return run_contract(args)
-    if args.cmd == "flow":
-        return run_flow(args)
     if args.cmd == "workflow":
         return run_workflow(args)
     if args.cmd == "judge":
