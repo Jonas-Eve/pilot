@@ -1115,6 +1115,25 @@ class BootstrapTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/runbooks/notes.md")))  # no step in it: kept, not converted
         self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/guidelines/index.md")))  # a generated index is moved, never converted
 
+    def test_the_shapes_of_a_real_project_are_converted(self):
+        root = self.project()
+        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Platform\n---\n\n## The apps\n\n| App | Stack | Role | Overview |\n|---|---|---|---|\n| `api` | Node | Gateway | none |\n| web | React | The client | none |\n")
+        write(os.path.join(root, "architecture/adr/0009-heading-suffix.md"), "---\ntype: ADR\ntitle: Suffix\ndescription: d\npilot:\n  status: accepted\n---\n\n## Context\n\nWhy.\n\n## Decision (#12)\n\n- Keep `filter` as is.\n- Rates: | Route | Limit |\n|---|---|\n| a | 5 |\n")
+        write(os.path.join(root, "architecture/adr/0010-free-headings.md"), "---\ntype: ADR\ntitle: Free\ndescription: d\npilot:\n  status: accepted\n---\n\n## Naming\n\nUse slugs.\n\n## Deletion\n\nLeave a tombstone.\n")
+        out = self.boot(root)
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
+        read = lambda rel: pathlib.Path(root, rel).read_text()
+        overview = read("architecture/OVERVIEW.md")
+        self.assertIn("- api | purpose: Gateway | stack: Node | path: .", overview)
+        self.assertIn("- web | purpose: The client | stack: React | path: .", overview)
+        rfc = next(pathlib.Path(root, "architecture/rfc").glob("RFC-*-suffix.md")).read_text()  # the id in backticks cites a converted feature
+        self.assertIn("targets: [FEAT-001]", rfc)
+        self.assertIn("- D1 | text: Keep `filter` as is.", rfc)
+        self.assertNotIn("|---|", rfc)
+        free = next(pathlib.Path(root, "architecture/adr").glob("ADR-*-free.md")).read_text()  # no Decision heading: each section's paragraphs are decisions
+        self.assertIn("- D1 | text: Use slugs. | why: Naming", free)
+        self.assertIn("- D2 | text: Leave a tombstone. | why: Deletion", free)
+
     def test_the_state_and_the_gitignore_follow_the_new_version(self):
         root = self.project()
         self.boot(root)

@@ -248,7 +248,7 @@ def _slug(text):
 
 
 def _cell(text):
-    return " ".join(str(text).replace(" | ", " / ").split())
+    return " ".join(str(text).replace("|", "/").split())
 
 
 def _row(ident, **fields):
@@ -276,15 +276,38 @@ def description_of(doc):
     return _scalar(doc, "description")
 
 
+def _table_line(line):
+    """A markdown table row as `a / b / c`, its separator row as nothing; any other line unchanged."""
+    if not line.startswith("|"):
+        return line
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    return "" if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c) else " / ".join(c for c in cells if c)
+
+
+def _section(doc, *names):
+    """The prose of the first `##` heading that starts with one of `names` (`Decision (#162)` is a `Decision`), else empty."""
+    for heading, text in doc["prose"].items():
+        if heading.lower().startswith(tuple(n.lower() for n in names)):
+            return text
+    return ""
+
+
 def _paragraphs(doc):
-    """The prose of a version 12 entry as paragraphs: blank-line separated, a bullet list item standing alone, headings left out."""
+    """The prose of a version 12 entry as paragraphs: blank-line separated, each bullet its own item (a line that follows it belongs to it), headings and table separators left out."""
     out = []
     for block in re.split(r"\n\s*\n", doc.get("body", "")):
-        lines = [x.strip() for x in block.splitlines() if x.strip() and not x.startswith("#")]
-        if lines and all(x.startswith(("- ", "* ")) for x in lines):
-            out += [x[2:].strip() for x in lines]
-        elif lines:
-            out.append(" ".join(lines))
+        items = []
+        for raw in block.splitlines():
+            line = _table_line(raw.strip())
+            if not line or raw.startswith("#"):
+                continue
+            if line.startswith(("- ", "* ")):
+                items.append(line[2:].strip())
+            elif items:
+                items[-1] += " " + line
+            else:
+                items.append(line)
+        out += items
     return out
 
 
@@ -389,7 +412,7 @@ def _list(value):
 
 
 def convert_architecture(project, wiki_plan=()):
-    """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers or cites (`wiki/<domain>/<id>.md`) converted wiki entries becomes an RFC
+    """The plan for `architecture/`. A version 12 local ADR (`adr/NNNN-*.md`) that covers or cites (`wiki/<domain>/<id>.md`, or the id in backticks) converted wiki entries becomes an RFC
     (Decisions -> Decision, the entries -> `targets`); one that names none becomes an ADR. A guideline (`guidelines/`, `apps/<app>/guidelines/`) becomes an ADR
     (its statements, or else the paragraphs of its text, -> Rules; `pilot.scope` -> `applies_to`). The overview becomes `OVERVIEW.md` when its `## <app>` sections
     carry `Purpose:` and `Stack:`. The runbooks become `RUNBOOK`s (their numbered or bulleted items -> `Steps`, `-> result` -> `expect`, a `Rollback` section -> `Rollback`; a runbook with no step moves). Reference, scopes, apps files and indexes move to `architecture/legacy/`.
@@ -425,6 +448,20 @@ def convert_architecture(project, wiki_plan=()):
                 if purpose and stack:
                     where = f"apps/{_slug(name)}" if os.path.isdir(os.path.join(project, "architecture", "apps", _slug(name))) else "."
                     apps.append(_row(_slug(name), purpose=purpose.group(1), stack=stack.group(1), path=where))
+            if not apps:  # a table `| App | Stack | Role | … |`
+                header = None
+                for line in doc["body"].splitlines():
+                    if not line.strip().startswith("|"):
+                        header = None
+                        continue
+                    cells = [c.strip() for c in line.strip().strip("|").split("|")]
+                    if header is None:
+                        header = [c.lower() for c in cells] if {"app", "stack"} <= {c.lower() for c in cells} and any(c.lower() in ("role", "purpose") for c in cells) else None
+                    elif header and not all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c) and len(cells) >= len(header):
+                        row = dict(zip(header, cells))
+                        name = _slug(row["app"].strip("`*"))
+                        where = next((f"{d}/{name}" if d else name for d in ("apps", "") if os.path.isdir(os.path.join(project, d, name))), ".")
+                        apps.append(_row(name, purpose=row.get("role") or row.get("purpose"), stack=row["stack"], path=where))
             if apps:
                 plan.append({"action": "convert", "from": "architecture/overview.md", "to": "architecture/OVERVIEW.md", "id": "OVERVIEW", "archive": f"architecture/{LEGACY}/overview.md",
                              "text": f"---\nid: OVERVIEW\ntitle: \"{title}\"\n---\n\n## Apps\n" + "\n".join(apps) + "\n"})
@@ -451,9 +488,9 @@ def convert_architecture(project, wiki_plan=()):
         rules = [(r["fields"].get("says"), r["fields"].get("by")) for r in sec.get("Statements", [])] or [(t, "judgment") for t in _paragraphs(doc)]
         if guideline and rules:
             kind = "ADR"
-        elif parts[0] == "adr" and len(parts) == 2 and (sec.get("Decisions") or "Decision" in doc["prose"]):
+        elif parts[0] == "adr" and len(parts) == 2 and (sec.get("Decisions") or _section(doc, "Decision") or doc["prose"]):
             refs = [x.split("#")[0] for r in sec.get("Decisions", []) for x in _list(r["fields"].get("covers"))]
-            refs += re.findall(r"wiki/(?:[\w-]+/)+([\w-]+)\.md", doc["body"])
+            refs += re.findall(r"wiki/(?:[\w-]+/)+([\w-]+)\.md|`([\w-]+)`", doc["body"]) and [x or y for x, y in re.findall(r"wiki/(?:[\w-]+/)+([\w-]+)\.md|`([\w-]+)`", doc["body"])]
             targets = sorted({target_of[x] for x in refs if x in target_of})
             kind = "RFC" if targets else "ADR"
         if not kind:
@@ -463,11 +500,20 @@ def convert_architecture(project, wiki_plan=()):
         ident = f"{kind}-{taken[kind][-1]:03d}"
         why = lambda r: r["fields"].get("reason") or "kept from version 12"
         adr_front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {'superseded' if old == 'superseded' else 'accepted'}\napplies_to: [{', '.join(scope or ['project'])}]\nreplaces: null"
+        if kind == "RFC" or not guideline:  # a local ADR: Decisions rows, or prose (Context, Decision, Alternatives rejected, Consequences)
+            para = lambda *names: _paragraphs({"body": _section(doc, *names)})
+            if sec.get("Decisions"):
+                ctx = [r["fields"].get("text", "") for r in sec.get("Why", []) if r["fields"].get("text")] or [description or f"migrated from version 12 ({rel})"]
+                decisions = [(r["fields"].get("decision"), why(r)) for r in sec["Decisions"]]
+            else:
+                ctx = para("Context") or [description or f"migrated from version 12 ({rel})"]
+                decisions = ([(t, description or ctx[0]) for t in para("Decision")]
+                             or [(x, h) for h, text in doc["prose"].items() for x in _paragraphs({"body": text}) if h.lower() != "context"] or [(title, ctx[0])])
+            decision = "## Decision\n" + "\n".join(_row(f"D{n}", text=t, why=w) for n, (t, w) in enumerate(decisions, 1))
         if kind == "RFC":
             seen = [target_status[t] for t in targets]
             status = "deprecated" if old == "superseded" else ("verified" if all(x == "verified" for x in seen) else "in_build" if any(x in ("verified", "in_build") for x in seen) else "specified")
-            body = ("## Decision\n" + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1))
-                    + f"\n\n## Components\n{_row('C1', text=f'migrated from version 12 ({rel}): the components were not recorded, see {LEGACY}/{rel}')}\n")
+            body = decision + f"\n\n## Components\n{_row('C1', text=f'migrated from version 12 ({rel}): the components were not recorded, see {LEGACY}/{rel}')}\n"
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {status}\ntargets: [{', '.join(targets)}]"
             folder = "rfc"
         elif guideline:
@@ -475,23 +521,15 @@ def convert_architecture(project, wiki_plan=()):
             body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n" + _row("D1", text=title, why=description or ctx[0]) + "\n\n## Rules\n"
                     + "\n".join(_row(f"R{i}", text=t, by=by if by in ("rule", "judgment") else "judgment") for i, (t, by) in enumerate(rules, 1)) + "\n")
             front, folder = adr_front, "adr"
-        elif not sec.get("Decisions"):  # a prose ADR (Context, Decision, Alternatives rejected, Consequences)
-            para = lambda name: _paragraphs({"body": doc["prose"].get(name, "")})
-            ctx = para("Context") or [description or f"migrated from version 12 ({rel})"]
-            rows = ["## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)),
-                    "## Decision\n" + "\n".join(_row(f"D{i}", text=t, why=description or ctx[0]) for i, t in enumerate(para("Decision") or [title], 1))]
-            alt = [(re.sub(r"\*\*", "", t).partition(": ")[0], re.sub(r"\*\*", "", t).partition(": ")[2] or t) for t in para("Alternatives rejected") or para("Rejected")]
+        else:  # a local ADR that names no converted entry: a technical decision
+            rows = ["## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)), decision]
+            alt = [(re.sub(r"\*\*", "", t).partition(": ")[0], re.sub(r"\*\*", "", t).partition(": ")[2] or t) for t in para("Alternatives", "Rejected")]
             if alt:
                 rows.append("## Rejected\n" + "\n".join(_row(f"A{i}", option=o, why=w) for i, (o, w) in enumerate(alt, 1)))
             forbidden = [t for t in para("Consequences") if t.startswith("Forbidden:")]
             if forbidden:
                 rows.append("## Rules\n" + "\n".join(_row(f"R{i}", text=t, by="judgment") for i, t in enumerate(forbidden, 1)))
             body = "\n\n".join(rows) + "\n"
-            front, folder = adr_front, "adr"
-        else:  # a local ADR that names no converted entry: a technical decision
-            ctx = [r["fields"].get("text", "") for r in sec.get("Why", []) if r["fields"].get("text")] or [description or f"migrated from version 12 ({rel})"]
-            body = ("## Context\n" + "\n".join(_row(f"C{i}", text=t) for i, t in enumerate(ctx, 1)) + "\n\n## Decision\n"
-                    + "\n".join(_row(f"D{i}", text=r["fields"].get("decision"), why=why(r)) for i, r in enumerate(sec["Decisions"], 1)) + "\n")
             front, folder = adr_front, "adr"
         plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
                      "archive": f"architecture/{LEGACY}/{rel}"})
@@ -592,6 +630,9 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     if any(i["action"] == "move" for i in arch_plan):
         todo.append(f"{sum(1 for i in arch_plan if i['action'] == 'move')} architecture files (reference, scopes, indexes, runbooks with no step, files with no decision in them) were moved to architecture/{LEGACY}/: "
                     "`/pilot-technical-frame` writes the overview, the runbooks and any ADR you still want from them")
+    findings = {k: len(steps[k + "_lint"]["problems"]) for k in ("wiki", "arch") if k + "_lint" in steps and steps[k + "_lint"].get("problems")}
+    if findings:
+        todo.append("lint findings on the converted entries (" + ", ".join(f"{k}: {n}" for k, n in findings.items()) + "): `python3 .pilot/pilot.py wiki lint` and `arch lint` list them (ambiguous words, empty fields); the text is the project's own, so they are fixed by hand or through the workflows")
     todo.append("version 12 tickets and labels are not migrated (version 13 has neither issues nor labels): close the open ones on GitHub, delete the labels (`gh label delete <name>`), "
                 "and run `/pilot-plan` on the features at `specified` that still need building")
     if old_major and old_major < 6 and (old_state.get("dashboardUrl") or modules.get("design")):
