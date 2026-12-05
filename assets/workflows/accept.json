@@ -4,10 +4,11 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "merged"
+   "in_build"
   ],
+  "claims": null,
   "produces": [
-   "done",
+   "verified",
    "ready"
   ]
  },
@@ -21,23 +22,23 @@
    "check": "accept.eligibility",
    "in": [
     [
+     "TEXT",
+     "The target: a feature, a user flow (all its features) or an RFC"
+    ],
+    [
+     "WIKI",
+     "The criteria of the feature, or the expected steps of the user flow"
+    ],
+    [
      "TICKET",
-     "Ticket input: the merged story (or the technical ticket), with its criteria"
-    ],
-    [
-     "WIKI",
-     "User flow input: the user flow to verify, with its expected steps"
-    ],
-    [
-     "WIKI",
-     "Criteria input: the criteria of a need entry, to reproduce a reported defect"
+     "Its tickets: Covers and Exit"
     ],
     [
      "REPORT",
      "If the Recette comes from a report: its steps and the version where the defect was seen"
     ],
     [
-     "WIKI GLOBAL",
+     "WIKI",
      "Persona, if any"
     ],
     [
@@ -52,11 +53,11 @@
    "out": [
     [
      "REPORT",
-     "The deployed version contains the story's merge, tasks included (or, for a report, the version where the defect was seen or a newer one), the environment is healthy, the persona exists, the executor is allowed: human required if a criterion is marked by: human"
+     "The target exists and is `in_build`, every ticket of its RFC is `merged`, the deployed version contains those merges, the environment is healthy, the persona exists, the executor is allowed: human required if a criterion is `by: human` or `by: judgment`"
     ],
     [
-     "RECORD",
-     "Recette open, status in progress"
+     "TEXT",
+     "Claim: branch `pilot-claim/accept/<target>` pushed atomically with the run branch"
     ]
    ]
   },
@@ -75,10 +76,10 @@
    "in": [
     [
      "CRITERIA",
-     "The ticket's criteria. Or the user flow's expected steps"
+     "The feature's criteria, the user flow's expected steps, or the `Exit` conditions of the RFC's tickets"
     ],
     [
-     "WIKI GLOBAL",
+     "WIKI",
      "Persona, if any"
     ]
    ],
@@ -103,13 +104,13 @@
     ],
     [
      "CRITERIA",
-     "Criteria or steps"
+     "Criteria, steps or `Exit` conditions"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Each case tied to its source, observable expectation, no case without a source, no criterion without a case"
+     "Each case tied to its source (`FEAT-001#AC1`, `UF-001#P2`, `TICKET-001#X1`), observable expectation, no case without a source, no source without a case"
     ]
    ],
    "on_fail": {
@@ -174,7 +175,7 @@
      "Test plan"
     ],
     [
-     "WIKI GLOBAL",
+     "WIKI",
      "Persona, if any"
     ],
     [
@@ -212,7 +213,7 @@
      "Test plan, presented case by case"
     ],
     [
-     "WIKI GLOBAL",
+     "WIKI",
      "Persona, if any"
     ],
     [
@@ -347,13 +348,13 @@
     ],
     [
      "TEXT",
-     "Hypotheses declared by the Build, read from the ticket"
+     "Assumptions declared by the Build, read from the tickets' PRs"
     ]
    ],
    "out": [
     [
      "VALIDATION",
-     "Validated case file. Each hypothesis is accepted or rejected"
+     "Validated case file. Each assumption is accepted or rejected"
     ],
     [
      "TEXT",
@@ -385,81 +386,85 @@
    "out": [
     [
      "RECORD",
-     "Appended to the history, never modified: target, version, date, persona (or none), executor, validated_by, result per case, hashes"
+     "The record: the PR body, and the run branch's history. Target, version, date, persona (or none), executor, validated_by, result per case, hashes. Never modified"
     ],
     [
      "TICKET",
-     "If ko or hypothesis rejected: correction tickets created by script, referencing the failed criteria. Dependent tickets are marked \"on dependency in gap\""
-    ],
-    [
-     "TICKET",
-     "If ok: the story is closed by script, and its epic when all its stories are"
+     "If ko or an assumption rejected: one `BUG-` ticket per failed criterion, created by script at `ready`, with the original ticket's RFC and `allowed_files`, covering the failed criterion"
     ],
     [
      "WIKI",
-     "Gap qualified as wrong expectation, or user flow bug with no matching criterion: entry to reframe (Need workflow)"
+     "If ok: the feature `verified`; a user flow `verified` when all its features are; an RFC `verified` when all its targets are. Written by that same PR"
     ],
     [
-     "LOG",
-     "Hypothesis accepted: recorded in the entry's log (functional ticket) or in the ADR (technical ticket)"
+     "TICKET",
+     "The target's `merged` and `failed` tickets are deleted by that PR: the history keeps them"
+    ],
+    [
+     "WIKI",
+     "Gap qualified as wrong expectation, or a user flow bug with no matching criterion: back to `/pilot-need`"
     ]
    ]
   }
  ],
  "doc": {
+  "eyebrow": "Run · Recette (QA)",
+  "lede": "A Recette verifies on main, by a human or an AI, that a built feature, user flow or RFC behaves as described. It leaves a record, one PR that marks what passed `verified`, purges the target's tickets and creates a correction ticket for what failed.",
   "contract": [
    [
     "Triggered by",
-    "A merged story to recette (all its tasks merged), a merged technical ticket, a user flow to verify, or a report qualified \"gap\": launched by hand."
+    "A feature, a user flow or an RFC at `in_build` whose tickets are all merged, or a report qualified \"gap\": launched by hand."
    ],
    [
     "Target",
-    "An environment deployed from main, at a version. For a story, the version must contain the merge of all its tasks. No per-PR preview."
+    "An environment deployed from main, at a version containing every merge of the target. No per-PR preview."
    ],
    [
     "Choice at entry",
-    "The reference (story, technical ticket, user flow, or criteria of a need entry to reproduce a reported defect), an optional persona, and the executor: human or AI. The person who launches the Recette chooses, with a project-level default."
+    "The target, an optional persona, and the executor: human or AI. The person who launches the Recette chooses, with a project-level default."
    ],
    [
     "Produces",
-    "A Recette record and, if ko, correction tickets."
+    "One PR: the target `verified` (when ok), its merged and failed tickets purged, and the record in its body. If ko, `BUG-` tickets at `ready`."
    ],
    [
     "Human",
-    "Human F for a functional ticket or a user flow, human T for a technical ticket."
+    "Human F for a feature or a user flow, human T for an RFC."
    ]
   ],
   "notes": [
    [
     "We test main",
-    "The environment is deployed from main, at the version that contains the merge. A Recette is therefore always after the merge. A failure finds the code already on main: the fix goes forward, through a ticket."
+    "The environment is deployed from main. A Recette is therefore always after the merge: a failure finds the code already on main, and the fix goes forward through a `BUG-` ticket."
    ],
    [
-    "Derived marks",
-    "Recetted: the last record on the criterion is ok and the criterion's hash has not changed. In gap: the last is ko. The date of the last success is read from the history. Nothing is written in the entry."
+    "Status is in the files",
+    "`verified` is written by the Recette's PR and nowhere else. A user flow is `verified` when all its features are, an RFC when all its targets are."
    ],
    [
     "Human or AI",
-    "With an AI executor, the human gate validates the case file. With a human executor, there is no gate: their verdict is the validation. A criterion marked \"judgment\" requires human execution for that criterion."
+    "With an AI executor, the human gate validates the case file. With a human executor, there is no gate: their verdict is the validation. A criterion `by: judgment` or `by: human` requires human execution."
    ],
    [
     "The persona steers, it does not change the verdict",
-    "For a ticket, a persona decides how to play the criteria. For a user flow, the flow's personas are played. Personas and user flows are created in the Personas and user flows workflow."
+    "A persona decides how to play the criteria. For a user flow, the flow's personas are played."
    ],
    [
-    "Recette of an express",
-    "Same rules as the others: project default executor, human gate if the executor is the AI."
+    "Record",
+    "The record is the PR body, kept by git with the run branch's history: version, executor, proof. A hash of the criteria and of the persona makes a later change visible."
    ],
    [
     "Sole source of correction tickets",
-    "Every correction ticket is created by a Recette, including for a reported defect. It therefore always has a record behind it: version, executor, proof."
+    "Every `BUG-` ticket is created by a Recette, including for a reported defect, so a record always stands behind it."
    ],
    [
     "Attributing a failure",
-    "If several tickets are merged before the Recette of one of them, the case file notes the tested version and the correction ticket references the merges concerned."
+    "If several tickets are merged before the Recette, the record notes the tested version and the `BUG-` ticket names the tickets concerned."
+   ],
+   [
+    "Purge",
+    "Merged and failed tickets of the target are deleted once the Recette ends; nothing else is lost, git keeps them."
    ]
-  ],
-  "lede": "A Recette verifies on main, by a human or an AI, that a merged story, a merged technical ticket or a user flow behaves as described. It leaves a record, from which the \"recetted\" and \"in gap\" marks derive.",
-  "eyebrow": "Run · Recette (QA)"
+  ]
  }
 }

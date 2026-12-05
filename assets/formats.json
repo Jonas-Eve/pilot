@@ -438,7 +438,7 @@
         },
         "source": {
          "type": "string",
-         "pattern": "[a-z0-9-]+#(C|P)\\d+"
+         "pattern": "[A-Z]+-\\d+#[A-Z]+\\d+"
         },
         "expected": {
          "type": "string"

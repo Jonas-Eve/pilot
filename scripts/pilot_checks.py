@@ -1330,30 +1330,59 @@ def report_qualification_check(ctx):
     return problems
 
 
+def accept_target(ctx):
+    """(target id, features, tickets, sources): the target (`--arg target=<FEAT|UF|RFC id>`), the features it stands for, the tickets of its work (`{id: doc}`: those covering a feature, or of the RFC),
+    and the ids a case may cite (`FEAT-001#AC1`, `UF-001#P2`, `TICKET-001#X1`) with their fields."""
+    target, wiki = ctx.need("target"), wiki_docs(ctx.root)
+    allt = {i: d for i, (_p, d) in arch_docs(ctx.root, "TICKET").items()}
+    if target.startswith("RFC-"):
+        tickets = {i: d for i, d in allt.items() if front_value(d["front"], "rfc") == target}
+        return target, [], tickets, {f"{i}#{x['id']}": x["fields"] for i, d in tickets.items() for x in d["sections"].get("Exit", [])}
+    if target not in wiki:
+        raise BadArg("target", f"no entry {target}")
+    feats = feature_ids(wiki, [target])
+    tickets = {i: d for i, d in allt.items() if any(l["fields"].get("ref", "").startswith(f"{f}#") for l in d["sections"].get("Covers", []) for f in feats)}
+    sources = {f"{target}#{x['id']}": x["fields"] for x in wiki[target][1]["sections"].get("Steps", [])} if target.startswith("UF-") else {}
+    for f in feats if target.startswith("FEAT-") else []:
+        sources.update({f"{f}#{x['id']}": x["fields"] for x in wiki[f][1]["sections"].get("Criteria", [])})
+    return target, feats, tickets, sources
+
+
 @check("accept.eligibility")
 def accept_eligibility(ctx):
-    """--arg deployed=<json: version, contains [commits], healthy> --arg merges=<json list of commits> [--arg persona=id] --arg executant=human|ai [--arg criteria_by=<json list>]"""
-    dep, problems = jsonarg(ctx, "deployed"), []
+    """--arg target=<FEAT|UF|RFC id> --arg deployed=<json: version, contains [commits], healthy> --arg merges=<json list of commits> [--arg persona=id] --arg executant=human|ai
+    The target is `in_build` (a user flow: all its features are at least `in_build`), none of its tickets is open (`ticket-open`: anything but `merged`), the merges are deployed, the persona exists,
+    an AI executant is refused (`human-required`) when a criterion of the target is `by: human` or `by: judgment`."""
+    target, feats, tickets, sources = accept_target(ctx)
+    wiki, problems = wiki_docs(ctx.root), []
+    own = arch_docs(ctx.root, "RFC").get(target) if target.startswith("RFC-") else wiki.get(target)
+    if front_value(own[1]["front"], "status") != "in_build":
+        problems.append(problem("not-in-build", status=front_value(own[1]["front"], "status")))
+    problems += [problem("feature-not-built", id=f, status=front_value(wiki[f][1]["front"], "status")) for f in feats
+                 if f in wiki and front_value(wiki[f][1]["front"], "status") not in ("in_build", "verified")]
+    problems += [problem("ticket-open", ticket=i, status=front_value(d["front"], "status")) for i, d in sorted(tickets.items()) if front_value(d["front"], "status") != "merged"]
+    dep = jsonarg(ctx, "deployed")
     contained = set(dep.get("contains", []))
     problems += [problem("merge-not-deployed", commit=c) for c in jsonarg(ctx, "merges", []) if c not in contained]
     if not dep.get("healthy", True):
         problems.append(problem("environment-unhealthy"))
     persona = ctx.args.get("persona")
-    if persona and persona != "none" and not os.path.exists(os.path.join(ctx.root, "wiki", "persona", f"{persona}.md")):
+    if persona and persona != "none" and persona not in {i for i, (_p, d) in wiki.items() if i.startswith("PERSONA-")}:
         problems.append(problem("unknown-persona", persona=persona))
-    if ctx.args.get("executant") == "ai" and {"human", "judgment"} & set(jsonarg(ctx, "criteria_by", [])):
+    by = {(f.get("by") or "test").strip() for f in sources.values()}
+    if ctx.args.get("executant") == "ai" and {"human", "judgment"} & by:
         problems.append(problem("human-required"))
     return problems
 
 
 @check("accept.check")
 def accept_plan_check(ctx):
-    """--arg plan=<json or path to a JSON file> --arg criteria=<json list of the ids or steps the plan must cover>"""
+    """--arg target=<FEAT|UF|RFC id> --arg plan=<json or path to a JSON file>: every case cites a source of the target, every source has a case"""
     plan = jsonarg(ctx, "plan")
     problems = validate_json(plan, formats()["formats"]["recipe-plan"]["json"])
     if problems:
         return problems
-    wanted = set(jsonarg(ctx, "criteria", []))
+    wanted = set(accept_target(ctx)[3])
     sources = {c["source"] for c in plan["cases"]}
     return [problem("case-without-source", source=s) for s in sorted(sources - wanted)] + \
            [problem("criterion-without-case", id=c) for c in sorted(wanted - sources)]
