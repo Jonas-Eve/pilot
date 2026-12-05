@@ -356,6 +356,15 @@ class FlatBundleTests(unittest.TestCase):
         tickets = pilot.Architecture().index("ticket")["entries"]
         self.assertEqual([(t["id"], t["status"]) for t in tickets], [("TICKET-001", "ready"), ("TICKET-002", "ready")])
 
+    def test_the_snapshot_carries_the_sections_of_each_entry_and_the_files_of_a_ticket(self):
+        feat = {r["id"]: r for r in pilot.Wiki().snapshot()["entries"]}["FEAT-001"]
+        self.assertIn("Criteria", feat["sections"])
+        self.assertEqual(feat["sections"]["Criteria"][0][0][:2], "AC")
+        long = pilot.Flat._sections({"doc": {"sections": {"S": [{"id": "X1", "fields": {"text": "y" * 900}}] * 60}}})
+        self.assertEqual((len(long["S"]), len(long["S"][0][1]["text"])), (40, 400))  # cut short: the document stays small
+        tk = {r["id"]: r for r in pilot.Architecture().snapshot()["entries"]}["TICKET-001"]
+        self.assertEqual(tk["allowed_files"], ["web/**"])
+
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
         self.assertEqual(pilot.Architecture().show("RFC-001")["tickets"], ["TICKET-001", "TICKET-002"])
@@ -980,6 +989,8 @@ class ConfigAndModuleTests(unittest.TestCase):
         self.assertEqual(cli("config", "set", "commands.test", "make test")[0], 0)
         self.assertEqual(cli("config", "get", "commands.test")[1]["value"], "make test")
         self.assertEqual(cli("config", "set", "bogus", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "executant", "ai")[0], 0)  # accept's default executant
+        self.assertEqual(cli("config", "set", "executant", "robot")[0], 1)
         self.assertEqual(cli("config", "set", "threshold", "5")[0], 1)  # the split of tickets is gone with its key
 
     def test_a_module_that_needs_another_is_refused_unless_asked(self):

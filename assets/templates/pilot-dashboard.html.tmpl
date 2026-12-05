@@ -63,6 +63,14 @@ nav.tabs.sub a{padding:6px 12px;font-size:13px}
 .banner.live{border-left-color:var(--ok)} .banner.sample{border-left-color:var(--warn)}
 .banner p{margin:0;min-width:0}
 .list{display:flex;flex-direction:column;gap:8px}
+a.chip{text-decoration:none} a.chip:hover{filter:brightness(.95);text-decoration:underline}
+.t a.ent{color:inherit;text-decoration:none} .t a.ent:hover{text-decoration:underline}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 12px;font-size:13px;color:var(--muted)}
+.crumbs a{color:var(--accent);text-decoration:none} .crumbs a:hover{text-decoration:underline} .crumbs .sep{opacity:.5} .crumbs [aria-current]{color:var(--text);font-weight:500}
+.detail{display:grid;gap:14px} .detail h1{font-size:20px;margin:0;overflow-wrap:anywhere} .detail .num{font-family:var(--mono);color:var(--muted)}
+.detail .rel{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .detail .rel b{font-size:12px;color:var(--muted);font-weight:500;margin-right:2px}
+.detail .sec{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px} .detail .sec h3{margin:0 0 6px;font-size:13px;color:var(--muted);font-weight:600}
+.detail .sec ul{margin:0;padding:0;list-style:none;display:grid;gap:6px} .detail .sec li{overflow-wrap:anywhere} .detail .sec .k{font-family:var(--mono);font-size:12px;color:var(--muted);margin-right:6px}
 .row{display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 .row.flag{border-color:var(--warn)}
 .row .main{min-width:0}
@@ -745,7 +753,9 @@ function matches(x){
 /* ---------- cards ---------- */
 function runFor(id){var rs=runsOf(id); return rs.filter(function(r){return r.state==='waiting-human';})[0]||rs[0]||null;}
 function bar(done,total){return total?h('div',{class:'bar',role:'img','aria-label':done+'/'+total},h('i',{style:'width:'+Math.round(100*done/total)+'%'})):null;}
-function chipLink(id){var e=model().by[id]; return h('a',{class:'chip',href:'#'+(e&&(e.type==='RFC'||e.type==='UF'||e.type==='FEAT')?(e.type==='RFC'?'architecture':'wiki')+'/'+'tous':'travail'),title:titleOf(id)},id);}
+function entUrl(id){return '#e/'+encodeURIComponent(id);}
+function chipLink(id,pre,cls){return h('a',{class:'chip'+(cls?' '+cls:''),href:entUrl(id),title:titleOf(id)},(pre||'')+id);}
+function entLink(e){return h('a',{class:'ent',href:entUrl(e.id)},e.title||e.id);}
 /* a card: id and title, what it covers, a progress bar for an RFC or a flow, its run (resume it) or the command it takes now */
 function card(x,stage,child){
   var run=runFor(x.id), tk=x.deps?null:model().ticketsOf(x), d=tk?tk.filter(function(t){return !open(t);}).length:0, act=null, wait=waitingOn(x.deps?x:{deps:[]});
@@ -755,7 +765,7 @@ function card(x,stage,child){
   else if(x.deps&&(x.status==='in_progress'||x.status==='in_review'))act=[openLink('/pilot-build --resume '+x.id,L('Reprendre','Resume'),false)];
   var flag=!!(run&&run.state==='waiting-human');
   return h('div',{class:'card'+(child?' child':'')+(flag?' g-human flag':run?' g-going':''),'data-id':x.id},
-    h('div',{class:'t'},h('span',{class:'num mono'},x.id+' '),x.title),
+    h('div',{class:'t'},h('a',{class:'num mono ent',href:entUrl(x.id)},x.id+' '),entLink(x)),
     x.description&&!x.deps?h('div',{class:'note q',title:x.description},str(x.description,110)+(x.description.length>110?'…':'')):null,
     tk&&tk.length?[bar(d,tk.length),null]:null,
     h('div',{class:'meta2'},
@@ -763,7 +773,8 @@ function card(x,stage,child){
       x.deps&&x.rfc?chipLink(x.rfc):null,
       x.deps&&x.status==='failed'?statusChip('failed'):null,
       wait.length?h('span',{class:'chip warn',title:L('Dépend de ','Depends on ')+wait.join(', ')},L('attend ','waits for ')+wait.join(', ')):null,
-      x.type==='RFC'?ids(x.targets).map(chipLink):null,
+      x.type==='RFC'?ids(x.targets).map(function(t){return chipLink(t);}):null,
+      x.type==='FEAT'?ids(x.userflow).map(function(u){return chipLink(u);}).concat(model().rfcsOf(x).map(function(r){return chipLink(r.id);})):null,
       flag?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,
       sessChip(run),
       q?h('span',{class:'note q','data-wait':q[0]},q[1]?h('strong',{},q[1]):null,str(q[2],90)):null),
@@ -1114,16 +1125,16 @@ function entryRow(e,kids){
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
   else if(cmd)acts.push(openLink(cmd,L('Lancer','Run'),true));
   if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
-  if(k==='FEAT')ids(e.userflow).forEach(function(u){links.push(h('span',{class:'chip',title:titleOf(u)},u));});
-  if(k==='UF'){ids(e.personas).forEach(function(p){links.push(h('span',{class:'chip',title:p},p));});}
-  if(k==='RFC'){ids(e.targets).forEach(function(t){links.push(h('span',{class:'chip',title:titleOf(t)},t));});
+  if(k==='FEAT')ids(e.userflow).forEach(function(u){links.push(chipLink(u));});
+  if(k==='UF'){ids(e.personas).forEach(function(p){links.push(chipLink(p));});}
+  if(k==='RFC'){ids(e.targets).forEach(function(t){links.push(chipLink(t));});
     var tk=m.tkOf[e.id]||[]; if(tk.length)links.push(h('span',{class:'chip acc'},tk.filter(function(t){return !open(t);}).length+'/'+tk.length+' '+L('tickets fusionnés','tickets merged')));}
-  if(k==='TICKET'){if(e.rfc)links.push(h('span',{class:'chip'},e.rfc)); waitingOn(e).forEach(function(d){links.push(h('span',{class:'chip warn'},L('attend ','waits for ')+d));});}
-  if(k==='ADR'){ids(e.replaces).forEach(function(r){links.push(h('span',{class:'chip'},L('remplace ','replaces ')+r));});}
+  if(k==='TICKET'){if(e.rfc)links.push(chipLink(e.rfc)); waitingOn(e).forEach(function(d){links.push(h('span',{class:'chip warn'},L('attend ','waits for ')+d));});}
+  if(k==='ADR'){ids(e.replaces).forEach(function(r){links.push(chipLink(r,L('remplace ','replaces ')));});}
   var kidRows=kids&&kids.length?h('div',{class:'kids'},kids.map(function(c){return entryRow(c);})):null;
   return h('div',{class:'row'+(run&&run.state==='waiting-human'?' flag':''),'data-entry':e.id},
     h('div',{class:'main'},
-      h('div',{class:'t'},h('span',{class:'num'},e.id+' '),e.title||e.id),
+      h('div',{class:'t'},h('a',{class:'num ent',href:entUrl(e.id)},e.id+' '),entLink(e)),
       h('div',{class:'meta'},statusChip(e.status),st==='plan'?h('span',{class:'chip'},L('à planifier','to plan')):st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):null,links),
       e.description?h('p',{class:'note'},str(e.description,300)):null),
     acts.length?h('div',{class:'acts'},acts):null,kidRows);
@@ -1159,6 +1170,98 @@ function entrySubs(tab,kinds){
   var present=kinds.filter(function(k){return c[k];});
   if(S.sub[tab]!=='tous'&&present.indexOf(S.sub[tab])<0)S.sub[tab]='tous';
   return [['tous',L('Tous','All'),tot]].concat(present.map(function(k){return [k,L(KIND_NAME[k][0],KIND_NAME[k][1]),c[k]];}));
+}
+
+
+/* ---------- detail of one entry (#e/<id>): breadcrumb, links, actions, its sections ---------- */
+function rawEntry(id){
+  var f=wikiEntries().concat(archEntries()).filter(function(e){return e.id===id;})[0], t=tickets().filter(function(x){return x.id===id;})[0];
+  var m=model().by[id];
+  if(!f&&!t&&!m)return null;
+  var e=Object.assign({},m||{},t||{},f||{});
+  if(f&&kindOf(f)==='TICKET'){e.type='TICKET';e.rfc=ids(f.rfc)[0]||e.rfc||'';e.deps=ids(f.depends_on);}
+  if(t&&!e.type)e.type='TICKET';
+  if(e.type==='BUG')e.type='TICKET';
+  return e;
+}
+/* the chain from the user flow down to the entry: UF > FEAT > RFC > TICKET (the first parent each time) */
+function chainOf(e){
+  var chain=[e], seen={}, cur=e, up;
+  while(cur&&!seen[cur.id]){
+    seen[cur.id]=1; up=null;
+    if(cur.type==='TICKET'&&cur.rfc)up=rawEntry(cur.rfc);
+    else if(cur.type==='RFC')up=ids(cur.targets).map(rawEntry).filter(Boolean)[0]||null;
+    else if(cur.type==='FEAT')up=ids(cur.userflow).map(rawEntry).filter(Boolean)[0]||null;
+    else if(cur.type==='PERSONA')up=null;
+    if(up)chain.unshift(up); cur=up;
+  }
+  return chain;
+}
+var ROOT_OF={UF:'travail',FEAT:'travail',RFC:'travail',TICKET:'travail',BUG:'travail',PERSONA:'wiki',VISION:'wiki',ADR:'architecture',RUNBOOK:'architecture',OVERVIEW:'architecture'};
+function crumbs(e){
+  var root=ROOT_OF[e.type]||'travail', names={travail:L('Travail','Work'),wiki:'Wiki',architecture:L('Architecture','Architecture')}, out=[h('a',{href:'#'+root},names[root])];
+  chainOf(e).forEach(function(x,i,a){
+    out.push(h('span',{class:'sep','aria-hidden':'true'},'›'));
+    out.push(i===a.length-1?h('span',{'aria-current':'page'},x.id):h('a',{href:entUrl(x.id),title:x.title||x.id},x.id));
+  });
+  return h('nav',{class:'crumbs','aria-label':L('Fil d’Ariane','Breadcrumb')},out);
+}
+function relGroup(label,list,cls){
+  list=list.filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  return list.length?h('div',{class:'rel'},h('b',{},label),list.map(function(i){return chipLink(i,'',cls);})):null;
+}
+function relations(e){
+  var m=model(), k=e.type, out=[];
+  var feats=wikiEntries().filter(function(x){return x.type==='FEAT';});
+  if(k==='UF'){
+    out.push(relGroup(L('Personas','Personas'),ids(e.personas)));
+    out.push(relGroup(L('Fonctionnalités','Features'),feats.filter(function(f){return ids(f.userflow).indexOf(e.id)>-1;}).map(function(f){return f.id;})));
+    out.push(relGroup('RFC',m.rfcsOf(e).map(function(r){return r.id;})));
+  }else if(k==='FEAT'){
+    out.push(relGroup(L('Parcours','User flow'),ids(e.userflow)));
+    out.push(relGroup('RFC',m.rfcsOf(e).map(function(r){return r.id;})));
+  }else if(k==='RFC'){
+    out.push(relGroup(L('Cible','Targets'),ids(e.targets)));
+  }else if(k==='TICKET'){
+    out.push(relGroup('RFC',e.rfc?[e.rfc]:[]));
+    out.push(relGroup(L('Dépend de','Depends on'),ids(e.deps),'warn'));
+    out.push(relGroup(L('Bloque','Blocks'),m.tks.filter(function(t){return ids(t.deps).indexOf(e.id)>-1;}).map(function(t){return t.id;})));
+  }else if(k==='ADR'){
+    out.push(relGroup(L('Remplace','Replaces'),ids(e.replaces)));
+    out.push(relGroup(L('Remplacé par','Replaced by'),archEntries().filter(function(a){return ids(a.replaces).indexOf(e.id)>-1;}).map(function(a){return a.id;})));
+  }else if(k==='PERSONA'){
+    out.push(relGroup(L('Parcours','User flows'),wikiEntries().filter(function(u){return u.type==='UF'&&ids(u.personas).indexOf(e.id)>-1;}).map(function(u){return u.id;})));
+  }
+  if(k==='UF'||k==='FEAT'||k==='RFC')out.push(relGroup('Tickets',m.ticketsOf(e).map(function(t){return t.id;})));
+  return out.filter(Boolean);
+}
+function sectionsOf(e){
+  var sec=e.sections&&typeof e.sections==='object'?e.sections:null;
+  if(!sec||!Object.keys(sec).length)return h('p',{class:'note'},L('Le contenu détaillé n’est pas dans le dernier instantané : relancez /pilot-dashboard.','The detailed content is not in the latest snapshot: re-run /pilot-dashboard.'));
+  return Object.keys(sec).map(function(name){
+    return h('section',{class:'sec','aria-label':name},h('h3',{},name),h('ul',{},arr(sec[name]).map(function(r){
+      var f=r&&r[1]||{}, keys=Object.keys(f);
+      return h('li',{},h('span',{class:'k'},str(r&&r[0],40)),keys.length===1?str(f[keys[0]],400):keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
+    })));
+  });
+}
+function vDetail(){
+  var e=rawEntry(S.detail);
+  if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail));
+  var k=e.type, st=(k==='UF'||k==='FEAT'||k==='RFC')?stageOf(e):'', cmd=cmdFor(e,st), run=runFor(e.id), acts=[], ec=editCmd(e);
+  if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
+  else if(cmd)acts.push(openLink(cmd,L('Lancer','Run'),true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
+  if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
+  var files=ids(e.allowed_files);
+  return h('div',{class:'detail'},crumbs(e),
+    h('div',{},h('h1',{},h('span',{class:'num'},e.id+' '),e.title||e.id),
+      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),statusChip(e.status),
+        st==='plan'?h('span',{class:'chip'},L('à planifier','to plan')):st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):st==='build'?h('span',{class:'chip acc'},L('en réalisation','in build')):null)),
+    e.description?h('p',{class:'note'},str(e.description,600)):null,
+    acts.length?h('div',{class:'acts'},acts):null,
+    relations(e),
+    files.length?h('div',{class:'rel'},h('b',{},L('Fichiers autorisés','Allowed files')),files.map(function(f){return h('span',{class:'chip mono'},f);})):null,
+    sectionsOf(e));
 }
 
 /* ---------- reference panel ("i"): principles, workflows, entries, agents ---------- */
@@ -1252,7 +1355,7 @@ function renderChrome(){
     return h('button',{type:'button','aria-pressed':String(S.role===r[0]),onclick:function(){S.role=r[0];store('cp.role',r[0]);render();}},L(r[1],r[2]));}));
   var tabs=document.getElementById('tabs'), pc=protoCounts().encours, nw=wikiEntries().length, na=archEntries().length;
   tabs.replaceChildren.apply(tabs,[['travail',L('Travail','Work')],['prototypes',L('Prototypes','Prototypes')+(pc?' ('+pc+')':'')],['design','Design'],['wiki','Wiki'+(nw?' ('+nw+')':'')],['architecture',L('Architecture','Architecture')+(na?' ('+na+')':'')]].filter(function(t){return tabOn(t[0]);}).map(function(t){
-    return h('a',{href:'#'+t[0],'aria-current':S.tab===t[0]&&!S.viewHelp?'page':null,onclick:function(){S.tab=t[0];setTimeout(render,0);}},t[1]);}));
+    return h('a',{href:'#'+t[0],'aria-current':S.tab===t[0]&&!S.viewHelp&&!S.detail?'page':null,onclick:function(){S.tab=t[0];setTimeout(render,0);}},t[1]);}));
 }
 function subnav(tab,items,cur,id,prefix){
   var el=document.getElementById(id||'subtabs');
@@ -1281,21 +1384,22 @@ function render(){
   renderChrome();renderBanner();renderSync();
   var H=!!S.viewHelp; /* the reference page replaces everything under the tabs */
   var hl=document.getElementById('helpLink'); if(H)hl.setAttribute('aria-current','page'); else hl.removeAttribute('aria-current');
-  var listed=!H&&LISTED.indexOf(S.tab)>-1;
+  var D=!!S.detail&&!H, listed=!H&&!D&&LISTED.indexOf(S.tab)>-1;
   document.getElementById('idea').hidden=!listed||!kindsNow().length;updateIdea();
   document.getElementById('search').hidden=!listed;updateSearch();
-  document.getElementById('designEdit').hidden=H||S.tab!=='design';updateDesign();
-  document.getElementById('protoNew').hidden=H||S.tab!=='prototypes'||!!S.viewProto;updateProtoNew();
-  document.getElementById('banner').hidden=H||S.tab==='design'||(S.tab==='prototypes'&&!!S.viewProto);
+  document.getElementById('designEdit').hidden=H||D||S.tab!=='design';updateDesign();
+  document.getElementById('protoNew').hidden=H||D||S.tab!=='prototypes'||!!S.viewProto;updateProtoNew();
+  document.getElementById('banner').hidden=H||D||S.tab==='design'||(S.tab==='prototypes'&&!!S.viewProto);
   var items=subItems(S.tab);
   if(H)subnav('aide',HELP_SUBS.map(function(s){return [s[0],L(s[1],s[2])];}),S.sub.aide,null,'aide');
+  else if(D)subnav('',[],'');
   else if(items.length&&!(S.tab==='prototypes'&&S.viewProto))subnav(S.tab,items,S.sub[S.tab]); else subnav('',[],'');
   var v=document.getElementById('view');
-  v.replaceChildren(H?vHelp():S.tab==='design'?vDesign():S.tab==='wiki'?vWiki():S.tab==='architecture'?vArch():S.tab==='prototypes'?vProtos():vWork());
+  v.replaceChildren(S.detail&&!H?vDetail():H?vHelp():S.tab==='design'?vDesign():S.tab==='wiki'?vWiki():S.tab==='architecture'?vArch():S.tab==='prototypes'?vProtos():vWork());
 }
 function fromHash(){
   var p=(location.hash||'').slice(1).split('/'), t=p[0];
-  S.viewProto=''; S.viewHelp=t==='aide'?1:0;
+  S.viewProto=''; S.viewHelp=t==='aide'?1:0; S.detail=t==='e'?decodeURIComponent(p[1]||''):'';
   if(S.viewHelp&&p[1]&&HELP_SUBS.some(function(s){return s[0]===p[1];}))S.sub.aide=p[1];
   if(t==='proto'){S.tab='prototypes';S.viewProto=p[1]||'';}
   else if(t==='travail'||t==='design'||t==='prototypes'||t==='wiki'||t==='architecture')S.tab=t;

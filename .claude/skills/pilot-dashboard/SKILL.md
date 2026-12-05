@@ -52,7 +52,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets (id, title, status, RFC, dependencies), the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
    `modules`, which is what hides the tabs of a module that is off. When the `wiki` module is
    enabled, the same way with `python3 .pilot/pilot.py wiki snapshot --out <temp file>` on
-   `wiki/<owner>__<repo>` — the Wiki tab reads it; a project without the module skips this. Likewise with the
+   `wiki/<owner>__<repo>` — the Wiki tab and the detail page of an entry read it (every entry carries its sections, cut short); a project without the module skips this. Likewise with the
    `architecture` module: `python3 .pilot/pilot.py arch snapshot --out <temp file>` on
    `architecture/<owner>__<repo>`, which the Architecture tab reads.
 5. **Prune** (with step 4). `events` documents whose `at` is older than the snapshot's `at`

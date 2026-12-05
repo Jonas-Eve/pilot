@@ -387,7 +387,7 @@ LANG_WORDS = {
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "gate")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "executant", "gate")  # what `config` may write
 COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 
 
@@ -1783,8 +1783,22 @@ class Flat:
     def _link_problems(self, entries, ids):
         return []
 
+    SECTION_LINES, SECTION_TEXT = 40, 400  # what the dashboard's detail view gets of an entry: at most so many lines per section, so many characters per field
+
+    @classmethod
+    def _sections(cls, e):
+        """The entry's sections as `{name: [[id, {field: text}], …]}`, cut short: the detail view of the dashboard shows them, never the whole file."""
+        out = {}
+        for name, lines in (e["doc"].get("sections") or {}).items():
+            rows = [[l.get("id", ""), {k: str(v)[:cls.SECTION_TEXT] for k, v in (l.get("fields") or {}).items()}] for l in lines[:cls.SECTION_LINES]]
+            if rows:
+                out[name] = rows
+        return out
+
     def snapshot(self, gh=None):
-        rows = [self._view(e) for e in self.parse()]
+        rows = [self._view(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
+                | ({"allowed_files": [x.strip() for x in (pilot_checks.front_value(e["doc"]["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]} if e["type"] == "TICKET" else {})
+                for e in self.parse()]
         return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows}
 
     def legacy(self):

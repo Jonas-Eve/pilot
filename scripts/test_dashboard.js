@@ -95,6 +95,30 @@ const STUB = (docs) => `
   check('every launch opens claude.ai/code/new for the repository, in a new tab', await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 3 && as.every((a) => a.href.includes('&repo=' + encodeURIComponent('Jonas-Eve/pilot')) && a.target === '_blank' && /noopener/.test(a.rel))));
   check('tally: to plan, ready, blocked, to verify, waiting for a human', /4\s*à planifier/.test(await text(page, '.tally')) && /5\s*prêts/.test(await text(page, '.tally')) && /2\s*bloqués/.test(await text(page, '.tally')) && /4\s*à recetter/.test(await text(page, '.tally')), await text(page, '.tally'));
 
+  // ---- links, detail view and breadcrumb ----
+  check('a card’s id and title link to its detail', (await page.$eval('[data-id="FEAT-006"] a.ent', (a) => a.getAttribute('href'))) === '#e/FEAT-006');
+  check('a feature card links to its flow and its RFC', JSON.stringify(await page.$$eval('[data-id="FEAT-006"] a.chip', (as) => as.map((a) => a.getAttribute('href')))) === JSON.stringify(['#e/UF-003', '#e/RFC-002']));
+  const rfcChips = await page.$$eval('[data-id="RFC-001"] a.chip', (as) => as.map((a) => a.getAttribute('href'))), tkChips = await page.$$eval('[data-id="TICKET-004"] a.chip', (as) => as.map((a) => a.getAttribute('href')));
+  check('an RFC card links to its targets and a ticket card to its RFC', rfcChips[0] === '#e/UF-001' && tkChips.indexOf('#e/RFC-001') > -1, JSON.stringify([rfcChips, tkChips]));
+  await page.click('[data-id="TICKET-004"] a.chip[href="#e/RFC-001"]');
+  await page.waitForTimeout(150);
+  const cr1 = await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent));
+  check('a chip opens the detail of the RFC: crumbs Work > flow > RFC, its tickets and its sections', JSON.stringify(cr1) === JSON.stringify(['Travail', 'UF-001', 'RFC-001']) && (await page.$$('.detail .rel a.chip[href="#e/TICKET-004"]')).length === 1 && (await page.$$('.detail .sec')).length >= 2, JSON.stringify([cr1, await page.$$eval('.detail .rel', (r) => r.map((x) => x.textContent)), (await page.$$('.detail .sec')).length, await page.evaluate(() => location.hash)]));
+  await page.click('.detail .rel a.chip[href="#e/TICKET-004"]');
+  await page.waitForTimeout(150);
+  check('a ticket’s breadcrumb goes down to it, with its files and sections', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'UF-001', 'RFC-001', 'TICKET-004']) && /Fichiers autorisés/.test(await text(page, '.detail')) && /Action/.test(await text(page, '.detail')));
+  await page.click('.crumbs a[href="#e/UF-001"]');
+  await page.waitForTimeout(150);
+  check('a crumb opens the user flow with its features, personas and RFCs as links', (await page.$$('.detail .rel a.chip[href="#e/FEAT-001"]')).length === 1 && (await page.$$('.detail .rel a.chip[href="#e/PERSONA-001"]')).length === 1 && (await page.$$('.detail .rel a.chip[href="#e/RFC-001"]')).length === 1);
+  check('the detail replaces the board and the tabs have no current one', (await page.$$('.board')).length === 0 && (await page.$$('nav.tabs a[aria-current]')).length === 0);
+  await page.goto(FILE + '#e/NOPE-1'); await page.waitForTimeout(150);
+  check('an unknown id says so, with a way back', /introuvable/.test(await text(page, '#view')) && (await page.$$('.crumbs a')).length === 1);
+  await page.goto(FILE + '#architecture/tous'); await page.waitForTimeout(150);
+  check('the architecture rows link to their entries', (await page.$$('[data-entry="RFC-001"] a.ent')).length === 2);
+  await page.goto(FILE + '#e/ADR-003'); await page.waitForTimeout(150);
+  check('an ADR’s detail links to what it replaces under the Architecture crumb', /Architecture/.test(await text(page, '.crumbs')) && (await page.$$('.detail .rel a.chip[href="#e/ADR-002"]')).length === 1);
+  await page.goto(FILE + '#travail'); await page.waitForTimeout(150);
+
   // ---- the runs ----
   const runs = await page.$$eval('[data-run]', (r) => r.map((x) => x.getAttribute('data-run')));
   check('every unfinished run is listed, no finished one', runs.length === 12 && runs.indexOf('proto/relais') < 0 && runs.indexOf('build/TICKET-002') > -1, JSON.stringify(runs));

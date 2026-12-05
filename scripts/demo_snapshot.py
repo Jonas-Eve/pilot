@@ -123,6 +123,30 @@ def live_documents():
     return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 
 
+def demo_sections(x):
+    """The sections `pilot.py wiki|arch snapshot` adds to an entry, made up from its title and description (the page's detail view shows them)."""
+    d, t, i = x["description"] or x["title"], x["title"], x["id"]
+    k = x["type"]
+    if k == "FEAT":
+        return {"Goal": [["G1", {"text": d}]], "Criteria": [["AC1", {"when": "la fonctionnalité est utilisée", "then": d, "by": "test"}],
+                                                          ["AC2", {"when": "une contrainte n'est pas satisfaite", "then": "Le voyageur voit pourquoi, en texte.", "by": "judgment"}]]}
+    if k == "UF":
+        return {"Goal": [["G1", {"text": d}]], "Steps": [["S1", {"step": "Le voyageur ouvre le parcours", "result": "L'écran d'accueil du parcours s'affiche"}],
+                                                       ["S2", {"step": "Il valide", "result": d}]]}
+    if k == "PERSONA":
+        return {"Profile": [["role", {"text": d}]], "Constraints": [["C1", {"text": "Cible de toucher d'au moins 44 px"}]]}
+    if k == "VISION":
+        return {"Intent": [["problem", {"text": "Voyager avec un handicap demande de tout vérifier à l'avance."}], ["value", {"text": d}],
+                           ["non-goal", {"text": "Ne remplace pas le service du transporteur."}]]}
+    if k == "RFC":
+        return {"Decision": [["D1", {"text": d, "why": "Répond aux critères des cibles."}]], "Components": [["C1", {"text": "api/" + t.split()[0].lower()}], ["C2", {"text": "app/" + t.split()[0].lower()}]]}
+    if k == "ADR":
+        return {"Context": [["X1", {"text": "Le réseau est instable dans les gares."}]], "Decision": [["D1", {"text": d}]], "Rules": [["R1", {"text": "Aucune requête réseau au démarrage", "by": "rule"}]]}
+    if k in ("TICKET", "BUG"):
+        return {"Action": [["T1", {"text": t}]], "Covers": [["V1", {"ref": (x.get("rfc") or ["RFC-001"])[0] + "#C1"}]], "Exit": [["X1", {"text": "Les tests du ticket passent"}]]}
+    return {"Body": [["B1", {"text": d}]]}
+
+
 def wiki_document():
     """What `pilot.py wiki snapshot` writes: every entry of the wiki, with its links (a user flow's features and a persona's flows are derived by the page)."""
     def e(i, kind, title, desc, status="", **links):
@@ -147,6 +171,8 @@ def wiki_document():
         e("FEAT-010", "FEAT", "Export du trajet en PDF", "Le voyageur télécharge son trajet pour l'imprimer.", "specified"),
         e("FEAT-011", "FEAT", "Mode sombre", "Un thème sombre pour les écrans.", "deprecated"),
     ]
+    for x in entries:
+        x["sections"] = demo_sections(x)
     return {"kind": "wiki", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
 
 
@@ -166,6 +192,10 @@ def architecture_document():
         e("ADR-003", "ADR", "Flux en push", "Les équipements arrivent en push ; remplace le polling.", "accepted", replaces=["ADR-002"]),
         e("RUNBOOK-001", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs."),
     ] + [e(i, "BUG" if i.startswith("BUG") else "TICKET", t, "", s, rfc=[r], depends_on=d) for i, t, s, r, d in TICKETS]
+    for x in entries:
+        x["sections"] = demo_sections(x)
+        if x["type"] in ("TICKET", "BUG"):
+            x["allowed_files"] = ["api/**"] if x["id"].endswith(("1", "3", "5")) else ["app/**"]
     return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
 
 
