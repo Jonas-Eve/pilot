@@ -22,7 +22,7 @@ Nobody needs GitHub's UI: the cockpit only shows runs, claims and entries (§6);
 
 ## 2. Statuses
 
-One vocabulary, written in the file's frontmatter, never by hand: `pilot.py wiki set <id> --status …` / `arch set`, in the PR of the workflow that makes the change. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
+One vocabulary, written in the file's frontmatter, never by hand (except `in_progress` and `in_review`, derived from the claim branch and the open PR, never written): `pilot.py wiki set <id> --status …` / `arch set`, in the PR of the workflow that makes the change. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
 
 | Entry | Statuses | Moves |
 |---|---|---|

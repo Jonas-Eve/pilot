@@ -1,7 +1,7 @@
 {
  "id": "proto",
  "title": "Prototype",
- "category": "run",
+ "category": "admin",
  "pattern": "document",
  "params": {
   "start_title": "Idea",
