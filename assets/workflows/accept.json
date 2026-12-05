@@ -4,7 +4,8 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "in_build"
+   "in_build",
+   "merged"
   ],
   "claims": null,
   "produces": [

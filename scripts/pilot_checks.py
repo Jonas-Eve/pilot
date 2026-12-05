@@ -936,17 +936,20 @@ def test_ref_problem(root, ref):
     return None
 
 
-SCOPE_LINE_RE = re.compile(r"^(Scope|Globs): *(.*?) *$", re.M)
-
-
-def scope_lines(scope=(), globs=()):
-    """The ticket body lines that store a ticket's scope terms and path globs (`Scope: a, b`, `Globs: web/*, api/x.py`); read back by `ticket_scope`."""
-    return "\n".join(f"{key}: {', '.join(v)}" for key, v in (("Scope", scope), ("Globs", globs)) if v)
-
-
-def ticket_scope(body):
-    """{"scope": [terms], "globs": [globs]} stored in a ticket body by `scope_lines`: a key is present only when its line is."""
-    return {k.lower(): [x.strip() for x in v.split(",") if x.strip()] for k, v in SCOPE_LINE_RE.findall(body or "")}
+def merge_scope_problems(root, ticket_id, files):
+    """The `outside-allowed-files` problems of a build PR: its `files` (paths) must stay within the ticket's `allowed_files`, the ticket file, its RFC and
+    the entries that RFC targets (their status lines), and the generated indexes."""
+    from fnmatch import fnmatch
+    arch, wiki = arch_docs(root), wiki_docs(root)
+    if ticket_id not in arch:
+        return [problem("ticket-not-found", id=ticket_id)]
+    rel, doc = arch[ticket_id]
+    allowed, ok = ticket_files(doc), {rel}
+    rfc = front_value(doc["front"], "rfc")
+    if rfc in arch:
+        ok.add(arch[rfc][0])
+        ok |= {wiki[t][0] for t in front_list(arch[rfc][1], "targets") if t in wiki}
+    return [problem("outside-allowed-files", path=p) for p in files if p not in ok and not is_generated_index(p) and not any(fnmatch(p, g) for g in allowed)]
 
 
 @check("build.check")

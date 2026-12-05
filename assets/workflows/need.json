@@ -2,6 +2,15 @@
  "id": "need",
  "title": "Need",
  "category": "run",
+ "contract": {
+  "consumes": [],
+  "claims": null,
+  "produces": [
+   "specified",
+   "active",
+   "deprecated"
+  ]
+ },
  "pattern": "document",
  "params": {
   "start_title": "Request",
@@ -288,11 +297,5 @@
   ],
   "lede": "A request becomes the wiki entries it creates or changes (features, user flows, personas, the vision), validated at one gate by human F.",
   "eyebrow": "Run · functional need"
- },
- "contract": {
-  "consumes": [],
-  "produces": [
-   "to-plan"
-  ]
  }
 }

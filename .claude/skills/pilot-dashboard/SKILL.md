@@ -47,10 +47,9 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    Capabilities, always the full set and nothing else: `db` with rules
    `snapshots` (read `view`, write `admin`), `meta` (read `view`, write `interact`), `design`, `wiki`, `architecture`, `protos`, `protoHtml`, `flowRuns` and `events` (read `view`, write
    `interact`).
-4. **Snapshot** (after a first publish, and for `--refresh`). For `--refresh`, first `python3 .pilot/pilot.py reconcile` (marks `merged`
-   the tickets whose PR was merged by hand) and push the `events` it returns (`.pilot/pilot-link-dashboard.md`). `python3 .pilot/pilot.py
+4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
-   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries each ticket's stage history, the runs in progress (`runs`, so the prune of step 5 never hides one) and the project's
+   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets, the runs in progress (`runs`, so the prune of step 5 never hides one), the claims and the project's
    `modules`, which is what hides the tabs of a module that is off. When the `wiki` module is
    enabled, the same way with `python3 .pilot/pilot.py wiki snapshot --out <temp file>` on
    `wiki/<owner>__<repo>` — the Wiki tab reads it; a project without the module skips this. Likewise with the

@@ -1,6 +1,6 @@
 ---
 name: pilot-init
-description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates the wiki Vision entry when the wiki module is on, adds a default pull request template if none exists, provisions the GitHub labels, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
+description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates the wiki Vision entry when the wiki module is on, adds a default pull request template if none exists, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
 argument-hint: "[project name] [functional vision] [--modules wiki,architecture,dashboard,design,proto | --no-modules] [--language en|fr|…]"
 disable-model-invocation: true
 ---
@@ -66,7 +66,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 6. **PILOT files.** Into `.pilot/` (create it), verbatim, PILOT-owned, `chmod +x` the scripts:
    `$PILOT_SRC/scripts/pilot.py` and `pilot_checks.py`; `$PILOT_SRC/assets/formats.json`;
    `$PILOT_SRC/assets/workflows/*.json` to `.pilot/workflows/`; every `$PILOT_SRC/assets/docs/pilot-*.md`.
-   Add `.pilot/__pycache__/` to the project's `.gitignore` (create it, or append the line once); never copy a `__pycache__`.
+   Add `.pilot/__pycache__/` and `.pilot/runs/` (the runs' records, committed only on their own branches) to the project's `.gitignore` (create it, or append the lines once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
    `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md` exists, copy
@@ -74,16 +74,13 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    show what would be added and ask. A one-time scaffold: the project's own afterwards, `/pilot-update` never
    touches it.
 
-8. **State and labels.** Write `.pilot/state.json` (schema above; set the commands and threshold with
-   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels; writes nothing to `state.json`).
-   If `gh` is unavailable, give the human the command and go on.
+8. **State.** Write `.pilot/state.json` (schema above; set the commands and threshold with `config set`).
 
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
    (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
    features, user flows and personas.
 
-10. **Architecture** (module on). `python3 .pilot/pilot.py arch reindex`; project-owned afterwards. Suggest
-    `/pilot-technical-frame` (guidelines).
+10. **Architecture** (module on). Create `architecture/` with an empty `OVERVIEW.md` skeleton only through `/pilot-technical-frame` (it writes the overview, the ADRs and the runbooks); project-owned afterwards. Suggest it.
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
     from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).

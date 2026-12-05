@@ -8,7 +8,11 @@
   ],
   "claims": "in_progress",
   "produces": [
-   "merged"
+   "in_review",
+   "merged",
+   "in_build",
+   "blocked",
+   "failed"
   ],
   "resumable": [
    "in_progress",

@@ -2,6 +2,14 @@
  "id": "technical-frame",
  "title": "Technical frame",
  "category": "admin",
+ "contract": {
+  "consumes": [],
+  "claims": null,
+  "produces": [
+   "accepted",
+   "superseded"
+  ]
+ },
  "pattern": "document",
  "params": {
   "human": "Human T",
