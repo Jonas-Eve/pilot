@@ -6,64 +6,80 @@
   "consumes": [
    "ready"
   ],
-  "claims": "building",
+  "claims": "in_progress",
   "produces": [
-   "reviewing",
-   "merged"
+   "in_review",
+   "merged",
+   "in_build",
+   "blocked",
+   "failed"
   ],
   "resumable": [
-   "building",
-   "reviewing"
+   "in_progress",
+   "in_review"
   ],
-  "gate": true,
-  "containers": [
-   "epic",
-   "planned"
-  ]
+  "gate": true
  },
  "steps": [
   {
-   "id": "claim",
-   "n": "1",
-   "kind": "check",
-   "title": "Eligibility and lock",
-   "actor": "Script",
-   "check": "build.claim",
+   "id": "wait-deps",
+   "kind": "wait",
+   "condition": "ticket-deps-merged",
+   "title": "Waiting for the dependencies",
+   "actor": "The runner evaluates the condition at entry and at each resume request",
    "in": [
     [
      "TICKET",
-     "The ticket, with its scope and dependencies"
-    ],
-    [
-     "CRITERIA",
-     "The ticket's criteria: those of the story's entries (or the subset the task carries), or those a technical ticket carries itself"
-    ],
-    [
-     "ADR",
-     "Cited ADRs"
+     "The ticket file: `depends_on`"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Criteria ready (or in gap for a correction ticket), ADRs accepted, dependencies merged, no other open ticket on these criteria. A dependency whose Recette is in gap marks this ticket \"on dependency in gap\""
-    ],
+     "Every `depends_on` ticket `merged`: the run goes on without a pause. Otherwise the run is paused on the open tickets, and the session subscribes to their PRs and resumes at the merge"
+    ]
+   ],
+   "n": "1"
+  },
+  {
+   "id": "claim",
+   "n": "2",
+   "kind": "check",
+   "title": "Claim",
+   "actor": "Script",
+   "check": "build.claim",
+   "action": true,
+   "in": [
     [
      "TICKET",
-     "Taken by this agent, status in build"
+     "The ticket file: `allowed_files`, `depends_on`, `Covers`, `Exit`"
+    ],
+    [
+     "RFC",
+     "Its RFC"
     ],
     [
      "WIKI",
-     "Functional ticket: its criteria, in their entries, at status in build"
+     "The criteria it covers"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Ticket `ready`, every `depends_on` ticket `merged`, its RFC not deprecated, every covered criterion at `specified` or `in_build`, no other open claim on an overlapping `allowed_files` (without a shared lock)"
+    ],
+    [
+     "TEXT",
+     "Claim: branch `pilot-claim/build/<TICKET>` pushed atomically with the run branch; the push that loses the race ends the run"
     ]
    ]
   },
   {
    "id": "implement",
-   "n": "2",
+   "n": "3",
    "kind": "agent",
-   "title": "Implementer",
-   "actor": "AI, in TDD: its tests first, then the code",
+   "title": "Implementation",
+   "actor": "AI: the dev",
    "agents": [
     {
      "persona": "dev"
@@ -77,20 +93,16 @@
      "The ticket"
     ],
     [
+     "RFC",
+     "Its RFC: decisions, components, contracts, states, edge cases"
+    ],
+    [
      "ADR",
-     "Linked ADRs"
+     "ADRs whose `applies_to` meets `allowed_files`: decisions and rules. Selected by script"
     ],
     [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's. Selected by script"
-    ],
-    [
-     "RULE",
-     "Technical-frame rules whose scope overlaps the ticket's"
-    ],
-    [
-     "CRITERIA",
-     "The ticket's criteria"
+     "WIKI",
+     "The criteria it covers"
     ],
     [
      "CODE",
@@ -104,11 +116,11 @@
     ],
     [
      "CODE",
-     "Change within the ticket's scope, after its tests"
+     "Change within `allowed_files`, after its tests"
     ],
     [
      "TEXT",
-     "Hypotheses made, declared"
+     "Assumptions made, declared"
     ],
     [
      "QUESTION",
@@ -118,10 +130,12 @@
   },
   {
    "id": "ask",
-   "n": "3",
+   "n": "4",
    "kind": "human-optional",
-   "title": "Routed question",
-   "actor": "Human F or T, only if a choice is covered by nothing",
+   "title": "Question",
+   "actor": "Human T",
+   "open_if": "blocked",
+   "loop_to": "implement",
    "in": [
     [
      "QUESTION",
@@ -131,23 +145,26 @@
    "out": [
     [
      "TEXT",
-     "Answer, recorded in the wiki or an ADR. Implementation resumes"
+     "Answer, recorded in the RFC (a decision of this feature) or an ADR (a transverse one). Implementation resumes"
     ],
     [
      "TEXT",
-     "Or impossible criterion: entry to reframe (Need workflow), or back to design for a technical ticket"
+     "Or impossible criterion or contradicted decision: the ticket is set `blocked` and returns to `/pilot-need` or `/pilot-plan`"
     ]
-   ],
-   "open_if": "blocked",
-   "loop_to": "implement"
+   ]
   },
   {
    "id": "check",
-   "n": "4",
+   "n": "5",
    "kind": "check",
    "title": "Code checks",
    "actor": "Script",
    "check": "build.check",
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "CODE",
@@ -158,52 +175,56 @@
      "The ticket's tests"
     ],
     [
-     "RULE",
-     "Technical-frame rules applicable to the ticket's scope"
+     "ADR",
+     "Rules of the ADRs that apply"
     ],
     [
-     "CRITERIA",
-     "Criteria"
+     "WIKI",
+     "Criteria covered"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Tests, frame rules and, when configured, mutation testing and changed-line coverage green, run by the script itself from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured) before any PR, a statement verified by rules with no `commands.rules` reported (`guideline-rule-unconfigured`), diff within the globs stored in the ticket (`--arg ticket=N`; the dev's `scope_globs` only for a ticket that stores no globs), computed by the check from git against `--arg base=origin/main`, never from the dev's list; the dev's `diff_paths` is a fallback only when git cannot answer), hypotheses declared, each criterion referenced by at least one test (excluding e2e), each cited test an existing file (`path` or `path::name`, the name found in it)"
+     "Run by the script from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured): tests, rules, mutation and changed-line coverage green; a rule `by: rule` with no `commands.rules` fails (`rule-unconfigured`); diff within the ticket's `allowed_files`, computed from git against `--arg base=origin/main`; assumptions declared; each covered criterion whose `by` is `test` referenced by a test, each cited test an existing file (`path` or `path::name`, the name found in it)"
     ],
     [
-     "TICKET",
-     "Status: in review, set when the checks pass"
+     "TEXT",
+     "Ticket status written on the run branch: `in_review`"
     ]
+   ]
+  },
+  {
+   "id": "judge",
+   "n": "6",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "Judge",
+   "task": "judge",
+   "judge": "build.judge",
+   "questions": [
+    {
+     "q": "Is there a numeric or string literal added by the diff (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion, no RFC element and no declared assumption?",
+     "fail_on": "yes"
+    },
+    {
+     "q": "Is there an entry point added by the diff (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names?",
+     "fail_on": "yes"
+    }
    ],
    "on_fail": {
     "to": "implement",
     "max": 2,
     "then": "wait"
-   }
-  },
-  {
-   "id": "judge",
-   "n": "5",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, two fixed questions, citation required",
-   "task": "judge",
-   "judge": "build.judge",
-   "questions": [
-    {
-     "q": "Is there a numeric or string literal added by the diff (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion and no declared hypothesis?",
-     "fail_on": "yes"
-    },
-    {
-     "q": "Is there an entry point added by the diff (a route, a command, an exported function, a screen control; quote it) that no criterion of the ticket names?",
-     "fail_on": "yes"
-    }
-   ],
+   },
    "in": [
     [
-     "CRITERIA",
+     "WIKI",
      "Criteria"
+    ],
+    [
+     "RFC",
+     "Its RFC"
     ],
     [
      "CODE",
@@ -211,85 +232,80 @@
     ],
     [
      "TEXT",
-     "Declared hypotheses"
+     "Declared assumptions"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Yes or no, each with a quote: the diff line of the literal and the closest criterion or hypothesis; the entry point and the closest criterion"
+     "Yes or no, each with a quote: the diff line of the literal and the closest criterion, RFC element or assumption; the entry point and the closest criterion or RFC element"
     ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
+   ]
   },
   {
    "id": "validate",
-   "n": "6",
+   "n": "7",
    "kind": "validator",
-   "title": "Validator",
-   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "title": "Validation",
+   "actor": "AI: the tech lead",
    "agents": [
     {
      "persona": "techlead"
     }
    ],
    "task": "validate",
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "CODE",
      "Diff"
     ],
     [
-     "CRITERIA",
-     "Criteria"
+     "TICKET",
+     "Its `Action` and `Exit`"
+    ],
+    [
+     "RFC",
+     "Its RFC"
     ],
     [
      "ADR",
-     "Linked ADRs"
-    ],
-    [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's"
+     "ADRs that apply"
     ],
     [
      "TEXT",
-     "Declared hypotheses"
+     "Declared assumptions"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "List of defects, free critique: gap with an ADR or a guideline, readability, duplication, uncovered edge case"
+     "List of defects, free critique: gap with the RFC or an ADR, an `Exit` condition unmet, readability, duplication, uncovered edge case"
     ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
+   ]
   },
   {
    "id": "review",
-   "n": "7",
+   "n": "8",
    "kind": "validator",
-   "title": "Code review",
-   "actor": "Reviewers of other types, in parallel, without seeing the implementer's reasoning or the others' opinions",
+   "title": "Review",
+   "actor": "AI: the reviewers",
    "agents": [
     {
      "persona": "pm",
-     "when": "functional ticket"
+     "when": "the ticket covers a feature criterion"
     },
     {
      "persona": "architect",
-     "when": "structure, performance, security: scope touching an ADR, a guideline, non-functional requirements, or technical ticket"
+     "when": "an ADR applies, or the files touch structure, performance or security"
     },
     {
      "persona": "designer",
-     "when": "usage and accessibility: interface scope"
+     "when": "the files are interface"
     }
    ],
    "task": "review-diff",
@@ -299,48 +315,49 @@
      "Local diff, before any PR"
     ],
     [
-     "CRITERIA",
+     "WIKI",
      "Criteria"
     ],
     [
+     "RFC",
+     "Its RFC"
+    ],
+    [
      "ADR",
-     "Linked ADRs"
+     "ADRs that apply"
     ],
     [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's"
-    ],
-    [
-     "RULE",
-     "Applicable technical-frame rules"
-    ],
-    [
-     "GUIDELINES TO JUDGE",
-     "The statements `guidelines-to-judge` of `pilot.py check build.guidelines --arg ticket=<issue>` (marked judgment; `--arg scope=<terms>` as the fallback for a ticket reporting `scope-not-stored`): the architect answers \"is statement E<n> respected?\" for exactly these. Those verified by a rule are not asked"
+     "RULES TO JUDGE",
+     "The rules `by: judgment` of those ADRs (`pilot.py check build.rules --arg ticket=<id>`): the architect answers \"is rule R<n> respected?\" for exactly these. Those `by: rule` are not asked"
     ],
     [
      "TEXT",
-     "Declared hypotheses"
+     "Declared assumptions"
     ],
     [
      "TICKET",
-     "The ticket's type and scope, from which a script derives the list of reviewers"
+     "`allowed_files` and `Covers`, from which a script derives the reviewers"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "One opinion per reviewer on the diff: approves, or requests changes with its blocking defects, each classed \"code\", \"test\" or \"criterion\". Non-blocking defects are plain comments, recorded on the ticket"
+     "One opinion per reviewer on the diff: approves, or requests changes with its blocking defects, each classed `code`, `test` or `criterion`. Non-blocking defects are plain comments, recorded in the PR"
     ]
    ]
   },
   {
    "id": "decision",
-   "n": "8",
+   "n": "9",
    "kind": "check",
-   "title": "Review decision",
+   "title": "Decision",
    "actor": "Script",
    "check": "build.decision",
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "REPORT",
@@ -354,32 +371,33 @@
     ],
     [
      "TEXT",
-     "At least one opinion requests changes: routed by defect class. Code: back to the implementer, and the whole chain replays. Test: back to the implementer, who fixes their tests. Impossible or ambiguous criterion: question to human F, entry to reframe."
+     "At least one opinion requests changes: routed by defect class. Code or test: back to the implementer, and the whole chain replays. Criterion impossible or ambiguous: the ticket is set `blocked`, the run waits for `/pilot-need`"
     ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
+   ]
   },
   {
    "id": "e2e",
-   "only_if": "build.e2e-required",
-   "n": "9",
+   "n": "10",
    "kind": "agent",
    "title": "e2e tests",
-   "actor": "AI, on the integrated behavior, once the diff is approved",
+   "actor": "AI: the e2e tester",
+   "only_if": "build.e2e-required",
    "agents": [
     {
      "persona": "e2e"
     }
    ],
    "task": "write-e2e",
+   "on_reject": [
+    {
+     "label": "code",
+     "to": "implement"
+    }
+   ],
    "in": [
     [
-     "CRITERIA",
-     "Criteria whose verified-by is e2e"
+     "WIKI",
+     "Criteria whose `by` is e2e"
     ],
     [
      "CODE",
@@ -393,58 +411,57 @@
    "out": [
     [
      "TEST",
-     "One e2e test per criterion \"verified by e2e\", added to the diff"
+     "One e2e test per criterion `by: e2e`, added to the diff"
     ],
     [
      "TEXT",
      "A red test is classed by the agent: code defect (back to the implementer, and the whole chain replays) or test defect (it fixes it)"
     ]
-   ],
-   "on_reject": [
-    {
-     "label": "code",
-     "to": "implement"
-    }
    ]
   },
   {
    "id": "check-2",
-   "only_if": "build.e2e-required",
-   "n": "10",
+   "n": "11",
    "kind": "check",
-   "title": "Code checks",
+   "title": "e2e check",
    "actor": "Script",
+   "only_if": "build.e2e-required",
    "check": "build.check-2",
+   "on_fail": {
+    "to": "e2e",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "TEST",
      "e2e tests"
     ],
     [
-     "CRITERIA",
+     "WIKI",
      "Criteria"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Each criterion \"verified by e2e\" has an e2e test attached, all GREEN, run locally by the script"
+     "Each criterion `by: e2e` has an e2e test attached, all green, run locally by the script"
     ]
-   ],
-   "on_fail": {
-    "to": "e2e",
-    "max": 2,
-    "then": "wait"
-   }
+   ]
   },
   {
    "id": "pr-ci",
-   "n": "11",
+   "n": "12",
    "kind": "check",
-   "title": "PR opening and CI",
+   "title": "PR and CI",
    "actor": "Script",
    "check": "build.pr-ci",
    "action": true,
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "CODE",
@@ -458,24 +475,20 @@
    "out": [
     [
      "CODE",
-     "Pull request opened on the ticket's branch (one already open is reused as it is, its body unchanged: the `Ticket: #N` line must already be in it): the diff, a `Ticket: #N` line and the reports in the description. It only serves to get the CI to run, without the e2e"
+     "One pull request from the run branch: the diff, the ticket file at `merged`, and, where still `specified`, its RFC and the features and user flows it targets at `in_build`; the reports in the description. It only serves to get the CI to run, without the e2e"
     ],
     [
      "REPORT",
      "CI green on the PR: the script waits for the result"
     ]
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   }
+   ]
   },
   {
    "id": "extra-review",
+   "n": "13",
    "kind": "agent",
    "title": "Extra review",
-   "actor": "The persona the human asked for at the final gate: it receives the diff, the dossier and the question, not the implementer's reasoning",
+   "actor": "AI: the persona the human asked for",
    "agents": [
     {
      "persona": "pm",
@@ -506,24 +519,20 @@
      "The dossier"
     ],
     [
-     "CRITERIA",
+     "WIKI",
      "Criteria"
     ],
     [
+     "RFC",
+     "Its RFC"
+    ],
+    [
      "ADR",
-     "Linked ADRs"
-    ],
-    [
-     "GLOBAL ARCHITECTURE",
-     "Guidelines whose scope overlaps the ticket's"
-    ],
-    [
-     "RULE",
-     "Applicable technical-frame rules"
+     "ADRs that apply"
     ],
     [
      "TICKET",
-     "The ticket's type and scope"
+     "`allowed_files` and `Covers`"
     ]
    ],
    "out": [
@@ -531,28 +540,28 @@
      "REPORT",
      "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
     ]
-   ],
-   "n": "12"
+   ]
   },
   {
    "id": "report",
+   "n": "14",
    "kind": "agent",
-   "title": "Reporting dossier",
-   "actor": "AI: the tech lead writes what the human reads at the final gate",
+   "title": "Dossier",
+   "actor": "AI: the tech lead",
+   "only_if": "build.gate-required",
    "agents": [
     {
      "persona": "techlead"
     }
    ],
    "task": "write-dossier",
-   "only_if": "build.gate-required",
    "in": [
     [
      "TICKET",
      "The ticket and the PR's link"
     ],
     [
-     "CRITERIA",
+     "WIKI",
      "Criteria"
     ],
     [
@@ -565,7 +574,7 @@
     ],
     [
      "TEXT",
-     "Declared hypotheses"
+     "Declared assumptions"
     ]
    ],
    "out": [
@@ -573,15 +582,27 @@
      "REPORT",
      "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
     ]
-   ],
-   "n": "13"
+   ]
   },
   {
    "id": "final-gate",
+   "n": "15",
    "kind": "human-gate",
-   "title": "Final gate · Merge",
-   "actor": "Human F for a feature, human T for a technical ticket; applies when `build.gate-required` says so",
+   "title": "Final gate",
+   "actor": "Human T",
    "only_if": "build.gate-required",
+   "on_reject": [
+    {
+     "label": "modification",
+     "to": "implement",
+     "note": true
+    },
+    {
+     "label": "review",
+     "to": "extra-review",
+     "note": true
+    }
+   ],
    "in": [
     [
      "REPORT",
@@ -605,26 +626,14 @@
      "TEXT",
      "Or an extra review by another persona, the question to ask it being the required remark: the dossier is rewritten with its opinion and the gate comes back"
     ]
-   ],
-   "on_reject": [
-    {
-     "label": "modification",
-     "to": "implement",
-     "note": true
-    },
-    {
-     "label": "review",
-     "to": "extra-review",
-     "note": true
-    }
-   ],
-   "n": "14"
+   ]
   },
   {
    "id": "merge",
-   "n": "15",
+   "n": "16",
    "kind": "end",
-   "title": "Merge on main",
+   "title": "Merge",
+   "actor": "Script",
    "in": [
     [
      "REPORT",
@@ -638,97 +647,77 @@
    "out": [
     [
      "CODE",
-     "PR merged on main by the script (`pr merge <n> --require-ticket`: refused while the PR body has no `Ticket: #N` line), after the green CI and, when the final gate applies, its approval"
+     "PR rebased on `main` if behind, then merged by the script (`pr merge <n>`: refused unless the PR changes the ticket to `merged` and nothing outside `allowed_files`, the ticket and the status lines of its RFC and targets). One merge at a time, in claim order"
     ],
     [
      "TICKET",
-     "Status: \"merged, awaiting Recette\" for an unsplit story, \"merged\" for a task, set by `pr merge`. It stays open until the Recette. When all its tasks are merged, the story moves to \"merged, awaiting Recette\", by script"
-    ],
-    [
-     "WIKI",
-     "Functional ticket: its criteria at status implemented, with the commit. Technical ticket: criteria set to status implemented"
+     "`merged` on `main` by that merge; the claim branch is deleted"
     ],
     [
      "TEXT",
-     "Declared hypotheses, recorded on the ticket for the Recette"
+     "Declared assumptions, kept in the PR body for the Recette"
     ]
    ]
   }
  ],
  "doc": {
+  "eyebrow": "Run · build of a ticket",
+  "lede": "A ticket file becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project waives it, approved by a human on a dossier. Behavior is validated afterwards, by the accept workflow.",
   "contract": [
    [
     "Triggered by",
-    "A ticket at status ready: an unsplit story or a task, created by Plan, or by the Recette for a correction. It references criteria, ADRs, a scope and its dependencies."
+    "A ticket file at `ready` in `architecture/tickets/`, created by Plan, or a `BUG-` ticket created by accept. Its dependencies are `merged`."
    ],
    [
     "Produces",
-    "Code merged on main, the ticket at status \"merged, awaiting Recette\" (a task: \"merged\"), open until the Recette, and its criteria at status implemented, with the commit. A split story moves to \"merged, awaiting Recette\" when all its tasks are merged, by script."
+    "Code merged on main by one PR, which also writes the ticket `merged` and, for the first ticket of an RFC, the RFC and the features and flows it targets `in_build`. The record is the PR body and the run branch's history."
    ],
    [
     "Human",
-    "A human validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features` for a technical ticket) or the ticket carries `auto-merge`. Otherwise human F or T only answers a question."
+    "Human T validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features`: only a ticket that covers a feature criterion). Otherwise a human only answers a question."
    ]
   ],
   "notes": [
    [
-    "The final gate",
-    "Once the CI is green, a dossier (what changed, criteria covered, checks, assumptions, risks, the PR's link) is shown to the human, who approves (the script merges), asks for a modification (back to the implementer with the remark, the whole chain replays) or for an extra review by another persona (the dossier is rewritten, the gate comes back). A script decides whether it applies: `gate.build` of the project (`always` by default, `features`, `never`) and the ticket's `auto-merge` label, set at plan time. Without the gate the script merges at the green CI."
+    "Claim, not label",
+    "Taking a ticket is pushing `pilot-claim/build/<TICKET>` together with the run branch, atomically: one push wins, the other stops. Nothing is written on `main` while the ticket is worked; `in_progress` and `in_review` are derived from the branches and the open PR."
    ],
    [
-    "The merge is controlled",
-    "The code checks, the judge, the code review, the e2e tests and the CI control the merge; the human validates the behavior afterwards, in the Recette."
+    "One PR carries the statuses",
+    "The ticket's `merged` and the first `in_build` are in the PR itself, so `main` never shows a status the code does not back."
    ],
    [
-    "Two marks, two verifications",
-    "\"Implemented\" is set here by code: the test written for the criterion passes. \"Recetted\" is only set by the Recette."
+    "The scope is the ticket's",
+    "`allowed_files` is the only place the diff may touch, computed from git. Two tickets on overlapping files are ordered by `depends_on` or share a lock, so a claim on an overlap is refused."
    ],
    [
-    "After two failures",
-    "The run waits for the human concerned, who resumes it once the cause is settled. There is no gate left to open it."
+    "Rules come from the ADRs",
+    "A rule `by: rule` is run by `commands.rules`; a rule `by: judgment` is asked to the architect. The ADRs are selected by `applies_to` against `allowed_files`."
    ],
    [
-    "No technical plan here",
-    "Decisions come from technical design. This avoids a stale plan when the ticket waits."
+    "Blocked and failed",
+    "A criterion that cannot be met, or a decision the code contradicts, sets the ticket `blocked` (written by a PR) and the run waits for need or plan. A ticket abandoned is `failed`. Accept purges merged and failed tickets."
    ],
    [
-    "Who reviews the diff",
-    "A script derives the reviewers from the ticket's type and scope, among the existing personas. The tech lead already validated the implementation at step 4 and does not review a second time. The PM reviews a functional ticket: are the criteria met. The architect reviews structure, performance and security when the scope touches them, or if the ticket is technical. The designer reviews usage and accessibility of an interface scope. Each reads the guidelines and frame rules relevant to their angle: there is no separate checklist."
+    "Merge order",
+    "One merge at a time, in claim order; a PR behind `main` is rebased, and a conflict inside `allowed_files` sets the ticket `blocked`."
    ],
    [
     "The PR comes last",
-    "The review covers the local diff, before any PR. The PR is opened only once the review, the e2e and all checks have passed: it only serves to get the CI to run. Every review round trip therefore happens locally, without consuming GitHub quota."
+    "The review covers the local diff, before any PR. The PR only serves to run the CI; the e2e tests run locally by script, never in CI."
    ],
    [
     "Where a change request goes",
-    "As close to the cause as possible. A code defect goes back to the implementer, already validated tests stay. A test defect goes back to the implementer, who fixes their tests. An impossible or ambiguous criterion goes to human F. The defect class is set by the reviewer, the routing by a script."
+    "As close to the cause as possible: code or test defects go back to the implementer; an impossible or ambiguous criterion blocks the ticket. The reviewer sets the class, a script routes."
    ],
    [
-    "Tests stay",
-    "The dev's tests and the e2e tests are merged with the code. The dev's remain regression tests, replayed by the CI. The e2e are not replayed by the CI: a script runs them locally, on demand."
+    "After two failures",
+    "The run waits for the human concerned, who resumes it once the cause is settled."
    ],
    [
-    "e2e tests at the end",
-    "The dev works in TDD: tests come before the code, so e2e tests before the code would add nothing. They are written at the end, on the integrated behavior, once the diff is approved, and only for criteria whose verified-by is e2e. They never run in CI, as they consume too much GitHub quota: a script runs them locally."
-   ],
-   [
-    "Recette on the complete story",
-    "The Recette covers a story whose tasks are all merged, or a merged technical ticket; a feature task alone has none."
-   ],
-   [
-    "Hypotheses",
-    "A technical choice not covered by a decision is not a hypothesis: it is a question, at the dedicated step. Other hypotheses are declared and seen at the Recette."
-   ],
-   [
-    "A validator",
-    "It replaces human code reading, which has no value. It looks for what neither the tests nor the rules see: a gap with an ADR, readability, an edge case. The tests the dev writes first remain the main control."
-   ],
-   [
-    "A technical ticket",
-    "Its criteria are technical (non-regression, invariant). Its Recette is held by human T."
+    "Assumptions",
+    "A choice no RFC, ADR or criterion covers is a question when options differ in effect or cost, otherwise a declared assumption, seen at the final gate and at the Recette."
    ]
-  ],
-  "lede": "A ticket becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project waives it, approved by a human on a dossier. Behavior is validated afterwards, by the Recette.",
-  "eyebrow": "Run · build of a ticket"
+  ]
  }
 }

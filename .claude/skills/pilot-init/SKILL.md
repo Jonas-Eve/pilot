@@ -1,6 +1,6 @@
 ---
 name: pilot-init
-description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates the wiki Vision entry when the wiki module is on, adds a default pull request template if none exists, provisions the GitHub labels, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
+description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates the wiki Vision entry when the wiki module is on, adds a default pull request template if none exists, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
 argument-hint: "[project name] [functional vision] [--modules wiki,architecture,dashboard,design,proto | --no-modules] [--language en|fr|…]"
 disable-model-invocation: true
 ---
@@ -32,14 +32,14 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 }
 ```
 
-`commands`, `threshold`, `gate`, `language`, `projectName` and `dashboardUrl` are written with
+`commands`, `gate`, `language`, `projectName` and `dashboardUrl` are written with
 `python3 .pilot/pilot.py config set <key> <value>`; `/pilot-dashboard` adds `dashboardUrl` only.
 
 ## Steps
 
 1. **Prior run.** If `.pilot/state.json` exists with `pilotInitialized: true`, stop and report:
    PILOT is already initialized ("<projectName>", <pilotInitializedAt>); `/pilot-update` picks up
-   PILOT's own changes; the vision is the wiki's `Vision` entry. Write nothing.
+   PILOT's own changes; the vision is `wiki/VISION.md`. Write nothing.
 
 2. **Inputs.** Project name and functional vision (2-5 sentences) from the arguments, else ask.
    **Modules** (`.pilot/pilot-process.md` §7): `wiki`, `architecture`, `dashboard`, `design` and `proto`
@@ -47,8 +47,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
-   `version` — ask once for those it has, leave the others unset. Optionally the read-size `threshold`
-   above which a story is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   `version` — ask once for those it has, leave the others unset. Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.
@@ -66,7 +65,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 6. **PILOT files.** Into `.pilot/` (create it), verbatim, PILOT-owned, `chmod +x` the scripts:
    `$PILOT_SRC/scripts/pilot.py` and `pilot_checks.py`; `$PILOT_SRC/assets/formats.json`;
    `$PILOT_SRC/assets/workflows/*.json` to `.pilot/workflows/`; every `$PILOT_SRC/assets/docs/pilot-*.md`.
-   Add `.pilot/__pycache__/` to the project's `.gitignore` (create it, or append the line once); never copy a `__pycache__`.
+   Add `.pilot/__pycache__/` and `.pilot/runs/` (the runs' records, committed only on their own branches) to the project's `.gitignore` (create it, or append the lines once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
    `PULL_REQUEST_TEMPLATE.md`, `docs/PULL_REQUEST_TEMPLATE.md` exists, copy
@@ -74,17 +73,13 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    show what would be added and ask. A one-time scaffold: the project's own afterwards, `/pilot-update` never
    touches it.
 
-8. **State and labels.** Write `.pilot/state.json` (schema above; set the commands and threshold with
-   `config set`), then `python3 .pilot/pilot.py labels sync` (creates the labels; writes nothing to `state.json`).
-   If `gh` is unavailable, give the human the command and go on.
+8. **State.** Write `.pilot/state.json` (schema above; set the commands with `config set`).
 
-9. **Wiki** (module on). If there is no `wiki/`, `python3 .pilot/pilot.py wiki reindex`, then
-   `python3 .pilot/pilot.py wiki add product/vision.md --type Vision --title Vision --description "<one sentence>"
-   --body "<the vision>"` (in the wiki's language). Project-owned afterwards; suggest `/pilot-functional-frame`
-   (vocabulary, shared rules), `/pilot-persona` and `/pilot-user-flow`.
+9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
+   (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
+   features, user flows and personas.
 
-10. **Architecture** (module on). `python3 .pilot/pilot.py arch reindex`; project-owned afterwards. Suggest
-    `/pilot-technical-frame` (guidelines).
+10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the ADRs and the runbooks (project-owned afterwards). Suggest it.
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
     from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).

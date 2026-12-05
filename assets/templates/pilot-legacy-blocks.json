@@ -20,13 +20,15 @@
    "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, when the `architecture` module is enabled.",
    "_Not yet defined — run `/pilot-init-archi` to generate the per-app dev/test/build commands for this section._",
    "_Not yet defined — run `/pilot:init-archi` to generate the per-app dev/test/build commands for this section._",
-   "_Not yet defined — run `/init-archi` to generate the per-app dev/test/build commands for this section._"
+   "_Not yet defined — run `/init-archi` to generate the per-app dev/test/build commands for this section._",
+   "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, once the module is on. The commands the PILOT code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`). PILOT's commands: `/pilot-help`."
   ],
   "readme": [
    "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled.",
    "_Not yet defined — run `/pilot-init-archi` to generate per-app setup/dev/test commands._",
    "_Not yet defined — run `/pilot:init-archi` to generate per-app setup/dev/test commands._",
-   "_Not yet defined — run `/init-archi` to generate per-app setup/dev/test commands._"
+   "_Not yet defined — run `/init-archi` to generate per-app setup/dev/test commands._",
+   "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled. The commands PILOT's code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`); `/pilot-help` lists PILOT's own commands."
   ]
  }
 }

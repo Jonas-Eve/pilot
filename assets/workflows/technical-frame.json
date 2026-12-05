@@ -2,13 +2,21 @@
  "id": "technical-frame",
  "title": "Technical frame",
  "category": "admin",
+ "contract": {
+  "consumes": [],
+  "claims": null,
+  "produces": [
+   "accepted",
+   "superseded"
+  ]
+ },
  "pattern": "document",
  "params": {
   "human": "Human T",
   "start_in": [
    [
     "TEXT",
-    "The concern, in their words: a new rule to set, or the change to an existing guideline"
+    "The concern, in their words: a decision to set, a procedure to document, or the change of an existing entry or of the overview"
    ]
   ],
   "start_out": [
@@ -24,18 +32,14 @@
     "Technical intent"
    ],
    [
-    "GLOBAL ARCHITECTURE",
-    "Overview and guidelines whose scope overlaps the intent's. Selected by script, index first. Never the code"
+    "ARCHITECTURE",
+    "The overview, the ADRs whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
    ]
   ],
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, modifies, hole. Three fields per line: entry, consequence, proposed resolution. Empty if nothing to report"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope, drawn from the project vocabulary. To validate at the gate"
+    "Delta: overlaps, contradicts, replaces, hole. Three fields per line: entry, consequence, proposed resolution. Empty if nothing to report"
    ]
   ],
   "write_task": "write-technical-frame",
@@ -47,16 +51,12 @@
    [
     "REPORT",
     "Delta"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope"
    ]
   ],
   "write_out": [
    [
-    "GLOBAL ARCHITECTURE",
-    "Proposed guideline, or overview update: the rule, its reason in a few lines, what it replaces, how to verify it (linter, test, build or judgment), its scope. New guideline: a file created at `guidelines/<id>.md`. Existing entry: that same file, same id"
+    "ARCHITECTURE",
+    "One ADR (`architecture/adr/`: decision, why, rules `by: rule` or `by: judgment`, `applies_to`), or a runbook, or the overview's change. An ADR replacing another is a new file with `replaces`, and the old one set `superseded`"
    ]
   ],
   "validator": "techlead",
@@ -66,8 +66,8 @@
     "Technical intent"
    ],
    [
-    "GLOBAL ARCHITECTURE",
-    "Proposed guideline"
+    "ARCHITECTURE",
+    "Proposed entries"
    ]
   ],
   "check_in": [
@@ -76,28 +76,28 @@
     "Technical intent"
    ],
    [
-    "GLOBAL ARCHITECTURE",
-    "Proposed guideline"
+    "ARCHITECTURE",
+    "Proposed entries"
    ]
   ],
   "check_out": [
    [
     "REPORT",
-    "Valid schema, scope present and from the vocabulary, cited identifiers exist, each statement cites its source, ambiguous words, verification filled in, no scope overlap with an accepted guideline without \"replaces\", each sentence of the intent carried by a Source sentence, each Source sentence cited by a statement"
+    "Valid format and id in the file name, ADR `accepted`, `applies_to` present, every rule `by: rule` or `by: judgment`, the replaced ADR exists and is set `superseded`, ids unique, ambiguous words"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is there a statement whose `says` asserts something (a term, a number, a condition) that its cited `source` sentence does not state?",
+    "q": "Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state?",
     "fail_on": "yes"
    },
    {
-    "q": "Does a statement assert the opposite of a statement of a guideline listed in the inputs?",
+    "q": "Does a decision or a rule assert the opposite of a decision or a rule of an accepted ADR listed in the inputs?",
     "fail_on": "yes"
    },
    {
-    "q": "Is there a pair of statements of this guideline that cannot both hold?",
+    "q": "Is there a pair of rules of these entries that cannot both hold?",
     "fail_on": "yes"
    }
   ],
@@ -107,29 +107,25 @@
     "Technical intent"
    ],
    [
-    "GLOBAL ARCHITECTURE",
-    "Proposed guideline"
+    "ARCHITECTURE",
+    "Proposed entries"
    ],
    [
-    "GLOBAL ARCHITECTURE",
-    "Guidelines whose scope overlaps the proposed guideline's: their statements. Selected by script, index first"
+    "ARCHITECTURE",
+    "Accepted ADRs whose `applies_to` meets the proposed ones'. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a statement saying more than its cited source? a statement opposite to a listed guideline's? two statements that cannot both hold?"
+    "Yes or no, with a quote: a decision or rule saying more than the intent? one opposite to a listed ADR's? two rules that cannot both hold?"
    ]
   ],
   "gate_title": "Gate 1 · Review",
   "gate_in": [
    [
-    "GLOBAL ARCHITECTURE",
-    "Proposed guideline"
-   ],
-   [
-    "SCOPE",
-    "Proposed scope"
+    "ARCHITECTURE",
+    "Proposed entries"
    ],
    [
     "REPORT",
@@ -139,7 +135,7 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Text and scope validated. The guideline stays proposed until the rule is merged"
+    "Entries validated. With no rule `by: rule`, the PR is opened at once"
    ],
    [
     "TEXT",
@@ -162,14 +158,14 @@
    "ask": "ask",
    "in": [
     [
-     "GLOBAL ARCHITECTURE",
-     "Validated guideline, and the guidelines and tooling whose scope overlaps its own"
+     "ARCHITECTURE",
+     "Validated ADR, and the ADRs and tooling whose `applies_to` meets its own"
     ]
    ],
    "out": [
     [
      "RULE",
-     "Linter, test or build constraint, limited to the guideline's scope"
+     "Linter, test or build constraint, limited to the ADR's `applies_to`"
     ],
     [
      "TEST",
@@ -180,7 +176,8 @@
      "Configuration in architecture/ and the project"
     ]
    ],
-   "after": "gate"
+   "after": "gate",
+   "only_if": "technical-frame.rules-required"
   },
   {
    "id": "ask",
@@ -211,7 +208,7 @@
    "in": [
     [
      "RULE",
-     "The rule"
+     "The rules"
     ],
     [
      "TEST",
@@ -225,7 +222,7 @@
    "out": [
     [
      "REPORT",
-     "Each statement covered by a rule or marked \"judgment\", each rule tied to a statement, examples ok, non-empty rule (injected violation detected)"
+     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to an ADR rule, examples ok, non-empty rule (injected violation detected)"
     ],
     [
      "REPORT",
@@ -236,7 +233,8 @@
     "to": "implement",
     "max": 2,
     "then": "gate"
-   }
+   },
+   "only_if": "technical-frame.rules-required"
   },
   {
    "id": "validate-2",
@@ -251,8 +249,8 @@
    "task": "validate",
    "in": [
     [
-     "GLOBAL ARCHITECTURE",
-     "Validated guideline"
+     "ARCHITECTURE",
+     "Validated ADR"
     ],
     [
      "RULE",
@@ -266,14 +264,15 @@
    "out": [
     [
      "REPORT",
-     "List of defects, free critique: does the rule do what the guideline says?"
+     "List of defects, free critique: does the rule do what the ADR says?"
     ]
    ],
    "on_fail": {
     "to": "implement",
     "max": 2,
     "then": "gate"
-   }
+   },
+   "only_if": "technical-frame.rules-required"
   },
   {
    "id": "pr-ci",
@@ -285,7 +284,7 @@
    "in": [
     [
      "CODE",
-     "Configuration, rule and examples"
+     "Entries and, if any, configuration, rules and examples"
     ],
     [
      "REPORT",
@@ -295,11 +294,11 @@
    "out": [
     [
      "CODE",
-     "Pull request opened without agent review: the diff and the reports in the description. The CI runs on it"
+     "One pull request opened without agent review: the diff and the reports in the description. The CI runs on it"
     ],
     [
      "REPORT",
-     "CI green on the PR: the script waits for the result. The merge happens only after the gate"
+     "CI green on the PR: the script waits for the result. The merge happens only after the gate(s)"
     ]
    ],
    "on_fail": {
@@ -324,13 +323,13 @@
     ],
     [
      "REPORT",
-     "Statement coverage, including those left at \"judgment\""
+     "Rules covered, including those left at `judgment`"
     ]
    ],
    "out": [
     [
      "VALIDATION",
-     "Merge: the guideline moves to status accepted and the rule becomes active"
+     "Merge: the rules become active"
     ],
     [
      "CODE",
@@ -338,7 +337,7 @@
     ],
     [
      "TEXT",
-     "If remediation work: new technical need, Plan workflow (entry 2)"
+     "If remediation work: a technical need for the plan workflow"
     ],
     [
      "TEXT",
@@ -354,7 +353,8 @@
      "label": "execution",
      "to": "implement"
     }
-   ]
+   ],
+   "only_if": "technical-frame.rules-required"
   },
   {
    "id": "end",
@@ -363,79 +363,71 @@
    "in": [
     [
      "VALIDATION",
-     "Gate 2 passed"
+     "The gate(s) passed"
     ]
    ],
    "out": [
     [
      "CODE",
-     "PR merged by script, after the gate"
+     "PR merged by script, after the gate(s)"
     ],
     [
-     "GLOBAL ARCHITECTURE",
-     "Guideline accepted in architecture/, with its scope"
+     "ARCHITECTURE",
+     "The entries in force on `main`, a replaced ADR `superseded`"
     ],
     [
      "RULE",
-     "Active in CI"
+     "Active in CI, if any"
     ]
    ]
   }
  ],
  "doc": {
+  "eyebrow": "Admin · technical frame",
+  "lede": "The technical frame is how the code is built: the overview, the ADRs (a transverse decision and its rules) and the runbooks. Human T sets a decision that depends on no need; it becomes an ADR and, where a rule can be checked by a tool, a rule active in CI.",
   "contract": [
    [
     "Triggered by",
-    "A technical concern: debt, incident, new constraint, stack evolution, non-functional requirement (performance, security, accessibility), new scope to define, a repeated local ADR (promotion), or the change or acceptance of an existing guideline."
+    "A technical concern: debt, incident, new constraint, stack evolution, non-functional requirement, a procedure to document, or the change of an existing entry."
    ],
    [
     "Produces",
-    "A guideline accepted in architecture/ and a rule active in CI."
+    "An ADR, a runbook or the overview's change, merged by one PR; rules active in CI when an ADR carries `by: rule` rules."
    ],
    [
     "Human",
-    "Human T, at both gates. No human F."
+    "Human T, at gate 1 on the entry and, only if a rule is implemented, at gate 2 on the rules. No human F."
    ]
   ],
   "notes": [
    [
     "When the challenge opens",
-    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+    "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor, with no maximum number of rounds."
+   ],
+   [
+    "Overview and ADRs",
+    "The overview has no status, like the vision: it is one file edited in place. An ADR is `accepted` and never edited: a later one replaces it (`replaces`) and the old one becomes `superseded`."
+   ],
+   [
+    "Runbooks",
+    "A runbook describes how to operate the product (deploy, provision, onboard a client). No workflow runs it: it is written here and read by people, by the QA persona and by accept."
    ],
    [
     "One PR, without agent review",
-    "It only serves to get the CI to run before main, because the rule will block all following PRs. The code was already reviewed by the validator, and the human validates the case file at the gate. The merge happens after the gate."
+    "The PR gets the CI to run before main, because a rule will block all following PRs. The merge happens after the gate(s)."
    ],
    [
-    "Vocabulary of scopes",
-    "Defining or modifying it is a decision of this workflow, with a gate: front, back, mobile, or any other split of the project."
-   ],
-   [
-    "Non-functional requirements",
-    "Performance, security, accessibility are technical decisions: human T sets them alone here, with a verifiable rule (performance budget, automatic accessibility check). Each build applies them through the frame rules."
-   ],
-   [
-    "Shared with Plan",
-    "A durable rule for all future code belongs to this workflow. Bringing existing code into compliance belongs to Plan, entry 2."
+    "The rule is the deliverable",
+    "A rule is `by: rule` when a tool can check it, `by: judgment` otherwise. Judgment rules are asked to the architect in each build's review; rule ones are implemented here and listed at gate 2."
    ],
    [
     "Only workflow where the audit ignores the code",
     "The intent is cross-cutting: it is confronted with decisions already made, not with the state of the code."
    ],
    [
-    "The rule is the deliverable",
-    "A decision without verification is refused by the format. \"Judgment\" is allowed, but listed at gate 2."
-   ],
-   [
-    "The implementation validator",
-    "It adds to the examples, the non-empty rule and the replay on history. The control protocol, meaning when and how many rounds, will be defined later."
-   ],
-   [
-    "No ADR here",
-    "A guideline's reason is carried by the guideline itself. Discarded alternatives are not kept for now."
+    "Shared with Plan",
+    "A decision that comes with one RFC is written by Plan. A durable rule for all future code belongs here. Bringing existing code into compliance is a technical need for Plan."
    ]
-  ],
-  "lede": "The technical frame is how the code is built: stack, structure, guidelines and the decisions behind them. A human T sets a technical decision that depends on no need. It becomes a guideline and a rule verifiable in CI.",
-  "eyebrow": "Admin · technical frame"
+  ]
  }
 }

@@ -16,14 +16,13 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
 
 ## What this repo ships
 
-- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): twelve, as data — steps,
+- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): seven, as data — steps,
   personas, task docs, code checks, judges, where a failure goes, a contract of statuses.
   `scripts/pilot.py` serves one step at a time and decides the next from the data;
   `assets/formats.json` holds the document formats the checks validate.
 - **Skills** (`.claude/skills/`), one per command:
-  - Run a ticket workflow: `/pilot-need`, `/pilot-plan`, `/pilot-build`, `/pilot-accept`, `/pilot-report`, `/pilot-express`.
-  - Run an admin workflow: `/pilot-functional-frame` (what the product does in shared terms), `/pilot-technical-frame` (how the code is built),
-    `/pilot-design-system`, `/pilot-proto` (prototype), `/pilot-persona`, `/pilot-user-flow`.
+  - Run a workflow: `/pilot-need`, `/pilot-plan`, `/pilot-build`, `/pilot-accept`.
+  - Run an admin workflow: `/pilot-technical-frame` (how the code is built), `/pilot-design-system`, `/pilot-proto` (prototype).
   - Ask the frames (read-only): `/pilot-wiki`, `/pilot-architecture`.
   - Bootstrap and maintenance: `/pilot-init`, `/pilot-update`, `/pilot-dashboard`, `/pilot-help`.
 - **Agents** (`.claude/agents/`): seven personas — `pilot-pm`, `pilot-architect`, `pilot-techlead`,
@@ -47,7 +46,7 @@ yet to invoke one. Instead:
    — that's the only piece that needs manual seeding, since `/pilot-init` copies every
    skill and agent (itself included) from a fresh clone in step 2.
 2. Run `/pilot-init` in your project. It takes care of everything else (skills, agents,
-   docs, labels).
+   docs).
 
 ## Updating
 
@@ -56,7 +55,7 @@ there's no separate plugin-update mechanism to think about. Run `/pilot-update` 
 project whenever you want to pick up a change made here: it re-clones this repo fresh and runs
 `pilot.py bootstrap` (dry run first): one idempotent script that moves a project from any older
 version in one jump, replaces and removes PILOT-owned files, never overwrites one you edited, and
-migrates labels and tickets. Details: `docs/migration.md`.
+converts the wiki and architecture entries (no GitHub issue or label exists any more). Details: `docs/migration.md`.
 
 ## Developing this repo
 

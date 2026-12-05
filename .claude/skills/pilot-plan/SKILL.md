@@ -1,13 +1,13 @@
 ---
 name: pilot-plan
-description: "Runs the plan workflow: a ready epic or story becomes local ADRs and tickets ready to build — the story as it is, or split into tasks only when the code checks say it does not fit. Also takes a technical need stated directly by human T. Human T decides at one gate."
-argument-hint: "[<epic or story issue>] | \"<technical need>\" | --resume <issue>"
+description: "Runs the plan workflow: one or more specified features, a user flow (all its features) or a technical need become RFCs, ADRs where a constraint is transverse, and tickets ready to build. Human T decides at one gate, on the design; the tickets are checked by code and a judge. A functional impact no feature frames sends the run back to /pilot-need."
+argument-hint: "<FEAT-id[,FEAT-id]> | <UF-id> | \"<technical need>\" | --resume <run>"
 ---
 
 # PILOT — plan
 
-Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `plan`. The leads are the architect (ADRs, scopes) and the tech lead (the split), in dialogue; the validator is the PM for a story, the dev for a technical need.
+Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `plan`. The architect leads the design (RFCs, ADRs), the tech lead the tickets; the validator is the PM for features, the dev for a technical need.
 
-**Target.** The number given, else `pilot.py pool plan`. `pilot.py claim plan <issue> --mode fresh` before any work (it moves the epic or story to `planning`). A technical need ("entry 2") has no ticket: the runner creates its `run` issue.
+**Target.** The ids given: a user flow expands to its `specified` features, in one run and one session. No target: ask. A technical need has no feature: the RFC has `targets: []`. The run claims each targeted feature (`pilot-claim/plan/<FEAT>`, one atomic push) before any work; a refused claim means another run has it.
 
-**Specific.** The orientation step is mandatory: the human gives one or says "no orientation"; silence is not an answer. The plan checks need the entries' paths, the ADR paths, the project's size threshold (`pilot.py config get threshold`) and the tickets' read sizes (count the bytes of the files each ticket's `reads` lists). The end creates the tasks (`pilot.py ticket create --level task --type feature|tech` as the task's `type` says, else its story's, under the story, `--scope <the ticket's scope terms>` and `--globs <its globs>` (stored in the body for the build), `--label auto-merge` where the plan says `auto_merge`) or, for an unsplit story, stores its scope with `pilot.py ticket scope <story> --scope … --globs …` and sets it `ready` (`--add auto-merge` where the plan says so), then the epic and story statuses (`pilot.py derive`), the entries' `specified` and the ADRs' `accepted` in the docs PR.
+**Specific.** The orientation step is mandatory: the human gives one or says "no orientation"; silence is not an answer. The RFCs are written in parallel, one `Agent` call each. A functional impact no feature frames pauses the run until the feature exists at `specified`. The end opens one PR with the RFCs, ADRs, overview and ticket files, and merges it once the ticket checks are green; it releases the claims.

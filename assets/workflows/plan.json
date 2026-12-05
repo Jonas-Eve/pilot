@@ -4,15 +4,13 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "to-plan"
+   "specified"
   ],
-  "claims": "planning",
+  "claims": null,
   "produces": [
-   "planned",
-   "ready"
-  ],
-  "resumable": [
-   "planning"
+   "ready",
+   "accepted",
+   "specified"
   ]
  },
  "steps": [
@@ -21,30 +19,30 @@
    "n": "1",
    "kind": "check",
    "title": "Eligibility",
-   "actor": "Script, entry 1 only",
+   "actor": "Script",
    "check": "plan.eligibility",
    "in": [
     [
-     "TICKET",
-     "Entry 1: the epic or story"
+     "TEXT",
+     "The targets: feature ids, a user flow id (all its features at `specified`), or a technical need in human T's words"
     ],
     [
      "WIKI",
-     "The entries of its stories"
+     "The targeted features and user flow"
+    ],
+    [
+     "RFC",
+     "The RFCs that already target them"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Epic or story ready to design (and all its stories), entries ready, criteria valid, no design in progress on any"
+     "Every targeted feature exists at `specified`, none is claimed by another plan run, no RFC of theirs is `in_build`. A user flow expands to its features"
     ],
     [
-     "TICKET",
-     "Status of the epic or story: in design"
-    ],
-    [
-     "WIKI",
-     "Status of each entry: in design"
+     "TEXT",
+     "Claims: one `pilot-claim/plan/<FEAT>` branch per targeted feature, pushed atomically"
     ]
    ]
   },
@@ -57,21 +55,17 @@
    "in": [
     [
      "WIKI",
-     "Entry 1: the epic or story, its need entries, intents and criteria"
+     "The targeted features, their criteria, the user flow"
     ],
     [
      "TEXT",
-     "Entry 2: the technical need, in their words"
-    ],
-    [
-     "REPORT",
-     "Entry 2, if applicable: the drift spotted by monitoring"
+     "Technical need: the need, in their words"
     ]
    ],
    "out": [
     [
      "TEXT",
-     "Direction: constraints, preferences, leads, or the explicit statement \"no direction\". Human T writes it themselves, no default. Entry 2: adds what must remain true after the change"
+     "Direction: constraints, preferences, leads, or the explicit statement \"no direction\". Human T writes it themselves, no default. For a technical need: adds what must remain true after the change"
     ]
    ]
   },
@@ -92,30 +86,30 @@
    "task": "audit",
    "in": [
     [
-     "WIKI",
-     "Need entries (entry 1)"
-    ],
-    [
      "TEXT",
      "Direction"
     ],
     [
-     "GLOBAL ARCHITECTURE",
-     "Overview and guidelines, plus the ADRs whose scope overlaps the need's. Selected by script, index first"
+     "WIKI",
+     "The targeted features and flow, with the entries they link to"
+    ],
+    [
+     "ARCHITECTURE",
+     "The overview, the ADRs whose `applies_to` meets the likely files, the RFCs on the same components. Selected by script, index first"
     ],
     [
      "CODE",
-     "Structure and areas touched"
+     "The code structure the work touches, read where the step lists it"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Delta: overlaps, contradicts, hole, code areas touched, estimated extra cost."
+     "Delta: overlaps an RFC or an ADR, contradicts one, modifies one, gap, and **functional impact not framed by any feature** (a visible behavior, a user rule): a line to send back to `/pilot-need`"
     ],
     [
-     "SCOPE",
-     "Proposed technical scope for each ticket (story or task). The functional scope comes from the need entry"
+     "REPORT",
+     "Proposal: the RFCs to write (which features each targets, or none), an ADR when a constraint is transverse, a change of the overview"
     ]
    ]
   },
@@ -124,7 +118,9 @@
    "n": "4",
    "kind": "human-optional",
    "title": "Challenge",
-   "actor": "Human T, opened by script only if the delta is not empty or the extra cost exceeds the threshold",
+   "actor": "Human T, opened by script only if the delta is not empty",
+   "open_if": "delta-not-empty",
+   "loop_to": "audit",
    "in": [
     [
      "REPORT",
@@ -145,39 +141,28 @@
      "Revised direction, back to the audit"
     ],
     [
-     "QUESTION",
-     "If extra cost or impossible criterion: card with costed options for human F, entry at status to reframe"
-    ],
-    [
      "REPORT",
-     "The auditor's answer, read-only, quoting the entry concerned. It modifies no document: only a revised intent has an effect"
+     "The auditor's answer, read-only. A functional impact line sends the run to wait for a feature at `specified` (`/pilot-need`)"
     ]
-   ],
-   "open_if": "delta-not-empty-or-overcost",
-   "loop_to": "audit"
+   ]
   },
   {
    "id": "write",
    "n": "5",
    "kind": "agent",
    "title": "Writer",
-   "actor": "AI",
+   "actor": "AI: one call per RFC, in parallel, each in its own context",
    "agents": [
     {
-     "persona": "architect",
-     "when": "the ADRs and the scopes"
-    },
-    {
-     "persona": "techlead",
-     "when": "the split and the tickets"
+     "persona": "architect"
     }
    ],
-   "task": "write-plan",
+   "task": "write-rfc",
    "ask": "ask",
    "in": [
     [
      "WIKI",
-     "Need entries"
+     "The targeted features"
     ],
     [
      "TEXT",
@@ -185,11 +170,11 @@
     ],
     [
      "REPORT",
-     "Delta"
+     "Delta and proposal"
     ],
     [
-     "SCOPE",
-     "Proposed technical scope"
+     "ARCHITECTURE",
+     "The ADRs that apply, the overview"
     ],
     [
      "TEXT",
@@ -198,20 +183,16 @@
    ],
    "out": [
     [
+     "RFC",
+     "Each RFC of the proposal, in format `rfc`, at status `specified`: decision, components, contracts, states, edge cases"
+    ],
+    [
      "ADR",
-     "Local ADRs, status proposed, with their scope. Entry 2: also carries the why of the need, lacking a wiki entry"
-    ],
-    [
-     "CRITERIA",
-     "Entry 2 only: technical criteria carried by the tickets (non-regression, verifiable invariant)"
-    ],
-    [
-     "TICKET",
-     "Proposed split: each story as is, or split into tasks only if necessary. For each ticket: criteria, linked decisions, dependencies, scope, optional path globs"
+     "An ADR (format `adr`, `accepted`) only for a transverse constraint, and the overview's change if any"
     ],
     [
      "TEXT",
-     "Hypotheses made: each point where it chose a default value (a technical choice, a split, a scope), with the question it would have asked and its default value. It continues with that value"
+     "Assumptions made: each point where it chose a default value, with the question it would have asked and its default"
     ],
     [
      "QUESTION",
@@ -225,6 +206,8 @@
    "kind": "human-optional",
    "title": "Writer's question",
    "actor": "Human T, only if the writer is blocked: answers its question",
+   "open_if": "blocked",
+   "loop_to": "write",
    "in": [
     [
      "QUESTION",
@@ -236,9 +219,7 @@
      "TEXT",
      "Answer, back to the writer: it resumes"
     ]
-   ],
-   "open_if": "blocked",
-   "loop_to": "write"
+   ]
   },
   {
    "id": "check",
@@ -247,35 +228,31 @@
    "title": "Code checks",
    "actor": "Script",
    "check": "plan.check",
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
-     "ADR",
-     "Local ADRs"
+     "RFC",
+     "Proposed RFCs"
     ],
     [
-     "TICKET",
-     "Proposed tickets"
+     "ADR",
+     "Proposed ADRs and overview"
     ],
     [
      "WIKI",
-     "Need entries, for their criteria"
-    ],
-    [
-     "CODE",
-     "Code structure, to measure the reading size of each task"
+     "The targeted features"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Valid schema, scopes from the vocabulary, each criterion (of each entry of the story, or carried by the task) in exactly one ticket, the story or one of its tasks, dependencies without cycle, cited ADRs exist, no scope overlap with an accepted ADR without \"replaces\". Direction present, or \"no direction\" declared by human T. Each criterion linked to at least one decision. Each guideline statement (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`) whose scope overlaps the scope of a ticket that cites a decision of an ADR written in this plan is applied, or waived with a reason, by a decision of that ticket (a ticket citing only accepted ADRs is only reported); every cited statement exists. Each task carries at least one verifiable criterion. Two tasks with overlapping scopes are linked by a dependency. The reading size of each task (scope, ADR, criteria) fits under the project threshold. A story is split only if it exceeds this threshold"
+     "Format of each document, ids unique and in the file name, every `targets` entry exists and is `specified`, `replaces` names an accepted ADR, direction present or declared absent, no RFC section carries a ticket field (`allowed_files`, `shared_locks`, `depends_on`)"
     ]
-   ],
-   "on_fail": {
-    "to": "write",
-    "max": 2,
-    "then": "gate"
-   }
+   ]
   },
   {
    "id": "judge",
@@ -285,54 +262,45 @@
    "actor": "AI, fixed questions, citation required",
    "task": "judge",
    "judge": "plan.judge",
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   },
    "questions": [
     {
-     "q": "Does a decision (`decision`) state the opposite of a criterion's `then`?",
+     "q": "Does a decision, contract, state or edge case of an RFC change what a user sees or obtains (a text, an element, a state, a count) that no targeted feature's criterion states?",
      "fail_on": "yes"
     },
     {
-     "q": "Is there a criterion whose `covers`-linked decision states no action that produces the result its `then` names? Quote the decision and the criterion.",
+     "q": "Does an RFC decision state the opposite of a criterion's `then` of a feature it targets?",
      "fail_on": "yes"
     },
     {
-     "q": "Is there a decision whose text contradicts a guideline statement it `applies` (`architecture/guidelines/` or `architecture/apps/<app>/guidelines/`)?",
+     "q": "Does an RFC decision contradict a rule of an ADR whose `applies_to` meets its components?",
      "fail_on": "yes"
-    },
-    {
-     "q": "Does a line of a ticket or ADR describe a change to what a user sees or does (a text, an element, a state, a count)?",
-     "fail_on": "yes",
-     "when": "entry-2"
     }
    ],
    "in": [
     [
      "WIKI",
-     "Need entries"
+     "The targeted features"
     ],
     [
-     "TICKET",
-     "Tickets"
+     "RFC",
+     "Proposed RFCs"
     ],
     [
      "ADR",
-     "Local ADRs"
-    ],
-    [
-     "GLOBAL ARCHITECTURE",
-     "The guideline statements the decisions `apply`. Selected by script"
+     "The ADRs whose `applies_to` meets the RFCs' components. Selected by script"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Yes or no, with a quote: a decision opposite to a criterion? a criterion whose linked decision produces nothing of its result? a decision contradicting a statement it applies? Entry 2: a line describing a change to what a user sees or does?"
+     "Yes or no, with a quote: a functional impact no feature frames? a decision opposite to a criterion? a decision contradicting an ADR rule?"
     ]
-   ],
-   "on_fail": {
-    "to": "write",
-    "max": 2,
-    "then": "gate"
-   }
+   ]
   },
   {
    "id": "validate",
@@ -343,43 +311,39 @@
    "agents": [
     {
      "persona": "pm",
-     "when": "entry 1: the criteria are covered, the need is not distorted"
+     "when": "features targeted: the criteria are covered, the need is not distorted"
     },
     {
      "persona": "dev",
-     "when": "entry 2: the ADRs are applicable, the tasks autonomous"
+     "when": "technical need: the RFC is applicable, its parts can be built alone"
     }
    ],
    "task": "validate",
+   "on_fail": {
+    "to": "write",
+    "max": 2,
+    "then": "wait"
+   },
    "in": [
     [
      "WIKI",
-     "Entry 1: need entries"
+     "Features targeted, or the technical need and its why"
     ],
     [
-     "TEXT",
-     "Entry 2: the technical need and its why"
+     "RFC",
+     "Proposed RFCs"
     ],
     [
      "ADR",
-     "Local ADRs"
-    ],
-    [
-     "TICKET",
-     "Proposed tickets"
+     "Proposed ADRs"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "List of defects, free critique. Entry 1: are the criteria covered, is the need distorted? Entry 2: are the ADRs applicable, the tasks autonomous?"
+     "List of defects, free critique: are the criteria covered, is the need distorted? For a technical need: is the RFC applicable?"
     ]
-   ],
-   "on_fail": {
-    "to": "write",
-    "max": 2,
-    "then": "gate"
-   }
+   ]
   },
   {
    "id": "gate",
@@ -389,20 +353,16 @@
    "actor": "Human T",
    "in": [
     [
+     "RFC",
+     "Proposed RFCs"
+    ],
+    [
      "ADR",
-     "Local ADRs"
-    ],
-    [
-     "TICKET",
-     "Proposed tickets"
-    ],
-    [
-     "SCOPE",
-     "Proposed scopes"
+     "Proposed ADRs and the overview's diff"
     ],
     [
      "TEXT",
-     "Hypotheses made by the writer, with their default value"
+     "Assumptions made by the writer, with their default value"
     ],
     [
      "REPORT",
@@ -412,11 +372,11 @@
    "out": [
     [
      "VALIDATION",
-     "ADRs at status accepted, tickets and scopes validated, tickets created at status ready"
+     "The design validated: RFCs, ADRs, overview"
     ],
     [
      "TEXT",
-     "Or back to the writer if wording, split or a hypothesis must be corrected, or to the direction if the substance"
+     "Or back to the writer if wording or an assumption must be corrected, or to the direction if the substance"
     ]
    ],
    "on_reject": [
@@ -427,32 +387,142 @@
    ]
   },
   {
-   "id": "end",
+   "id": "tickets",
    "n": "11",
+   "kind": "agent",
+   "title": "Ticket generation",
+   "actor": "AI",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "write-tickets",
+   "in": [
+    [
+     "RFC",
+     "The validated RFCs"
+    ],
+    [
+     "WIKI",
+     "The targeted features, for their criteria"
+    ],
+    [
+     "ARCHITECTURE",
+     "The ADRs whose `applies_to` meets the likely files"
+    ],
+    [
+     "CODE",
+     "Code structure, to bound each ticket's files"
+    ],
+    [
+     "TEXT",
+     "Direction"
+    ]
+   ],
+   "out": [
+    [
+     "TICKET",
+     "One ticket file per unit of work, in format `ticket`, at status `ready`: `rfc`, `depends_on`, `allowed_files`, `shared_locks`, `Covers`. A purged or `merged` ticket is never reused: an evolution gets new tickets"
+    ]
+   ]
+  },
+  {
+   "id": "check-2",
+   "n": "12",
+   "kind": "check",
+   "title": "Ticket checks",
+   "actor": "Script",
+   "check": "plan.check-2",
+   "on_fail": {
+    "to": "tickets",
+    "max": 2,
+    "then": "wait"
+   },
+   "in": [
+    [
+     "TICKET",
+     "Proposed tickets"
+    ],
+    [
+     "RFC",
+     "The validated RFCs"
+    ],
+    [
+     "WIKI",
+     "The targeted features"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Format, `rfc` exists, `depends_on` exists and has no cycle, every `Covers` ref exists, every element (`C`, `K`, `S`) of each RFC and every criterion of its features cited by at least one ticket, `allowed_files` never empty, two tickets whose files overlap are linked by `depends_on` or a shared lock"
+    ]
+   ]
+  },
+  {
+   "id": "judge-2",
+   "n": "13",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, fixed questions, citation required",
+   "task": "judge",
+   "judge": "plan.judge-2",
+   "on_fail": {
+    "to": "tickets",
+    "max": 2,
+    "then": "wait"
+   },
+   "questions": [
+    {
+     "q": "Is there a ticket whose `Action` pursues more than one goal, so that it could not be merged alone without leaving the product broken?",
+     "fail_on": "yes"
+    },
+    {
+     "q": "Is there a ticket whose `Exit` conditions do not let anyone decide it is done?",
+     "fail_on": "yes"
+    }
+   ],
+   "in": [
+    [
+     "TICKET",
+     "Proposed tickets"
+    ],
+    [
+     "RFC",
+     "The validated RFCs"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no, with a quote: a ticket with several goals? an exit condition nobody can decide?"
+    ]
+   ]
+  },
+  {
+   "id": "end",
+   "n": "14",
    "kind": "end",
    "title": "Designed",
    "in": [
     [
      "VALIDATION",
      "Gate passed"
+    ],
+    [
+     "REPORT",
+     "Ticket checks and judge, all green"
     ]
    ],
    "out": [
     [
-     "ADR",
-     "Local ADRs in architecture/"
+     "RFC",
+     "RFCs, ADRs, the overview and the ticket files merged by one PR opened and merged by script; the claims released"
     ],
     [
      "TICKET",
-     "An unsplit story is built as is. Otherwise its tasks, thin sub-issues: criteria, decisions, dependencies, scope (terms and path globs, stored in the body)"
-    ],
-    [
-     "TICKET",
-     "Entry 1 only: an unsplit story moves to ready, for the Build. A split story moves to designed, and its tasks are ready. The epic moves to designed when all its stories are. Statuses derived by script"
-    ],
-    [
-     "WIKI",
-     "Entry 1 only: status designed for each entry of the epic or story"
+     "Tickets at `ready` on `main`; the targeted features and the RFCs stay `specified` until the first ticket merges"
     ]
    ]
   }
@@ -461,15 +531,15 @@
   "contract": [
    [
     "Triggered by",
-    "Entry 1: an epic or a story at status \"ready to design\" (Need workflow). A story groups one or more wiki entries that go together; an epic groups stories. Entry 2: a technical need expressed directly by human T (debt, migration, remediation, drift fix), a report qualified \"technical defect\", or the catch-up of a provisional express decision, without a wiki entry."
+    "One or more features at `specified`, a user flow (all its features), or a technical need stated directly by human T."
    ],
    [
     "Produces",
-    "Accepted local ADRs and ready tickets: each story as is, or its tasks if it was split. For entry 1, the epic or story and its entries move to status designed."
+    "The RFCs, the ADRs a transverse constraint calls for, the overview's change, and the tickets at `ready`, merged by one PR."
    ],
    [
     "Human",
-    "Human T. Human F is consulted only if a criterion is impossible or too costly, or if a technical need changes a visible behavior."
+    "Human T, at one gate on the design. No gate on the tickets: code checks and a judge decide them. Human F is consulted only if a functional impact is found: the run waits for `/pilot-need`."
    ]
   ],
   "notes": [
@@ -486,47 +556,27 @@
     "Without a block, the writer continues and the checks chain. Human T is asked before the gate only if a point blocks the writer. At the gate, they can send everything back to the writer. No maximum number of rounds."
    ],
    [
-    "Epic, story, task",
-    "Human F decides in Need which entries go together (a story) and which stories group (an epic). Plan takes an already-formed epic or story, and does not re-split it functionally. It creates tasks only if the story does not fit as is. A single gate validates the whole."
-   ],
-   [
-    "When to split a story into tasks",
-    "A task must be verifiable alone, mergeable alone and fit in one working context. It is not a matter of effort, and a script measures it: at least one criterion per task, a dependency between overlapping scopes, a reading size under the threshold. If the story already meets these three conditions, it is built as is. If it cannot be split without breaking functional meaning, that is a question to human F, who can split the story in Need."
-   ],
-   [
     "Mandatory direction, no default",
     "The step is not skipped: human T gives a direction, or states themselves that none is needed. Silence does not mean \"no direction\"."
    ],
    [
-    "Local ADRs only here",
-    "The technical frame produces only guidelines. A local ADR is born in this design, for a story or an epic, or for a technical need."
+    "One run per invocation",
+    "A user flow is one run, in one session: the RFCs are written in parallel, each in its own context, and the ticket checks see every ticket at once. One claim branch per targeted feature (`pilot-claim/plan/<FEAT>`), pushed atomically."
    ],
    [
-    "One validator per entry",
-    "The PM validates entry 1, the only one with a functional need to protect. The Dev validates entry 2: both leads are of the same technical side, and the dev will implement. What the code measures (size, autonomy, criteria coverage) is not asked again of the validator."
+    "Functional impact",
+    "A functional impact no feature frames pauses the run: it waits for the feature at `specified` (condition `feature-specified`), then resumes. An ADR is written only for a constraint that holds across the project."
    ],
    [
-    "The audit reads the code",
-    "Unlike the technical frame, splitting and dependencies require seeing where the need touches the code."
+    "A ticket is a coherent division of an RFC",
+    "A ticket has one goal; its size follows that goal. Code checks bound only the facts (coverage, files, cycles); one goal and decidable exit conditions are the judge's questions."
    ],
    [
-    "Entry 2 without wiki",
-    "The local ADR is the trace of the technical need, with its why. No need entry is created, since human T is the source."
-   ],
-   [
-    "Promotion",
-    "A repeated local ADR becomes a candidate for the Technical frame workflow, detected by its monitoring."
-   ],
-   [
-    "Verification of a local ADR",
-    "It is carried by the tests of its tickets' criteria, unlike a cross-cutting ADR that has its own rule."
-   ],
-   [
-    "The only way back to the functional side",
-    "An extra cost or impossible criterion sends the entry back to human F, with the costed options."
+    "Evolution",
+    "A changed feature or RFC gets new tickets; a `merged` ticket is never reused."
    ]
   ],
-  "lede": "A need, functional or technical, is translated into local technical decisions and buildable tickets. Splitting into tasks happens here, only if necessary, because it depends on the code.",
-  "eyebrow": "Run · plan, functional or technical need"
+  "lede": "One or more specified features (or a technical need) become RFCs, ADRs where a constraint is transverse, and tickets ready to build, validated at one gate.",
+  "eyebrow": "Run · design"
  }
 }

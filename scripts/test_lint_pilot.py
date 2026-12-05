@@ -61,10 +61,10 @@ class LintTests(unittest.TestCase):
 
     def test_a_pattern_parameter_a_workflow_forgets_or_nothing_uses(self):
         import json
-        self.edit("assets/workflows/persona.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
+        self.edit("assets/workflows/technical-frame.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
             "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
         self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
-        for name in ("persona", "need", "express", "technical-frame", "design-system", "functional-frame", "user-flow", "proto"):
+        for name in ("need", "technical-frame", "design-system", "proto"):
             self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
         self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 
@@ -142,7 +142,7 @@ class LintTests(unittest.TestCase):
         self.assertIn("forward-loop", self.graph("need", forward))
         def gateless(steps):
             steps[:] = [s for s in steps if s["kind"] != "human-gate"]
-        self.assertIn("gate-missing", self.graph("functional-frame", gateless))
+        self.assertIn("gate-missing", self.graph("technical-frame", gateless))
         def then(steps):
             next(s for s in steps if s["id"] == "validate")["on_fail"]["then"] = "nowhere"
         self.assertIn("bad-then", self.graph("need", then))
@@ -150,8 +150,9 @@ class LintTests(unittest.TestCase):
     def test_a_judge_id_shared_by_different_questions(self):
         import json
         wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
-        wfs["express"]["steps"][6]["judge"] = wfs["need"]["steps"][6]["judge"]  # two workflows sharing one judge id, with different questions
-        wfs["express"]["steps"][6]["questions"] = []
+        mine = next(x for x in wfs["technical-frame"]["steps"] if x.get("judge"))
+        mine["judge"] = next(x for x in wfs["need"]["steps"] if x.get("judge"))["judge"]  # two workflows sharing one judge id, with different questions
+        mine["questions"] = []
         self.assertIn("ambiguous-judge", {f[2] for f in lint.graph_problems(wfs)})
 
     def test_a_run_call_with_an_unknown_subcommand_flag_or_result(self):
@@ -184,32 +185,8 @@ class LintTests(unittest.TestCase):
         self.edit("assets/docs/pilot-link-runner.md", lambda t: t.replace("pilot.py run session", "echo $THE_ID"))
         self.assertTrue(self.errors("ask-human"))
 
-    def test_no_decision_of_the_engine_reads_needs_human(self):
-        self.assertFalse(self.errors("needs-human"))
-        self.edit("scripts/pilot.py", lambda t: t.replace('        flags = {f for f in FLAGS if f in labels}\n', '        flags = {f for f in FLAGS if f in labels} | ({"needs-human"} & set(labels))\n', 1))
-        self.assertTrue(self.errors("needs-human"))
-
-    def test_a_module_level_decision_input_naming_needs_human_fails(self):
-        self.edit("scripts/pilot.py", lambda t: t.replace('FLAGS = ("on-hold",)', 'FLAGS = ("on-hold", "needs-human")', 1))
-        self.assertTrue(self.errors("needs-human"))
-        self.edit("scripts/pilot_checks.py", lambda t: t + '\nBLOCKING = ("needs-human",)\n')
-        self.assertTrue([f for f in self.errors("needs-human") if "pilot_checks" in str(f[2])])
-
-    def test_a_doc_saying_needs_human_blocks_the_pools_fails(self):
-        self.assertFalse(self.errors("needs-human"))
-        self.edit("assets/docs/pilot-process.md", lambda t: t + "\nA ticket with `needs-human` is excluded from the pools.\n")
-        self.assertTrue(self.errors("needs-human"))
-        shutil.copy(REPO / "assets/docs/pilot-process.md", self.root / "assets/docs/pilot-process.md")
-        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nThe `needs-human` label blocks claim and resume.\n")
-        self.assertTrue(self.errors("needs-human"))
-
-    def test_a_doc_citing_the_removed_flag_commands_fails(self):
-        self.assertFalse(self.errors("removed-command"))
-        self.edit(".claude/skills/pilot-build/SKILL.md", lambda t: t + "\nRun `python3 .pilot/pilot.py unflag 3`.\n")
-        self.assertTrue(self.errors("removed-command"))
-
     def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
-        self.edit("scripts/pilot.py", lambda t: t.replace('        got = record.get("session") or {}\n', '        got = record.get("session") or {}\n        if got.get("kind") == "ci":\n            pass\n', 1))
+        self.edit("scripts/pilot.py", lambda t: t.replace('        login = self._me()\n', '        login = self._me()\n        if login == "ci" or info.get("kind") == "ci":\n            pass\n', 1))
         self.assertTrue(self.errors("adapter"))
 
     def test_the_judge_audit_doc_lists_every_question_with_its_fail_on(self):

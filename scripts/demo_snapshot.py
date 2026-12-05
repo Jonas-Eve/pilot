@@ -4,22 +4,23 @@
 
 Usage:
   python3 scripts/demo_snapshot.py --out FILE        # the `snapshots/Jonas-Eve__pilot` document
-  python3 scripts/demo_snapshot.py --dir DIR         # that document + a few events (tickets and runs), a design document, a wiki document, an architecture document and prototypes
+  python3 scripts/demo_snapshot.py --dir DIR         # that document + a few run events, a design document, a wiki document, an architecture document and prototypes
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
+The data covers every place of the board: a user flow and a feature to plan (UF-002, FEAT-010), an RFC with tickets ready, in progress, in review, blocked and failed
+(RFC-001), a ticket that waits for another (TICKET-003), a technical RFC with no target (RFC-005), a user flow built and to verify (UF-003), a verified one (UF-004).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  #111 and #404 her runs running, #301 her question, #714 her gate, #702 her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
-  bob    #701 his run, #302 his escalation, #112 his build at the final gate (the dossier), #716 a coded wait on the design system
-  carol  #403 her question, #711 her design-system run, #712 her discussion
+  alice  build/TICKET-002 and proto/itineraire her runs running, plan/FEAT-004 her question, technical-frame/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
+  bob    build/TICKET-004 his build at the final gate (the dossier), build/TICKET-005 his escalation, proto/vocal a coded wait on the design system
+  carol  need/a1b2c3d4 her discussion, design-system/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
-#713 is a CI run (Voir le run and Reprendre). #716 resumes since the demo has a design system: delete design.json to see it greyed.
+accept/UF-003 is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """
 import argparse
 import datetime
-import hashlib
 import json
 import os
 import sys
@@ -35,188 +36,167 @@ def iso(hours_ago=0.0):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# (number, title, labels, hours since update, parent, [done, total] sub-issues, assignee, open PR)
-def tickets():
-    t = []
-
-    def add(n, title, labels, h, p=None, k=None, a=None, r=None):
-        t.append((n, title, labels, h, p, k, a, r))
-
-    add(100, "Parcours voyageur accessible de bout en bout", ["type:feature", "level:epic", "status:planned"], 30, k=[3, 9])
-    add(101, "Itinéraire sans escalier entre deux correspondances", ["type:feature", "level:story", "status:planned", "priority:P1"], 6, 100, [1, 3])
-    add(111, "Calcul de l'itinéraire sans escalier", ["type:feature", "level:task", "status:building", "priority:P1"], 2, 101, None, "alice")
-    add(112, "Écran de choix des contraintes", ["type:feature", "level:task", "status:reviewing", "priority:P1"], 5, 101, None, None, 61)
-    add(113, "Test e2e de l'itinéraire sans escalier", ["type:feature", "level:task", "status:ready", "priority:P1", "auto-merge"], 8, 101)
-    add(102, "Alerte ascenseur en panne sur le trajet", ["type:feature", "level:story", "status:to-plan", "priority:P0"], 20, 100)
-    add(103, "Profil voyageur senior", ["type:feature", "level:story", "status:merged", "priority:P1"], 40, 100)
-    add(104, "Notification de relais humain", ["type:feature", "level:story", "status:forming", "priority:P2"], 3, 100, None, "carol")
-    add(200, "Plateforme multi-organisations", ["type:feature", "level:epic", "status:planned"], 70, k=[1, 4])
-    add(201, "Inviter un administrateur dans son organisation", ["type:feature", "level:story", "status:planned", "priority:P1"], 12, 200, [1, 2])
-    add(211, "API d'invitation et jeton à usage unique", ["type:tech", "level:task", "status:reviewing", "priority:P1"], 4, 201, None, None, 58)
-    add(212, "Écran d'acceptation d'invitation", ["type:feature", "level:task", "status:building", "priority:P1"], 3, 201, None, "bob", 59)
-    add(202, "Renommer son organisation", ["type:feature", "level:story", "status:merged", "priority:P2"], 50, 200)
-    add(203, "Supprimer son organisation", ["type:feature", "level:story", "status:to-plan", "priority:P2", "needs-human"], 90, 200)
-    add(301, "Cache des états d'équipements", ["type:tech", "level:story", "status:planning", "priority:P1", "needs-human"], 7, None, None, "alice")
-    add(302, "Migration du stockage des profils", ["type:tech", "level:story", "status:ready", "priority:P2"], 1)
-    add(303, "Tier-2 : source de credential déléguée", ["type:tech", "level:story", "status:to-plan", "priority:P2", "on-hold"], 200)
-    add(304, "Purge planifiée des comptes jamais confirmés", ["type:tech", "level:story", "status:ready", "priority:P2"], 26)
-    add(401, "Pictogramme PMR masqué en mode sombre", ["type:feature", "level:task", "status:ready", "priority:P0", "fix"], 9)
-    add(402, "Le jeton expiré n'est pas détecté", ["type:tech", "level:task", "status:ready", "priority:P1", "fix"], 15)
-    add(403, "Le flux s'interrompt si un message part pendant la réponse", ["type:tech", "level:task", "status:building", "priority:P1", "needs-human"], 18, None, None, "carol")
-    add(404, "Reprise d'un build interrompu", ["type:tech", "level:task", "status:building", "priority:P1", "can-resume"], 22, None, None, "alice")
-    add(405, "Correctif : horaires affichés au mauvais fuseau", ["type:feature", "level:story", "status:reviewing", "priority:P0", "express"], 4, None, None, "bob", 62)
-    add(406, "Carte des équipements hors ligne", ["type:feature", "level:task", "status:ready", "priority:P1", "gap"], 11)
-    add(701, "run:proto Itinéraire sans escalier : choisir ses contraintes", ["run:proto"], 2, None, None, "alice")
-    add(702, "run:proto Alerte ascenseur en panne sur le trajet", ["run:proto"], 5)
-    add(710, "run:technical-frame Règle de nommage des modules", ["run:technical-frame"], 1, None, None, "carol")
-    add(711, "run:design-system Thème à fort contraste", ["run:design-system"], 1, None, None, "bob")
-    add(712, "run:persona Persona : Léa, 16 ans, daltonienne", ["run:persona", "needs-human"], 3)
-    add(713, "run:user-flow Parcours : réserver une assistance en gare", ["run:user-flow"], 2, None, None, "alice")
-    add(714, "run:functional-frame Règle : « accessible » veut dire sans escalier", ["run:functional-frame"], 3, None, None, "alice")
-    add(716, "run:proto Carte des équipements : attente du design system", ["run:proto"], 1, None, None, "bob")
-    for i in range(24):
-        status = ["ready", "reviewing", "merged", "ready"][i % 4]
-        labels = ["type:tech", "level:task", f"status:{status}", f"priority:P{(i % 3)}"]
-        add(500 + i, f"Tâche technique d'exemple {i + 1}", labels, 24 + i * 5, None, None, None, 70 + i if status == "reviewing" else None)
-    return t
-
-
-TASK_CHAIN = ["ready", "building", "reviewing", "merged"]
-STORY_CHAIN = ["forming", "to-plan", "planning", "ready", "building", "reviewing", "merged"]
-
-
-def history(labels, hours):
-    """The stages a demo ticket went through (what `pilot.py snapshot` reads from the label events): the current
-    one entered `hours` ago, each earlier one a plausible stretch before. A planned parent has none."""
-    status = next((l[len("status:"):] for l in labels if l.startswith("status:")), "")
-    chain = TASK_CHAIN if "level:task" in labels else STORY_CHAIN
-    if status not in chain:
-        return None
-    out, back = [[status, iso(hours)]], hours
-    for i in range(chain.index(status) - 1, -1, -1):
-        back += 6 + (i * 7) % 29
-        out.insert(0, [chain[i], iso(back)])
-    return out
+# (id, title, status, rfc, depends_on)
+TICKETS = [
+    ("TICKET-001", "Modèle des contraintes du voyageur", "merged", "RFC-001", []),
+    ("TICKET-002", "Calcul d'itinéraire sans escalier", "in_progress", "RFC-001", ["TICKET-001"]),
+    ("TICKET-003", "Écran de choix des contraintes", "ready", "RFC-001", ["TICKET-002"]),
+    ("TICKET-004", "Prise en compte des ascenseurs en panne", "in_review", "RFC-001", ["TICKET-001"]),
+    ("TICKET-005", "Cache hors-ligne des itinéraires", "blocked", "RFC-001", ["TICKET-001"]),
+    ("TICKET-006", "Export de l'itinéraire", "failed", "RFC-001", ["TICKET-001"]),
+    ("TICKET-007", "Flux d'état des équipements", "merged", "RFC-002", []),
+    ("TICKET-008", "Carte des équipements", "merged", "RFC-002", ["TICKET-007"]),
+    ("TICKET-009", "Source des alertes ascenseur", "ready", "RFC-004", []),
+    ("TICKET-010", "Notification d'une alerte", "ready", "RFC-004", ["TICKET-009"]),
+    ("TICKET-011", "Journal des requêtes", "ready", "RFC-005", []),
+    ("BUG-001", "Itinéraire : un escalier reste proposé", "ready", "RFC-001", []),
+]
 
 
 def snapshot():
-    rows = []
-    for n, title, labels, hours, parent, k, assignee, pr in tickets():
-        row = {"n": n, "t": title, "l": sorted(labels), "u": iso(hours)}
-        if assignee:
-            row["a"] = assignee
-        if parent:
-            row["p"] = parent
-        if k:
-            row["k"] = k
-        if pr:
-            row["r"] = pr
-        if history(labels, hours):  # as `pilot.py snapshot`: no history
-            row["h"] = history(labels, hours)
-        rows.append(row)
-    rows.sort(key=lambda r: r["u"], reverse=True)
-    return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(rows), "truncated": False, "issues": rows,
+    runs = runs_in_progress()
+    return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(TICKETS), "truncated": False,
+            "tickets": [{"id": i, "t": t, "status": s, "rfc": r, "depends_on": d} for i, t, s, r, d in TICKETS],
+            "runs": runs, "claims": [{"workflow": "build", "target": "TICKET-002", "branch": "pilot-claim/build/TICKET-002"}],
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
-            "language": "fr", "workflows": WORKFLOWS, "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows()), "runs": runs_in_progress()}
+            "language": "fr", "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
+            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 
 def runs_in_progress():
-    """The `runs` of the snapshot: the unfinished runs of the demo events, as `pilot.py snapshot` reads them from the run comments."""
+    """The `runs` of the snapshot: the unfinished runs of the demo events, as `pilot.py snapshot` reads them from the run branches."""
     out = []
     for d in live_documents().values():
         if d["kind"] != "run" or d["state"] == "done":
             continue
-        row = {k: d[k] for k in ("n", "workflow", "step", "state", "awaiting", "question", "escalated", "branch", "reason") if k in d}
+        row = {k: d[k] for k in ("run", "workflow", "target", "step", "state", "awaiting", "question", "escalated", "branch", "reason", "at") if k in d}
         if d.get("loops"):
             row["loops"] = d["loops"]
         if d.get("session"):
             row["session"] = {k: d["session"].get(k) for k in ("kind", "who", "url", "started")}
         out.append(row)
-    return sorted(out, key=lambda r: r["n"])
-
-
-WORKFLOWS = ["accept", "build", "design-system", "express", "functional-frame", "need", "persona", "plan", "proto", "report", "technical-frame", "user-flow"]
+    return sorted(out, key=lambda r: r["run"])
 
 
 def live_documents():
-    """The events a workflow would have pushed, as `events` documents: tickets (`pilot.py claim|set`) and run steps (`pilot.py run`)."""
-    def run(n, workflow, step, state, hours, action="advance:ok", loops=None, **extra):
+    """The events a workflow would have pushed, as `events` documents (`pilot.py run`)."""
+    def run(name, workflow, step, state, hours, action="advance:ok", loops=None, target=None, **extra):
         if extra.get("session"):
             extra["session"] = {**extra["session"], "started": iso(hours + 0.5)}
-        return {"kind": "run", "n": n, "workflow": workflow, "step": step, "state": state, "loops": loops or {}, "action": action,
-                "by": "alice", "at": iso(hours), **extra}
+        out = {"kind": "run", "run": f"{workflow}/{name}", "workflow": workflow, "step": step, "state": state, "loops": loops or {}, "action": action,
+               "by": "alice", "at": iso(hours), **extra}
+        if target:
+            out["target"] = target
+        return out
     def session(who, kind="session", url="", answered_by=None):
         """What `run` events carry of the session on a run (kind, who, url, started): a web session of Claude Code, or a CI run (fictitious)."""
         out = {"kind": kind, "who": who, "url": url or f"https://claude.ai/code/session_demo{who}"}
         if answered_by:
             out["answered_by"] = answered_by
         return out
-    return {
-        "event-600": {"kind": "ticket", "n": 600, "title": "Tâche créée par une conception depuis le dernier instantané",
-                      "labels": ["type:feature", "level:task", "status:ready", "priority:P1"],
-                      "assignees": [], "state": "open", "action": "created", "phase": "plan", "parent": 101,
-                      "by": "alice", "at": iso(0.2)},
-        "event-105": {"kind": "ticket", "n": 105, "title": "Story clôturée après le besoin",
-                      "labels": ["type:feature", "level:story", "status:to-plan", "priority:P1"],
-                      "assignees": [], "state": "open", "action": "close-forming", "phase": "need", "parent": 100,
-                      "by": "carol", "at": iso(0.1)},
-        "event-111": {"kind": "ticket", "n": 111, "title": "Calcul de l'itinéraire sans escalier",
-                      "labels": ["type:feature", "level:task", "status:building", "priority:P1"],
-                      "assignees": ["alice"], "state": "open", "action": "claim:fresh", "phase": "build",
-                      "by": "alice", "at": iso(0.4)},
-        # running: alice's live session (hers to open), bob's live one (busy for the others), an old one of alice and a stale one of carol (to resume)
-        "run-111": run(111, "build", "implement", "running", 0.4, "start", session=session("alice")),
-        "run-404": run(404, "build", "validate", "running", 0.9, session=session("alice")),
-        "run-701": run(701, "proto", "build", "running", 0.3, session=session("bob")),
-        "run-711": run(711, "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("carol")),
-        # a question: alice's session still waits for her (live), carol's was left hours ago (to resume and answer)
-        "run-301": run(301, "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, awaiting={"kind": "question", "step": "ask"},
-                       question="Découper l'epic par parcours (réserver, annuler) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-                       branch="pilot-run/301", session=session("alice")),
-        "run-403": run(403, "build", "ask", "waiting-human", 3.5, "advance:blocked", awaiting={"kind": "question", "step": "ask"},
-                       question="Faut-il couper le flux dès qu'un message part, ou finir la réponse en cours avant ? Couper est immédiat, finir évite une réponse tronquée.",
-                       branch="pilot-run/403", session=session("carol")),
-        # an escalation held by bob's live session, a gate left by alice (to resume and answer), a discussion waiting in carol's live session
-        "run-302": run(302, "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2},
-                       escalated={"from": "check", "failures": 3}, session=session("bob")),
-        "run-714": run(714, "functional-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"},
-                       session=session("alice")),
-        "run-112": run(112, "build", "final-gate", "waiting-human", 1.2, "advance:ok", awaiting={"kind": "gate", "step": "final-gate"},
-                       session=session("bob")),
-        "run-712": run(712, "persona", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"},
-                       session=session("carol")),
+    runs = [
+        # running: alice's live sessions (hers to open), bob's, carol's
+        run("TICKET-002", "build", "implement", "running", 0.4, "start", target=["TICKET-002"], session=session("alice")),
+        run("itineraire", "proto", "build", "running", 0.3, session=session("alice")),
+        run("9f8e", "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("carol")),
+        # a question: alice's session still waits for her
+        run("FEAT-004", "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["FEAT-004", "FEAT-005"],
+            awaiting={"kind": "question", "step": "ask"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
+            branch="pilot-run/plan/FEAT-004", session=session("alice")),
+        # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
+        run("TICKET-005", "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["TICKET-005"], escalated={"from": "check", "failures": 3}, session=session("bob")),
+        run("TICKET-004", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["TICKET-004"], awaiting={"kind": "gate", "step": "final-gate"}, session=session("bob")),
+        run("77aa", "technical-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"}, session=session("alice")),
+        run("a1b2c3d4", "need", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"}, session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run
-        "run-710": run(710, "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
-        "run-702": run(702, "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/702",
-                       session=session("alice", answered_by="carol")),
-        "run-716": run(716, "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
-        "run-713": run(713, "user-flow", "write", "running", 0.5,
-                       session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+        run("c0ffee01", "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
+        run("alerte", "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/proto/alerte", session=session("alice", answered_by="carol")),
+        run("vocal", "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
+        run("UF-003", "accept", "play", "running", 0.5, target=["UF-003"],
+            session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
         # finished runs: no button
-        "run-703": run(703, "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
-        "run-704": run(704, "proto", "end", "done", 40, "end", result="accepted"),
-        "run-705": run(705, "proto", "end", "done", 150, "end", result="accepted"),
-        "run-706": run(706, "proto", "end", "done", 260, "end", result="rejected"),
-    }
+        run("relais", "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
+        run("senior", "proto", "end", "done", 40, "end", result="accepted"),
+        run("carte", "proto", "end", "done", 150, "end", result="accepted"),
+        run("vocal-old", "proto", "end", "done", 260, "end", result="rejected"),
+    ]
+    return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 
 
-def flow_documents():
-    """The `flowRuns` documents, one per user flow that has been played."""
-    rows = {e["id"]: e for e in wiki_document()["entries"]}
-    passed = {"kind": "flowRun", "repo": REPO, "flow": "lire-un-lieu", "at": iso(20), "hash": rows["lire-un-lieu"]["hash"], "result": "passed", "bugs": [], "report": "",
-              "personas": [{"id": "marie-senior", "hash": rows["marie-senior"]["hash"], "result": "passed", "steps": {"passed": 1, "failed": 0, "untestable": 0}}]}
-    return {"flowrun-trouver-un-lieu": flow_run_document(), "flowrun-lire-un-lieu": passed}
+def demo_sections(x):
+    """The sections `pilot.py wiki|arch snapshot` adds to an entry, made up from its title and description (the page's detail view shows them)."""
+    d, t, i = x["description"] or x["title"], x["title"], x["id"]
+    k = x["type"]
+    if k == "FEAT":
+        return {"Goal": [["G1", {"text": d}]], "Criteria": [["AC1", {"when": "la fonctionnalité est utilisée", "then": d, "by": "test"}],
+                                                          ["AC2", {"when": "une contrainte n'est pas satisfaite", "then": "Le voyageur voit pourquoi, en texte.", "by": "judgment"}]]}
+    if k == "UF":
+        return {"Goal": [["G1", {"text": d}]], "Steps": [["S1", {"step": "Le voyageur ouvre le parcours", "result": "L'écran d'accueil du parcours s'affiche"}],
+                                                       ["S2", {"step": "Il valide", "result": d}]]}
+    if k == "PERSONA":
+        return {"Profile": [["role", {"text": d}]], "Constraints": [["C1", {"text": "Cible de toucher d'au moins 44 px"}]]}
+    if k == "VISION":
+        return {"Intent": [["problem", {"text": "Voyager avec un handicap demande de tout vérifier à l'avance."}], ["value", {"text": d}],
+                           ["non-goal", {"text": "Ne remplace pas le service du transporteur."}]]}
+    if k == "RFC":
+        return {"Decision": [["D1", {"text": d, "why": "Répond aux critères des cibles."}]], "Components": [["C1", {"text": "api/" + t.split()[0].lower()}], ["C2", {"text": "app/" + t.split()[0].lower()}]]}
+    if k == "ADR":
+        return {"Context": [["X1", {"text": "Le réseau est instable dans les gares."}]], "Decision": [["D1", {"text": d}]], "Rules": [["R1", {"text": "Aucune requête réseau au démarrage", "by": "rule"}]]}
+    if k in ("TICKET", "BUG"):
+        return {"Action": [["T1", {"text": t}]], "Covers": [["V1", {"ref": (x.get("rfc") or ["RFC-001"])[0] + "#C1"}]], "Exit": [["X1", {"text": "Les tests du ticket passent"}]]}
+    return {"Body": [["B1", {"text": d}]]}
 
 
-def flow_run_document():
-    """What `pilot.py flow doc` would have written after Marie and Paul played the demo flow two days ago:
-    Marie passed, Paul could not finish one step; Paul's persona entry has changed since."""
-    rows = {e["id"]: e for e in wiki_document()["entries"]}
-    return {"kind": "flowRun", "repo": REPO, "flow": "trouver-un-lieu", "at": iso(48), "hash": rows["trouver-un-lieu"]["hash"],
-            "result": "partial", "bugs": [401], "report": "",
-            "personas": [{"id": "marie-senior", "hash": rows["marie-senior"]["hash"], "result": "passed", "steps": {"passed": 2, "failed": 0, "untestable": 0}},
-                         {"id": "paul-aidant", "hash": "0123456789ab", "result": "partial", "steps": {"passed": 1, "failed": 0, "untestable": 1}}]}
+def wiki_document():
+    """What `pilot.py wiki snapshot` writes: every entry of the wiki, with its links (a user flow's features and a persona's flows are derived by the page)."""
+    def e(i, kind, title, desc, status="", **links):
+        return {"id": i, "type": kind, "title": title, "description": desc, "status": status, "path": f"{kind.lower()}/{i}.md", **links}
+    entries = [
+        e("VISION", "VISION", "Vision", "Un compagnon de déplacement qui anticipe le trajet, vérifie les équipements et relaie vers un humain en cas d'imprévu."),
+        e("PERSONA-001", "PERSONA", "Voyageur à mobilité réduite", "Se déplace en fauteuil ou avec une canne ; évite les escaliers et les quais sans ascenseur.", "active"),
+        e("PERSONA-002", "PERSONA", "Aidant", "Accompagne un proche ; prépare et surveille le trajet à distance.", "active"),
+        e("UF-001", "UF", "Planifier un trajet sans escalier", "Le voyageur indique ses contraintes et obtient un itinéraire vérifié.", "in_build", personas=["PERSONA-001", "PERSONA-002"]),
+        e("FEAT-001", "FEAT", "Choisir ses contraintes", "Le voyageur coche escalier, ascenseur et distance maximale avant le calcul.", "in_build", userflow=["UF-001"]),
+        e("FEAT-002", "FEAT", "Calculer l'itinéraire sans escalier", "L'itinéraire proposé ne comporte aucun escalier.", "in_build", userflow=["UF-001"]),
+        e("FEAT-003", "FEAT", "Voir les alertes ascenseur", "Une alerte prévient d'un ascenseur en panne sur le trajet.", "specified", userflow=["UF-001"]),
+        e("UF-002", "UF", "Demander de l'aide à un conseiller", "Le voyageur en difficulté joint un conseiller depuis l'application.", "specified", personas=["PERSONA-001"]),
+        e("FEAT-004", "FEAT", "Relais humain", "Un bouton met le voyageur en relation avec un conseiller.", "specified", userflow=["UF-002"]),
+        e("FEAT-005", "FEAT", "Historique des demandes", "Le voyageur retrouve ses demandes d'aide passées.", "specified", userflow=["UF-002"]),
+        e("UF-003", "UF", "Suivre son trajet en temps réel", "Le voyageur voit l'état des équipements de son trajet.", "in_build", personas=["PERSONA-001"]),
+        e("FEAT-006", "FEAT", "Carte des équipements", "Une carte montre ascenseurs et escaliers mécaniques avec leur état.", "in_build", userflow=["UF-003"]),
+        e("FEAT-007", "FEAT", "Notifications de panne", "Le voyageur est prévenu d'une panne sur son trajet.", "in_build", userflow=["UF-003"]),
+        e("UF-004", "UF", "Créer son profil", "Le voyageur décrit ses besoins une fois pour toutes.", "verified", personas=["PERSONA-001", "PERSONA-002"]),
+        e("FEAT-008", "FEAT", "Profil senior", "Un profil agrandit les textes et simplifie les écrans.", "verified", userflow=["UF-004"]),
+        e("FEAT-009", "FEAT", "Profil aidant", "L'aidant suit le trajet d'un proche.", "verified", userflow=["UF-004"]),
+        e("FEAT-010", "FEAT", "Export du trajet en PDF", "Le voyageur télécharge son trajet pour l'imprimer.", "specified"),
+        e("FEAT-011", "FEAT", "Mode sombre", "Un thème sombre pour les écrans.", "deprecated"),
+    ]
+    for x in entries:
+        x["sections"] = demo_sections(x)
+    return {"kind": "wiki", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
+
+
+def architecture_document():
+    """What `pilot.py arch snapshot` writes: every entry of the architecture bundle, with its links (an RFC's tickets are derived by the page)."""
+    def e(i, kind, title, desc, status="", **links):
+        return {"id": i, "type": kind, "title": title, "description": desc, "status": status, "path": f"{kind.lower()}/{i}.md", **links}
+    entries = [
+        e("OVERVIEW", "OVERVIEW", "Vue d'ensemble", "Une API et une application mobile ; les équipements viennent des flux des exploitants."),
+        e("RFC-001", "RFC", "Calcul d'itinéraire", "Un calcul d'itinéraire qui exclut les escaliers selon les contraintes du voyageur.", "in_build", targets=["UF-001"]),
+        e("RFC-002", "RFC", "Carte temps réel des équipements", "Un flux d'état des équipements affiché sur une carte.", "in_build", targets=["UF-003"]),
+        e("RFC-003", "RFC", "Profils voyageur", "Un profil stocké côté serveur et appliqué à l'interface.", "verified", targets=["UF-004"]),
+        e("RFC-004", "RFC", "Alertes ascenseur", "Une source d'alertes et la notification d'une panne.", "specified", targets=["FEAT-003"]),
+        e("RFC-005", "RFC", "Journalisation", "Journaliser les requêtes de l'API (besoin technique, sans parcours).", "specified"),
+        e("ADR-001", "ADR", "Cartographie hors-ligne", "Les cartes sont embarquées dans l'application pour fonctionner sans réseau.", "accepted"),
+        e("ADR-002", "ADR", "Flux en polling", "Les équipements sont lus par polling toutes les minutes.", "superseded"),
+        e("ADR-003", "ADR", "Flux en push", "Les équipements arrivent en push ; remplace le polling.", "accepted", replaces=["ADR-002"]),
+        e("RUNBOOK-001", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs."),
+    ] + [e(i, "BUG" if i.startswith("BUG") else "TICKET", t, "", s, rfc=[r], depends_on=d) for i, t, s, r, d in TICKETS]
+    for x in entries:
+        x["sections"] = demo_sections(x)
+        if x["type"] in ("TICKET", "BUG"):
+            x["allowed_files"] = ["api/**"] if x["id"].endswith(("1", "3", "5")) else ["app/**"]
+    return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
 
 
 def design_document():
@@ -268,55 +248,6 @@ body.big{font-size:22px}button{min-height:48px;padding:0 18px;border:0;border-ra
 <script>document.getElementById("b").onclick=function(){document.body.classList.toggle("big")}</script>"""
 
 
-def architecture_document():
-    """The `architecture/Jonas-Eve__pilot` document `pilot.py arch snapshot` would have written."""
-    def entry(eid, title, path, status, tickets, text, supersedes="", superseded_by="", verified="", by=""):
-        return {"id": eid, "title": title, "description": text.split(".")[0] + ".", "path": path, "status": status,
-                "tickets": tickets, "supersedes": supersedes, "supersededBy": superseded_by, "verifiedAt": verified, "verifiedBy": by, "text": text}
-    entries = [
-        entry("overview", "Vue d'ensemble", "overview.md", "accepted", [], "Une application en ligne de commande, sans service distant."),
-        entry("layering", "Couches", "guidelines/layering.md", "accepted", [], "Le domaine n'importe jamais les adaptateurs.", verified=iso(40), by="process:pilot-wiki"),
-        entry("data-model", "Modèle de données", "reference/data-model.md", "accepted", [], "Table catalogue(id, nom, version) et table etapes(id, catalogue_id, rang).", verified=iso(180), by="process:pilot-wiki"),
-        entry("stack", "Pile technique", "reference/stack.md", "accepted", [], "Node 22, TypeScript 5.6, Vitest 2."),
-        entry("0001-compute", "Catalogue calculé", "adr/0001-compute.md", "superseded", [5], "Le catalogue est recalculé à chaque appel.", "", "0002-store"),
-        entry("0002-store", "Catalogue stocké", "adr/0002-store.md", "accepted", [12], "Le catalogue est stocké, pas calculé.", "0001-compute", verified=iso(90), by="process:pilot-wiki"),
-        entry("0003-cache", "Cache des recherches", "adr/0003-cache.md", "provisional", [], "Provisoire : les recherches récentes sont mises en cache."),
-        entry("web-overview", "Application web", "apps/web/web-overview.md", "accepted", [], "L'interface web, en React."),
-        entry("a11y", "Accessible par défaut", "apps/web/guidelines/a11y.md", "accepted", [], "Chaque contrôle a un nom accessible."),
-    ]
-    return {"kind": "architecture", "repo": REPO, "at": iso(3), "total": len(entries), "truncated": False, "entries": entries}
-
-
-def wiki_document():
-    """The `wiki/Jonas-Eve__pilot` document `pilot.py wiki snapshot` would have written."""
-    def entry(eid, title, path, status, derived, tickets, verified, text, typ="Behavior", by=""):
-        shown = status + (" · " + derived if derived else "")
-        return {"id": eid, "type": typ, "hash": hashlib.sha256((title + "\n" + text).encode("utf-8")).hexdigest()[:12], "title": title, "description": text.split(".")[0] + ".", "path": path, "status": status,
-                "derived": derived, "display": shown, "tickets": tickets,
-                "verifiedAt": iso(verified) if verified else "", "verifiedBy": by if verified else "", "text": text}
-    entries = [
-        entry("vision", "Vision du produit", "product/vision.md", "", "", [], 0,
-              "Aider chacun à se déplacer sans mauvaise surprise : le produit vérifie l'état réel des équipements avant le départ.", "Vision"),
-        entry("search-by-name", "Rechercher un lieu par son nom", "recherche/search-by-name.md", "implemented", "verified", [1], 40,
-              "On cherche un lieu par une partie de son nom, sans tenir compte des majuscules.", by="process:pilot-qa"),
-        entry("filter-step-free", "Filtrer sur l'accès de plain-pied", "recherche/filter-step-free.md", "implemented", "", [2], 40,
-              "Avec l'option, seuls les lieux dont l'accès de plain-pied est confirmé sont proposés.", by="process:pilot-dev"),
-        entry("sort-by-distance", "Trier par distance, le plus proche d'abord", "recherche/sort-by-distance.md", "implemented", "", [3], 0,
-              "Les résultats sont triés du plus proche au plus éloigné."),
-        entry("km-display", "Afficher les longues distances en km", "affichage/km-display.md", "specified", "in-review", [12, 14], 0,
-              "Une distance de 1000 m ou plus est affichée en kilomètres avec une décimale."),
-        entry("csv-export", "Exporter le résultat en CSV", "export/csv-export.md", "proposed", "", [4], 0,
-              "Une option affiche le résultat en CSV avec une ligne d'en-tête."),
-        entry("marie-senior", "Marie, 74 ans, malvoyante", "persona/marie-senior.md", "", "", [], 0,
-              "Elle utilise son téléphone avec un zoom à 200 %. Compte de test : marie.", "Persona"),
-        entry("paul-aidant", "Paul, aidant de sa mère", "persona/paul-aidant.md", "", "", [], 0,
-              "Il prépare les trajets de sa mère depuis son ordinateur. Compte de test : paul.", "Persona"),
-        entry("trouver-un-lieu", "Trouver un lieu accessible", "user-flow/trouver-un-lieu.md", "implemented", "", [], 0,
-              "Objectif : trouver un lieu de plain-pied près de soi.\nPersonas : marie-senior, paul-aidant\n1. Ouvrir la recherche → le champ est visible.\n2. Filtrer sur l'accès de plain-pied → la liste se réduit.", "UserFlow"),
-        entry("lire-un-lieu", "Lire la fiche d'un lieu", "user-flow/lire-un-lieu.md", "implemented", "", [], 0,
-              "Objectif : lire l'accessibilité d'un lieu avant de partir.\nPersonas : marie-senior\n1. Ouvrir une fiche → le nom et la distance sont lus.", "UserFlow"),
-    ]
-    return {"kind": "wiki", "repo": REPO, "at": iso(3), "total": len(entries), "truncated": False, "entries": entries}
 
 
 def small_mock(title, text, button, after):
@@ -328,29 +259,31 @@ def small_mock(title, text, button, after):
             "<script>document.getElementById('b').onclick=function(){document.getElementById('r').hidden=false;this.hidden=true}</script>")
 
 
+
+
 def proto_documents():
-    """The `protos` metadata documents and the `protoHtml` parts a /pilot-proto session would have written."""
+    """The `protos` metadata documents and the `protoHtml` parts a /pilot-proto session would have written (a prototype is its run's name)."""
     def meta(n, title, **extra):
         return {"kind": "proto", "n": n, "repo": REPO, "title": title, "parts": 0, "at": iso(6), **extra}
     metas = {
-        "proto-701": meta(701, "Itinéraire sans escalier : choisir ses contraintes", at=iso(2),
-                          brief="Tester un écran où le voyageur indique ses contraintes (escalier, ascenseur, distance) avant le calcul."),
-        "proto-702": meta(702, "Alerte ascenseur en panne sur le trajet", parts=1, height=340, at=iso(5),
-                          brief="Tester l'alerte et la proposition d'un itinéraire de remplacement quand un ascenseur est en panne."),
-        "proto-703": meta(703, "Relais humain depuis l'application", parts=1, height=260, at=iso(30),
-                          brief="Tester le bouton qui met le voyageur en relation avec un conseiller."),
-        "proto-704": meta(704, "Profil voyageur senior", parts=1, height=300, at=iso(48),
-                          brief="Tester un profil qui agrandit les textes et simplifie les écrans."),
-        "proto-705": meta(705, "Carte des équipements en temps réel", parts=1, height=260, at=iso(200),
-                          brief="Tester l'affichage en direct de l'état des ascenseurs sur une carte."),
-        "proto-706": meta(706, "Assistant vocal de bout en bout", parts=1, height=260, at=iso(300),
-                          brief="Tester un assistant vocal qui guide tout le trajet."),
+        "proto-itineraire": meta("itineraire", "Itinéraire sans escalier : choisir ses contraintes", at=iso(2),
+                                 brief="Tester un écran où le voyageur indique ses contraintes (escalier, ascenseur, distance) avant le calcul."),
+        "proto-alerte": meta("alerte", "Alerte ascenseur en panne sur le trajet", parts=1, height=340, at=iso(5),
+                             brief="Tester l'alerte et la proposition d'un itinéraire de remplacement quand un ascenseur est en panne."),
+        "proto-relais": meta("relais", "Relais humain depuis l'application", parts=1, height=260, at=iso(30),
+                             brief="Tester le bouton qui met le voyageur en relation avec un conseiller."),
+        "proto-senior": meta("senior", "Profil voyageur senior", parts=1, height=300, at=iso(48),
+                             brief="Tester un profil qui agrandit les textes et simplifie les écrans."),
+        "proto-carte": meta("carte", "Carte des équipements en temps réel", parts=1, height=260, at=iso(200),
+                            brief="Tester l'affichage en direct de l'état des ascenseurs sur une carte."),
+        "proto-vocal-old": meta("vocal-old", "Assistant vocal de bout en bout", parts=1, height=260, at=iso(300),
+                                brief="Tester un assistant vocal qui guide tout le trajet."),
     }
-    parts = {"protoHtml-702-0": {"n": 702, "k": 0, "html": PROTO_HTML},
-             "protoHtml-704-0": {"n": 704, "k": 0, "html": PROTO_SENIOR},
-             "protoHtml-703-0": {"n": 703, "k": 0, "html": small_mock("Relais humain", "Besoin d'aide pendant le trajet ?", "Parler à un conseiller", "Un conseiller vous rappelle dans 2 minutes.")},
-             "protoHtml-705-0": {"n": 705, "k": 0, "html": small_mock("Équipements en direct", "Ascenseur quai 4 : en panne. Ascenseur quai 2 : en service.", "Actualiser", "Mis à jour à l'instant.")},
-             "protoHtml-706-0": {"n": 706, "k": 0, "html": small_mock("Assistant vocal", "Dites votre destination.", "Parler", "Destination comprise : Châtelet.")}}
+    parts = {"protoHtml-alerte-0": {"n": "alerte", "k": 0, "html": PROTO_HTML},
+             "protoHtml-senior-0": {"n": "senior", "k": 0, "html": PROTO_SENIOR},
+             "protoHtml-relais-0": {"n": "relais", "k": 0, "html": small_mock("Relais humain", "Besoin d'aide pendant le trajet ?", "Parler à un conseiller", "Un conseiller vous rappelle dans 2 minutes.")},
+             "protoHtml-carte-0": {"n": "carte", "k": 0, "html": small_mock("Équipements en direct", "Ascenseur quai 4 : en panne. Ascenseur quai 2 : en service.", "Actualiser", "Mis à jour à l'instant.")},
+             "protoHtml-vocal-old-0": {"n": "vocal-old", "k": 0, "html": small_mock("Assistant vocal", "Dites votre destination.", "Parler", "Destination comprise : Châtelet.")}}
     return {**metas, **parts}
 
 
@@ -366,18 +299,9 @@ def main():
             json.dump(snapshot(), fh, ensure_ascii=False)
     if args.dir:
         os.makedirs(args.dir, exist_ok=True)
-        with open(os.path.join(args.dir, "snapshot.json"), "w", encoding="utf-8") as fh:
-            json.dump(snapshot(), fh, ensure_ascii=False)
-        with open(os.path.join(args.dir, "design.json"), "w", encoding="utf-8") as fh:
-            json.dump(design_document(), fh, ensure_ascii=False)
-        with open(os.path.join(args.dir, "wiki.json"), "w", encoding="utf-8") as fh:
-            json.dump(wiki_document(), fh, ensure_ascii=False)
-        with open(os.path.join(args.dir, "architecture.json"), "w", encoding="utf-8") as fh:
-            json.dump(architecture_document(), fh, ensure_ascii=False)
-        for name, doc in proto_documents().items():
-            with open(os.path.join(args.dir, name + ".json"), "w", encoding="utf-8") as fh:
-                json.dump(doc, fh, ensure_ascii=False)
-        for name, doc in list(live_documents().items()) + list(flow_documents().items()):
+        docs = {"snapshot": snapshot(), "design": design_document(), "wiki": wiki_document(), "architecture": architecture_document(),
+                **proto_documents(), **live_documents()}
+        for name, doc in docs.items():
             with open(os.path.join(args.dir, name + ".json"), "w", encoding="utf-8") as fh:
                 json.dump(doc, fh, ensure_ascii=False)
 

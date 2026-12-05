@@ -1,6 +1,6 @@
 {
  "version": 1,
- "doc": "The formats PILOT's checks validate. A markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
+ "doc": "The formats PILOT's checks validate. A markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), re:<regex> (the whole value matches it; a regex never ends with `?`), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
  "ambiguous": [
   "rapidement",
   "facilement",
@@ -24,128 +24,10 @@
   "etc."
  ],
  "formats": {
-  "need-entry": {
-   "where": "wiki/<domain>/<id>.md, type Behavior",
-   "frontmatter": {
-    "pilot.scope": "list:scope",
-    "pilot.status": "enum:proposed,specified,implemented,provisional"
-   },
-   "sections": {
-    "Need": {
-     "required": true,
-     "id": "S\\d+",
-     "fields": {
-      "text": "text"
-     }
-    },
-    "Criteria": {
-     "required": true,
-     "id": "C\\d+",
-     "fields": {
-      "when": "text",
-      "then": "text",
-      "by": "enum:e2e,test,human,judgment",
-      "source": "ref:Need",
-      "flow": "text?"
-     }
-    },
-    "Journal": {
-     "required": false,
-     "id": "J\\d+",
-     "append_only": true,
-     "fields": {
-      "date": "date",
-      "origin": "text",
-      "decision": "text",
-      "discarded": "text",
-      "reason": "text"
-     }
-    },
-    "Outside": {
-     "required": false,
-     "id": "O\\d+",
-     "fields": {
-      "text": "text"
-     }
-    }
-   }
-  },
-  "frame": {
-   "where": "wiki/<domain>/<id>.md (functional) or architecture/guidelines/<id>.md (technical)",
-   "frontmatter": {
-    "pilot.scope": "list:scope",
-    "replaces": "list:text?"
-   },
-   "sections": {
-    "Source": {
-     "required": true,
-     "id": "S\\d+",
-     "fields": {
-      "text": "text"
-     }
-    },
-    "Statements": {
-     "required": true,
-     "id": "E\\d+",
-     "fields": {
-      "says": "text",
-      "source": "ref:Source",
-      "by": "enum:rule,judgment"
-     }
-    },
-    "Examples": {
-     "required": false,
-     "id": "X\\d+",
-     "fields": {
-      "kind": "enum:pass,fail",
-      "of": "ref:Statements",
-      "case": "text"
-     }
-    }
-   }
-  },
-  "adr-local": {
-   "where": "architecture/adr/NNNN-<title>.md",
-   "frontmatter": {
-    "pilot.scope": "list:scope",
-    "pilot.status": "enum:proposed,provisional,accepted,superseded",
-    "replaces": "list:text?"
-   },
-   "sections": {
-    "Decisions": {
-     "required": true,
-     "id": "D\\d+",
-     "fields": {
-      "decision": "text",
-      "covers": "list:xref",
-      "reason": "text",
-      "applies": "list:xref?",
-      "waives": "list:xref?",
-      "waiver": "text?"
-     }
-    },
-    "Why": {
-     "required": false,
-     "id": "W\\d+",
-     "fields": {
-      "text": "text"
-     }
-    },
-    "Criteria": {
-     "required": false,
-     "id": "C\\d+",
-     "fields": {
-      "then": "text",
-      "by": "enum:test,e2e,human,judgment",
-      "source": "ref:Why"
-     }
-    }
-   }
-  },
   "design-entry": {
    "where": "the design system document",
    "frontmatter": {
-    "pilot.scope": "list:scope"
+    "applies_to": "list:text"
    },
    "sections": {
     "Tokens": {
@@ -203,194 +85,26 @@
    }
   },
   "persona": {
-   "where": "wiki/persona/<id>.md, type Persona",
+   "where": "wiki/persona/PERSONA-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:PERSONA-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:active,deprecated"
+   },
    "sections": {
-    "Usage": {
+    "Profile": {
      "required": true,
-     "id": "U\\d+",
+     "id": "role|constraints|frictions",
      "fields": {
       "text": "text"
      }
-    }
-   },
-   "frontmatter": {}
-  },
-  "user-flow": {
-   "where": "wiki/user-flow/<id>.md, type UserFlow",
-   "frontmatter": {
-    "pilot.scope": "list:scope",
-    "pilot.personas": "list:text",
-    "pilot.status": "enum:specified,implemented?"
-   },
-   "sections": {
-    "Steps": {
-     "required": true,
-     "id": "P\\d+",
-     "fields": {
-      "step": "text",
-      "result": "text",
-      "source": "xref|to-create"
-     }
     },
-    "Candidates": {
+    "Test angle": {
      "required": false,
-     "id": "K\\d+",
+     "id": "Q\\d+",
      "fields": {
-      "from": "ref:Steps",
-      "request": "text",
-      "state": "enum:candidate,launched,dropped"
-     }
-    },
-    "Journal": {
-     "required": false,
-     "id": "J\\d+",
-     "append_only": true,
-     "fields": {
-      "date": "date",
-      "origin": "text",
-      "decision": "text",
-      "discarded": "text",
-      "reason": "text"
-     }
-    }
-   }
-  },
-  "vocabulary": {
-   "where": "wiki/vocabulary.md (functional) and architecture/scopes.md (technical)",
-   "sections": {
-    "Terms": {
-     "required": true,
-     "id": "[a-z][a-z0-9-]*",
-     "fields": {
-      "meaning": "text"
-     }
-    }
-   }
-  },
-  "plan": {
-   "where": "the plan workflow's proposal, one JSON file",
-   "json": {
-    "type": "object",
-    "required": [
-     "tickets"
-    ],
-    "properties": {
-     "tickets": {
-      "type": "array",
-      "min": 1,
-      "items": {
-       "type": "object",
-       "required": [
-        "id",
-        "title",
-        "level",
-        "criteria",
-        "scope"
-       ],
-       "properties": {
-        "id": {
-         "type": "string",
-         "pattern": "T\\d+"
-        },
-        "title": {
-         "type": "string"
-        },
-        "level": {
-         "enum": [
-          "story",
-          "task"
-         ]
-        },
-        "type": {
-         "enum": [
-          "feature",
-          "tech"
-         ]
-        },
-        "criteria": {
-         "type": "array",
-         "items": {
-          "type": "string",
-          "pattern": "[a-z0-9-]+#C\\d+"
-         }
-        },
-        "decisions": {
-         "type": "array",
-         "items": {
-          "type": "string",
-          "pattern": "[a-z0-9-]+#D\\d+"
-         }
-        },
-        "depends": {
-         "type": "array",
-         "items": {
-          "type": "string",
-          "pattern": "T\\d+"
-         }
-        },
-        "scope": {
-         "type": "array",
-         "items": {
-          "type": "string"
-         }
-        },
-        "globs": {
-         "type": "array",
-         "items": {
-          "type": "string"
-         }
-        },
-        "reads": {
-         "type": "array",
-         "items": {
-          "type": "string"
-         }
-        },
-        "auto_merge": {
-         "type": "boolean"
-        }
-       }
-      }
-     }
-    }
-   }
-  },
-  "report-form": {
-   "where": "a report's form, one JSON file",
-   "json": {
-    "type": "object",
-    "required": [
-     "steps",
-     "expected",
-     "observed",
-     "seen"
-    ],
-    "properties": {
-     "steps": {
-      "type": "array",
-      "min": 1,
-      "items": {
-       "type": "string"
-      }
-     },
-     "expected": {
-      "type": "string"
-     },
-     "observed": {
-      "type": "string"
-     },
-     "seen": {
-      "type": "string"
-     },
-     "screenshot": {
-      "type": "string"
-     },
-     "felt": {
-      "enum": [
-       "blocking",
-       "major",
-       "minor"
-      ]
+      "text": "text"
      }
     }
    }
@@ -427,7 +141,7 @@
         },
         "source": {
          "type": "string",
-         "pattern": "[a-z0-9-]+#(C|P)\\d+"
+         "pattern": "[A-Z]+-\\d+#[A-Z]+\\d+"
         },
         "expected": {
          "type": "string"
@@ -531,6 +245,307 @@
         }
        }
       }
+     }
+    }
+   }
+  },
+  "vision": {
+   "where": "wiki/VISION.md",
+   "frontmatter": {
+    "id": "re:VISION",
+    "title": "text",
+    "description": "text"
+   },
+   "sections": {
+    "Intent": {
+     "required": true,
+     "id": "problem|value|non-goal",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Principles": {
+     "required": false,
+     "id": "G\\d+",
+     "fields": {
+      "text": "text"
+     }
+    }
+   }
+  },
+  "uf": {
+   "where": "wiki/uf/UF-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:UF-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:specified,in_build,verified,deprecated",
+    "personas": "list:re:PERSONA-\\d{3,}?"
+   },
+   "sections": {
+    "Frame": {
+     "required": true,
+     "id": "entry|success",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Steps": {
+     "required": true,
+     "id": "P\\d+",
+     "fields": {
+      "step": "text",
+      "result": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
+     }
+    }
+   }
+  },
+  "feat": {
+   "where": "wiki/feat/FEAT-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:FEAT-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:specified,in_build,verified,deprecated",
+    "userflow": "re:UF-\\d{3,}|null"
+   },
+   "sections": {
+    "Goal": {
+     "required": true,
+     "id": "G\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Out of scope": {
+     "required": false,
+     "id": "N\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Criteria": {
+     "required": true,
+     "id": "AC\\d+",
+     "fields": {
+      "when": "text",
+      "then": "text",
+      "by": "enum:e2e,test,human,judgment?"
+     }
+    },
+    "Rules": {
+     "required": false,
+     "id": "R\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
+     }
+    }
+   }
+  },
+  "rfc": {
+   "where": "architecture/rfc/RFC-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:RFC-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:specified,in_build,verified,deprecated",
+    "targets": "list:re:(FEAT|UF)-\\d{3,}?"
+   },
+   "sections": {
+    "Decision": {
+     "required": true,
+     "id": "D\\d+",
+     "fields": {
+      "text": "text",
+      "why": "text"
+     }
+    },
+    "Rejected": {
+     "required": false,
+     "id": "A\\d+",
+     "fields": {
+      "option": "text",
+      "why": "text"
+     }
+    },
+    "Components": {
+     "required": true,
+     "id": "C\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Contracts": {
+     "required": false,
+     "id": "K\\d+",
+     "fields": {
+      "input": "text",
+      "output": "text"
+     }
+    },
+    "States": {
+     "required": false,
+     "id": "S\\d+",
+     "fields": {
+      "state": "text",
+      "fields": "text"
+     }
+    },
+    "Edge cases": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "case": "text",
+      "then": "text"
+     }
+    }
+   }
+  },
+  "adr": {
+   "where": "architecture/adr/ADR-<nnn>-<topic>.md",
+   "frontmatter": {
+    "id": "re:ADR-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:accepted,superseded",
+    "applies_to": "list:text",
+    "replaces": "re:ADR-\\d{3,}|null"
+   },
+   "sections": {
+    "Context": {
+     "required": true,
+     "id": "C\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Decision": {
+     "required": true,
+     "id": "D\\d+",
+     "fields": {
+      "text": "text",
+      "why": "text"
+     }
+    },
+    "Rejected": {
+     "required": false,
+     "id": "A\\d+",
+     "fields": {
+      "option": "text",
+      "why": "text"
+     }
+    },
+    "Rules": {
+     "required": false,
+     "id": "R\\d+",
+     "fields": {
+      "text": "text",
+      "by": "enum:rule,judgment"
+     }
+    }
+   }
+  },
+  "ticket": {
+   "where": "architecture/tickets/TICKET-<nnn>-<keywords>.md (BUG-<nnn>-<keywords>.md for a correction)",
+   "frontmatter": {
+    "id": "re:(TICKET|BUG)-\\d{3,}",
+    "title": "text",
+    "description": "text",
+    "status": "enum:ready,in_progress,blocked,in_review,merged,failed",
+    "rfc": "re:RFC-\\d{3,}",
+    "depends_on": "list:re:(TICKET|BUG)-\\d{3,}?",
+    "allowed_files": "list:text",
+    "shared_locks": "list:text?"
+   },
+   "sections": {
+    "Action": {
+     "required": true,
+     "id": "T\\d+",
+     "fields": {
+      "text": "text"
+     }
+    },
+    "Covers": {
+     "required": true,
+     "id": "V\\d+",
+     "fields": {
+      "ref": "re:(RFC|FEAT)-\\d{3,}#[A-Z]+\\d+"
+     }
+    },
+    "Exit": {
+     "required": true,
+     "id": "X\\d+",
+     "fields": {
+      "text": "text"
+     }
+    }
+   }
+  },
+  "overview": {
+   "where": "architecture/OVERVIEW.md",
+   "frontmatter": {
+    "id": "re:OVERVIEW",
+    "title": "text",
+    "description": "text"
+   },
+   "sections": {
+    "Apps": {
+     "required": true,
+     "id": "[a-z0-9][a-z0-9-]*",
+     "fields": {
+      "purpose": "text",
+      "stack": "text",
+      "path": "text"
+     }
+    },
+    "Links": {
+     "required": false,
+     "id": "L\\d+",
+     "fields": {
+      "from": "text",
+      "to": "text",
+      "how": "text"
+     }
+    }
+   }
+  },
+  "runbook": {
+   "where": "architecture/runbooks/RUNBOOK-<nnn>-<keywords>.md",
+   "frontmatter": {
+    "id": "re:RUNBOOK-\\d{3,}",
+    "title": "text",
+    "description": "text"
+   },
+   "sections": {
+    "Steps": {
+     "required": true,
+     "id": "S\\d+",
+     "fields": {
+      "do": "text",
+      "expect": "text"
+     }
+    },
+    "Rollback": {
+     "required": false,
+     "id": "B\\d+",
+     "fields": {
+      "do": "text"
      }
     }
    }

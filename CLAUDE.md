@@ -8,24 +8,22 @@ This repo packages PILOT — a set of **workflows** where the human decides (thr
 for reuse across projects, as a **plain repo consuming projects clone and copy from**, not a Claude Code plugin. A plugin was tried first, but plugin installation turned out
 to be local to whichever machine/container runs it and never reached Claude Code on the web or the mobile app, so the distribution model is deliberately "clone this repo,
 copy its `.claude/skills/`/`.claude/agents/` into your project's own `.claude/`" — the same mechanism as any other project-local skill, identical on every surface. This repo is
-not itself an application, but it has a vision (`wiki/product/vision.md`, read first by the PM and designer personas).
+not itself an application, but it has a vision (`wiki/VISION.md`, read first by the PM and designer personas).
 
 The canonical spec of what every workflow shares is `assets/docs/pilot-process.md`: where objects live, statuses and flags, the run, claim and resume, isolation, events, modules.
-Read it before changing a skill, an agent, a label or `scripts/pilot.py`; those files must never drift from it. It is genericized on purpose (no reference to a consuming project).
+Read it before changing a skill, an agent, a status or `scripts/pilot.py`; those files must never drift from it. It is genericized on purpose (no reference to a consuming project).
 
 A workflow is data: `assets/workflows/<id>.json` (steps, kinds, personas, task docs, checks, judges, where a failure goes, a contract of statuses). Its skill runs it as
 `assets/docs/pilot-link-runner.md` says: `pilot.py` serves one step at a time, an agent call gets only its persona, its task doc, `pilot-link-agent-contract.md` and the typed documents
 of the step, and `pilot.py run advance` decides the next step from the data. The formats of the documents the checks validate are `assets/formats.json`.
 
 ## 2. STRUCTURE
-- `.pilot/`, `.github/`, `wiki/`, `architecture/` — this repo runs PILOT on itself (modules `dashboard`, `wiki`, `architecture`). `.pilot/` is
-  a verbatim copy of `scripts/pilot.py`, `scripts/pilot_checks.py`, `assets/`, PILOT-owned like in any project: never edited here, synced from the published `main` by `/pilot-update`, so they lag a change until it
-  is merged and synced. The sources stay `assets/`, `scripts/` and `.claude/`; `scripts/test_pilot.py` runs from an empty directory so the repo's own `.pilot/state.json` never changes what it sees.
-- `assets/workflows/*.json` — the twelve workflows, copied into a project as `.pilot/workflows/`. The express is an intake: it ends at a `ready` story that the `build` workflow then builds. The eight that share the document skeleton (start, audit, challenge, write, validate, check, judge, gate) declare `pattern: "document"` + `params` + their own `steps` (`after` anchors them) + `patch` (+ `drop`, the pattern's steps it leaves out), expanded from `assets/workflows/_patterns.json` (copied with them; not a workflow): `workflow show` serves the expanded form, `--raw` the source. `pilot.py workflow check` validates them.
+- `.github/` — the CI of this repo. No `.pilot/` here: the repo does not run PILOT on itself (a verbatim copy lagged every change until merged and synced), `scripts/pilot.py` is run from the source; `scripts/test_pilot.py` runs from an empty directory so no project state changes what it sees. `wiki/` and `architecture/` hold this repo's own notes, not PILOT entries.
+- `assets/workflows/*.json` — the seven workflows, copied into a project as `.pilot/workflows/`. The `need` workflow ends at a merged docs PR; `plan` turns specified features into RFCs and ticket files, `build` builds a ticket, `accept` verifies a target. The ones that share the document skeleton (start, audit, challenge, write, validate, check, judge, gate) declare `pattern: "document"` + `params` + their own `steps` (`after` anchors them) + `patch` (+ `drop`, the pattern's steps it leaves out), expanded from `assets/workflows/_patterns.json` (copied with them; not a workflow): `workflow show` serves the expanded form, `--raw` the source. `pilot.py workflow check` validates them.
 - `assets/formats.json` — the document formats the checks validate (copied as `.pilot/formats.json`).
-- `.claude/skills/<name>/SKILL.md` — one per slash command, copied verbatim into a project's `.claude/skills/`; all eighteen carry the `pilot-` prefix a project-local skill needs. One skill per workflow, named as the workflow's id: the six ticket workflows
-  `pilot-need`, `pilot-plan`, `pilot-build`, `pilot-accept`, `pilot-report`, `pilot-express`, and the six admin workflows `pilot-functional-frame` (what the product does in shared terms: vision, vocabulary, shared rules),
-  `pilot-technical-frame` (how the code is built: stack, structure, guidelines), `pilot-design-system`, `pilot-proto` (prototype), `pilot-persona`, `pilot-user-flow` — each also takes `--edit`/`--remove` where its entries can be changed or retired.
+- `.claude/skills/<name>/SKILL.md` — one per slash command, copied verbatim into a project's `.claude/skills/`; all thirteen carry the `pilot-` prefix a project-local skill needs. One skill per workflow, named as the workflow's id: the four run workflows
+  `pilot-need` (the one entry point of the wiki: it writes the vision, user flows, features and personas a request creates or changes), `pilot-plan`, `pilot-build`, `pilot-accept`, and the three admin workflows
+  `pilot-technical-frame` (how the code is built: the overview, the ADRs and their rules, the runbooks), `pilot-design-system`, `pilot-proto` (prototype) — each also takes `--edit`/`--remove` where its entries can be changed or retired.
   `pilot-wiki` and `pilot-architecture` only answer a question from their bundle (read-only, no flag) and point at the skill that changes it; `pilot-init`, `pilot-update`, `pilot-dashboard`, `pilot-help` maintain and
   explain the rest. `pilot-help` is read-only: it lists, explains, turns a goal into the exact command, or names the persona responsible.
 - `.claude/agents/<name>.md` — the seven personas (`pilot-pm`, `pilot-architect`, `pilot-techlead`, `pilot-dev`, `pilot-e2e`, `pilot-qa`, `pilot-designer`). Each carries only its identity; its duties are the task docs
@@ -38,18 +36,19 @@ of the step, and `pilot.py run advance` decides the next step from the data. The
   `CLAUDE.md.tmpl`/`README.md.tmpl` belongs inside a `PILOT:<name>` marker with a matching canonical snippet — never bare in the template.** `pilot-dashboard.html.tmpl` is the page `/pilot-dashboard` renders and publishes as one
   private Artifact per project; checked by `scripts/test_dashboard.js` (never automatic, to spare the CI quota: `node scripts/test_dashboard.js` by hand, or the manual `dashboard-test` workflow, `.github/workflows/dashboard-test.yml`, `workflow_dispatch` only). While developing the page, publish it to the demo artifact "Cockpit pilot (démo)" (fake data from `scripts/demo_snapshot.py`), never to a real project's dashboard.
 - `assets/templates/pilot-legacy-blocks.json` — every ARCHITECTURE/COMMANDS block text PILOT once shipped (from git history, whitespace-squashed), which `bootstrap` may replace; add the outgoing text of a snippet here when it changes.
-- `assets/github/` — the PR template (its `Ticket: #N` line is what `pilot.py pr merge` reads to mark the ticket `merged`), copied into a project.
+- `assets/github/` — the default PR template, copied into a project.
 - `scripts/pilot.py` + `scripts/pilot_checks.py` — PILOT's deterministic mechanics as a CLI, **the reference for them**, copied as `.pilot/pilot.py` and `.pilot/pilot_checks.py`. `pilot_checks.py` holds the code checks
-  of the workflows' `check` steps and the format validators. Commands: `workflow` (list, show, one step, check), `contract`, `pool`/`resolve`/`claim`/`set`, `run` (start, show, note, advance [`--override REASON`], answer, park, restore, resume, end, session: `assets/docs/pilot-process.md` §3-§4, and `run session` in `pilot-link-runner.md`), `check`,
-  `judge`, `ticket` (create with `--scope`/`--globs`, scope, close-forming, drop, merged), `derive`, `reconcile`, `pr` (open [`--run N`], ci, merge: it marks the PR's ticket `merged`), `labels` (sync, migrate), `config`, `doctor`, `module`, `snapshot`, `event`, `proto-pack`, `flow`, `wiki`, `arch`, `bootstrap` (from a clone: the file-level migration of a project on any older version, `/pilot-update` step 1; `scripts/pilot_bootstrap.py`, never copied; `docs/migration.md`). Every command prints
+  of the workflows' `check` steps and the format validators. Commands: `workflow` (list, show, one step, check), `contract`, `pool`/`resolve`, `run` (start [`--target`], list, show, note, advance [`--override REASON`], answer, park, restore, resume, end, session: `assets/docs/pilot-process.md` §3-§4, and `run session` in `pilot-link-runner.md`), `check`,
+  `judge`, `ticket` (bug, purge), `pr` (open [`--run R`], ci, merge [`--run R`]: a build PR stays within its ticket's `allowed_files`), `config`, `doctor`, `module`, `snapshot`, `proto-pack`, `wiki`, `arch`, `bootstrap` (from a clone: the file-level migration of a project on any older version, `/pilot-update` step 1; `scripts/pilot_bootstrap.py`, never copied; `docs/migration.md`). Every command prints
   one JSON object. Judgment never lives in it: which agent to call, what a document says. `pilot-process.md` keeps the contract; an exact condition is changed in the script and `scripts/test_pilot.py`
   (`python3 -m unittest scripts/test_pilot.py`) first, then the contract text if it no longer matches.
 - `scripts/lint_pilot.py` — maintainers' coherence linter, never copied into a project: doc references, orphan docs, the workflow data against the files it names (task docs, personas, a skill per workflow), persona duty lists derived from the
-  workflows, label vocabulary and `pilot.py` commands cited against `pilot.py`, quoted section titles, counts in words, `argument-hint` flags, template markers, size of the LLM-read files. Runs in CI with `test_lint_pilot.py` and `test_pilot.py`
+  workflows, `pilot.py` commands cited against `pilot.py`, quoted section titles, counts in words, `argument-hint` flags, template markers, size of the LLM-read files. Runs in CI with `test_lint_pilot.py` and `test_pilot.py`
   (`.github/workflows/lint-pilot.yml`); run it after any edit of the families §3's cross-reference check names.
+- `scripts/workflow_pages.py` — maintainers' generator, never copied: renders the workflow diagram pages (one per workflow, the `document` pattern, the overview) as HTML from the workflow data (`python3 scripts/workflow_pages.py --out DIR`), published by hand as Artifacts so they cannot drift.
 - `scripts/seeded_defects.py` — maintainers' measurement harness, never copied: seeded defects built as fixtures and run through the code checks; prints which check caught each, or `none: needs agent/judge`
   (`python3 scripts/seeded_defects.py`, tested in `test_pilot.py`). Protocol for the AI layers and the other process-quality notes: `docs/process-quality.md` (human-only, no agent reads it). `docs/judge-questions.md`: audit of the judge questions of every workflow (human-only, no agent reads it).
-- `.claude/settings.json` + `scripts/hooks/repo_hook.py` — maintainers' hooks, never copied: refuse an edit of a PILOT-owned copy, run `lint_pilot.py` after an edit of a file it covers, and refuse a PR creation while the diff
+- `.claude/settings.json` + `scripts/hooks/repo_hook.py` — maintainers' hooks, never copied: refuse an edit of a PILOT-owned copy (dormant here, which has no `.pilot/`; kept for a project that runs PILOT on itself and a maintainer who does), run `lint_pilot.py` after an edit of a file it covers, and refuse a PR creation while the diff
   touches what projects copy and no maintainer review of that exact diff returned `VERDICT: PASS` (`docs/maintainer-review.md`; why none ships to projects: `docs/hooks-findings.md`).
 
 Within a skill file, reference this repo's own assets via a fresh clone of `https://github.com/Jonas-Eve/pilot` into a scratch directory (`$PILOT_SRC`) — never a fixed path.
@@ -58,7 +57,7 @@ Within a skill file, reference this repo's own assets via a fresh clone of `http
 - **Deterministic first — code over prose:** whatever can be decided by code (a script, a check, a test, a linter, a hook) is, and the prose that explained it leaves the LLM-read files. A rule written in a `SKILL.md` or task doc that a
   command could compute or check is a candidate to move: into `scripts/pilot.py`/`pilot_checks.py` (and tests) for ticket and document mechanics, into `lint_pilot.py` for this repo's coherence, into this repo's hooks for a constraint
   on what the model does here. Prose keeps only judgment. A judge asks only what no code check can. The test of a new rule: could a check fail on it? Then write the check.
-- **Mechanism vs. wording:** the workflow data, the statuses and labels, the claim protocol and the formats are the actual product. A mechanism change affects every project that copied from this repo: don't change it casually.
+- **Mechanism vs. wording:** the workflow data, the statuses, the claim protocol and the formats are the actual product. A mechanism change affects every project that copied from this repo: don't change it casually.
 - **No duplication, token discipline:** every fact lives once. `.claude/skills/*/SKILL.md`, `.claude/agents/*.md` and every `assets/docs/pilot-*.md` load into an agent's context on every run they take part in — keep them essential-only:
   no meta-commentary, platform-quirk explanations, maintainer rationale or history. What only a human needs goes in a doc no skill or agent reads (this file, `docs/`). `workflow show --step` serves one step; never make an agent read a whole workflow.
 - **Three tiers — generic, link, or single-skill:** generic — needed by every workflow (where objects live, statuses, claim, isolation) — goes in `pilot-process.md` only. Link — needed by two or more but not all skills/agents — goes in its own
@@ -70,7 +69,7 @@ Within a skill file, reference this repo's own assets via a fresh clone of `http
   that is a trait of the persona and lives once in the identity file. When editing a persona or one of its task docs, skim the others for a principle that should apply everywhere.
 - **Cross-reference check:** `assets/docs/pilot-process.md`, every `pilot-link-*.md` and `pilot-task-*.md`, every `SKILL.md`, every agent file, `assets/workflows/*.json`, `assets/formats.json` and the PILOT mentions in this file and `README.md` are tightly
   cross-referenced. After editing any, run `python3 scripts/lint_pilot.py` and `grep` the exact term you changed across the family.
-- **Coherence check beyond the grep:** before calling a mechanism change done, walk the state combinations it touches (a ticket assigned but unlabeled, a run waiting while its issue is flagged, both flags at once) and confirm each is handled,
+- **Coherence check beyond the grep:** before calling a mechanism change done, walk the state combinations it touches (a ticket claimed but not `ready`, a run waiting while its claim is held elsewhere, a claim without its run, a run without its claim) and confirm each is handled,
   against the *whole* file the change lands in, not only the new content. Then re-run the three-tiers test on what the change turned into.
 - **Renaming or removing a skill, agent or doc:** `/pilot-update` diffs a project's copies against this repo and deletes what no longer exists upstream — keep `.claude/` and `assets/` accurate and it reconciles.
 - **PILOT never leaves unmarked content in a hybrid file:** a sentence only PILOT can keep accurate (a command name, a path under its control) lives inside a `<!-- PILOT:<name>:START -->`/`END` marker with a canonical snippet in `assets/templates/`.
@@ -83,7 +82,8 @@ Within a skill file, reference this repo's own assets via a fresh clone of `http
   dashboard template) bumps it once, in the PR itself: **patch** for a fix or wording that
   changes no mechanism, **minor** for a backward-compatible capability (a new skill, flag,
   command or dashboard feature), **major** for a mechanism change that makes a project act
-  (a renamed label or status, a changed claim protocol or state machine). A PR touching none
+  (a renamed status, a changed claim protocol or state machine). While a major is being rebuilt step by step on its work branch, `VERSION` is `X.0.0-beta.N`: it may be
+  broken, and each step raises N. A PR touching none
   of those (this file, tests alone, demo data) leaves it alone. `scripts/test_pilot.py`
   (`VersionBumpTests`) fails a branch that changed what projects copy without raising
   `VERSION` above `origin/main`'s — it checks that it went up, not that the level is right.

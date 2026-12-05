@@ -1,6 +1,6 @@
 ---
 name: pilot-dashboard
-description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — tickets by status, each role's queue, the workflow runs of the tickets with the time spent in each stage, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it, records dashboardUrl in .pilot/state.json and seeds the ticket snapshot; run again to republish at the same address with the data kept (/pilot-update runs it with --refresh); --refresh re-reads tickets, wiki and architecture and prunes obsolete events. Run only when asked: it publishes a page. Needs the Artifact tool."
+description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each user flow, feature, RFC and ticket sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and pushes the snapshots. --refresh updates the data without republishing an unchanged page."
 argument-hint: "[--refresh]"
 disable-model-invocation: true
 ---
@@ -45,15 +45,14 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
      republish), stop and say so — never create a second artifact for the project.
 
    Capabilities, always the full set and nothing else: `db` with rules
-   `snapshots` (read `view`, write `admin`), `meta` (read `view`, write `interact`), `design`, `wiki`, `architecture`, `protos`, `protoHtml`, `flowRuns` and `events` (read `view`, write
+   `snapshots` (read `view`, write `admin`), `meta` (read `view`, write `interact`), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (read `view`, write
    `interact`).
-4. **Snapshot** (after a first publish, and for `--refresh`). For `--refresh`, first `python3 .pilot/pilot.py reconcile` (marks `merged`
-   the tickets whose PR was merged by hand) and push the `events` it returns (`.pilot/pilot-link-dashboard.md`). `python3 .pilot/pilot.py
+4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
-   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries each ticket's stage history, the runs in progress (`runs`, so the prune of step 5 never hides one) and the project's
+   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets (id, title, status, RFC, dependencies), the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
    `modules`, which is what hides the tabs of a module that is off. When the `wiki` module is
    enabled, the same way with `python3 .pilot/pilot.py wiki snapshot --out <temp file>` on
-   `wiki/<owner>__<repo>` — the Wiki tab reads it; a project without the module skips this. Likewise with the
+   `wiki/<owner>__<repo>` — the Wiki tab and the detail page of an entry read it (every entry carries its sections, cut short); a project without the module skips this. Likewise with the
    `architecture` module: `python3 .pilot/pilot.py arch snapshot --out <temp file>` on
    `architecture/<owner>__<repo>`, which the Architecture tab reads.
 5. **Prune** (with step 4). `events` documents whose `at` is older than the snapshot's `at`
@@ -65,8 +64,8 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    dashboard's current version went live, not when its data was last refreshed — that is the snapshot's `at` —
    and PILOT's version of step 2; `get` first and pass `if_version` if it exists). Into `.pilot/state.json`, write only
    `dashboardUrl`, and only the first time, leaving every other field alone: a `--refresh` never leaves a change to commit.
-7. **Report.** The address; created, updated or unchanged; the snapshot's ticket count, with `history_failed` or `runs_failed` when not 0 (tickets whose stage history or run comment could not be read: run `--refresh` again), and the wiki's entry count when it was published. The
+7. **Report.** The address; created, updated or unchanged; the snapshot's ticket and run counts, and the wiki's and architecture's entry counts when published. The
    page is private until shared from the artifact's Share menu — people whose sessions should
-   push events or edit the design system need the Contributor level. The page only reads the project's own data: a ticket
-   changed by hand on GitHub shows up at the next `--refresh`, so say how often to run it
+   push events or edit the design system need the Contributor level. The page only reads the project's own data: a file
+   changed by hand shows up at the next `--refresh`, so say how often to run it
    (a scheduled task works).
