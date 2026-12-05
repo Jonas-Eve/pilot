@@ -711,83 +711,183 @@ def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
     return problems
 
 
+ARCH_KINDS = (("OVERVIEW", "overview", "architecture/OVERVIEW.md"), ("RFC", "rfc", "architecture/rfc"), ("ADR", "adr", "architecture/adr"),
+              ("TICKET", "ticket", "architecture/tickets"), ("RUNBOOK", "runbook", "architecture/runbooks"))
+
+
+def arch_kind(rel):
+    """(type prefix, format id) of an architecture entry from its file name, or None. A `BUG-` file is a ticket."""
+    name = os.path.basename(rel)
+    if name == "OVERVIEW.md":
+        return "OVERVIEW", "overview"
+    m = re.match(r"^(RFC|ADR|TICKET|BUG|RUNBOOK)-\d+(?:-[a-z0-9-]+)?\.md$", name)
+    if not m:
+        return None
+    return ("TICKET", "ticket") if m.group(1) == "BUG" else (m.group(1), m.group(1).lower())
+
+
+def arch_docs(root, only=None, skip=()):
+    """{id: (path, parsed doc)} of the architecture entries under `root` (of type `only` when given), `skip` paths left out."""
+    found = {}
+    for prefix, _fmt, where in ARCH_KINDS:
+        if only and prefix != only:
+            continue
+        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
+        for path in paths:
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if os.path.exists(path) and rel not in skip and arch_kind(rel):
+                doc = read_doc(path)
+                found.setdefault(front_value(doc["front"], "id") or rel, (rel, doc))
+    return found
+
+
+def wiki_docs(root):
+    """{id: (path, parsed doc)} of the wiki entries under `root`."""
+    found = {}
+    for prefix, _fmt, where in WIKI_KINDS:
+        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
+        for path in paths:
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if os.path.exists(path) and wiki_kind(rel):
+                doc = read_doc(path)
+                found.setdefault(front_value(doc["front"], "id") or rel, (rel, doc))
+    return found
+
+
+def front_list(doc, key):
+    """The ids in a frontmatter list (`[A-1, B-2]`) or a single one."""
+    return re.findall(r"[A-Z]+-\d+", front_value(doc["front"], key) or "")
+
+
+def feature_ids(wiki, targets):
+    """The feature ids the targets (feature or user-flow ids) stand for: a user flow expands to the features that point to it."""
+    out = []
+    for t in targets:
+        if t.startswith("UF-"):
+            out += sorted(i for i, (_p, d) in wiki.items() if i.startswith("FEAT-") and front_value(d["front"], "userflow") == t)
+        else:
+            out.append(t)
+    return out
+
+
+def glob_prefix(pattern):
+    return re.split(r"[*?\[]", pattern, 1)[0].rstrip("/")
+
+
+def globs_overlap(a, b):
+    """Whether two path globs may name the same file: one's literal directory prefix contains the other's (conservative)."""
+    pa, pb = glob_prefix(a), glob_prefix(b)
+    return pa.startswith(pb) or pb.startswith(pa)
+
+
+def arch_validate(ctx, rels, kinds, problems, docs):
+    """Validate each path against its format, the id in the file name and the status; fill `docs` {id: (path, doc)}."""
+    for rel in rels:
+        kind = arch_kind(rel)
+        if not kind or kind[0] not in kinds:
+            problems.append(problem("not-an-expected-entry", entry=rel, expected=sorted(kinds)))
+            continue
+        try:
+            doc = read_doc(os.path.join(ctx.root, rel))
+        except OSError:
+            problems.append(problem("entry-not-found", entry=rel))
+            continue
+        problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], doc, ctx)]
+        ident = front_value(doc["front"], "id") or ""
+        name = os.path.basename(rel)
+        if kind[0] != "OVERVIEW" and not (name.startswith(f"{ident}-") or name == f"{ident}.md"):
+            problems.append(problem("id-not-in-file-name", entry=rel, id=ident))
+        if ident in docs:
+            problems.append(problem("duplicate-entry-id", entry=rel, id=ident))
+        docs[ident] = (rel, doc)
+
+
+@check("plan.eligibility")
+def plan_eligibility(ctx):
+    """[--arg targets=<FEAT/UF ids; none = a technical need>] [--arg claimed=<ids another plan run holds>]"""
+    wiki, problems = wiki_docs(ctx.root), []
+    targets = csv(ctx, "targets")
+    for t in targets:
+        if t not in wiki:
+            problems.append(problem("target-not-found", id=t))
+        elif t.startswith("UF-") and not feature_ids(wiki, [t]):
+            problems.append(problem("flow-has-no-feature", id=t))
+    feats = feature_ids(wiki, [t for t in targets if t in wiki])
+    problems += [problem("feature-not-specified", id=f, status=front_value(wiki[f][1]["front"], "status")) for f in feats
+                 if f in wiki and front_value(wiki[f][1]["front"], "status") != "specified"]
+    problems += [problem("already-claimed", id=c) for c in csv(ctx, "claimed") if c in set(feats) | set(targets)]
+    for rid, (rel, doc) in arch_docs(ctx.root, "RFC").items():
+        if front_value(doc["front"], "status") == "in_build" and set(front_list(doc, "targets")) & (set(feats) | set(targets)):
+            problems.append(problem("rfc-in-build", rfc=rid))
+    return problems
+
+
 @check("plan.check")
 def plan_check(ctx):
-    """--arg plan=<json or path to a JSON file> --arg entries=<paths> [--arg adrs=<paths>] --arg orientation=<text|none> [--arg sizes=<json or path to a JSON file> --arg threshold=N]"""
-    if ctx.no_vocabulary():
-        return ctx.no_vocabulary()
-    plan = jsonarg(ctx, "plan")
-    problems = validate_json(plan, formats()["formats"]["plan"]["json"])
-    if problems:
-        return problems
-    tickets = plan["tickets"]
-    ids = [t["id"] for t in tickets]
-    problems += [problem("duplicate-ticket-id", id=i) for i in sorted({i for i in ids if ids.count(i) > 1})]
-    problems += [problem("plan-scope-empty", ticket=t["id"]) for t in tickets if not t.get("scope")]  # no `Scope:` stored, the guideline checks would be silently off
-    crit = criteria_of(ctx, csv(ctx, "entries"))
-    crit.update(criteria_of(ctx, csv(ctx, "adrs")))  # a technical need has no entry: its criteria live in its ADR
-    placed = {}
-    for t in tickets:
-        for c in t["criteria"]:
-            placed.setdefault(c, []).append(t["id"])
-    problems += [problem("criterion-in-no-ticket", id=c) for c in sorted(set(crit) - set(placed))]
-    problems += [problem("criterion-in-several-tickets", id=c, tickets=v) for c, v in sorted(placed.items()) if len(v) > 1]
-    problems += [problem("unknown-criterion", id=c) for c in sorted(set(placed) - set(crit))]
-    decisions, cited, fresh = {}, {}, set()
-    for rel in csv(ctx, "adrs"):
-        adr = read_doc(os.path.join(ctx.root, rel))
-        aid = os.path.splitext(os.path.basename(rel))[0]
-        is_fresh = (front_value(adr["front"], "pilot.status") or "").strip() in ("proposed", "provisional")
-        problems += validate_markdown("adr-local", adr, ctx)
-        for d in adr["sections"].get("Decisions", []):
-            decisions[f"{aid}#{d['id']}"] = [x.strip() for x in d["fields"].get("covers", "").split(",")]
-            cited[f"{aid}#{d['id']}"] = [x.strip() for k in ("applies", "waives") for x in d["fields"].get(k, "").split(",") if x.strip()]
-            if is_fresh:
-                fresh.add(f"{aid}#{d['id']}")
-            if d["fields"].get("waives") and not d["fields"].get("waiver", "").strip():
-                problems.append(problem("waiver-without-reason", id=f"{aid}#{d['id']}"))
-    problems += [problem("unknown-decision", ticket=t["id"], id=d) for t in tickets for d in t.get("decisions", []) if d not in decisions]
-    problems += guideline_problems(ctx, tickets, cited, fresh)
-    covered = {c for covers in decisions.values() for c in covers}
-    own = set(criteria_of(ctx, csv(ctx, "adrs")))  # an ADR's own criteria are covered by it
-    problems += [problem("criterion-without-decision", id=c) for c in sorted(set(crit) - covered - own)]
-    deps = {t["id"]: t.get("depends", []) for t in tickets}
-    problems += [problem("unknown-dependency", ticket=t, depends=d) for t, ds in deps.items() for d in ds if d not in deps]
-    if has_cycle(deps):
-        problems.append(problem("dependency-cycle"))
-    problems += [problem("auto-merge-needs-automated-criteria", ticket=t["id"]) for t in tickets
-                 if t.get("auto_merge") and not (t["criteria"] and all(crit.get(c, {}).get("by") in ("test", "e2e") for c in t["criteria"]))]
-    tasks = [t for t in tickets if t["level"] == "task"]
-    for t in tasks:
-        if not any(crit.get(c, {}).get("by") not in (None, "judgment") for c in t["criteria"]):
-            problems.append(problem("task-without-verifiable-criterion", ticket=t["id"]))
-    for i, a in enumerate(tasks):
-        for b in tasks[i + 1:]:
-            if overlaps(a["scope"], b["scope"]) and b["id"] not in deps[a["id"]] and a["id"] not in deps[b["id"]]:
-                problems.append(problem("overlap-without-dependency", tickets=[a["id"], b["id"]]))
-    sizes, threshold = jsonarg(ctx, "sizes", {}), int(ctx.args.get("threshold", 0) or 0)
-    if threshold:
-        problems += [problem("task-too-large", ticket=t["id"], size=sizes.get(t["id"])) for t in tasks if sizes.get(t["id"], 0) > threshold]
-        if tasks and not any(sizes.get(t["id"], 0) > threshold for t in tickets if t["level"] == "story") and sum(sizes.values()) <= threshold:
-            problems.append(problem("split-not-needed", size=sum(sizes.values())))
+    """--arg rfcs=<paths> [--arg adrs=<paths>] [--arg overview=<path>] --arg orientation=<text|none>"""
+    problems, docs = [], {}
+    rfcs, adrs = {}, {}
+    arch_validate(ctx, csv(ctx, "rfcs"), ("RFC",), problems, rfcs)
+    arch_validate(ctx, csv(ctx, "adrs"), ("ADR",), problems, adrs)
+    arch_validate(ctx, csv(ctx, "overview"), ("OVERVIEW",), problems, docs)
+    wiki, known_adrs = wiki_docs(ctx.root), arch_docs(ctx.root, "ADR")
+    for rid, (rel, doc) in rfcs.items():
+        if front_value(doc["front"], "status") != "specified":
+            problems.append(problem("status-not-specified", entry=rel))
+        problems += [problem("ticket-field-in-rfc", entry=rel, field=f) for f in ("allowed_files", "shared_locks", "depends_on") if f in doc["front"]]
+        for t in front_list(doc, "targets"):
+            if t not in wiki:
+                problems.append(problem("target-not-found", entry=rel, id=t))
+            elif any(front_value(wiki[f][1]["front"], "status") != "specified" for f in feature_ids(wiki, [t])):
+                problems.append(problem("target-not-specified", entry=rel, id=t))
+    for aid, (rel, doc) in adrs.items():
+        if front_value(doc["front"], "status") != "accepted":
+            problems.append(problem("status-not-accepted", entry=rel))
+        old = front_value(doc["front"], "replaces")
+        if old not in (None, "", "null") and not ((old in known_adrs and front_value(known_adrs[old][1]["front"], "status") == "accepted") or old in adrs):
+            problems.append(problem("replaces-unknown", entry=rel, id=old))
     if str(ctx.args.get("orientation", "")).strip() == "":
         problems.append(problem("orientation-missing"))
     return problems
 
 
-@check("plan.eligibility", gh=True)
-def plan_eligibility(ctx):
-    """--arg ticket=N --arg entries=<paths>: the ticket is to-plan, its entries are proposed and valid, none is being planned"""
-    raw, problems = ctx.ticket(ctx.need("ticket")), []
-    labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
-    if raw is None or not labels & {"status:to-plan", "status:planning"}:  # the skill claims first: the check meets the ticket already `planning`
-        problems.append(problem("not-to-plan"))
-    for rel in csv(ctx, "entries"):
-        doc = read_doc(os.path.join(ctx.root, rel))
-        if front_value(doc["front"], "pilot.status") != "proposed":
-            problems.append(problem("entry-not-ready", entry=rel))
-        problems += [dict(p, entry=rel) for p in validate_markdown("need-entry", doc, ctx)]
-    problems += [problem("already-being-planned", ticket=n) for n in open_tickets_on(ctx, csv(ctx, "entries"), ctx.args.get("ticket"))]
+@check("plan.check-2")
+def plan_check_2(ctx):
+    """--arg tickets=<paths> --arg rfcs=<paths of the plan's RFCs>"""
+    problems, tickets, rfcs = [], {}, {}
+    arch_validate(ctx, csv(ctx, "tickets"), ("TICKET",), problems, tickets)
+    arch_validate(ctx, csv(ctx, "rfcs"), ("RFC",), [], rfcs)
+    wiki, existing = wiki_docs(ctx.root), arch_docs(ctx.root, "TICKET", skip=set(csv(ctx, "tickets")))
+    elements = {}
+    for rid, (_rel, doc) in rfcs.items():
+        for sec in ("Components", "Contracts", "States"):
+            elements.update({f"{rid}#{x['id']}": rid for x in doc["sections"].get(sec, [])})
+        for f in feature_ids(wiki, front_list(doc, "targets")):
+            if f in wiki:
+                elements.update({f"{f}#{x['id']}": rid for x in wiki[f][1]["sections"].get("Criteria", [])})
+    cited, deps, files, locks = set(), {}, {}, {}
+    for tid, (rel, doc) in tickets.items():
+        if front_value(doc["front"], "status") != "ready":
+            problems.append(problem("status-not-ready", entry=rel))
+        if front_value(doc["front"], "rfc") not in rfcs and front_value(doc["front"], "rfc") not in arch_docs(ctx.root, "RFC"):
+            problems.append(problem("rfc-not-found", entry=rel, id=front_value(doc["front"], "rfc")))
+        for v in doc["sections"].get("Covers", []):
+            ref = v["fields"].get("ref", "")
+            cited.add(ref)
+            if ref not in elements:
+                problems.append(problem("unknown-ref", entry=rel, ref=ref))
+        deps[tid] = front_list(doc, "depends_on")
+        files[tid] = [x.strip() for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]
+        locks[tid] = {x.strip() for x in (front_value(doc["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
+        problems += [problem("unknown-dependency", ticket=tid, depends=d) for d in deps[tid] if d not in tickets and d not in existing]
+    problems += [problem("uncovered", ref=e, rfc=r) for e, r in sorted(elements.items()) if e not in cited]
+    if has_cycle({t: [d for d in ds if d in tickets] for t, ds in deps.items()}):
+        problems.append(problem("dependency-cycle"))
+    ids = sorted(tickets)
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            if any(globs_overlap(x, y) for x in files[a] for y in files[b]) and b not in deps[a] and a not in deps[b] and not locks[a] & locks[b]:
+                problems.append(problem("overlap-without-dependency", tickets=[a, b]))
     return problems
 
 
