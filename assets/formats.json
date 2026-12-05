@@ -89,6 +89,7 @@
    "frontmatter": {
     "id": "re:PERSONA-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:active,deprecated"
    },
    "sections": {
@@ -340,7 +341,8 @@
    "where": "wiki/VISION.md",
    "frontmatter": {
     "id": "re:VISION",
-    "title": "text"
+    "title": "text",
+    "description": "text"
    },
    "sections": {
     "Intent": {
@@ -364,6 +366,7 @@
    "frontmatter": {
     "id": "re:UF-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:specified,in_build,verified,deprecated",
     "personas": "list:re:PERSONA-\\d{3,}?"
    },
@@ -398,6 +401,7 @@
    "frontmatter": {
     "id": "re:FEAT-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:specified,in_build,verified,deprecated",
     "userflow": "re:UF-\\d{3,}|null"
    },
@@ -447,6 +451,7 @@
    "frontmatter": {
     "id": "re:RFC-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:specified,in_build,verified,deprecated",
     "targets": "list:re:(FEAT|UF)-\\d{3,}?"
    },
@@ -505,6 +510,7 @@
    "frontmatter": {
     "id": "re:ADR-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:accepted,superseded",
     "applies_to": "list:text",
     "replaces": "re:ADR-\\d{3,}|null"
@@ -548,6 +554,7 @@
    "frontmatter": {
     "id": "re:(TICKET|BUG)-\\d{3,}",
     "title": "text",
+    "description": "text",
     "status": "enum:ready,in_progress,blocked,in_review,merged,failed",
     "rfc": "re:RFC-\\d{3,}",
     "depends_on": "list:re:(TICKET|BUG)-\\d{3,}?",
@@ -582,7 +589,8 @@
    "where": "architecture/OVERVIEW.md",
    "frontmatter": {
     "id": "re:OVERVIEW",
-    "title": "text"
+    "title": "text",
+    "description": "text"
    },
    "sections": {
     "Apps": {
@@ -609,7 +617,8 @@
    "where": "architecture/runbooks/RUNBOOK-<nnn>-<keywords>.md",
    "frontmatter": {
     "id": "re:RUNBOOK-\\d{3,}",
-    "title": "text"
+    "title": "text",
+    "description": "text"
    },
    "sections": {
     "Steps": {

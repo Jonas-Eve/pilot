@@ -6,6 +6,8 @@ Read by every agent a workflow step gives a knowledge bundle to, and by `pilot-w
 `python3 .pilot/pilot.py arch …` (`<b>` below). Their format and rules are `.pilot/pilot-link-wiki.md` and
 `.pilot/pilot-link-architecture.md`.
 
+**An entry says what it holds in its frontmatter:** `description`, one sentence (what it states or decides, not its title again), which `index` and `search` return, so a reader chooses from them without opening the file.
+
 **Both bundles are small and flat** (one folder per type, ids in the file names): read them with `<b> index [--type …]`, `<b> search "<words>"` and `<b> show <id>` (`.pilot/pilot-link-wiki.md`, `.pilot/pilot-link-architecture.md`). Never list the folders or open files to carry whole entries into a prompt: go from the index to the few entries that bear on the task. `show` also lists what the entry links to and what links to it: follow them instead of searching again. Runbooks are read on demand.
 
 **What you read.** Where the bundle is silent, say it is not covered; do not fill the gap from the code. A

@@ -1651,7 +1651,7 @@ class Flat:
                 doc = pilot_checks.parse_document(text)
                 fv = lambda key: pilot_checks.front_value(doc["front"], key)
                 links = {k: [x for x in re.findall(r"[A-Z]+-\d+", fv(k) or "")] for k in self.LINKS.get(kind[0] if kind else "", ())}
-                entries.append({"id": fv("id") or "", "type": kind[0] if kind else "", "path": rel, "abs": path, "title": fv("title") or "",
+                entries.append({"id": fv("id") or "", "type": kind[0] if kind else "", "path": rel, "abs": path, "title": fv("title") or "", "description": fv("description") or "",
                                 "status": fv("status") or "", "links": links, "text": text, "doc": doc, "fmt": kind[1] if kind else None})
         return entries
 
@@ -1665,10 +1665,10 @@ class Flat:
 
     @staticmethod
     def _view(e):
-        return {k: e[k] for k in ("id", "type", "title", "status", "path")} | {k: v for k, v in e["links"].items() if v}
+        return {k: e[k] for k in ("id", "type", "title", "description", "status", "path")} | {k: v for k, v in e["links"].items() if v}
 
     def index(self, type=None):
-        """Every entry in one line: id, type, title, status and its links."""
+        """Every entry in one line: id, type, title, description, status and its links."""
         rows = [self._view(e) for e in self.parse() if not type or e["type"] == type.upper()]
         return {"ok": True, "total": len(rows), "entries": rows}
 
@@ -1699,7 +1699,7 @@ class Flat:
         scored = []
         for e in self.parse():
             low = e["text"].lower()
-            score = sum(low.count(t) + 3 * e["title"].lower().count(t) for t in terms)
+            score = sum(low.count(t) + 3 * e["title"].lower().count(t) + 2 * e["description"].lower().count(t) for t in terms)
             if score:
                 scored.append((score, e))
         scored.sort(key=lambda x: (-x[0], x[1]["id"]))
@@ -1817,7 +1817,8 @@ class Architecture(Flat):
         ident = self.next_id("BUG")["next"]
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", comment.lower()).encode("ascii", "ignore").decode()).strip("-")[:40] or "fix"
         rel = f"tickets/{ident}-{slug}.md"
-        text = (f"---\nid: {ident}\ntitle: \"Fix {criterion}\"\nstatus: ready\nrfc: {rfc}\ndepends_on: []\nallowed_files: [{', '.join(files)}]\n---\n"
+        brief = " ".join(comment.split())[:160].replace('"', "'")
+        text = (f"---\nid: {ident}\ntitle: \"Fix {criterion}\"\ndescription: \"{brief}\"\nstatus: ready\nrfc: {rfc}\ndepends_on: []\nallowed_files: [{', '.join(files)}]\n---\n"
                 f"## Action\n- T1 | text: {comment.strip()}\n\n## Covers\n- V1 | ref: {criterion}\n\n## Exit\n- X1 | text: {criterion} holds on the deployed main\n")
         path = os.path.join(self.root, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)

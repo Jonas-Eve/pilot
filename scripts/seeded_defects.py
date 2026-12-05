@@ -14,10 +14,10 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pilot_checks  # noqa: E402
 
-FEAT = ("---\nid: FEAT-001\ntitle: \"Filter\"\nstatus: specified\nuserflow: null\n---\n\n## Goal\n- G1 | text: Filter the places by access\n\n"
+FEAT = ("---\nid: FEAT-001\ntitle: \"Filter\"\ndescription: \"d\"\nstatus: specified\nuserflow: null\n---\n\n## Goal\n- G1 | text: Filter the places by access\n\n"
         "## Criteria\n- AC1 | when: I tick the filter | then: I see only step-free places | by: test\n{extra}")
-RFC = "---\nid: RFC-001\ntitle: \"Filter\"\nstatus: specified\ntargets: [FEAT-001]\n---\n\n## Decision\n- D1 | text: filter on the API | why: less data\n\n## Components\n- C1 | text: web/filter\n"
-TICKET = ("---\nid: TICKET-001\ntitle: \"Web\"\nstatus: ready\nrfc: RFC-001\ndepends_on: []\nallowed_files: [web/*, t.js]\nshared_locks: []\n---\n\n"
+RFC = "---\nid: RFC-001\ntitle: \"Filter\"\ndescription: \"d\"\nstatus: specified\ntargets: [FEAT-001]\n---\n\n## Decision\n- D1 | text: filter on the API | why: less data\n\n## Components\n- C1 | text: web/filter\n"
+TICKET = ("---\nid: TICKET-001\ntitle: \"Web\"\ndescription: \"d\"\nstatus: ready\nrfc: RFC-001\ndepends_on: []\nallowed_files: [web/*, t.js]\nshared_locks: []\n---\n\n"
           "## Action\n- T1 | text: add the filter\n\n## Covers\n- V1 | ref: FEAT-001#AC1\n\n## Exit\n- X1 | text: places are filtered\n")
 GOOD = {"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "diff_paths": ["web/a.js"], "test_refs": {"FEAT-001#AC1": ["t.js"]}}
 

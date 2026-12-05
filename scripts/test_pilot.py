@@ -39,6 +39,7 @@ def tearDownModule():
 FEAT = """---
 id: FEAT-001
 title: "Filter"
+description: "d"
 status: {status}
 userflow: UF-001
 ---
@@ -52,6 +53,7 @@ userflow: UF-001
 UF = """---
 id: UF-001
 title: "Search"
+description: "d"
 status: {status}
 personas: [PERSONA-001]
 ---
@@ -66,6 +68,7 @@ personas: [PERSONA-001]
 RFC = """---
 id: RFC-001
 title: "Filter"
+description: "d"
 status: {status}
 targets: [FEAT-001]
 ---
@@ -79,6 +82,7 @@ targets: [FEAT-001]
 TICKET = """---
 id: {id}
 title: "{id}"
+description: "d"
 status: {status}
 rfc: RFC-001
 depends_on: [{deps}]
@@ -117,10 +121,10 @@ class Project:
         self.root = os.path.join(self.tmp.name, "work")
         self.origin = os.path.join(self.tmp.name, "origin.git")
         os.makedirs(self.root)
-        write(os.path.join(self.root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\n---\n\n## Intent\n- problem | text: a problem\n- value | text: a value\n- non-goal | text: not this\n")
+        write(os.path.join(self.root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: a problem\n- value | text: a value\n- non-goal | text: not this\n")
         write(os.path.join(self.root, "wiki/feat/FEAT-001-filter.md"), FEAT.format(status=feat))
         write(os.path.join(self.root, "wiki/uf/UF-001-search.md"), UF.format(status=feat))
-        write(os.path.join(self.root, "wiki/persona/PERSONA-001-p.md"), "---\nid: PERSONA-001\ntitle: \"P\"\nstatus: active\n---\n\n## Profile\n- role | text: someone\n")
+        write(os.path.join(self.root, "wiki/persona/PERSONA-001-p.md"), "---\nid: PERSONA-001\ntitle: \"P\"\ndescription: \"d\"\nstatus: active\n---\n\n## Profile\n- role | text: someone\n")
         write(os.path.join(self.root, "architecture/rfc/RFC-001-filter.md"), RFC.format(status=feat))
         for ident, status, deps, files in tickets:
             write(os.path.join(self.root, f"architecture/tickets/{ident}-x.md"), TICKET.format(id=ident, status=status, deps=deps, files=files))
@@ -791,7 +795,7 @@ class ChecksTests(unittest.TestCase):
         self.assertIn("tests-failing", self.codes("build.check", ticket="TICKET-001", results=results, base="HEAD"))
 
     def test_the_wiki_and_architecture_formats_validate_their_entries(self):
-        write("wiki/feat/FEAT-002-bad.md", "---\nid: FEAT-002\ntitle: \"B\"\nstatus: bogus\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: x\n")
+        write("wiki/feat/FEAT-002-bad.md", "---\nid: FEAT-002\ntitle: \"B\"\ndescription: \"d\"\nstatus: bogus\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: x\n")
         codes = [p["code"] for p in pilot.Wiki().lint()["problems"]]
         self.assertTrue(codes, codes)
 
@@ -1007,7 +1011,7 @@ class BootstrapTests(unittest.TestCase):
         write(os.path.join(root, "wiki/search/untyped.md"), "---\ntitle: Sort results\n---\n\n## Need\n- S1 | text: Results are sorted.\n\n## Criteria\n- C1 | when: I sort | then: the order changes | by: e2e | source: S1\n")
         write(os.path.join(root, "wiki/search/zz-naming.md"), "---\ntype: Frame\ntitle: Naming rules\npilot:\n  status: specified\n---\n\n## Source\n- S1 | text: One word per concept.\n\n## Statements\n- E1 | says: a place is always called a stop | source: S1 | by: rule\n- E2 | says: labels stay short | source: S1 | by: judgment\n")
         write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
-        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
+        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
         write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
         write(os.path.join(root, "architecture/guidelines/g.md"), "---\ntitle: Layering\npilot:\n  scope: [api, web]\n---\n\n## Source\n- S1 | text: the team agreed\n\n## Statements\n- E1 | says: no db call in a view | by: rule\n- E2 | says: name things well\n")
         write(os.path.join(root, "architecture/adr/0002-cache.md"), "---\ntitle: Cache\npilot:\n  status: accepted\n  scope: [api]\n---\n\n## Decisions\n- D1 | decision: cache in memory | covers: api#C1 | reason: speed\n")
@@ -1133,6 +1137,16 @@ class BootstrapTests(unittest.TestCase):
         free = next(pathlib.Path(root, "architecture/adr").glob("ADR-*-free.md")).read_text()  # no Decision heading: each section's paragraphs are decisions
         self.assertIn("- D1 | text: Use slugs. | why: Naming", free)
         self.assertIn("- D2 | text: Leave a tombstone. | why: Deletion", free)
+
+    def test_every_converted_entry_says_what_it_holds_in_its_frontmatter(self):
+        root = self.project()
+        out = self.boot(root)
+        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
+        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
+        self.assertIn("description: \"d\"", feat)  # the version 12 description is kept
+        self.assertIn("description: \"only step-free places remain\"", pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text())  # else the goal
+        index = {e["id"]: e["description"] for e in json.loads(json.dumps(pilot.Wiki(os.path.join(root, "wiki")).index()))["entries"]}
+        self.assertTrue(all(index.values()), index)
 
     def test_the_state_and_the_gitignore_follow_the_new_version(self):
         root = self.project()

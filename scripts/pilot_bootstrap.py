@@ -276,6 +276,21 @@ def description_of(doc):
     return _scalar(doc, "description")
 
 
+def _with_desc(front, description):
+    """`front` with a `description` line after its `title` line."""
+    return re.sub(r"(?m)^(title: .*)$", lambda m: m.group(1) + f'\ndescription: "{description}"', front, count=1)
+
+
+def _desc(doc, *fallbacks):
+    """The one-line `description` of a converted entry: the version 12 one, else the first fallback that has text (cut at a sentence or 160 characters)."""
+    for text in (description_of(doc), *fallbacks):
+        text = " ".join(str(text or "").replace('"', "'").split())
+        if text:
+            cut = re.match(r"(.{1,160}?[.!?])(?:\s|$)", text)
+            return cut.group(1) if cut else text[:160].rsplit(" ", 1)[0] if len(text) > 160 else text
+    return ""
+
+
 def _table_line(line):
     """A markdown table row as `a / b / c`, its separator row as nothing; any other line unchanged."""
     if not line.startswith("|"):
@@ -363,7 +378,7 @@ def convert_wiki(project):
         if rel == vision:  # the version 12 vision: its description is the `value`; the problem and the non-goals are for `/pilot-need` to write
             text = _scalar(doc, "description") or next((x.strip() for x in _paragraphs(doc)), "") or _scalar(doc, "title")
             plan.append({"action": "convert", "from": f"wiki/{rel}", "to": "wiki/VISION.md", "id": "VISION", "archive": f"wiki/{LEGACY}/{rel}",
-                         "text": f"---\nid: VISION\ntitle: \"Vision\"\n---\n\n## Intent\n{_row('value', text=text)}\n"})
+                         "text": f"---\nid: VISION\ntitle: \"Vision\"\ndescription: \"{_desc(doc, text)}\"\n---\n\n## Intent\n{_row('value', text=text)}\n"})
             continue
         if not ident:
             plan.append({"action": "move", "from": f"wiki/{rel}", "to": f"wiki/{LEGACY}/{rel}"})
@@ -376,7 +391,7 @@ def convert_wiki(project):
             roles = ["role", "constraints", "frictions"]
             rows = [_row(roles[i], text=t) for i, t in enumerate(texts[:2])] + ([_row("frictions", text="; ".join(x.rstrip(".") for x in texts[2:]))] if texts[2:] else [])
             body = "## Profile\n" + "\n".join(rows) + "\n"
-            front = f"id: {ident}\ntitle: \"{title}\"\nstatus: active"
+            front, fb = f"id: {ident}\ntitle: \"{title}\"\nstatus: active", texts[0]
         elif ident.startswith("UF-"):
             steps = [(r["fields"].get("step"), r["fields"].get("result")) for r in sec.get("Steps", [])]
             stems = [x.strip() for x in re.split(r",", (pilot_checks.front_value(doc["front"], "pilot.personas") or "").strip("[]")) if x.strip()]
@@ -387,6 +402,7 @@ def convert_wiki(project):
             frame = [_row("entry", text=entry or (steps[0][0] if steps else title)), _row("success", text=goal or (steps[-1][1] if steps else title))]
             steps = steps or [(title, description_of(doc) or title)]
             body = "## Frame\n" + "\n".join(frame) + "\n\n## Steps\n" + "\n".join(_row(f"P{i}", step=a, result=b) for i, (a, b) in enumerate(steps, 1)) + "\n"
+            fb = goal or (steps[-1][1] if steps else title)
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {UF_STATUS.get(old_status, 'specified')}" + (f"\npersonas: [{', '.join(personas)}]" if personas else "")
         else:
             frame = "Statements" in sec and "Criteria" not in sec  # a frame entry: each statement becomes a criterion
@@ -400,9 +416,10 @@ def convert_wiki(project):
             if out:
                 body += "\n## Out of scope\n" + "\n".join(_row(f"N{i}", text=t) for i, t in enumerate(out, 1)) + "\n"
             body += "\n## Criteria\n" + "\n".join(crit) + "\n"
+            fb = goals[0]
             front = f"id: {ident}\ntitle: \"{title}\"\nstatus: {FEAT_STATUS.get(old_status, 'specified')}\nuserflow: {flow_of.get(stem(rel), 'null')}"
         folder = {"PERSONA": "persona", "UF": "uf", "FEAT": "feat"}[ident.split("-")[0]]
-        plan.append({"action": "convert", "from": f"wiki/{rel}", "to": f"wiki/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
+        plan.append({"action": "convert", "from": f"wiki/{rel}", "to": f"wiki/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{_with_desc(front, _desc(doc, fb))}\n---\n\n{body}",
                      "archive": f"wiki/{LEGACY}/{rel}"})
     return plan
 
@@ -464,7 +481,7 @@ def convert_architecture(project, wiki_plan=()):
                         apps.append(_row(name, purpose=row.get("role") or row.get("purpose"), stack=row["stack"], path=where))
             if apps:
                 plan.append({"action": "convert", "from": "architecture/overview.md", "to": "architecture/OVERVIEW.md", "id": "OVERVIEW", "archive": f"architecture/{LEGACY}/overview.md",
-                             "text": f"---\nid: OVERVIEW\ntitle: \"{title}\"\n---\n\n## Apps\n" + "\n".join(apps) + "\n"})
+                             "text": f"---\nid: OVERVIEW\ntitle: \"{title}\"\ndescription: \"{_desc(doc, title)}\"\n---\n\n## Apps\n" + "\n".join(apps) + "\n"})
                 have_overview = True
                 continue
         if parts[-2:-1] == ["runbooks"] and (len(parts) == 2 or parts[0] == "apps"):
@@ -478,7 +495,7 @@ def convert_architecture(project, wiki_plan=()):
                 for i, t in enumerate(steps, 1):
                     do, expect = re.split(r"\s(?:->|→)\s", t, maxsplit=1) if re.search(r"\s(?:->|→)\s", t) else (t, "")
                     rows.append(_row(f"S{i}", do=do, expect=expect or "the step completes without error"))
-                text = f"---\nid: {ident}\ntitle: \"{title}\"\n---\n\n## Steps\n" + "\n".join(rows) + "\n"
+                text = f"---\nid: {ident}\ntitle: \"{title}\"\ndescription: \"{_desc(doc, steps[0])}\"\n---\n\n## Steps\n" + "\n".join(rows) + "\n"
                 back = [x for b in rollback for x in _items(b.partition("\n")[2])]
                 if back:
                     text += "\n## Rollback\n" + "\n".join(_row(f"B{i}", do=t) for i, t in enumerate(back, 1)) + "\n"
@@ -531,7 +548,7 @@ def convert_architecture(project, wiki_plan=()):
                 rows.append("## Rules\n" + "\n".join(_row(f"R{i}", text=t, by="judgment") for i, t in enumerate(forbidden, 1)))
             body = "\n\n".join(rows) + "\n"
             front, folder = adr_front, "adr"
-        plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{front}\n---\n\n{body}",
+        plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{_with_desc(front, _desc(doc, decisions[0][0] if kind == 'RFC' or not guideline else title))}\n---\n\n{body}",
                      "archive": f"architecture/{LEGACY}/{rel}"})
     return plan
 
