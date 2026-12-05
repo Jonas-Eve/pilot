@@ -16,7 +16,7 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
 
 ## What this repo ships
 
-- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): twelve, as data — steps,
+- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): seven, as data — steps,
   personas, task docs, code checks, judges, where a failure goes, a contract of statuses.
   `scripts/pilot.py` serves one step at a time and decides the next from the data;
   `assets/formats.json` holds the document formats the checks validate.

@@ -1098,6 +1098,8 @@ class Machine:
     def _run_event(self, number, record, action):
         event = {"kind": "run", "run": number, "workflow": record["workflow"], "step": record["step"], "state": record["state"],
                  "loops": record["loops"], "action": action, "by": self._me(), "at": now_iso()}
+        if record.get("target"):
+            event["target"] = record["target"]
         if record.get("question"):
             event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
         if record.get("branch"):
@@ -1221,6 +1223,8 @@ class Machine:
             return None
         cut = lambda s: str(s or "")[:RUN_TEXT_MAX]
         row = {"run": number, "workflow": record.get("workflow"), "step": record.get("step"), "state": record["state"]}
+        if record.get("target"):
+            row["target"] = record["target"]  # the entries the run works on: the cockpit shows it on their cards
         history = record.get("history") or []
         if history and history[-1].get("at"):
             row["at"] = history[-1]["at"]  # when the run last moved: "waiting since"

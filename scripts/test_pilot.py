@@ -198,6 +198,52 @@ def cli(*argv):
     return code, json.loads(out.getvalue())
 
 
+class DashboardTemplateTests(unittest.TestCase):
+    """The dashboard page keeps a copy of what the workflow data says (contracts, workflows, personas): it must equal it."""
+    TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "templates" / "pilot-dashboard.html.tmpl"
+
+    def js(self, name):
+        text = self.TEMPLATE.read_text(encoding="utf-8")
+        match = re.search(r"var " + name + r"=(\{.*?\});\n", text, re.S)
+        self.assertTrue(match, name)
+        return json.loads(match.group(1))
+
+    def test_contracts_equal_the_workflow_data(self):
+        wfs = pilot.load_workflows()
+        want = {}
+        for wid in wfs:
+            c = pilot.workflow_contract(wfs, wid)
+            want[wid] = {"c": sorted(c["consumes"]), "k": c.get("claims"), "p": sorted(c["produces"])}
+        got = {w: {"c": sorted(v["c"]), "k": v["k"], "p": sorted(v["p"])} for w, v in self.js("CONTRACTS").items()}
+        self.assertEqual(got, want)
+
+    def test_workflow_table_and_diagrams_match_the_workflows(self):
+        text = self.TEMPLATE.read_text(encoding="utf-8")
+        wfs = pilot.load_workflows()
+        listed = re.findall(r"^  \['([a-z-]+)','/pilot-\1',", text, re.M)
+        self.assertEqual(sorted(listed), sorted(wfs))
+        docs = set(re.findall(r"^  '?([a-z-]+)'?:'https://claude\.ai/artifact/", text, re.M))
+        patterns = {w["built_on"] for w in wfs.values() if w.get("built_on")}
+        self.assertEqual(docs, set(wfs) | {"overview"} | patterns)
+
+    def test_roles_equal_the_workflow_steps(self):
+        steps = pilot.workflow_steps(pilot.load_workflows())
+        want = {}
+        for wid, rows in steps.items():
+            for row in rows:
+                role = {"agent": "lead", "validator": "validator"}.get(row["kind"])
+                for agent in row["agents"]:
+                    if role and role not in want.setdefault(agent, {}).setdefault(wid, []):
+                        want[agent][wid].append(role)
+        want = {a: {w: sorted(v) for w, v in sorted(d.items())} for a, d in sorted(want.items())}
+        self.assertEqual(self.js("ROLES_IN"), want)
+
+    def test_no_leftover_of_the_removed_model(self):
+        text = self.TEMPLATE.read_text(encoding="utf-8")
+        for stale in ("flowRuns", "functional-frame", "pilot-express", "pilot-report", "pilot-user-flow", "pilot-persona", "issues/", "level:", "priority:"):
+            self.assertNotIn(stale, text)
+
+
 class VersionBumpTests(unittest.TestCase):
     """A change to what projects copy must raise VERSION (CLAUDE.md §4). Compares with origin/main;
     skipped where that ref or git is not available."""
