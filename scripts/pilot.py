@@ -1061,7 +1061,8 @@ class Machine:
                 "event": self._run_event(number, record, "park"), **({"push_error": saved["push_error"]} if "push_error" in saved else {})}
 
     def run_end(self, number, result=None, data=None):
-        """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released."""
+        """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.
+        A successful end (no result, or `ok`) also returns `next`: what the finished workflow makes startable."""
         cid, record = self._run_comment(number)
         if record.get("question"):  # an open question is a human's to answer
             raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
@@ -1074,7 +1075,7 @@ class Machine:
         released = self.release(record)
         record["claims_released"] = released
         self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]),
+        return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]) if result in (None, "ok") else [],
                 "event": self._run_event(number, record, "end")}
 
     NEXT = {"need": ("plan",), "plan": ("build",), "build": ("build", "accept")}  # workflow -> the workflows its products feed

@@ -669,6 +669,30 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("plan")], [("/pilot-build TICKET-001", None), ("/pilot-build TICKET-002", ["TICKET-001"])])
         self.assertEqual(m._next("accept"), [])
 
+    def test_next_after_need_groups_a_whole_user_flow_and_keeps_the_rest_apart(self):
+        p = Project(self, remote=False, tickets=())
+        m = pilot.Machine(None)
+
+        def feat(n, status, flow):  # FEAT-001 is already planned (the project's RFC targets it)
+            write(os.path.join(p.root, f"wiki/feat/FEAT-00{n}-x.md"), FEAT.format(status=status).replace("FEAT-001", f"FEAT-00{n}").replace("userflow: UF-001", f"userflow: {flow}"))
+        feat(2, "specified", "UF-002"); feat(3, "specified", "UF-002")  # a whole flow: one run
+        feat(4, "specified", "null")  # no flow: its own run
+        feat(5, "specified", "UF-003"); feat(6, "verified", "UF-003")  # a partial flow: the feature alone
+        self.assertEqual(sorted(n["command"] for n in m._next("need")), ["/pilot-plan FEAT-004", "/pilot-plan FEAT-005", "/pilot-plan UF-002"])
+
+    def test_next_skips_targets_a_claim_holds_and_a_build_offers_accept(self):
+        Project(self, remote=False, feat="in_build", tickets=(("TICKET-001", "merged", "", "web/**"),))
+        m = pilot.Machine(None)
+        self.assertIn("/pilot-accept FEAT-001", [n["command"] for n in m._next("build")])
+        m.claims = lambda wf=None: [{"workflow": "accept", "target": "FEAT-001"}] if wf == "accept" else []
+        self.assertNotIn("/pilot-accept FEAT-001", [n["command"] for n in m._next("build")])
+
+    def test_only_a_successful_end_offers_a_next(self):
+        Project(self, remote=False)
+        m = pilot.Machine(None)
+        m.run_start("plan", "FEAT-001")
+        self.assertEqual(m.run_end("plan/FEAT-001", result="rejected")["next"], [])
+
     def test_a_failed_dependency_is_not_waited_for(self):
         Project(self, remote=False, tickets=(("TICKET-001", "failed", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**")))
         m = pilot.Machine(None)
