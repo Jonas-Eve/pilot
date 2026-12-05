@@ -48,7 +48,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
    `version` — ask once for those it has, leave the others unset. Optionally the read-size `threshold`
-   above which a story is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   above which a ticket is split, and the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.

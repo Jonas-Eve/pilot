@@ -6,13 +6,13 @@ argument-hint: "[<command name, with or without pilot-/leading slash>] | [agent]
 
 # PILOT — Help
 
-Purely informational: reads PILOT's installed files and explains them. Never invokes the `Skill` or `Agent` tool, never touches a GitHub issue/PR, never claims or advances a ticket. If what is wanted is running something, name the command and stop.
+Purely informational: reads PILOT's installed files and explains them. Never invokes the `Skill` or `Agent` tool, never touches a PR, never claims or advances a ticket. If what is wanted is running something, name the command and stop.
 
 Every answer is derived live from this project's installed files, never from memory:
 
 - `.claude/skills/pilot-*/SKILL.md` (including this one): frontmatter (`description`, `argument-hint`) for the summary and flags, body for detail.
 - `.claude/agents/pilot-*.md`: identity, and the trailing task-doc list for the persona's duties.
-- `.pilot/pilot-process.md`: the vocabulary and cross-cutting flags shared by every workflow; `.pilot/pilot-link-*.md`: mechanics shared by some (`pilot-link-runner.md`: how a workflow runs).
+- `.pilot/pilot-process.md`: the objects, statuses and cross-cutting flags shared by every workflow; `.pilot/pilot-link-*.md`: mechanics shared by some (`pilot-link-runner.md`: how a workflow runs).
 - `python3 .pilot/pilot.py workflow list` / `workflow show <id>`: a workflow's steps, actors, gates and contract.
 
 If `.claude/skills/pilot-*/` is absent, PILOT is not installed: point at `/pilot-init`.
@@ -43,7 +43,7 @@ The judge is a script-driven step with no persona.
 **A flag → flag mode.** Normalize (dashes optional) and search every installed `SKILL.md` for it, plus the `.pilot/pilot-link-*.md` or `pilot-process.md` section that documents it. Answer with the commands that accept it, what it does on each (calling out real differences), and any documented incompatibility with another flag. No match → not a recognized PILOT flag.
 
 **Anything else → recommend mode.** A goal, situation or question in prose. Match the ask:
-- "What do I run for X" → read the commands' descriptions and argument-hints and answer with the exact command line (real flags, placeholder issue numbers marked as such) and a short why drawn from that command's documented behavior.
+- "What do I run for X" → read the commands' descriptions and argument-hints and answer with the exact command line (real flags, placeholder ids marked as such) and a short why drawn from that command's documented behavior.
 - "Who judges X" → read the agents' files and name the persona(s), pointing at `/pilot-help agent <name>`.
 Genuinely ambiguous between materially different commands → ask which; an answer that any single command already covers needs no question.
 

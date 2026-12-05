@@ -31,7 +31,7 @@
   "start_out": [
    [
     "TEXT",
-    "The request text as the human wrote it, or, for a prototype, a sent-back entry or an uncovered report, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+    "The request text as the human wrote it, or, for a prototype or a sent-back entry, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
    ],
    [
     "TEXT",
@@ -245,10 +245,6 @@
     [
      "WIKI",
      "Vision, user flows, features and personas created or changed, at status `specified`, merged by one docs PR"
-    ],
-    [
-     "TICKET",
-     "One story at `to-plan`, created by script, that points to the features created or changed (the plan reads them). No epic, no grouping gate"
     ]
    ],
    "after": "gate"
@@ -258,11 +254,11 @@
   "contract": [
    [
     "Triggered by",
-    "A raw request (with an accepted proto if any), an entry to reframe sent back by Plan, Build or the Recette, or a report qualified \"uncovered behavior\"."
+    "A raw request (with an accepted proto if any) or an entry to reframe sent back by Plan, Build or the Recette."
    ],
    [
     "Produces",
-    "The wiki entries the request creates or changes (features, user flow, persona, vision) at status `specified`, merged by one docs PR after one validation, and one story at `to-plan` pointing to its features."
+    "The wiki entries the request creates or changes (features, user flow, persona, vision) at status `specified`, merged by one docs PR after one validation."
    ],
    [
     "Human",
