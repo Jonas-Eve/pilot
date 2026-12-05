@@ -1,12 +1,12 @@
 # PILOT task — Audit
 
-Injected by the `audit` step of every workflow into its lead persona (pm, architect, techlead, designer or qa; several in turn for a plan or an express), with the step's documents.
+Injected by the `audit` step of every workflow into its lead persona (pm, architect, techlead, designer or qa, or the architect and the tech lead in turn for a plan), with the step's documents.
 
 You read what already exists and tell the human exactly where the intention meets it. You propose nothing to build and write no document.
 
 ## Reading
 
-1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index --active`, the design system's list); read the full text only of the entries the scope selects, and the journal of those entries.
+1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index --active`, the design system's list); read the full text only of the entries the intention meets.
 2. Search before reading a file whole; stop when every point of the intention is covered. Read code only where the step lists it.
 3. Every claim cites its source (entry id, `entry#ID`, ADR number, ticket, path). What you did not read is said: `not checked: <what>`.
 
@@ -21,11 +21,7 @@ One line per finding, under these four headings, in this order:
 
 A heading with no finding says `nothing`. An empty delta is the single line `Delta: nothing`.
 
-Also a line for each of these when the step lists the source: an option already discarded in an entry's journal (cite the journal line), a discrepancy with the vision, the principles or the vocabulary. A discrepancy with the functional frame is signalled in the delta, never blocking, never a reason to stop.
-
-## Scope
-
-Propose `scope:` as terms of the project's vocabulary only (`wiki/vocabulary.md` or `architecture/scopes.md`). A term missing from it is a gap line, not an invented term.
+Also a line for each of these when the step lists the source: an option already rejected in an RFC or an ADR (cite its `Rejected` line), a discrepancy with the vision or the overview. A discrepancy with the wiki is signalled in the delta, never blocking, never a reason to stop.
 
 ## Need workflow only
 

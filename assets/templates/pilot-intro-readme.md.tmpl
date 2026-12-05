@@ -11,8 +11,6 @@ one big context carrying the whole history. PILOT's own skills/agents/docs are c
 | Plan | `/pilot-plan` | Local ADRs and tickets ready to build: the story as is, or split into tasks only when the code checks say so |
 | Build | `/pilot-build` | Tests first, then code, checks, review of the local diff, and one PR merged once its CI passes and, unless waived, a human has approved it on a dossier |
 | Accept | `/pilot-accept` | The Recette on the deployed main, by a human or an AI, and correction tickets for what failed |
-| Report | `/pilot-report` | A qualified report of an abnormal behavior, sent to the right workflow |
-| Express | `/pilot-express` | A simplified path (hotfix, core feature) with provisional documentation, for accounts allowed it |
 
 `python3 .pilot/pilot.py workflow list` and `workflow show <id>` give each workflow's steps, actors and gates;
 [.pilot/pilot-process.md](.pilot/pilot-process.md) holds the vocabulary and labels, and

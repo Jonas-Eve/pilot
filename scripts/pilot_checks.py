@@ -280,38 +280,6 @@ class Ctx:
         return self.machine.gh.get_issue(int(number)) if self.machine else None
 
 
-# ---- shared rules --------------------------------------------------------------------------------------
-def journal_problems(doc, previous):
-    """Journal lines are append-only: the previous lines unchanged and in place; a modified entry gains at least one new line."""
-    now = [x["raw"] for x in doc["sections"].get("Journal", [])]
-    if previous is None:
-        return []
-    before = [x["raw"] for x in previous["sections"].get("Journal", [])]
-    problems = []
-    if now[:len(before)] != before:
-        problems.append(problem("journal-rewritten"))
-    changed = {k: [x["raw"] for x in v] for k, v in doc["sections"].items() if k != "Journal"} != \
-              {k: [x["raw"] for x in v] for k, v in previous["sections"].items() if k != "Journal"}
-    if changed and len(now) <= len(before):
-        problems.append(problem("journal-line-missing"))
-    return problems
-
-
-def overlaps(scope_a, scope_b):
-    return bool(set(scope_a) & set(scope_b))
-
-
-def no_undeclared_overlap(doc, ctx, others_key="accepted", replaces_key="replaces"):
-    """An accepted entry whose scope overlaps this one's must be replaced by it (`replaces` in the frontmatter)."""
-    scope = [s.strip() for s in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if s.strip()]
-    replaces = {s.strip() for s in (front_value(doc["front"], "replaces") or "").strip("[]").split(",") if s.strip()}
-    try:
-        accepted = json.loads(ctx.args.get(others_key, "[]"))
-    except ValueError:
-        accepted = []
-    return [problem("overlaps-accepted", id=a["id"]) for a in accepted if overlaps(scope, a.get("scope", [])) and a["id"] not in replaces]
-
-
 def contrast(fg, bg):
     """WCAG contrast ratio of two #rgb / #rrggbb colors."""
     def lum(c):
@@ -385,50 +353,6 @@ def jaccard(a, b):
 def restates(words, base):
     """Whether the words add nothing to the base: all contained in it, or overlapping it by at least `RESTATE_JACCARD`."""
     return words <= base or jaccard(words, base) >= RESTATE_JACCARD
-
-
-def journal_restates(doc, previous, discarded=False):
-    """For each Journal line the document adds to `previous` (all of them when there is none): `log-reason-restates-decision` when its reason says nothing the decision's words do not;
-    with `discarded`, `discarded-restates-decision` for each alternative the decision's words already hold."""
-    found = []
-    for line in doc["sections"].get("Journal", [])[len((previous or {"sections": {}})["sections"].get("Journal", [])):]:
-        f = line["fields"]
-        decision = tokens(f.get("decision", ""))
-        if restates(tokens(f.get("reason", "")), decision):
-            found.append(problem("log-reason-restates-decision", id=line["id"]))
-        if discarded:
-            for alt in re.split(r"[;\n]", f.get("discarded", "")):
-                words = tokens(alt)
-                if words and restates(words, decision):
-                    found.append(problem("discarded-restates-decision", id=line["id"], alternative=alt.strip()[:80]))
-    return found
-
-
-def frame_intent_problems(doc, intent):
-    """`intent-sentence-not-in-source` for each sentence of the intent that no Source sentence carries (contained in one, or `INTENT_COVERAGE` of its words found in the Sources together),
-    `source-without-statement` for each Source sentence no statement cites (but one that names an entry the frontmatter `replaces`)."""
-    sources = [s["fields"].get("text", "") for s in doc["sections"].get("Source", [])]
-    joined, pool, found = " ".join(norm(s) for s in sources), tokens(" ".join(sources)), []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", intent):
-        words = tokens(sentence)
-        if words and norm(sentence) not in joined and len(words & pool) / len(words) < INTENT_COVERAGE:
-            found.append(problem("intent-sentence-not-in-source", sentence=sentence.strip()[:120]))
-    cited = {x.strip() for s in doc["sections"].get("Statements", []) for x in (s["fields"].get("source") or "").split(",")}
-    replaced = [norm(r) for r in (front_value(doc["front"], "replaces") or "").strip("[]").split(",") if r.strip()]
-    for s in doc["sections"].get("Source", []):
-        if s["id"] not in cited and not any(r in norm(s["fields"].get("text", "")) for r in replaced):
-            found.append(problem("source-without-statement", id=s["id"]))
-    return found
-
-
-def intent_arg(ctx):
-    """The `intent` argument: the text itself, or the path of a file holding it."""
-    value = ctx.need("intent")
-    path = os.path.join(ctx.root, value)
-    if "\n" not in value and len(value) < 255 and os.path.isfile(path):
-        with open(path, encoding="utf-8") as handle:
-            return handle.read()
-    return value
 
 
 class _Screens(html.parser.HTMLParser):
@@ -538,45 +462,6 @@ def jsonarg(ctx, key, default=None):
     return ctx.json(key) if key in ctx.args else default
 
 
-def entry_ids(doc, section):
-    return [x["id"] for x in doc["sections"].get(section, [])]
-
-
-def open_tickets_on(ctx, entry_paths, exclude=None):
-    """Open tickets other than `exclude` that an entry lists (`pilot.tickets`) and that are being planned, built or reviewed."""
-    busy, found = ("status:planning", "status:building", "status:reviewing"), []
-    if not ctx.machine:
-        return found
-    for rel in entry_paths:
-        doc = read_doc(os.path.join(ctx.root, rel))
-        for n in re.findall(r"\d+", front_value(doc["front"], "pilot.tickets") or ""):
-            if exclude is not None and int(n) == int(exclude):
-                continue
-            raw = ctx.ticket(n)
-            labels = {l["name"] if isinstance(l, dict) else l for l in (raw or {}).get("labels", [])}
-            if raw and raw.get("state") == "open" and labels & set(busy):
-                found.append(int(n))
-    return sorted(set(found))
-
-
-def criteria_of(ctx, paths):
-    """{"<entry id>#C1": {"by": …}} for the entries at `paths`."""
-    out = {}
-    for rel in paths:
-        doc = read_doc(os.path.join(ctx.root, rel))
-        eid = os.path.splitext(os.path.basename(rel))[0]
-        for c in doc["sections"].get("Criteria", []):
-            out[f"{eid}#{c['id']}"] = c["fields"]
-    return out
-
-
-# ---- documents of the need, frame and plan workflows ---------------------------------------------------
-def uncited_need_problems(doc):
-    """`need-sentence-without-criterion` for each Need sentence no criterion's `source` cites."""
-    cited = {x.strip() for c in doc["sections"].get("Criteria", []) for x in (c["fields"].get("source") or "").split(",")}
-    return [problem("need-sentence-without-criterion", id=s["id"]) for s in doc["sections"].get("Need", []) if s["id"] not in cited]
-
-
 WIKI_KINDS = (("VISION", "vision", "wiki/VISION.md"), ("FEAT", "feat", "wiki/feat"), ("UF", "uf", "wiki/uf"), ("PERSONA", "persona", "wiki/persona"))
 
 
@@ -647,67 +532,56 @@ def need_check(ctx):
     return problems
 
 
+@check("technical-frame.check")
 def frame_check(ctx):
-    """--arg entry=<path> --arg intent=<the intent's text, or the path of a file holding it> [--arg accepted=<json: [{id, scope}]>]"""
-    doc = ctx.doc("entry")
-    return validate_markdown("frame", doc, ctx) + no_undeclared_overlap(doc, ctx) + frame_intent_problems(doc, intent_arg(ctx))
+    """--arg entries=<csv of architecture paths: ADRs, runbooks, the overview> [--arg intent=<text>]
+    Each file is valid in its format and its id is in the file name; an ADR is `accepted`, has `applies_to` and rules each `by: rule|judgment`; an ADR it `replaces` exists and is `superseded`
+    (or is among the entries); ids are unique; the intent is not empty."""
+    problems, docs = [], {}
+    arch_validate(ctx, csv(ctx, "entries"), ("ADR", "RUNBOOK", "OVERVIEW"), problems, docs)
+    known = arch_docs(ctx.root, "ADR")
+    for ident, (rel, doc) in docs.items():
+        if not ident.startswith("ADR-"):
+            continue
+        if front_value(doc["front"], "status") != "accepted":
+            problems.append(problem("status-not-accepted", entry=rel))
+        old = front_value(doc["front"], "replaces")
+        if old not in (None, "", "null") and old not in docs and not (old in known and front_value(known[old][1]["front"], "status") == "superseded"):
+            problems.append(problem("replaced-adr-not-superseded", entry=rel, id=old))
+    if not str(ctx.args.get("intent", "x")).strip():
+        problems.append(problem("intent-missing"))
+    return problems
 
 
-CHECKS["functional-frame.check"] = frame_check
-CHECKS["technical-frame.check"] = frame_check
+@condition("technical-frame.rules-required")
+@check("technical-frame.rules-required")
+def rules_required(ctx):
+    """--arg entries=<csv of architecture paths>: ok when an ADR among them has a rule `by: rule` (a rule to implement), else `no-rule-to-implement`."""
+    for rel in csv(ctx, "entries"):
+        if arch_kind(rel) and arch_kind(rel)[0] == "ADR" and any(r["fields"].get("by") == "rule" for r in read_doc(os.path.join(ctx.root, rel))["sections"].get("Rules", [])):
+            return []
+    return [problem("no-rule-to-implement")]
 
 
 @check("technical-frame.check-2")
 def rule_check(ctx):
-    """--arg entry=<path> --arg results=<json: rules [{id, of}], examples [{id, of, kind, ok}], violation_detected>"""
-    doc, res, problems = ctx.doc("entry"), jsonarg(ctx, "results"), []
-    by_rule = {s["id"] for s in doc["sections"].get("Statements", []) if s["fields"].get("by") == "rule"}
+    """--arg entries=<csv of ADR paths> --arg results=<json: rules [{id, of}], examples [{id, of, ok}], violation_detected>: each rule `by: rule` (`ADR-001#R1`) has a rule of the project"""
+    res, problems, by_rule, known = jsonarg(ctx, "results"), [], set(), set()
+    for rel in csv(ctx, "entries"):
+        doc = read_doc(os.path.join(ctx.root, rel))
+        ident = front_value(doc["front"], "id")
+        for r in doc["sections"].get("Rules", []):
+            known.add(f"{ident}#{r['id']}")
+            if r["fields"].get("by") == "rule":
+                by_rule.add(f"{ident}#{r['id']}")
     covered = {r.get("of") for r in res.get("rules", [])}
-    problems += [problem("statement-without-rule", id=i) for i in sorted(by_rule - covered)]
-    known = set(entry_ids(doc, "Statements"))
-    problems += [problem("rule-without-statement", id=r.get("id")) for r in res.get("rules", []) if r.get("of") not in known]
+    problems += [problem("rule-without-implementation", id=i) for i in sorted(by_rule - covered)]
+    problems += [problem("implementation-without-rule", id=r.get("id")) for r in res.get("rules", []) if r.get("of") not in known]
     problems += [problem("example-fails", id=e.get("id")) for e in res.get("examples", []) if not e.get("ok")]
     if not res.get("rules"):
         problems.append(problem("empty-rule"))
     if not res.get("violation_detected"):
         problems.append(problem("injected-violation-not-detected"))
-    return problems
-
-
-def load_guidelines(root):
-    """({guideline id: {"scope": [...], "statements": [{id, by, says}]}}, ambiguous ids) of the guidelines in force (not `proposed`, `provisional` or `superseded`; no `pilot.status` counts as in force)
-    in architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md."""
-    guidelines, ambiguous = {}, set()
-    for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md"))
-                       + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md"))):
-        try:
-            doc = read_doc(path)
-        except (OSError, ValueError):
-            continue
-        if (front_value(doc["front"], "pilot.status") or "").strip() in ("proposed", "provisional", "superseded"):  # only what is in force binds a plan or a build (as `arch index --active`)
-            continue
-        scope = [x.strip() for x in (front_value(doc["front"], "pilot.scope") or "").strip("[]").split(",") if x.strip()]
-        gid = os.path.splitext(os.path.basename(path))[0]
-        if gid in guidelines:  # an id is unique across the whole bundle: two files with one stem make a reference ambiguous
-            ambiguous.add(gid)
-        guidelines[gid] = {"scope": scope, "statements": [{"id": s["id"], "by": s["fields"].get("by", "judgment"), "says": s["fields"].get("says", "")}
-                                                          for s in doc["sections"].get("Statements", [])]}
-    return guidelines, ambiguous
-
-
-def guideline_problems(ctx, tickets, cited, fresh=frozenset()):
-    """Each statement of the guidelines (architecture/guidelines/*.md and architecture/apps/<app>/guidelines/*.md) whose scope overlaps a ticket's is applied or waived (`applies`, `waives` + `waiver`)
-    by a decision the ticket lists; a reference to an unknown guideline statement is a problem. Only a ticket with a decision of an ADR written in this plan (`fresh`: status `proposed`, or `provisional` for an express)
-    is held to it: a ticket that cites only ADRs already accepted is not, and its uncovered statements are reported as the `info` problem `guideline-unchecked`."""
-    guidelines, ambiguous = load_guidelines(ctx.root)
-    known = {f"{g}#{e}" for g, info in guidelines.items() for e in (x["id"] for x in info["statements"])}
-    problems = [problem("guideline-id-ambiguous", id=g) for g in sorted(ambiguous)]
-    problems += [problem("unknown-guideline-ref", decision=d, ref=r) for d, refs in sorted(cited.items()) for r in refs if r not in known]
-    for t in tickets:
-        done = {r for d in t.get("decisions", []) for r in cited.get(d, [])}
-        code = {"info": False} if any(d in fresh for d in t.get("decisions", [])) else {"info": True}
-        problems += [problem("guideline-without-decision" if not code["info"] else "guideline-unchecked", ticket=t["id"], id=f"{g}#{e}", **({"info": True} if code["info"] else {})) for g, info in guidelines.items()
-                     if overlaps(info["scope"], t["scope"]) for e in (x["id"] for x in info["statements"]) if f"{g}#{e}" not in done]
     return problems
 
 
@@ -1189,145 +1063,6 @@ def pr_ci_check(ctx):
 
 CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
 NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
-
-
-@check("express.lock", gh=True)
-def express_lock(ctx):
-    """--arg ticket=N [--arg entry=<path of the provisional need entry: absent for a purely technical need>]: the story the express created is a `level:story` at `status:ready` labelled `express`, its body stores a `Scope:` (the build reads its scope from it), and the entry lists it in `pilot.tickets` (`ticket-not-in-entry`: the build finds its entries from there)."""
-    raw = ctx.ticket(ctx.need("ticket")) or {}
-    labels = {l["name"] if isinstance(l, dict) else l for l in raw.get("labels", [])}
-    if not any(l.startswith("level:") for l in labels):
-        return [problem("ticket-unreadable", ticket=ctx.need("ticket"))]
-    problems = [problem(code) for code, ok in (("not-a-story", "level:story" in labels), ("not-ready", "status:ready" in labels),
-                                               ("not-express", "express" in labels)) if not ok]
-    if ctx.args.get("entry"):
-        listed = re.findall(r"\d+", front_value(read_doc(ctx.path("entry"))["front"], "pilot.tickets") or "")
-        if str(int(ctx.need("ticket"))) not in listed:
-            problems.append(problem("ticket-not-in-entry"))
-    return problems + ([] if ticket_scope(raw.get("body")).get("scope") else [problem("scope-not-stored")])
-
-
-@check("express.check")
-def express_check(ctx):
-    """--arg adr=<path of the provisional ADR> --arg plan=<json or path: the one-story plan> [--arg entry=<path of the provisional need entry: absent for a purely technical need, whose criteria live in the ADR>] [--arg changed_paths=<json list>]
-    Need side (when there is an entry): format, provisional status, journal, no frame touched, each Need sentence cited, no open ticket on it. Technique side: the ADR is provisional, the plan is one story with a `type` (`plan-type-missing`), and `plan.check` runs on it (every ticket's `scope` non-empty: `plan-scope-empty`, checked before `express.lock` creates anything)
-    (criteria in the ticket, decisions cover them, unknown refs, guideline coverage)."""
-    entry, problems = ctx.args.get("entry"), []
-    if ctx.no_vocabulary():
-        return ctx.no_vocabulary()
-    if entry:
-        doc = ctx.doc("entry")
-        problems += validate_markdown("need-entry", doc, ctx)
-        problems += uncited_need_problems(doc)
-        if front_value(doc["front"], "pilot.status") != "provisional":
-            problems.append(problem("not-provisional"))
-        previous = ctx.previous("entry")
-        problems += journal_problems(doc, previous)
-        problems += journal_restates(doc, previous, discarded=True)
-        problems += no_undeclared_overlap(doc, ctx)
-        problems += [problem("ticket-open-on-criteria", ticket=n) for n in open_tickets_on(ctx, [entry])]
-    adr = read_doc(ctx.path("adr"))
-    if (front_value(adr["front"], "pilot.status") or "").strip() != "provisional":
-        problems.append(problem("adr-not-provisional"))
-    if not entry and not adr["sections"].get("Criteria"):
-        problems.append(problem("nothing-to-verify"))  # no entry and no criterion of its own in the ADR
-    frames = ("architecture/guidelines/", "architecture/overview", "architecture/scopes", "wiki/vocabulary", "design/")
-    problems += [problem("frame-modified", path=p) for p in jsonarg(ctx, "changed_paths", []) if p.startswith(frames)]
-    plan = jsonarg(ctx, "plan")
-    tickets = plan.get("tickets") if isinstance(plan, dict) else None
-    if isinstance(tickets, list) and (len(tickets) != 1 or any(not isinstance(t, dict) or t.get("level") != "story" for t in tickets)):
-        problems.append(problem("not-one-story"))
-    if isinstance(tickets, list) and len(tickets) == 1 and isinstance(tickets[0], dict) and not tickets[0].get("type"):
-        problems.append(problem("plan-type-missing"))  # `ticket create --type` is required and a story has no parent to inherit it from
-    sub = Ctx({"plan": ctx.args["plan"], "entries": entry or "", "adrs": ctx.args["adr"], "orientation": "express"}, ctx.root, ctx.run, ctx.machine)
-    return problems + plan_check(sub)
-
-
-@check("persona.check")
-def persona_check(ctx):
-    """--arg entry=<path>: the format, then `persona-near-duplicate` (its whole text overlaps another persona's of wiki/persona/ by `PERSONA_JACCARD` or more; a file that cannot be read is skipped)
-    and `persona-prescribes-behavior` (each sentence of a line is checked for a phrase of `PRESCRIPTIVE`; a leading `PRESCRIPTIVE_START` imperative only on the first sentence of the line)"""
-    doc = ctx.doc("entry")
-    problems = validate_markdown("persona", doc, ctx)
-    own = os.path.splitext(os.path.basename(ctx.need("entry")))[0]
-
-    def whole(d):
-        parts = []
-        for lines in d["prose"].values():
-            for line in lines.splitlines():
-                cells = line[2:].split(" | ") if line.startswith("- ") else None
-                if cells and re.match(r"^[A-Z]+\d+$", cells[0].strip()):  # an entry line `ID | field: value`: the id and the field names are not content
-                    parts.append(" ".join(re.sub(r"^[a-z_]+:\s*", "", c.strip()) for c in cells[1:]))
-                else:
-                    parts.append(line)
-        return tokens(" ".join(parts))
-    words = whole(doc)
-    for path in sorted(glob.glob(os.path.join(ctx.root, "wiki", "persona", "*.md"))):
-        other = os.path.splitext(os.path.basename(path))[0]
-        if other == own or not words:
-            continue
-        try:
-            theirs = whole(read_doc(path))
-        except (OSError, UnicodeDecodeError):
-            continue
-        if jaccard(words, theirs) >= PERSONA_JACCARD:
-            problems.append(problem("persona-near-duplicate", persona=other))
-    for lines in doc["prose"].values():
-        for line in lines.splitlines():
-            text = (line.split("text:", 1)[-1] if line.startswith("- ") else line).strip().lower()
-            for i, sentence in enumerate(re.split(r"(?<=[.!?;])\s+", text)):
-                sentence = sentence.strip()
-                hit = next((m.group(0) for p in PRESCRIPTIVE if (m := re.search(p, sentence))), None)
-                if not hit and i == 0:
-                    hit = (re.match(PRESCRIPTIVE_START, sentence) or [None])[0]
-                if hit:
-                    problems.append(problem("persona-prescribes-behavior", phrase=hit))
-    return problems
-
-
-@check("user-flow.check")
-def user_flow_check(ctx):
-    """--arg entry=<path>"""
-    doc = ctx.doc("entry")
-    problems = validate_markdown("user-flow", doc, ctx)
-    problems += journal_problems(doc, ctx.previous("entry"))
-    steps = {s["id"]: s for s in doc["sections"].get("Steps", [])}
-    created = {c["fields"].get("from") for c in doc["sections"].get("Candidates", [])}
-    problems += [problem("to-create-without-candidate", step=i) for i, s in steps.items() if s["fields"].get("source") == "to-create" and i not in created]
-    for p in (front_value(doc["front"], "pilot.personas") or "").strip("[]").split(","):
-        if p.strip() and not os.path.exists(os.path.join(ctx.root, "wiki", "persona", f"{p.strip()}.md")):
-            problems.append(problem("unknown-persona", persona=p.strip()))
-    return problems
-
-
-@check("report.check")
-def report_check(ctx):
-    """--arg form=<json or path to a JSON file> [--arg known_versions=<json list>]"""
-    form = jsonarg(ctx, "form")
-    problems = validate_json(form, formats()["formats"]["report-form"]["json"])
-    known = jsonarg(ctx, "known_versions", None)
-    if not problems and known is not None and form["seen"] not in known and not DATE_RE.match(form["seen"]):
-        problems.append(problem("unknown-version", seen=form["seen"]))
-    shot = form.get("screenshot") if isinstance(form, dict) else None
-    if shot and not (os.path.exists(os.path.join(ctx.root, shot)) and os.path.getsize(os.path.join(ctx.root, shot)) > 0):
-        problems.append(problem("screenshot-unreadable", path=shot))
-    return problems
-
-
-@check("report.check-2")
-def report_qualification_check(ctx):
-    """--arg qualification=<json: kind, cites [ids], severity, scope [terms]> --arg known_ids=<json list>"""
-    q, problems = jsonarg(ctx, "qualification"), []
-    if q.get("kind") not in ("gap", "uncovered", "technical", "conform", "duplicate"):
-        problems.append(problem("kind-missing"))
-    if q.get("severity") not in ("blocking", "major", "minor"):
-        problems.append(problem("severity-missing"))
-    known = set(jsonarg(ctx, "known_ids", []))
-    problems += [problem("cited-id-unknown", id=c) for c in q.get("cites", []) if c not in known]
-    if q.get("kind") in ("gap", "conform", "duplicate") and not q.get("cites"):
-        problems.append(problem("nothing-cited"))
-    problems += [problem("unknown-scope", scope=s) for s in q.get("scope", []) if s not in ctx.scopes()]
-    return problems
 
 
 def accept_target(ctx):
