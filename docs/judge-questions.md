@@ -29,6 +29,8 @@ Audit of the workflows as they now stand: 16 questions, all closed with `fail_on
 
 ## Moved to code checks
 
+Historical: some entries below name checks of workflows removed in v13 (express, functional-frame, user-flow, persona); their rules now live in the `need` workflow's checks.
+
 Question numbers below are those of the earlier audit. The choices are constants of `scripts/pilot_checks.py` (`STOP_WORDS`, `TOKEN_MIN`, `STEM_MIN`, `STEM_PLURALS`, `STEM_SUFFIXES`, `RESTATE_JACCARD`, `INTENT_COVERAGE`, `PERSONA_JACCARD`, `PRESCRIPTIVE`, `PRESCRIPTIVE_START`); a word is a run of letters of at least 3 characters, lowercase, outside the French and English stop words (negations are kept), stemmed in three ordered steps, each only if at least `STEM_MIN` letters remain: a plural `es`/`s` (`STEM_PLURALS`, never `s` after `ss`), then the first matching entry of `STEM_SUFFIXES` (-ation, -ively, -ment, -ive, -ing, -ed, -ly), then a final `e`, so "insensitive" and "insensitively" match; a short word whose plural `STEM_MIN` blocks (`boxes` vs `box`) does not meet its singular (a conservative false negative). Each is conservative: a check fails only on what is plainly wrong, and what it cannot see stays with the validator and the gate.
 
 - design-system, former judge question 0 (duplicate component): `component-duplicate` in `design-system.check`, two components with one `category` and the same non-empty `tokens`, one of them new or changed since `origin/main`. A duplicate with other tokens is left to the validator and the gate.
