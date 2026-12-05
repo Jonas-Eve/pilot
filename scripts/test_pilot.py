@@ -692,6 +692,11 @@ class RunEngineTests(unittest.TestCase):
         m = pilot.Machine(None)
         m.run_start("plan", "FEAT-001")
         self.assertEqual(m.run_end("plan/FEAT-001", result="rejected")["next"], [])
+        for result in (None, "ok"):
+            m.run_start("plan", "FEAT-001")
+            self.assertEqual([n["command"] for n in m.run_end("plan/FEAT-001", result=result)["next"]], ["/pilot-build TICKET-001", "/pilot-build TICKET-002"])
+        m.run_start("plan", "FEAT-001")
+        self.assertEqual(m.run_end("plan/FEAT-001", result="failed")["next"], [])
 
     def test_a_failed_dependency_is_not_waited_for(self):
         Project(self, remote=False, tickets=(("TICKET-001", "failed", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**")))
