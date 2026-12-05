@@ -83,7 +83,8 @@ Within a skill file, reference this repo's own assets via a fresh clone of `http
   dashboard template) bumps it once, in the PR itself: **patch** for a fix or wording that
   changes no mechanism, **minor** for a backward-compatible capability (a new skill, flag,
   command or dashboard feature), **major** for a mechanism change that makes a project act
-  (a renamed label or status, a changed claim protocol or state machine). A PR touching none
+  (a renamed label or status, a changed claim protocol or state machine). While a major is being rebuilt step by step on its work branch, `VERSION` is `X.0.0-beta.N`: it may be
+  broken, and each step raises N. A PR touching none
   of those (this file, tests alone, demo data) leaves it alone. `scripts/test_pilot.py`
   (`VersionBumpTests`) fails a branch that changed what projects copy without raising
   `VERSION` above `origin/main`'s — it checks that it went up, not that the level is right.

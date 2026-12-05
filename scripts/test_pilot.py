@@ -1186,7 +1186,9 @@ class VersionBumpTests(unittest.TestCase):
 
     @staticmethod
     def parse(text):
-        return tuple(int(part) for part in text.strip().split("."))
+        core, _, pre = text.strip().partition("-")  # a pre-release (`13.0.0-beta.2`) is below its release and above the previous beta
+        beta = [int(x) for x in re.findall(r"\d+", pre)]
+        return (*(int(part) for part in core.split(".")), 0 if pre else 1, *beta)
 
     def test_shipped_changes_come_with_a_higher_version(self):
         base = self.git("merge-base", "HEAD", "origin/main").strip()
@@ -1203,7 +1205,7 @@ class VersionBumpTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_version_file_is_a_semantic_version(self):
         text = pathlib.Path(__file__).with_name("..").resolve().joinpath("VERSION").read_text()
-        self.assertRegex(text, r"^\d+\.\d+\.\d+\n$")
+        self.assertRegex(text, r"^\d+\.\d+\.\d+(-beta\.\d+)?\n$")
 
 
 class FlowRunDocTests(unittest.TestCase):
