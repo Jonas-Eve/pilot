@@ -53,10 +53,19 @@ TICKETS = [
 ]
 
 
+APPS = {"api": "api", "app": "app"}  # the demo overview's apps and their paths
+RFC_APPS = {"RFC-001": ["api"], "RFC-003": ["app"], "RFC-004": ["api"]}  # the other RFCs concern the whole project
+
+
+def ticket_app(ident):
+    """The app of a demo ticket: the one its `allowed_files` fall in."""
+    return "api" if ident.endswith(("1", "3", "5")) else "app"
+
+
 def snapshot():
     runs = runs_in_progress()
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(TICKETS), "truncated": False,
-            "tickets": [{"id": i, "t": t, "status": s, "rfc": r, "depends_on": d} for i, t, s, r, d in TICKETS],
+            "tickets": [{"id": i, "t": t, "status": s, "rfc": r, "depends_on": d, "apps": [ticket_app(i)]} for i, t, s, r, d in TICKETS],
             "runs": runs, "claims": [{"workflow": "build", "target": "TICKET-002", "branch": "pilot-claim/build/TICKET-002"}],
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
             "language": "fr", "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
@@ -195,8 +204,11 @@ def architecture_document():
     for x in entries:
         x["sections"] = demo_sections(x)
         if x["type"] in ("TICKET", "BUG"):
-            x["allowed_files"] = ["api/**"] if x["id"].endswith(("1", "3", "5")) else ["app/**"]
-    return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
+            x["allowed_files"] = [ticket_app(x["id"]) + "/**"]
+            x["apps"] = [ticket_app(x["id"])]
+        elif x["id"] in RFC_APPS:
+            x["apps"] = RFC_APPS[x["id"]]
+    return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries, "apps": APPS}
 
 
 def design_document():

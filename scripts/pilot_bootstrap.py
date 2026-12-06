@@ -12,6 +12,7 @@ import json
 import glob
 import os
 import pathlib
+import posixpath
 import re
 import shutil
 import subprocess
@@ -548,8 +549,23 @@ def convert_architecture(project, wiki_plan=()):
                 rows.append("## Rules\n" + "\n".join(_row(f"R{i}", text=t, by="judgment") for i, t in enumerate(forbidden, 1)))
             body = "\n\n".join(rows) + "\n"
             front, folder = adr_front, "adr"
-        plan.append({"action": "convert", "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{_with_desc(front, _desc(doc, decisions[0][0] if kind == 'RFC' or not guideline else title))}\n---\n\n{body}",
+        plan.append({"action": "convert", **({"app": scope[0]} if guideline and len(scope) == 1 else {}), "from": f"architecture/{rel}", "to": f"architecture/{folder}/{ident}-{_slug(title)}.md", "id": ident, "text": f"---\n{_with_desc(front, _desc(doc, decisions[0][0] if kind == 'RFC' or not guideline else title))}\n---\n\n{body}",
                      "archive": f"architecture/{LEGACY}/{rel}"})
+    return _app_folders(project, plan)
+
+
+def _app_folders(project, plan):
+    """A guideline of one app (`apps/<app>/guidelines/`, or a scope naming one app) that the overview knows with a path becomes an ADR of that app: `apps: [<app>]`,
+    `applies_to` the app's path, the file in `architecture/apps/<app>/adr/`. The others stay transverse (a version 12 scope named apps, not paths)."""
+    apps = pilot_checks.overview_apps(project)
+    for item in plan:
+        if item.get("id") == "OVERVIEW" and item["action"] == "convert":
+            apps = pilot_checks.overview_apps_in(pilot_checks.parse_document(item["text"]))
+    for item in plan:
+        app = item.pop("app", None)
+        if app and app in apps and item["to"].startswith("architecture/adr/"):
+            item["text"] = re.sub(r"(?m)^applies_to: .*$", lambda _m: f"applies_to: [{apps[app]}/**]\napps: [{app}]", item["text"], count=1)
+            item["to"] = f"architecture/apps/{app}/adr/" + posixpath.basename(item["to"])
     return plan
 
 

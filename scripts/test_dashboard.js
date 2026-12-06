@@ -119,6 +119,14 @@ const STUB = (docs) => `
   check('an ADR’s detail links to what it replaces under the Architecture crumb', /Architecture/.test(await text(page, '.crumbs')) && (await page.$$('.detail .rel a.chip[href="#e/ADR-002"]')).length === 1);
   await page.goto(FILE + '#travail'); await page.waitForTimeout(150);
 
+  // ---- apps: a chip on the cards and a filter ----
+  check('the search offers one filter per app of the overview', JSON.stringify(await page.$$eval('.tog.app', (b) => b.map((x) => x.textContent))) === JSON.stringify(['api', 'app']));
+  check('a ticket card names its app, an RFC for the whole project does not', /api|app/.test(await text(page, '[data-id="TICKET-004"] .chip.app')) && (await page.$$('[data-id="RFC-002"] .chip.app')).length === 0);
+  await page.click('.tog.app[data-app="api"]'); await page.waitForTimeout(150);
+  check('an app filter keeps its tickets and what concerns the whole project, and drops the other app’s', (await page.$$('[data-id="TICKET-003"]')).length === 1 && (await page.$$('[data-id="TICKET-004"]')).length === 0 && (await page.$$('[data-id="RFC-002"]')).length === 1);
+  await page.click('.tog.app[data-app="api"]'); await page.waitForTimeout(150);
+  check('clicking the filter again shows every app', (await page.$$('[data-id="TICKET-004"]')).length === 1);
+
   // ---- the runs ----
   const runs = await page.$$eval('[data-run]', (r) => r.map((x) => x.getAttribute('data-run')));
   check('every unfinished run is listed, no finished one', runs.length === 12 && runs.indexOf('proto/relais') < 0 && runs.indexOf('build/TICKET-002') > -1, JSON.stringify(runs));

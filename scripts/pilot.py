@@ -10,7 +10,7 @@
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green
-  pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json
+  pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, commands.<app>.<key>, language, ...)
   pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
@@ -387,7 +387,7 @@ LANG_WORDS = {
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
 CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "executant", "gate")  # what `config` may write
-COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
+COMMAND_KEYS = pilot_checks.COMMAND_KEYS
 
 
 def config_value(key, path=STATE_PATH):
@@ -403,9 +403,10 @@ def config_value(key, path=STATE_PATH):
 
 
 def config_set(key, value, path=STATE_PATH):
-    """Write one dotted key of `.pilot/state.json`, leaving everything else alone. `commands.<name>` takes a shell command."""
+    """Write one dotted key of `.pilot/state.json`, leaving everything else alone. `commands.<name>` takes a shell command, `commands.<app>.<name>` one for an app of the overview."""
     head, _, tail = key.partition(".")
-    if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS):
+    app, _, name = tail.rpartition(".") if head == "commands" else ("", "", tail)
+    if head not in CONFIG_KEYS or (head == "commands" and (name not in (pilot_checks.PER_APP_KEYS if app else COMMAND_KEYS) or (app and (app in COMMAND_KEYS or not re.fullmatch(pilot_checks.APP_RE, app))))):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
     if head == "gate" and (tail != "build" or value not in pilot_checks.GATE_BUILD):
         raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate.build": list(pilot_checks.GATE_BUILD)}})
@@ -416,7 +417,9 @@ def config_set(key, value, path=STATE_PATH):
             data = json.load(handle)
     except (OSError, ValueError):
         data = {}
-    if tail:
+    if app:
+        data.setdefault(head, {}).setdefault(app, {})[name] = value
+    elif tail:
         data.setdefault(head, {})[tail] = value
     else:
         data[head] = value
@@ -937,9 +940,14 @@ class Machine:
             checks[-1]["paths"] = old[:10]
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
-        if not pilot_checks.project_command(".", "test"):
+        if not pilot_checks.has_command(".", "test"):
             check("test-command", True, "`commands.test` is not configured (does not fail): the build then trusts the agent's `tests_ok` instead of running the tests; "
                   'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
+        undeclared = pilot_checks.undeclared_apps(".")
+        if undeclared:
+            check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
+                  "(path included); with it, ADRs and RFCs get a folder per app and `commands.<app>.<key>` applies")
+            checks[-1]["paths"] = sorted(undeclared)[:10]
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}
@@ -948,8 +956,9 @@ class Machine:
         """The cockpit's document: the tickets, the runs in progress, the claims, the wiki and architecture entries counted, and what the project runs."""
         tickets = []
         try:
+            arch = Architecture()
             tickets = [{"id": e["id"], "t": e["title"], "status": e["status"], "rfc": (e["links"].get("rfc") or [None])[0], "depends_on": e["links"].get("depends_on", [])}
-                       for e in Architecture().parse() if e["type"] == "TICKET"]
+                       | arch._row_extra(e) for e in arch.parse() if e["type"] == "TICKET"]
         except Refused:
             pass
         runs = self.run_list()["runs"]
@@ -1662,6 +1671,7 @@ class Flat:
     KIND_OF = staticmethod(lambda rel: None)  # file name -> (type prefix, format id) or None
     ABSENT = "bundle-absent"
     LINKS = {}   # type -> frontmatter keys that hold links (shown by the index)
+    APP_FOLDERS = False  # whether an ADR or an RFC may sit in `apps/<app>/<folder>/`
 
     def __init__(self, root):
         self.root = root
@@ -1677,7 +1687,7 @@ class Flat:
         entries = []
         for prefix, where in self.KINDS:
             full = os.path.join(self.root, where)
-            paths = [full] if where.endswith(".md") else sorted(glob.glob(os.path.join(full, "*.md")))
+            paths = [full] if where.endswith(".md") else [p for d in self._dirs(prefix, where) for p in sorted(glob.glob(os.path.join(d, "*.md")))]
             for path in paths:
                 if not os.path.isfile(path):
                     continue
@@ -1691,6 +1701,10 @@ class Flat:
                 entries.append({"id": fv("id") or "", "type": kind[0] if kind else "", "path": rel, "abs": path, "title": fv("title") or "", "description": fv("description") or "",
                                 "status": fv("status") or "", "links": links, "text": text, "doc": doc, "fmt": kind[1] if kind else None})
         return entries
+
+    def _dirs(self, prefix, where):
+        """The folders holding one type (an architecture bundle adds the folders of the apps)."""
+        return [os.path.join(self.root, where)]
 
     def _find(self, ident):
         found = [e for e in self.parse() if e["id"] == ident]
@@ -1718,7 +1732,10 @@ class Flat:
             raise Refused({"ok": False, "reason": "unknown-type", "expected": sorted(folders)})
         used = [int(m.group(1)) for e in self.parse() for m in [re.fullmatch(rf"{kind}-(\d+)", e["id"])] if m]
         # a number is never reused: the highest of the files and of the ids git ever had under the folder
-        log = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", f"{self.root}/{folders[kind]}"], capture_output=True, text=True)
+        paths = [f"{self.root}/{folders[kind]}"]
+        if self.APP_FOLDERS and kind in pilot_checks.APP_KINDS:
+            paths.append(f"{self.root}/apps/*/{folders[kind]}")
+        log = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", *paths], capture_output=True, text=True)
         used += [int(n) for n in re.findall(rf"{kind}-(\d+)", log.stdout)] if log.returncode == 0 else []
         return {"ok": True, "type": kind, "next": f"{kind}-{max(used, default=0) + 1:03d}"}
 
@@ -1795,10 +1812,16 @@ class Flat:
         return out
 
     def snapshot(self, gh=None):
-        rows = [self._view(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
+        rows = [self._view(e) | self._row_extra(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
                 | ({"allowed_files": [x.strip() for x in (pilot_checks.front_value(e["doc"]["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]} if e["type"] == "TICKET" else {})
                 for e in self.parse()]
-        return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows}
+        return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows} | self._snapshot_extra()
+
+    def _row_extra(self, e):
+        return {}
+
+    def _snapshot_extra(self):
+        return {}
 
     def legacy(self):
         return []
@@ -1839,6 +1862,27 @@ class Architecture(Flat):
     def __init__(self, root=None):
         super().__init__(root or ARCH_DIR)
 
+    APP_FOLDERS = True
+
+    def _dirs(self, prefix, where):
+        return pilot_checks.arch_dirs(self.root, where, prefix)
+
+    def _apps(self):
+        return pilot_checks.overview_apps_at(os.path.join(self.root, "OVERVIEW.md"))
+
+    def _row_extra(self, e):
+        """The apps an entry concerns: an RFC's or an ADR's `apps`, a ticket's from its `allowed_files` and the overview's paths."""
+        if e["type"] in pilot_checks.APP_KINDS:
+            names = pilot_checks.front_apps(e["doc"])
+        elif e["type"] == "TICKET":
+            names = pilot_checks.files_apps(self._apps(), pilot_checks.ticket_files(e["doc"]))[0]
+        else:
+            return {}
+        return {"apps": names} if names else {}
+
+    def _snapshot_extra(self):
+        return {"apps": self._apps()}
+
     def _derived(self, e, entries):
         if e["type"] == "RFC":
             return {"tickets": [x["id"] for x in entries if x["type"] == "TICKET" and e["id"] in x["links"]["rfc"]]}
@@ -1849,6 +1893,8 @@ class Architecture(Flat):
     def _link_problems(self, entries, ids):
         problems = []
         for e in entries:
+            problems += pilot_checks.folder_problems(self._apps(), e["path"], e["doc"], e["type"])
+            problems += pilot_checks.overview_problems(e["path"], e["doc"]) if e["type"] == "OVERVIEW" else []
             for key in ("rfc", "depends_on", "replaces"):
                 # a purged ticket is no longer there: a missing `depends_on` is fine, a missing RFC or replaced ADR is not
                 if key == "depends_on":
@@ -2126,7 +2172,7 @@ def build_parser():
     w.add_argument("number", type=int)
     w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
     w.add_argument("--run", help="the build run the PR belongs to: its files must stay within the ticket's `allowed_files`")
-    p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, language, …)")
+    p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, commands.<app>.test, language, …)")
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
     p.add_argument("value", nargs="?")

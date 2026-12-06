@@ -473,7 +473,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, kind:null, ro:{},
+  tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{}, evRuns:{},
@@ -490,7 +490,7 @@ function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 
 /* ---------- snapshots (db): written by Claude from the repository, read by everyone ---------- */
 function snapId(repo){return String(repo).replace('/','__');}
-function normTicket(i){return {id:String(i.id||''),title:i.t||String(i.id||''),status:i.status||'',rfc:i.rfc||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(String):[]};}
+function normTicket(i){return {id:String(i.id||''),title:i.t||String(i.id||''),status:i.status||'',rfc:i.rfc||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(String):[],apps:Array.isArray(i.apps)?i.apps.map(String):[]};}
 function pickSnapshot(){
   var s=S.snaps[snapId(S.repo)];
   if(!s){S.gh={state:'empty',msg:'',at:null};return;}
@@ -709,6 +709,14 @@ function model(){
     var own=[e.id].concat(e.type==='FEAT'?ids(e.userflow):[]);
     return m.rfcs.filter(function(r){return ids(r.targets).some(function(x){return own.indexOf(x)>-1;});});
   };
+  m.apps=Object.keys((S.arch&&S.arch.apps&&typeof S.arch.apps==='object')?S.arch.apps:{});
+  /* the apps an entry concerns: its own (an RFC, an ADR, a ticket), else those of the RFCs that cover it; none = the whole project */
+  m.appsOf=function(e){
+    if(Array.isArray(e.apps)&&e.apps.length)return e.apps.map(String);
+    if(e.type==='RFC'||e.type==='ADR'||e.deps)return [];
+    var out=[]; (e.type==='UF'?m.feats.filter(function(f){return ids(f.userflow).indexOf(e.id)>-1;}).reduce(function(a,f){return a.concat(m.rfcsOf(f));},[]):m.rfcsOf(e)).forEach(function(r){(r.apps||[]).forEach(function(a){if(out.indexOf(a)<0)out.push(a);});});
+    return out;
+  };
   m.ticketsOf=function(e){var out=[]; (e.type==='RFC'?[e]:m.rfcsOf(e)).forEach(function(r){out=out.concat(m.tkOf[r.id]||[]);}); return out;};
   S._m=m; return m;
 }
@@ -741,11 +749,12 @@ function ago(iso){
 function fold(x){return String(x==null?'':x).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();}
 var TYPES=[['uf','Parcours','User flows'],['feat','Fonctionnalités','Features'],['rfc','RFC','RFCs'],['ticket','Tickets','Tickets']];
 function typeKey(x){return x.deps?'ticket':x.type==='UF'?'uf':x.type==='FEAT'?'feat':x.type==='RFC'?'rfc':'';}
-function filtering(){return !!S.q.trim()||Object.keys(S.types).some(function(k){return S.types[k];});}
+function filtering(){return !!S.q.trim()||!!S.app||Object.keys(S.types).some(function(k){return S.types[k];});}
 /* the search words must all be in the id, title or description; a type filter keeps those types */
 function matches(x){
   var tk=Object.keys(S.types).filter(function(k){return S.types[k];});
   if(tk.length&&tk.indexOf(typeKey(x))<0)return false;
+  if(S.app){var ap=model().appsOf(x); if(ap.length&&ap.indexOf(S.app)<0)return false;}
   var hay=fold([x.id,x.title,x.description].join(' '));
   return fold(S.q).split(/\s+/).filter(Boolean).every(function(w){return hay.indexOf(w)>-1;});
 }
@@ -771,6 +780,7 @@ function card(x,stage,child){
     h('div',{class:'meta2'},
       tk&&tk.length?h('span',{class:'prog'},d+'/'+tk.length+' '+L('tickets fusionnés','tickets merged')):null,
       x.deps&&x.rfc?chipLink(x.rfc):null,
+      model().appsOf(x).map(function(a){return h('span',{class:'chip app',title:L('App','App')},a);}),
       x.deps&&x.status==='failed'?statusChip('failed'):null,
       wait.length?h('span',{class:'chip warn',title:L('Dépend de ','Depends on ')+wait.join(', ')},L('attend ','waits for ')+wait.join(', ')):null,
       x.type==='RFC'?ids(x.targets).map(function(t){return chipLink(t);}):null,
@@ -929,7 +939,9 @@ function buildSearch(){
 }
 function updateSearch(){
   var g=document.getElementById('typeTogs'); if(!g)return;
-  g.replaceChildren.apply(g,TYPES.map(function(t){return h('button',{type:'button',class:'tog','aria-pressed':String(!!S.types[t[0]]),onclick:function(){S.types[t[0]]=!S.types[t[0]];render();}},L(t[1],t[2]));}));
+  var apps=model().apps, btns=TYPES.map(function(t){return h('button',{type:'button',class:'tog','aria-pressed':String(!!S.types[t[0]]),onclick:function(){S.types[t[0]]=!S.types[t[0]];render();}},L(t[1],t[2]));});
+  if(apps.length>1)btns=btns.concat(apps.map(function(a){return h('button',{type:'button',class:'tog app','data-app':a,'aria-pressed':String(S.app===a),title:L('Filtrer sur cette app (ce qui concerne tout le projet reste affiché)','Filter on this app (what concerns the whole project stays shown)'),onclick:function(){S.app=S.app===a?'':a;render();}},a);}));
+  g.replaceChildren.apply(g,btns);
 }
 
 function prun(n){return 'proto/'+n;}

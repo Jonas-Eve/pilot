@@ -47,7 +47,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
-   `version` — ask once for those it has, leave the others unset. Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   `version` — ask once for those it has, leave the others unset; a project with several apps (`architecture/OVERVIEW.md`) may give an app its own `test`, `rules`, `e2e`, `mutation` or `coverage` (`config set commands.<app>.<key> "<cmd>"`). Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.
@@ -79,7 +79,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
    features, user flows and personas.
 
-10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the ADRs and the runbooks (project-owned afterwards). Suggest it.
+10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the ADRs and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
     from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).

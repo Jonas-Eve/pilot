@@ -9,6 +9,7 @@ import glob
 import html.parser
 import json
 import os
+import posixpath
 import re
 import subprocess
 import time
@@ -559,6 +560,21 @@ ARCH_KINDS = (("OVERVIEW", "overview", "architecture/OVERVIEW.md"), ("RFC", "rfc
               ("TICKET", "ticket", "architecture/tickets"), ("RUNBOOK", "runbook", "architecture/runbooks"))
 
 
+APP_RE = r"[a-z0-9][a-z0-9-]*"  # the name of an app in the overview
+COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
+PER_APP_KEYS = ("test", "rules", "e2e", "mutation", "coverage")  # the commands an app may have of its own: those a build runs for the apps its ticket touches
+APP_KINDS = ("RFC", "ADR")  # the types that may sit in `architecture/apps/<app>/<folder>/` when they concern one app
+
+
+def arch_dirs(root, where, prefix, bundle=""):
+    """The folders holding one architecture type: its own (`where` under `root`) and, for an ADR or an RFC, those of each app (`<bundle>/apps/<app>/<folder>`; `bundle` is
+    the architecture folder under `root`, empty when `root` is it)."""
+    dirs = [os.path.join(root, where)]
+    if prefix in APP_KINDS:
+        dirs += sorted(glob.glob(os.path.join(root, bundle, "apps", "*", os.path.basename(where))))
+    return dirs
+
+
 def arch_kind(rel):
     """(type prefix, format id) of an architecture entry from its file name, or None. A `BUG-` file is a ticket."""
     name = os.path.basename(rel)
@@ -576,7 +592,7 @@ def arch_docs(root, only=None, skip=()):
     for prefix, _fmt, where in ARCH_KINDS:
         if only and prefix != only:
             continue
-        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
+        paths = [os.path.join(root, where)] if where.endswith(".md") else [p for d in arch_dirs(root, where, prefix, "architecture") for p in sorted(glob.glob(os.path.join(d, "*.md")))]
         for path in paths:
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             if os.path.exists(path) and rel not in skip and arch_kind(rel):
@@ -615,7 +631,7 @@ def feature_ids(wiki, targets):
 
 
 def glob_prefix(pattern):
-    return re.split(r"[*?\[]", pattern, 1)[0].rstrip("/")
+    return re.split(r"[*?\[]", pattern, maxsplit=1)[0].rstrip("/")
 
 
 def globs_overlap(a, b):
@@ -637,6 +653,8 @@ def arch_validate(ctx, rels, kinds, problems, docs):
             problems.append(problem("entry-not-found", entry=rel))
             continue
         problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], doc, ctx)]
+        problems += folder_problems(overview_apps(ctx.root), rel, doc, kind[0])
+        problems += overview_problems(rel, doc) if kind[0] == "OVERVIEW" else []
         ident = front_value(doc["front"], "id") or ""
         name = os.path.basename(rel)
         if kind[0] != "OVERVIEW" and not (name.startswith(f"{ident}-") or name == f"{ident}.md"):
@@ -722,6 +740,11 @@ def plan_check_2(ctx):
                 problems.append(problem("unknown-ref", entry=rel, ref=ref))
         deps[tid] = front_list(doc, "depends_on")
         files[tid] = [x.strip() for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]
+        rpair = rfcs.get(front_value(doc["front"], "rfc")) or arch_docs(ctx.root, "RFC").get(front_value(doc["front"], "rfc"))
+        if rpair and front_apps(rpair[1]):
+            got, loose = files_apps(overview_apps(ctx.root), files[tid])
+            problems += [problem("ticket-outside-rfc-apps", entry=rel, app=a) for a in got if a not in front_apps(rpair[1])]
+            problems += [problem("ticket-file-in-no-app", entry=rel)] if loose else []
         locks[tid] = {x.strip() for x in (front_value(doc["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
         problems += [problem("unknown-dependency", ticket=tid, depends=d) for d in deps[tid] if d not in tickets and d not in existing]
     problems += [problem("uncovered", ref=e, rfc=r) for e, r in sorted(elements.items()) if e not in cited]
@@ -745,6 +768,104 @@ def find_ticket(ctx):
         if key in (tid, rel):
             return tid, doc
     raise BadArg("ticket", f"no ticket file {key}")
+
+
+def overview_apps(root):
+    """{app: path} of the apps `architecture/OVERVIEW.md` lists (its `Apps` lines with a `path`), the path without `./` or a trailing slash."""
+    return overview_apps_at(os.path.join(root, "architecture", "OVERVIEW.md"))
+
+
+def overview_apps_at(path):
+    """`overview_apps` of the overview file at `path`."""
+    return overview_apps_in(read_doc(path)) if os.path.isfile(path) else {}
+
+
+def overview_apps_in(doc):
+    """`overview_apps` of an overview already parsed."""
+    out = {}
+    for line in doc["sections"].get("Apps", []):
+        where = str(line["fields"].get("path", "")).strip().strip("`").strip()
+        if where and where not in (".", "./"):
+            out[line["id"]] = re.sub(r"^\./|/+$", "", where)
+    return out
+
+
+APP_HOMES = ("apps", "packages", "services")  # the folders a monorepo usually keeps its apps in
+
+
+def app_candidates(root):
+    """{path: how found} of the folders that look like apps of a monorepo: the `workspaces` of package.json, the packages of pnpm-workspace.yaml, else the folders under
+    `apps/`, `packages/` and `services/`. Only a hint: whether one is an app is the human's, at the technical frame's gate."""
+    patterns, how = [], {}
+    try:
+        with open(os.path.join(root, "package.json"), encoding="utf-8") as handle:
+            ws = (json.load(handle) or {}).get("workspaces") or []
+        patterns += [(p, "package.json workspaces") for p in (ws.get("packages", []) if isinstance(ws, dict) else ws) if isinstance(p, str)]
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with open(os.path.join(root, "pnpm-workspace.yaml"), encoding="utf-8") as handle:
+            patterns += [(m.group(1), "pnpm-workspace.yaml") for m in re.finditer(r"(?m)^\s*-\s*['\"]?([^'\"#\n]+?)['\"]?\s*$", handle.read())]
+    except OSError:
+        pass
+    if not patterns:
+        patterns = [(f"{h}/*", "folder " + h + "/") for h in APP_HOMES]
+    for pattern, why in patterns:
+        if pattern.startswith("!"):
+            continue
+        for path in sorted(glob.glob(os.path.join(root, pattern.rstrip("/")))):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if os.path.isdir(path) and not any(part.startswith(".") or part == "node_modules" for part in rel.split("/")):
+                how.setdefault(rel, why)
+    return how
+
+
+def undeclared_apps(root):
+    """The candidates (`app_candidates`) no app of the overview covers, when there are several candidates (a single one is not a monorepo)."""
+    found = app_candidates(root)
+    declared = list(overview_apps(root).values())
+    return {p: w for p, w in found.items() if not any(p == d or p.startswith(d + "/") for d in declared)} if len(found) > 1 else {}
+
+
+def files_apps(apps, files):
+    """([apps], loose) the path globs `files` fall in: each file belongs to the app with the longest path containing its literal prefix; `loose` when one belongs to none."""
+    found, loose = set(), False
+    for f in files:
+        pre = glob_prefix(f)
+        hit = [a for a, p in apps.items() if pre == p or pre.startswith(p + "/")]
+        if hit:
+            found.add(max(hit, key=lambda a: len(apps[a])))
+        else:
+            loose = True
+    return sorted(found), loose
+
+
+def front_apps(doc):
+    """The apps an RFC or an ADR names in its `apps` frontmatter list (empty: it concerns the whole project)."""
+    return [x.strip() for x in (front_value(doc["front"], "apps") or "").strip("[]").split(",") if x.strip()]
+
+
+def overview_problems(rel, doc):
+    """An app of the overview is not named like a command key (`commands.<app>.<key>` would be ambiguous)."""
+    return [problem("app-name-reserved", entry=rel, app=l["id"]) for l in doc["sections"].get("Apps", []) if l["id"] in COMMAND_KEYS]
+
+
+def folder_problems(apps_map, rel, doc, prefix):
+    """The problems of the placement of an RFC or an ADR (`rel` from the project root or from `architecture/`): its folder is the app's when `apps` names one app,
+    the transverse one otherwise; each app is in the overview; an ADR's `applies_to` stays within its apps' paths."""
+    if prefix not in APP_KINDS:
+        return []
+    names, problems = front_apps(doc), []
+    rel = re.sub(r"^architecture/", "", rel)
+    expected = f"apps/{names[0]}/{prefix.lower()}" if len(names) == 1 else prefix.lower()
+    if posixpath.dirname(rel) != expected:
+        problems.append(problem("wrong-folder", entry=rel, expected=f"architecture/{expected}"))
+    problems += [problem("unknown-app", entry=rel, app=a) for a in names if a not in apps_map]
+    if prefix == "ADR" and names and all(a in apps_map for a in names):
+        globs = (front_value(doc["front"], "applies_to") or "").strip("[]").replace(" ", "").split(",")
+        problems += [problem("applies-to-outside-apps", entry=rel, glob=g) for g in globs if g
+                     and not any(glob_prefix(g) == apps_map[a] or glob_prefix(g).startswith(apps_map[a] + "/") for a in names)]
+    return problems
 
 
 def ticket_files(doc):
@@ -862,6 +983,11 @@ def build_claim(ctx):
     return problems
 
 
+def rule_unconfigured(ctx, doc):
+    """Whether an app the ticket touches (the project when none) has no `commands.rules`."""
+    return any(not project_command(ctx.root, "rules", a) for a in command_targets(ctx.root, ticket_files(doc)))
+
+
 @check("build.rules")
 def build_rules(ctx):
     """--arg ticket=<id>: the rules of the ADRs that apply, by how each is verified: `rules-by-rule` (run by `commands.rules`: no question) and `rules-to-judge` (the exact list the architect
@@ -870,7 +996,7 @@ def build_rules(ctx):
     problems = []
     if found["rule"]:
         problems.append(problem("rules-by-rule", info=True, rules=found["rule"]))
-        if not project_command(ctx.root, "rules"):
+        if rule_unconfigured(ctx, find_ticket(ctx)[1]):
             problems.append(problem("rule-unconfigured", rules=found["rule"]))
     if found["judgment"]:
         problems.append(problem("rules-to-judge", info=True, rules=found["judgment"]))
@@ -886,14 +1012,34 @@ COMMAND_TIMEOUT = 900  # seconds a project command may run before the check fail
 TAIL_CHARS = 600
 
 
-def project_command(root, key):
-    """`commands.<key>` of `.pilot/state.json`: the command string, or None when it is absent or empty (nothing is then executed)."""
+def project_command(root, key, app=None):
+    """`commands.<app>.<key>` of `.pilot/state.json` when `app` has its own, else `commands.<key>`: the command string, or None when absent or empty (nothing is then executed)."""
     try:
         with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
-            value = ((json.load(handle) or {}).get("commands") or {}).get(key)
+            commands = (json.load(handle) or {}).get("commands") or {}
     except (OSError, ValueError, AttributeError):
         return None
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    mine = commands.get(app) if app else None
+    for value in ((mine or {}).get(key) if isinstance(mine, dict) else None, commands.get(key)):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def command_targets(root, files):
+    """The apps whose commands a change to `files` runs: each app its paths fall in, and None (the project's own command) for a file in no app or when the project has no apps."""
+    apps, loose = files_apps(overview_apps(root), files or [])
+    return apps + ([None] if loose or not apps else [])
+
+
+def has_command(root, key):
+    """Whether `commands.<key>` is configured for the project or for any app."""
+    try:
+        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            commands = (json.load(handle) or {}).get("commands") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(project_command(root, key) or any(project_command(root, key, a) for a, v in commands.items() if isinstance(v, dict)))
 
 
 def run_project_command(root, command):
@@ -905,16 +1051,23 @@ def run_project_command(root, command):
     return out.returncode == 0, out.returncode, ((out.stdout or "") + (out.stderr or ""))[-TAIL_CHARS:].strip()
 
 
-def command_problems(ctx, specs):
-    """specs: (command key, problem code). The problems of the configured commands that fail, and the keys that ran: the command's result replaces the one the runner supplied."""
+def command_problems(ctx, specs, files=None):
+    """specs: (command key, problem code). The problems of the configured commands that fail, and the keys that ran: the command's result replaces the one the runner supplied.
+    `files` are the change's path globs: the command of each app they fall in runs (the project's own when an app has none, once each), so a failure names its app.
+    When one target ran a `test`, `rules` or `e2e` command and another has none, that one is `command-unconfigured`: the supplied boolean no longer covers it."""
     problems, ran = [], set()
     for key, code in specs:
-        command = project_command(ctx.root, key)
-        if command:
-            ran.add(key)
-            ok, status, tail = run_project_command(ctx.root, command)
-            if not ok:
-                problems.append(problem(code, command=key, detail=f"exit {status}: {tail}" if tail else f"exit {status}"))
+        seen, targets = set(), command_targets(ctx.root, files)
+        if key in ("test", "rules", "e2e") and any(project_command(ctx.root, key, a) for a in targets):
+            problems += [problem("command-unconfigured", command=key, **({"app": a} if a else {})) for a in targets if not project_command(ctx.root, key, a)]
+        for app in targets:
+            command = project_command(ctx.root, key, app)
+            if command and command not in seen:
+                seen.add(command)
+                ran.add(key)
+                ok, status, tail = run_project_command(ctx.root, command)
+                if not ok:
+                    problems.append(problem(code, command=key, **({"app": app} if app else {}), detail=f"exit {status}: {tail}" if tail else f"exit {status}"))
     return problems, ran
 
 
@@ -967,10 +1120,10 @@ def build_check(ctx):
     (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; a rule `by: rule` of an applicable ADR with no `commands.rules` is `rule-unconfigured`."""
     res = jsonarg(ctx, "results")
     _tid, doc = find_ticket(ctx)
-    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")))
+    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")), ticket_files(doc))
     supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
     problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("assumptions_declared", "assumptions-undeclared"),))
-    if adr_rules(applicable_adrs(ctx, doc))["rule"] and not project_command(ctx.root, "rules"):
+    if adr_rules(applicable_adrs(ctx, doc))["rule"] and rule_unconfigured(ctx, doc):
         problems.append(problem("rule-unconfigured"))
     from fnmatch import fnmatch
     diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
@@ -1001,7 +1154,7 @@ def e2e_check(ctx):
     """--arg ticket=<id> --arg results=<json: e2e_ok, e2e_refs {criterion id: [tests]}>: each criterion the ticket covers with `by: e2e` has a test reference carrying that id (`FEAT-001#AC1`) in its name (`path::name`: a reference without `::` is a problem)"""
     res = jsonarg(ctx, "results")
     res["criteria_e2e"] = [c for c, f in ticket_criteria(ctx, find_ticket(ctx)[1]).items() if (f.get("by") or "").strip() == "e2e"]
-    problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
+    problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),), ticket_files(find_ticket(ctx)[1]))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
     if "e2e" not in ran:
         problems += _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
     refs = res.get("e2e_refs", {})

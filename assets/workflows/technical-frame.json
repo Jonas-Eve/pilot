@@ -56,7 +56,7 @@
   "write_out": [
    [
     "ARCHITECTURE",
-    "One ADR (`architecture/adr/`: decision, why, rules `by: rule` or `by: judgment`, `applies_to`), or a runbook, or the overview's change. An ADR replacing another is a new file with `replaces`, and the old one set `superseded`"
+    "One ADR (`architecture/adr/`, or `architecture/apps/<app>/adr/` when it binds one app: decision, why, rules `by: rule` or `by: judgment`, `applies_to`), or a runbook, or the overview's change. An ADR replacing another is a new file with `replaces`, and the old one set `superseded`"
    ]
   ],
   "validator": "techlead",

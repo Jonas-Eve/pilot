@@ -359,13 +359,14 @@
    }
   },
   "rfc": {
-   "where": "architecture/rfc/RFC-<nnn>-<keywords>.md",
+   "where": "architecture/rfc/RFC-<nnn>-<keywords>.md, or architecture/apps/<app>/rfc/ when `apps` names one app",
    "frontmatter": {
     "id": "re:RFC-\\d{3,}",
     "title": "text",
     "description": "text",
     "status": "enum:specified,in_build,verified,deprecated",
-    "targets": "list:re:(FEAT|UF)-\\d{3,}?"
+    "targets": "list:re:(FEAT|UF)-\\d{3,}?",
+    "apps": "list:re:[a-z0-9][a-z0-9-]*?"
    },
    "sections": {
     "Decision": {
@@ -418,14 +419,15 @@
    }
   },
   "adr": {
-   "where": "architecture/adr/ADR-<nnn>-<topic>.md",
+   "where": "architecture/adr/ADR-<nnn>-<topic>.md, or architecture/apps/<app>/adr/ when `apps` names one app",
    "frontmatter": {
     "id": "re:ADR-\\d{3,}",
     "title": "text",
     "description": "text",
     "status": "enum:accepted,superseded",
     "applies_to": "list:text",
-    "replaces": "re:ADR-\\d{3,}|null"
+    "replaces": "re:ADR-\\d{3,}|null",
+    "apps": "list:re:[a-z0-9][a-z0-9-]*?"
    },
    "sections": {
     "Context": {
