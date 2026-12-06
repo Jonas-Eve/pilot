@@ -47,7 +47,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
-   `version` — ask once for those it has, leave the others unset; a project with several apps (`architecture/OVERVIEW.md`) may give an app its own `test`, `rules`, `e2e`, `mutation` or `coverage` (`config set commands.<app>.<key> "<cmd>"`). Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   `version` — ask once for those it has, leave the others unset; a project with several apps (`architecture/OVERVIEW.md`) may give an app its own `test`, `rules`, `e2e`, `mutation` or `coverage` (`config set appCommands.<app>.<key> "<cmd>"`). Optionally the build's final gate, `gate.build` (`always` by default, `features` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.

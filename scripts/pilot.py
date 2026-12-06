@@ -10,7 +10,7 @@
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green
-  pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, commands.<app>.<key>, language, ...)
+  pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
   pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
@@ -386,7 +386,7 @@ LANG_WORDS = {
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "executant", "gate")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "appCommands", "executant", "gate")  # what `config` may write
 COMMAND_KEYS = pilot_checks.COMMAND_KEYS
 
 
@@ -403,11 +403,11 @@ def config_value(key, path=STATE_PATH):
 
 
 def config_set(key, value, path=STATE_PATH):
-    """Write one dotted key of `.pilot/state.json`, leaving everything else alone. `commands.<name>` takes a shell command, `commands.<app>.<name>` one for an app of the overview."""
+    """Write one dotted key of `.pilot/state.json`, leaving everything else alone. `commands.<name>` takes a shell command, `appCommands.<app>.<name>` one for an app of the overview."""
     head, _, tail = key.partition(".")
-    app, _, name = tail.rpartition(".") if head == "commands" else ("", "", tail)
-    if head not in CONFIG_KEYS or (head == "commands" and (name not in (pilot_checks.PER_APP_KEYS if app else COMMAND_KEYS) or (app and (app in COMMAND_KEYS or not re.fullmatch(pilot_checks.APP_RE, app))))):
-        raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS)})
+    app, _, name = tail.rpartition(".") if head == "appCommands" else ("", "", tail)
+    if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS) or (head == "appCommands" and (name not in pilot_checks.PER_APP_KEYS or not re.fullmatch(pilot_checks.APP_RE, app))):
+        raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS), "appCommands": list(pilot_checks.PER_APP_KEYS)})
     if head == "gate" and (tail != "build" or value not in pilot_checks.GATE_BUILD):
         raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate.build": list(pilot_checks.GATE_BUILD)}})
     if head == "executant" and value not in ("ai", "human"):
@@ -946,7 +946,7 @@ class Machine:
         undeclared = pilot_checks.undeclared_apps(".")
         if undeclared:
             check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
-                  "(path included); with it, ADRs and RFCs get a folder per app and `commands.<app>.<key>` applies")
+                  "(path included); with it, ADRs and RFCs get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
@@ -1894,7 +1894,6 @@ class Architecture(Flat):
         problems = []
         for e in entries:
             problems += pilot_checks.folder_problems(self._apps(), e["path"], e["doc"], e["type"])
-            problems += pilot_checks.overview_problems(e["path"], e["doc"]) if e["type"] == "OVERVIEW" else []
             for key in ("rfc", "depends_on", "replaces"):
                 # a purged ticket is no longer there: a missing `depends_on` is fine, a missing RFC or replaced ADR is not
                 if key == "depends_on":
@@ -2172,7 +2171,7 @@ def build_parser():
     w.add_argument("number", type=int)
     w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
     w.add_argument("--run", help="the build run the PR belongs to: its files must stay within the ticket's `allowed_files`")
-    p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, commands.<app>.test, language, …)")
+    p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, appCommands.<app>.test, language, …)")
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
     p.add_argument("value", nargs="?")
