@@ -972,6 +972,133 @@ class ConfigAndModuleTests(unittest.TestCase):
         self.assertTrue(pilot.read_modules()["dashboard"])
 
 
+OVERVIEW = "---\nid: OVERVIEW\ntitle: \"O\"\ndescription: \"d\"\n---\n\n## Apps\n- web | purpose: the site. | stack: JS. | path: web\n- api | purpose: the server. | stack: Python. | path: api/\n"
+
+
+class AppsTests(unittest.TestCase):
+    """A repository with several apps: commands per app, ADR and RFC folders per app, the apps of an entry."""
+
+    def setUp(self):
+        self.p = Project(self, remote=False)
+        write("architecture/OVERVIEW.md", OVERVIEW)
+
+    def codes(self, check_id, **args):
+        return [p["code"] for p in pilot_checks.CHECKS[check_id](pilot_checks.Ctx({k: str(v) for k, v in args.items()}, ".", {}, None))]
+
+    def rfc(self, apps, where):
+        ident = re.search(r"RFC-\d+", where).group(0)
+        text = RFC.format(status="specified").replace("id: RFC-001", "id: " + ident, 1).replace("status: specified\n", "status: specified\napps: [%s]\n" % apps, 1)
+        write(where, text)
+
+    def test_config_takes_a_command_per_app_of_the_overview(self):
+        self.assertEqual(cli("config", "set", "commands.web.test", "npm test")[0], 0)
+        self.assertEqual(cli("config", "get", "commands.web.test")[1]["value"], "npm test")
+        self.assertEqual(cli("config", "set", "commands.web.bogus", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "commands.test.test", "x")[0], 1)  # `test` is a command, not an app
+
+    def test_doctor_notes_folders_that_look_like_apps_the_overview_does_not_list(self):
+        os.makedirs("packages/web"); os.makedirs("packages/api"); os.makedirs("packages/node_modules")
+        self.assertEqual(sorted(pilot_checks.undeclared_apps(".")), ["packages/api", "packages/web"])
+        names = lambda: [n["name"] for n in pilot.Machine().doctor()["notes"]]
+        self.assertIn("apps-undeclared", names())
+        write("architecture/OVERVIEW.md", OVERVIEW.replace("path: web", "path: packages/web").replace("path: api/", "path: packages/api"))
+        self.assertEqual(pilot_checks.undeclared_apps("."), {})
+        self.assertNotIn("apps-undeclared", names())
+
+    def test_the_workspaces_of_package_json_name_the_candidates(self):
+        write("package.json", json.dumps({"workspaces": ["libs/*"]}))
+        os.makedirs("libs/a"); os.makedirs("libs/b"); os.makedirs("packages/zzz")
+        self.assertEqual(sorted(pilot_checks.app_candidates(".")), ["libs/a", "libs/b"])  # the declared workspaces, not the usual folders
+        os.remove("package.json")
+        self.assertEqual(pilot_checks.undeclared_apps("."), {})  # a single candidate (packages/zzz) is not a monorepo
+        os.makedirs("packages/one")
+        self.assertEqual(sorted(pilot_checks.undeclared_apps(".")), ["packages/one", "packages/zzz"])
+
+    def test_the_command_of_the_apps_the_ticket_touches_runs_and_a_failure_names_its_app(self):
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"test": "exit 0", "api": {"test": "exit 1"}}}))
+        write("web/a.test.js", "FEAT-001#AC1")
+        write("api/a.test.py", "FEAT-001#AC1")
+        results = lambda ref: json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": [ref]}})
+        self.assertNotIn("tests-failing", self.codes("build.check", ticket="TICKET-001", results=results("web/a.test.js"), base="HEAD"))  # web: the project's `test`
+        out = pilot_checks.CHECKS["build.check"](pilot_checks.Ctx({"ticket": "TICKET-002", "results": results("api/a.test.py"), "base": "HEAD"}, ".", {}, None))
+        failing = [p for p in out if p["code"] == "tests-failing"]
+        self.assertEqual([p.get("app") for p in failing], ["api"])
+
+    def test_only_the_commands_a_build_runs_can_be_set_per_app_and_an_app_is_not_named_like_a_key(self):
+        self.assertEqual(cli("config", "set", "commands.web.build", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "commands.web.e2e", "x")[0], 0)
+        write("architecture/OVERVIEW.md", OVERVIEW + "- build | purpose: x. | stack: y. | path: build\n")
+        self.assertIn("app-name-reserved", [p["code"] for p in pilot.Architecture().lint()["problems"]])
+
+    def test_an_app_touched_with_a_loose_file_needs_the_projects_rules_command_too(self):
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"rules": "exit 0"}}}))
+        self.assertFalse(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**]", "sections": {}}))
+        self.assertTrue(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**, docs/**]", "sections": {}}))  # docs/** is in no app
+
+    def test_a_target_without_a_command_is_refused_when_another_has_one(self):
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"test": "exit 0"}}}))
+        write("web/a.test.js", "FEAT-001#AC1")
+        write("architecture/tickets/TICKET-001-x.md", open("architecture/tickets/TICKET-001-x.md").read().replace("web/**", "web/**, docs/**"))
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js"]}})
+        out = pilot_checks.CHECKS["build.check"](pilot_checks.Ctx({"ticket": "TICKET-001", "results": results, "base": "HEAD"}, ".", {}, None))
+        self.assertIn("command-unconfigured", [p["code"] for p in out])  # docs/** is in no app and the project has no `test`
+
+    def test_the_e2e_command_of_the_apps_a_ticket_touches_runs_and_names_the_failing_app(self):
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"api": {"e2e": "exit 1"}}}))
+        out = pilot_checks.CHECKS["build.check-2"](pilot_checks.Ctx({"ticket": "TICKET-002", "results": json.dumps({"e2e_ok": True})}, ".", {}, None))
+        self.assertEqual([p.get("app") for p in out if p["code"] == "e2e-failing"], ["api"])
+
+    def test_a_ticket_in_no_app_is_refused_when_its_rfc_names_apps(self):
+        self.rfc("web", "architecture/apps/web/rfc/RFC-001-filter.md")
+        os.remove("architecture/rfc/RFC-001-filter.md")
+        write("architecture/tickets/TICKET-001-x.md", open("architecture/tickets/TICKET-001-x.md").read().replace("web/**", "web/**, docs/**"))
+        codes = self.codes("plan.check-2", tickets="architecture/tickets/TICKET-001-x.md", rfcs="architecture/apps/web/rfc/RFC-001-filter.md")
+        self.assertIn("ticket-file-in-no-app", codes)
+
+    def test_an_app_without_its_own_rules_command_uses_the_projects_and_none_is_unconfigured(self):
+        self.assertTrue(pilot_checks.has_command(".", "rules") is False)
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"rules": "exit 0"}}}))
+        self.assertTrue(pilot_checks.has_command(".", "rules"))
+        self.assertEqual(pilot_checks.project_command(".", "rules", "web"), "exit 0")
+        self.assertIsNone(pilot_checks.project_command(".", "rules", "api"))
+
+    def test_an_rfc_for_one_app_lives_in_its_folder_and_the_others_at_the_top(self):
+        self.rfc("web", "architecture/rfc/RFC-002-web.md")
+        self.assertIn("wrong-folder", [p["code"] for p in pilot.Architecture().lint()["problems"]])
+        os.makedirs("architecture/apps/web/rfc")
+        os.rename("architecture/rfc/RFC-002-web.md", "architecture/apps/web/rfc/RFC-002-web.md")
+        entries = pilot.Architecture().index()["entries"]
+        self.assertIn("RFC-002", [e["id"] for e in entries])  # found in the app's folder
+        self.assertEqual(pilot.Architecture().lint()["problems"], [])
+        self.rfc("web, api", "architecture/rfc/RFC-003-both.md")
+        self.assertEqual(pilot.Architecture().lint()["problems"], [])  # two apps: transverse
+
+    def test_an_rfc_names_only_apps_of_the_overview_and_an_adr_stays_in_their_paths(self):
+        self.rfc("mobile", "architecture/apps/mobile/rfc/RFC-002-m.md")
+        self.assertIn("unknown-app", [p["code"] for p in pilot.Architecture().lint()["problems"]])
+        os.remove("architecture/apps/mobile/rfc/RFC-002-m.md")
+        adr = "---\nid: ADR-001\ntitle: \"A\"\ndescription: \"d\"\nstatus: accepted\napps: [web]\napplies_to: [api/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: d | why: w\n"
+        write("architecture/apps/web/adr/ADR-001-x.md", adr)
+        self.assertIn("applies-to-outside-apps", [p["code"] for p in pilot.Architecture().lint()["problems"]])
+
+    def test_a_ticket_outside_its_rfcs_apps_is_refused_by_the_plan_check(self):
+        self.rfc("web", "architecture/apps/web/rfc/RFC-001-filter.md")
+        os.remove("architecture/rfc/RFC-001-filter.md")
+        codes = self.codes("plan.check-2", tickets="architecture/tickets/TICKET-002-x.md", rfcs="architecture/apps/web/rfc/RFC-001-filter.md")
+        self.assertIn("ticket-outside-rfc-apps", codes)  # TICKET-002 edits api/**
+
+    def test_next_id_counts_the_apps_folders_and_the_snapshot_names_the_apps(self):
+        self.rfc("api", "architecture/apps/api/rfc/RFC-007-api.md")
+        self.assertEqual(pilot.Architecture().next_id("RFC")["next"], "RFC-008")
+        snap = pilot.Architecture().snapshot()
+        by_id = {e["id"]: e for e in snap["entries"]}
+        self.assertEqual(snap["apps"], {"web": "web", "api": "api"})
+        self.assertEqual(by_id["RFC-007"]["apps"], ["api"])
+        self.assertEqual(by_id["TICKET-001"]["apps"], ["web"])
+        self.assertEqual(by_id["TICKET-002"]["apps"], ["api"])
+        self.assertNotIn("apps", by_id["RFC-001"])
+
+
 class DoctorTests(unittest.TestCase):
     def test_doctor_passes_in_a_project_with_a_remote_and_names_what_does_not_fail(self):
         Project(self)
@@ -1116,6 +1243,23 @@ class BootstrapTests(unittest.TestCase):
         self.addCleanup(os.chdir, cwd)
         out = pilot.Machine().doctor()
         self.assertNotIn("v12-layout", [n["name"] for n in out.get("notes", [])])
+
+    def test_a_guideline_of_one_app_becomes_an_adr_in_that_apps_folder(self):
+        root = self.project()
+        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## api\nPurpose: the server.\nStack: Python.\n")
+        write(os.path.join(root, "architecture/apps/api/guidelines/rules.md"), "---\ntitle: Api rules\n---\n\n## Source\n- S1 | text: agreed\n\n## Statements\n- E1 | says: no raw sql | by: rule\n")
+        out = self.boot(root)
+        self.assertTrue(out["ok"], out)
+        (name,) = os.listdir(os.path.join(root, "architecture/apps/api/adr"))
+        self.assertTrue(name.endswith("-api-rules.md"), name)
+        adr = pathlib.Path(root, "architecture/apps/api/adr", name).read_text()
+        self.assertIn("applies_to: [apps/api/**]", adr)
+        self.assertIn("apps: [api]", adr)
+        cwd = os.getcwd()
+        os.chdir(root)
+        self.addCleanup(os.chdir, cwd)
+        self.assertEqual([p for p in pilot.Architecture().lint()["problems"] if "wrong-folder" in str(p) or "unknown-app" in str(p)], [])
+        self.assertTrue([n for n in os.listdir(os.path.join(root, "architecture/adr")) if n.endswith("-layering.md")])  # a scope naming two apps stays transverse
 
     def test_a_dry_run_plans_and_writes_nothing(self):
         root = self.project()
