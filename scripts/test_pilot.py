@@ -991,10 +991,10 @@ class AppsTests(unittest.TestCase):
         write(where, text)
 
     def test_config_takes_a_command_per_app_of_the_overview(self):
-        self.assertEqual(cli("config", "set", "commands.web.test", "npm test")[0], 0)
-        self.assertEqual(cli("config", "get", "commands.web.test")[1]["value"], "npm test")
-        self.assertEqual(cli("config", "set", "commands.web.bogus", "x")[0], 1)
-        self.assertEqual(cli("config", "set", "commands.test.test", "x")[0], 1)  # `test` is a command, not an app
+        self.assertEqual(cli("config", "set", "appCommands.web.test", "npm test")[0], 0)
+        self.assertEqual(cli("config", "get", "appCommands.web.test")[1]["value"], "npm test")
+        self.assertEqual(cli("config", "set", "appCommands.web.bogus", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "commands.web.test", "x")[0], 1)  # per-app commands have their own key
 
     def test_doctor_notes_folders_that_look_like_apps_the_overview_does_not_list(self):
         os.makedirs("packages/web"); os.makedirs("packages/api"); os.makedirs("packages/node_modules")
@@ -1015,7 +1015,7 @@ class AppsTests(unittest.TestCase):
         self.assertEqual(sorted(pilot_checks.undeclared_apps(".")), ["packages/one", "packages/zzz"])
 
     def test_the_command_of_the_apps_the_ticket_touches_runs_and_a_failure_names_its_app(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"test": "exit 0", "api": {"test": "exit 1"}}}))
+        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"test": "exit 0"}, "appCommands": {"api": {"test": "exit 1"}}}))
         write("web/a.test.js", "FEAT-001#AC1")
         write("api/a.test.py", "FEAT-001#AC1")
         results = lambda ref: json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": [ref]}})
@@ -1024,19 +1024,21 @@ class AppsTests(unittest.TestCase):
         failing = [p for p in out if p["code"] == "tests-failing"]
         self.assertEqual([p.get("app") for p in failing], ["api"])
 
-    def test_only_the_commands_a_build_runs_can_be_set_per_app_and_an_app_is_not_named_like_a_key(self):
-        self.assertEqual(cli("config", "set", "commands.web.build", "x")[0], 1)
-        self.assertEqual(cli("config", "set", "commands.web.e2e", "x")[0], 0)
-        write("architecture/OVERVIEW.md", OVERVIEW + "- build | purpose: x. | stack: y. | path: build\n")
-        self.assertIn("app-name-reserved", [p["code"] for p in pilot.Architecture().lint()["problems"]])
+    def test_only_the_commands_a_build_runs_can_be_set_per_app_and_an_app_may_be_named_like_a_command(self):
+        self.assertEqual(cli("config", "set", "appCommands.web.build", "x")[0], 1)
+        self.assertEqual(cli("config", "set", "appCommands.web.e2e", "x")[0], 0)
+        self.assertEqual(cli("config", "set", "appCommands.e2e.test", "y")[0], 0)  # an app named `e2e` (as in a real monorepo) does not clash with `commands.e2e`
+        write("architecture/OVERVIEW.md", OVERVIEW + "- e2e | purpose: x. | stack: y. | path: e2e\n")
+        self.assertEqual(pilot.Architecture().lint()["problems"], [])
+        self.assertEqual(pilot_checks.project_command(".", "test", "e2e"), "y")
 
     def test_an_app_touched_with_a_loose_file_needs_the_projects_rules_command_too(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"rules": "exit 0"}}}))
+        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"web": {"rules": "exit 0"}}}))
         self.assertFalse(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**]", "sections": {}}))
         self.assertTrue(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**, docs/**]", "sections": {}}))  # docs/** is in no app
 
     def test_a_target_without_a_command_is_refused_when_another_has_one(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"test": "exit 0"}}}))
+        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"web": {"test": "exit 0"}}}))
         write("web/a.test.js", "FEAT-001#AC1")
         write("architecture/tickets/TICKET-001-x.md", open("architecture/tickets/TICKET-001-x.md").read().replace("web/**", "web/**, docs/**"))
         results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js"]}})
@@ -1044,7 +1046,7 @@ class AppsTests(unittest.TestCase):
         self.assertIn("command-unconfigured", [p["code"] for p in out])  # docs/** is in no app and the project has no `test`
 
     def test_the_e2e_command_of_the_apps_a_ticket_touches_runs_and_names_the_failing_app(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"api": {"e2e": "exit 1"}}}))
+        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"api": {"e2e": "exit 1"}}}))
         out = pilot_checks.CHECKS["build.check-2"](pilot_checks.Ctx({"ticket": "TICKET-002", "results": json.dumps({"e2e_ok": True})}, ".", {}, None))
         self.assertEqual([p.get("app") for p in out if p["code"] == "e2e-failing"], ["api"])
 
@@ -1057,7 +1059,7 @@ class AppsTests(unittest.TestCase):
 
     def test_an_app_without_its_own_rules_command_uses_the_projects_and_none_is_unconfigured(self):
         self.assertTrue(pilot_checks.has_command(".", "rules") is False)
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"web": {"rules": "exit 0"}}}))
+        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"web": {"rules": "exit 0"}}}))
         self.assertTrue(pilot_checks.has_command(".", "rules"))
         self.assertEqual(pilot_checks.project_command(".", "rules", "web"), "exit 0")
         self.assertIsNone(pilot_checks.project_command(".", "rules", "api"))

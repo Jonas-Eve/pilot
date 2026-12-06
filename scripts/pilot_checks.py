@@ -654,7 +654,6 @@ def arch_validate(ctx, rels, kinds, problems, docs):
             continue
         problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], doc, ctx)]
         problems += folder_problems(overview_apps(ctx.root), rel, doc, kind[0])
-        problems += overview_problems(rel, doc) if kind[0] == "OVERVIEW" else []
         ident = front_value(doc["front"], "id") or ""
         name = os.path.basename(rel)
         if kind[0] != "OVERVIEW" and not (name.startswith(f"{ident}-") or name == f"{ident}.md"):
@@ -845,11 +844,6 @@ def front_apps(doc):
     return [x.strip() for x in (front_value(doc["front"], "apps") or "").strip("[]").split(",") if x.strip()]
 
 
-def overview_problems(rel, doc):
-    """An app of the overview is not named like a command key (`commands.<app>.<key>` would be ambiguous)."""
-    return [problem("app-name-reserved", entry=rel, app=l["id"]) for l in doc["sections"].get("Apps", []) if l["id"] in COMMAND_KEYS]
-
-
 def folder_problems(apps_map, rel, doc, prefix):
     """The problems of the placement of an RFC or an ADR (`rel` from the project root or from `architecture/`): its folder is the app's when `apps` names one app,
     the transverse one otherwise; each app is in the overview; an ADR's `applies_to` stays within its apps' paths."""
@@ -1013,13 +1007,13 @@ TAIL_CHARS = 600
 
 
 def project_command(root, key, app=None):
-    """`commands.<app>.<key>` of `.pilot/state.json` when `app` has its own, else `commands.<key>`: the command string, or None when absent or empty (nothing is then executed)."""
+    """`appCommands.<app>.<key>` of `.pilot/state.json` when `app` has its own, else `commands.<key>`: the command string, or None when absent or empty (nothing is then executed)."""
     try:
         with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
-            commands = (json.load(handle) or {}).get("commands") or {}
+            state = json.load(handle) or {}
+        commands, mine = state.get("commands") or {}, (state.get("appCommands") or {}).get(app) if app else None
     except (OSError, ValueError, AttributeError):
         return None
-    mine = commands.get(app) if app else None
     for value in ((mine or {}).get(key) if isinstance(mine, dict) else None, commands.get(key)):
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -1033,13 +1027,13 @@ def command_targets(root, files):
 
 
 def has_command(root, key):
-    """Whether `commands.<key>` is configured for the project or for any app."""
+    """Whether `commands.<key>` is configured for the project or for any app (`appCommands`)."""
     try:
         with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
-            commands = (json.load(handle) or {}).get("commands") or {}
+            apps = (json.load(handle) or {}).get("appCommands") or {}
     except (OSError, ValueError, AttributeError):
         return False
-    return bool(project_command(root, key) or any(project_command(root, key, a) for a, v in commands.items() if isinstance(v, dict)))
+    return bool(project_command(root, key) or any(project_command(root, key, a) for a in apps))
 
 
 def run_project_command(root, command):
