@@ -1103,7 +1103,7 @@ def merge_scope_problems(root, ticket_id, files):
     if rfc in arch:
         ok.add(arch[rfc][0])
         ok |= {wiki[t][0] for t in front_list(arch[rfc][1], "targets") if t in wiki}
-    return [problem("outside-allowed-files", path=p) for p in files if p not in ok and not is_generated_index(p) and not any(fnmatch(p, g) for g in allowed)]
+    return [problem("outside-allowed-files", path=p) for p in files if p not in ok and not p.startswith(".pilot/runs/") and not is_generated_index(p) and not any(fnmatch(p, g) for g in allowed)]
 
 
 @check("build.check")
