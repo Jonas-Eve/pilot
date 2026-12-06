@@ -817,6 +817,52 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(m.pr_open("other", "t", "b")["pr"], 8)
         self.assertEqual(gh.opened, [("t", "other", "main")])
 
+    def test_open_untracks_the_run_records_of_the_branch(self):
+        p = Project(self)
+        sh("checkout", "-q", "-b", "work", cwd=p.root)
+        write(os.path.join(p.root, ".pilot/runs/build__T.json"), "{}")
+        write(os.path.join(p.root, "code.txt"), "x")
+        sh("add", "-A", cwd=p.root)
+        sh("add", "-f", ".pilot/runs/build__T.json", cwd=p.root)
+        sh("commit", "-qm", "work", cwd=p.root)
+        sh("push", "-q", "origin", "work", cwd=p.root)
+        gh = FakeGh()
+        pilot.Machine(gh).pr_open("work", "t", "b")
+        for where in ("work", "origin/work"):
+            files = sh("ls-tree", "-r", "--name-only", where, cwd=p.root).stdout.split()
+            self.assertIn("code.txt", files)
+            self.assertNotIn(".pilot/runs/build__T.json", files)
+        self.assertTrue(os.path.isfile(os.path.join(p.root, ".pilot/runs/build__T.json")))
+        self.assertEqual(sh("status", "--porcelain", cwd=p.root).stdout.strip(), "")
+
+    def test_open_untracks_the_records_even_when_the_pr_exists(self):
+        p = Project(self)
+        sh("checkout", "-q", "-b", "work", cwd=p.root)
+        write(os.path.join(p.root, ".pilot/runs/build__T.json"), "{}")
+        sh("add", "-f", ".pilot/runs/build__T.json", cwd=p.root)
+        sh("commit", "-qm", "work", cwd=p.root)
+        sh("push", "-q", "origin", "work", cwd=p.root)
+        out = pilot.Machine(FakeGh()).pr_open("work", "t", "b")
+        self.assertTrue(out["existing"])
+        self.assertNotIn(".pilot/runs/build__T.json", sh("ls-tree", "-r", "--name-only", "origin/work", cwd=p.root).stdout.split())
+
+    def test_a_failed_push_before_the_pr_is_retried(self):
+        p = Project(self)
+        sh("checkout", "-q", "-b", "work", cwd=p.root)
+        write(os.path.join(p.root, ".pilot/runs/build__T.json"), "{}")
+        sh("add", "-f", ".pilot/runs/build__T.json", cwd=p.root)
+        sh("commit", "-qm", "work", cwd=p.root)
+        sh("push", "-q", "origin", "work", cwd=p.root)
+        hook = os.path.join(p.origin, "hooks/pre-receive")
+        write(hook, "#!/bin/sh\nexit 1\n")
+        os.chmod(hook, 0o755)
+        with self.assertRaises(pilot.Refused) as caught:
+            pilot.Machine(FakeGh()).pr_open("work", "t", "b")
+        self.assertEqual(caught.exception.payload["reason"], "push-failed")
+        os.remove(hook)
+        pilot.Machine(FakeGh()).pr_open("work", "t", "b")
+        self.assertNotIn(".pilot/runs/build__T.json", sh("ls-tree", "-r", "--name-only", "origin/work", cwd=p.root).stdout.split())
+
     def test_ci_verdict_green_red_and_pending(self):
         self.assertEqual(pilot.Machine(FakeGh()).pr_ci(1)["ci"], "green")
         red = FakeGh(checks=[{"name": "t", "status": "completed", "conclusion": "failure"}])
@@ -840,6 +886,19 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "outside-allowed-files")
         self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["api/b.py", "wiki/feat/FEAT-009-z.md"])
         self.assertEqual(out.merged_calls, [])
+
+    def test_quoted_allowed_files_are_read_without_their_quotes(self):
+        self.assertEqual(pilot_checks.ticket_files({"front": 'allowed_files: ["a/b.py", \'c/*.py\']'}), ["a/b.py", "c/*.py"])
+
+    def test_a_check_without_its_results_argument_reports_problems_instead_of_crashing(self):
+        self.assertEqual(pilot_checks._results_problems(pilot_checks.Ctx({}, ".", {}, None), (("tests_ok", "tests-failing"),))[0]["code"], "tests-failing")
+
+    def test_accept_eligibility_without_deployed_is_a_problem(self):
+        self.assertTrue(os.path.isdir("wiki/feat") and any(f.startswith("FEAT-001") for f in os.listdir("wiki/feat")), "needs the fixture's FEAT-001")
+        codes = [p["code"] for p in pilot_checks.accept_eligibility(pilot_checks.Ctx({"target": "FEAT-001"}, ".", {}, None))]
+        self.assertIn("deployed-missing", codes)
+        self.assertNotIn("target-not-found", codes)
+        self.assertEqual(pilot_checks.accept_eligibility(pilot_checks.Ctx({"target": "RFC-999"}, ".", {}, None))[0]["code"], "target-not-found")
 
     def test_a_docs_pr_is_merged_without_a_scope(self):
         gh = FakeGh(files=["wiki/feat/FEAT-002-x.md"])

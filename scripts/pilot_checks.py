@@ -738,7 +738,7 @@ def plan_check_2(ctx):
             if ref not in elements:
                 problems.append(problem("unknown-ref", entry=rel, ref=ref))
         deps[tid] = front_list(doc, "depends_on")
-        files[tid] = [x.strip() for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]
+        files[tid] = ticket_files(doc)
         rpair = rfcs.get(front_value(doc["front"], "rfc")) or arch_docs(ctx.root, "RFC").get(front_value(doc["front"], "rfc"))
         if rpair and front_apps(rpair[1]):
             got, loose = files_apps(overview_apps(ctx.root), files[tid])
@@ -863,7 +863,7 @@ def folder_problems(apps_map, rel, doc, prefix):
 
 
 def ticket_files(doc):
-    return [x.strip() for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]
+    return [x.strip().strip("\"'") for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip().strip("\"'")]
 
 
 def ticket_criteria(ctx, doc):
@@ -998,7 +998,7 @@ def build_rules(ctx):
 
 
 def _results_problems(ctx, rules):
-    res = jsonarg(ctx, "results")
+    res = jsonarg(ctx, "results") or {}
     return [problem(code, **({"detail": res.get(key)} if res.get(key) not in (None, True) else {})) for key, code in rules if not res.get(key)]
 
 
@@ -1214,16 +1214,20 @@ def accept_target(ctx):
 def accept_eligibility(ctx):
     """--arg target=<FEAT|UF|RFC id> --arg deployed=<json: version, contains [commits], healthy> --arg merges=<json list of commits> [--arg persona=id] --arg executant=human|ai
     The target is `in_build` (a user flow: all its features are at least `in_build`), none of its tickets is open (`ticket-open`: anything but `merged`), the merges are deployed, the persona exists,
-    an AI executant is refused (`human-required`) when a criterion of the target is `by: human` or `by: judgment`."""
+    an AI executant is refused (`human-required`) when a criterion of the target is `by: human` or `by: judgment`. An unknown RFC target is `target-not-found`; no `deployed` argument is `deployed-missing`."""
     target, feats, tickets, sources = accept_target(ctx)
     wiki, problems = wiki_docs(ctx.root), []
     own = arch_docs(ctx.root, "RFC").get(target) if target.startswith("RFC-") else wiki.get(target)
+    if own is None:
+        return [problem("target-not-found", id=target)]
     if front_value(own[1]["front"], "status") != "in_build":
         problems.append(problem("not-in-build", status=front_value(own[1]["front"], "status")))
     problems += [problem("feature-not-built", id=f, status=front_value(wiki[f][1]["front"], "status")) for f in feats
                  if f in wiki and front_value(wiki[f][1]["front"], "status") not in ("in_build", "verified")]
     problems += [problem("ticket-open", ticket=i, status=front_value(d["front"], "status")) for i, d in sorted(tickets.items()) if front_value(d["front"], "status") != "merged"]
     dep = jsonarg(ctx, "deployed")
+    if dep is None:
+        return problems + [problem("deployed-missing")]
     contained = set(dep.get("contains", []))
     problems += [problem("merge-not-deployed", commit=c) for c in jsonarg(ctx, "merges", []) if c not in contained]
     if not dep.get("healthy", True):

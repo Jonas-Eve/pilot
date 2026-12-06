@@ -1648,13 +1648,34 @@ class Machine:
         return {"ok": True, "run": run, "parts": len(parts), "bytes": size, "files": files}
 
     def pr_open(self, branch, title, body, base="main"):
-        """Open the PR of `branch`; one already open for that branch (a rework replays the chain) is returned as it is, `existing: true`."""
+        """Open the PR of `branch`; one already open for that branch (a rework replays the chain) is returned as it is, `existing: true`.
+        The run records, force-added on the work branch, never belong to the PR: a commit on `branch` untracks them first."""
+        self._untrack_records(branch)
         for pull in self.gh.open_pulls():
             if (pull.get("head") or {}).get("ref") == branch:
                 return {"ok": True, "pr": pull["number"], "url": pull.get("html_url", ""), "head": (pull.get("head") or {}).get("sha", ""),
                         "existing": True}
         made = self.gh.create_pull(title, body, branch, base)
         return {"ok": True, "pr": made["number"], "url": made.get("html_url", ""), "head": (made.get("head") or {}).get("sha", "")}
+
+    def _untrack_records(self, branch):
+        """Commit on the local `branch` (pushed when it has an upstream remote) the removal of `.pilot/runs/` from its tree; nothing when it holds none."""
+        tip = git_out("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        if not tip or not git_out("ls-tree", "-r", "--name-only", tip, "--", self.RUN_DIR):
+            return
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+            git("read-tree", tip, env=env, check=True)
+            git("rm", "-r", "-q", "--cached", "--", self.RUN_DIR, env=env, check=True)
+            tree = git_out("write-tree", env=env)
+        commit = git_out("commit-tree", tree, "-p", tip, "-m", "chore(pilot): untrack the run records", env=git_identity(), check=True)
+        if git("remote", "get-url", "origin").returncode == 0:  # pushed first: a failed push leaves the local branch as it was, and a retry pushes again
+            pushed = git("push", "-q", "origin", f"{commit}:refs/heads/{branch}")
+            if pushed.returncode:
+                raise Refused({"ok": False, "reason": "push-failed", "branch": branch, "detail": pushed.stderr.strip()[-300:]})
+        git("update-ref", f"refs/heads/{branch}", commit, check=True)
+        if git_out("symbolic-ref", "-q", "--short", "HEAD") == branch:  # the checked-out branch: its index follows, the files stay
+            git("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", self.RUN_DIR)
 
     def pr_ci(self, number):
         """The CI's verdict on a PR now: `pending`, `green` or `red` (`pilot_checks.ci_verdict`)."""
@@ -1813,7 +1834,7 @@ class Flat:
 
     def snapshot(self, gh=None):
         rows = [self._view(e) | self._row_extra(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
-                | ({"allowed_files": [x.strip() for x in (pilot_checks.front_value(e["doc"]["front"], "allowed_files") or "").strip("[]").split(",") if x.strip()]} if e["type"] == "TICKET" else {})
+                | ({"allowed_files": pilot_checks.ticket_files(e["doc"])} if e["type"] == "TICKET" else {})
                 for e in self.parse()]
         return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows} | self._snapshot_extra()
 
