@@ -13,7 +13,7 @@ Everything is a file of the repository or a git branch: no GitHub issue, no labe
 | Wiki entry: vision, user flow `UF`, feature `FEAT`, persona `PERSONA` | `wiki/` | its frontmatter `status` | a workflow's PR (`pilot.py wiki set` writes it) |
 | Architecture entry: overview, RFC, ADR, runbook, ticket `TICKET`/`BUG` | `architecture/` | its frontmatter `status` | a workflow's PR (`pilot.py arch set` writes it) |
 | Design-system entry | the design system document | its own | the `design-system` workflow |
-| Run | the branch `pilot-run/<workflow>/<name>` | its record, one file `.pilot/runs/<workflow>__<name>.json` (never on `main`: ignored, committed with `git add -f` on the run branch only) | `pilot.py run` only |
+| Run | the branch `pilot-run/<workflow>/<name>` | its record, one file `.pilot/runs/<workflow>__<name>.json` (never on `main`: ignored, committed with `git add -f` on the run branch only; `pr open` commits its removal on the PR branch) | `pilot.py run` only |
 | Claim | the branch `pilot-claim/<workflow>/<target>` | its existence | `pilot.py run start` / `run end` only |
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing record of its run (accepted or rejected) | `pilot.py proto-pack` |
 | Recette record | the PR of the accept workflow | the entries it marks `verified` | `pilot.py` reads it |
