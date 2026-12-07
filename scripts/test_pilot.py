@@ -386,7 +386,8 @@ class FlatBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             answer = cli("wiki", "snapshot", "--data-dir", out)[1]
             self.assertEqual([f["as"] for f in answer["files"]], ["data/wiki-1.json"])
-            part = json.load(open(os.path.join(out, "data", "wiki-1.json")))
+            with open(os.path.join(out, "data", "wiki-1.json"), encoding="utf-8") as handle:
+                part = json.load(handle)
             self.assertEqual((part["kind"], part["part"], part["parts"], len(part["entries"])), ("wiki", 1, 1, answer["total"]))
             self.assertEqual([f["as"] for f in cli("arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
 
