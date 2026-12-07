@@ -22,7 +22,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    off, say so and propose turning it on (`python3 .pilot/pilot.py module enable dashboard`); on a yes go on, on a
    no stop. `design`, `proto` and the Wiki and Architecture tabs need the dashboard, so they cannot stay on without it.
 1. **Preconditions.** `.pilot/state.json` exists with `pilotInitialized: true`, else stop and
-   point at `/pilot-init`. The `Artifact` tool must be available, else say so and stop —
+   point at `/pilot-init`. A tool that publishes an artifact from files (`publish_files`, or the `Artifact` tool) must be available, else say so and stop —
    nothing else in PILOT depends on the dashboard.
 2. **Render.** Project name = `projectName` from `state.json`, HTML-escaped (`& < > " '`).
    Repo = `owner/repo` from `git config --get remote.origin.url`; it must match
@@ -34,14 +34,14 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
 3. **Publish** (skipped by `--refresh` when the hash is unchanged). Before each publish, set the
    deployment time `now` (UTC ISO 8601, e.g. `date -u +%Y-%m-%dT%H:%M:%SZ`) and publish a copy of
    the rendered file with `{{DEPLOYED_AT}}` replaced by it (shown in the page's footer next to the
-   version); the copy's hash is never the one recorded:
-   Publish the page with `publish_files` (`as: index.html`, `slug`, `base_version` from `get_artifact`, patch mode, never `replace`): it keeps the artifact's other files, `data/` included. Where only a one-file `Artifact` tool exists, step 4's database fallback applies.
+   version); the copy's hash is never the one recorded. Publish with `publish_files` as `index.html`, in patch mode
+   and never `replace` (it keeps the artifact's other files, `data/` included), or with `Artifact` where it is the only tool:
    - No `dashboardUrl` → ask the human to confirm creating a private artifact named
-     "Cockpit <project name>", then publish the file with `icon: "board"`, a one-sentence
+     "Cockpit <project name>", then publish the file (no `slug`) with `icon: "board"`, a one-sentence
      `description`, and the capabilities below.
    - `dashboardUrl` set and the hash equals the `hash` of `meta/dashboard` (`ArtifactData` `get` on that URL; absent → differs) → nothing to publish; say so.
-   - `dashboardUrl` set and the hash differs → `Artifact` `read` that URL, then publish the
-     file to that `url` (same address, data kept) with the capabilities below. If it can't be
+   - `dashboardUrl` set and the hash differs → read that artifact (`get_artifact`, or `Artifact` `read`), then publish the
+     file to it (`slug` and `base_version`, or that `url`; same address, data kept) with the capabilities below. If it can't be
      read, or the read says the current user can't edit it (only its owner or an editor can
      republish), stop and say so — never create a second artifact for the project.
 
@@ -51,8 +51,9 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets (id, title, status, RFC, dependencies), the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
-   `modules`, which is what hides the tabs of a module that is off. When the `wiki` module is
-   enabled, `python3 .pilot/pilot.py wiki snapshot --data-dir <temp dir>`; likewise `python3 .pilot/pilot.py arch snapshot --data-dir <temp dir>` with the `architecture` module (a project without the module skips it). They write the entries (each with its sections, cut short) as parts of at most 240 KB, `<temp dir>/data/wiki-<n>.json` and `data/architecture-<n>.json`, which the Wiki and Architecture tabs and the detail page of an entry load from beside the page. Publish the `files` of both answers with `publish_files` on the artifact's `slug`, `base_version` from `get_artifact` and its default patch mode, naming only them (the page and its other files are kept). `list_files` gives the `data/<kind>-<n>.json` already there: `remove` those the answers no longer list, and all of a kind's files when its module is off. The page shows the newer of these files and the database's `wiki` and `architecture` documents. When the session's tool publishes one file only, write the snapshot to the database instead: `--out <temp file>` cuts it into parts too, and the answer's `documents` are each `set` on `<collection>/<owner>__<repo><id_suffix>` with its `file`, and `delete` any `<owner>__<repo>--<n>` document the answer does not list.
+   `modules`, which is what hides the tabs of a module that is off. With the `wiki` module on, `python3 .pilot/pilot.py wiki snapshot --data-dir <temp dir>`; with `architecture`, `python3 .pilot/pilot.py arch snapshot --data-dir <temp dir>` (a project without the module skips it). They write parts of at most 240 KB, `<temp dir>/data/wiki-<n>.json` and `data/architecture-<n>.json` (each entry with its sections, cut short), which the Wiki and Architecture tabs load from beside the page, the newer of them and the database's `wiki` and `architecture` documents winning.
+   - Publish the `files` of both answers with `publish_files` (`slug`, `base_version` from `get_artifact`, patch mode), naming only them. `list_files` gives the `data/<kind>-<n>.json` already there: `remove` those the answers no longer list, and all of a kind's when its module is off.
+   - Where the session's tool publishes one file only: `--out <temp file>` cuts the snapshot into parts too; `set` each of the answer's `documents` on `<collection>/<owner>__<repo><id_suffix>` with its `file`, and `delete` any `<owner>__<repo>--<n>` document it does not list.
 5. **Prune** (with step 4). `events` documents whose `at` is older than the snapshot's `at`
    are obsolete: list the
    collection (read it into the conversation: `out_dir` is refused for documents others may
