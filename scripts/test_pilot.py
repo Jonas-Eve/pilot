@@ -391,6 +391,26 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual((part["kind"], part["part"], part["parts"], len(part["entries"])), ("wiki", 1, 1, answer["total"]))
             self.assertEqual([f["as"] for f in cli("arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
 
+    def test_the_data_files_hold_every_part_with_the_fields_the_page_checks(self):
+        Project(self, remote=False)
+        doc = pilot.Wiki().snapshot(unittest.mock.Mock(repo="o/r"))
+        self.assertEqual(doc["repo"], "o/r")  # the page ignores a document without its repo
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", 700):
+            answer = pilot.write_snapshot_files(doc, out)
+            self.assertGreater(answer["parts"], 1)
+            parts = []
+            for f in answer["files"]:
+                with open(f["path"], encoding="utf-8") as handle:
+                    parts.append(json.load(handle))
+            self.assertEqual([f["as"] for f in answer["files"]], [f"data/wiki-{n}.json" for n in range(1, answer["parts"] + 1)])
+            self.assertTrue(all((p["kind"], p["repo"], p["at"], p["parts"]) == ("wiki", "o/r", doc["at"], answer["parts"]) for p in parts))
+            self.assertEqual(sum(len(p["entries"]) for p in parts), len(doc["entries"]))
+
+    def test_the_out_and_data_dir_flags_are_exclusive(self):
+        Project(self, remote=False)
+        code, out = cli("wiki", "snapshot", "--out", "a.json", "--data-dir", "d")
+        self.assertEqual((code, out["reason"]), (1, "out-and-data-dir"))
+
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
         self.assertEqual(pilot.Architecture().show("RFC-001")["tickets"], ["TICKET-001", "TICKET-002"])

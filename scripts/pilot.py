@@ -1877,7 +1877,8 @@ class Flat:
         rows = [self._view(e) | self._row_extra(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
                 | ({"allowed_files": pilot_checks.ticket_files(e["doc"])} if e["type"] == "TICKET" else {})
                 for e in self.parse()]
-        return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows} | self._snapshot_extra()
+        return {"kind": self.__class__.__name__.lower(), "repo": getattr(gh, "repo", None), "at": now_iso(), "total": len(rows), "truncated": False,
+                "entries": rows} | self._snapshot_extra()
 
     def _row_extra(self, e):
         return {}
@@ -2312,6 +2313,8 @@ def run_bundle(args, gh):
         return bundle.lint(gh)
     if cmd == "snapshot":
         doc = bundle.snapshot(gh)
+        if args.data_dir and args.out:
+            raise Refused({"ok": False, "reason": "out-and-data-dir", "hint": "give --out or --data-dir, not both"})
         if args.data_dir:
             return write_snapshot_files(doc, args.data_dir)
         if not args.out:
@@ -2432,7 +2435,7 @@ def main(argv=None):
         return refuse_companions()
     args = build_parser().parse_args(argv)
     try:
-        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot") else None
+        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
         result = run(args, GhClient(repo) if repo else None)
     except Refused as refusal:
         print(json.dumps(refusal.payload, ensure_ascii=False))

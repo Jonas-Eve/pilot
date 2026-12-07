@@ -225,6 +225,16 @@ const STUB = (docs) => `
   check('a file part missing shows no wiki', !/\(/.test(await withFiles({ 'wiki-1.json': FILES['wiki-1.json'] }, noWiki)));
   check('the database document wins over an older file', (await withFiles({ 'wiki-1.json': mk(all.entries.slice(0, 2), 1, 1, '2000-01-01T00:00:00Z') }, base)) === `Wiki (${n})`);
 
+  const arch = base.architecture[0], am = (rows, part, parts, at, extra) => Object.assign({}, arch, { entries: rows, part, parts, at: at || arch.at }, extra || {});
+  const archTab = async (files, docs) => { const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    await pg.addInitScript(`(() => { const FILES = ${JSON.stringify(files)}, real = window.fetch; window.fetch = (u, o) => { const f = FILES[String(u).split('/').pop()]; return String(u).startsWith('data/') ? Promise.resolve(f ? new Response(JSON.stringify(f)) : new Response('', { status: 404 })) : real(u, o); }; })();`);
+    await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(500);
+    const t = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Architecture/.test(x))[0] || ''); await pg.close(); return t; };
+  const noArch = Object.assign({}, base, { architecture: [] }), na = arch.entries.length, ka = Math.floor(na / 2), LATE = '2999-01-01T00:00:00Z';
+  check('an architecture published as files beside the page shows all its entries', (await archTab({ 'architecture-1.json': am(arch.entries.slice(0, ka), 1, 2, LATE), 'architecture-2.json': am(arch.entries.slice(ka), 2, 2, LATE) }, noArch)) === `Architecture (${na})`);
+  check('parts of different snapshots are not mixed', !/\(/.test(await archTab({ 'architecture-1.json': am(arch.entries.slice(0, ka), 1, 2, LATE), 'architecture-2.json': am(arch.entries.slice(ka), 2, 2, '2998-01-01T00:00:00Z') }, noArch)));
+  check('a file of another repository is ignored', !/\(/.test(await archTab({ 'architecture-1.json': am(arch.entries, 1, 1, LATE, { repo: 'someone/else' }) }, noArch)));
+
   await browser.close();
   const failed = results.filter((x) => !x).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
