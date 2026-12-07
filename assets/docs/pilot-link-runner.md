@@ -44,7 +44,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 
 ## Finish
 
-`pilot.py run end` (it releases the claims), then one snapshot push to the cockpit. Report the outcome, what is unverified, and what only a human can do.
+`pilot.py run end` (it releases the claims), then the end-of-run push to the cockpit (`pilot-link-dashboard.md`). Report the outcome, what is unverified, and what only a human can do.
 
 ## Project commands
 
