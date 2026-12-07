@@ -645,13 +645,14 @@ def snapshot_parts(doc):
 def write_snapshot(doc, out):
     """Write the parts of `doc`: part 1 to `out`, part n to `out` with `.n` before its extension. The files are listed in the answer."""
     root, ext = os.path.splitext(out)
-    files = []
+    files, documents = [], []
     for part in snapshot_parts(doc):
         path = out if part["part"] == 1 else f"{root}.{part['part']}{ext}"
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(part, handle, ensure_ascii=False, separators=(",", ":"))
         files.append(path)
-    return {"ok": True, "file": out, "files": files, "parts": len(files), "total": doc["total"], "truncated": doc["truncated"]}
+        documents.append({"file": path, "id_suffix": "" if part["part"] == 1 else f"--{part['part']}"})
+    return {"ok": True, "file": out, "files": files, "documents": documents, "parts": len(files), "total": doc["total"], "truncated": doc["truncated"]}
 
 
 class Refused(Exception):

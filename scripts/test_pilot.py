@@ -1229,6 +1229,9 @@ class CliTests(unittest.TestCase):
         self.assertTrue(cli("arch", "lint")[1]["ok"])
         self.assertEqual(cli("ticket", "bug", "TICKET-001", "--criterion", "FEAT-001#AC1", "--comment", "fix it")[1]["id"], "BUG-001")
         self.assertEqual(cli("arch", "snapshot")[1]["total"], 4)  # the RFC, two tickets and the BUG
+        with tempfile.TemporaryDirectory() as out:
+            answer = cli("wiki", "snapshot", "--out", os.path.join(out, "w.json"))[1]
+            self.assertEqual((answer["file"], answer["files"][0], answer["documents"][0]["id_suffix"]), (os.path.join(out, "w.json"),) * 2 + ("",))
 
     def test_a_companion_missing_next_to_the_script_is_refused(self):
         with unittest.mock.patch.object(pilot, "missing_companions", return_value=["formats.json"]):
