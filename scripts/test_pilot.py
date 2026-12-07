@@ -378,6 +378,8 @@ class FlatBundleTests(unittest.TestCase):
             answer = pilot.write_snapshot(doc, os.path.join(out, "w.json"))
             self.assertEqual([os.path.basename(f) for f in answer["files"]][:2], ["w.json", "w.2.json"])
             self.assertTrue(all(os.path.exists(f) for f in answer["files"]))
+            self.assertEqual([d["id_suffix"] for d in answer["documents"]][:2], ["", "--2"])
+            self.assertEqual([d["file"] for d in answer["documents"]], answer["files"])
 
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
