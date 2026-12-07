@@ -524,9 +524,12 @@ function rebuildRuns(){
   Object.keys(ev).forEach(function(k){var e=ev[k]; if(!base||String(e.at)>String(at)){if(e.state==='done')delete out[e.run]; else out[e.run]=e;}});
   S.runs=out;
 }
-function watchDoc(coll,kind,set){
+function watchDoc(coll,kind,set,setDocs){
   try{S.db.collection(coll).onSnapshot(function(snap){
-    var all=[]; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo))all.push(v);});
+    var all=[], docs={}; snap.docs.forEach(function(d){var v=d.data(); if(!(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo)))return;
+      /* an entry changed since the last sync is a document of its own (`id` + `entry`, or `deleted`): the latest of each id is kept and overlays the snapshot */
+      if(v.id&&(v.entry||v.deleted)){if(!docs[v.id]||String(v.at)>String(docs[v.id].at))docs[v.id]=v;}else all.push(v);});
+    if(setDocs)setDocs(docs);
     /* a snapshot too big for one document comes in parts: show it once every part of part 1's snapshot is there, ignoring a stale part left from an earlier one */
     var first=all.filter(function(v){return (v.part||1)===1;})[0], parts=first?all.filter(function(v){return v.at===first.at&&(v.part||1)<=(first.parts||1);}).sort(function(x,y){return (x.part||1)-(y.part||1);}):[];
     set(first&&parts.length===(first.parts||1)?Object.assign({},first,{entries:[].concat.apply([],parts.map(function(v){return Array.isArray(v.entries)?v.entries:[];}))}):null); render();
@@ -543,8 +546,8 @@ function watchLive(){
     S.protos={}; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind==='proto'&&v.n&&(!v.repo||snapId(v.repo)===snapId(S.repo)))S.protos[v.n]=v;}); render();
   },function(){});}catch(e){}
   watchDoc('design','design',function(v){S.design=v;});
-  watchDoc('wiki','wiki',function(v){S.wiki=v;});
-  watchDoc('architecture','architecture',function(v){S.arch=v;});
+  watchDoc('wiki','wiki',function(v){S.wiki=v;},function(m){S.wikiDocs=m;});
+  watchDoc('architecture','architecture',function(v){S.arch=v;},function(m){S.archDocs=m;});
 }
 /* the wiki and architecture snapshots are also published as files beside the page (data/<kind>-<n>.json, parts of one snapshot): the newer of file and database wins */
 function loadParts(kind,set){
@@ -707,8 +710,21 @@ function foldCard(box,key,title){
   return body;
 }
 /* ---------- entries: what the board shows, from the snapshot (tickets, runs) and the wiki and architecture documents (user flows, features, RFCs) ---------- */
-function wikiEntries(){var w=newer(S.wiki,S.wikiFile);return w&&Array.isArray(w.entries)?w.entries.slice(0,2000):[];}
-function archEntries(){var a=newer(S.arch,S.archFile);return a&&Array.isArray(a.entries)?a.entries.slice(0,2000):[];}
+/* the entries: the newest full snapshot (database parts or files), then the entries changed after it (documents of the incremental sync) laid over it */
+var OVL={};
+function overlay(base,docs,key){
+  var c=OVL[key]; if(c&&c.b===base&&c.d===docs)return c.o;
+  var o=overlay1(base,docs); OVL[key]={b:base,d:docs,o:o}; return o;
+}
+function overlay1(base,docs){
+  var list=base&&Array.isArray(base.entries)?base.entries:[], at=base?String(base.at):'', ks=Object.keys(docs||{});
+  if(!ks.length)return list.slice(0,2000);
+  var by={}, order=[], seen={}; list.forEach(function(e){by[e.id]=e; if(!seen[e.id]){seen[e.id]=1; order.push(e.id);}});
+  ks.forEach(function(id){var d=docs[id]; if(String(d.at)<at)return; if(d.deleted)delete by[id]; else if(d.entry){by[id]=d.entry; if(!seen[id]){seen[id]=1; order.push(id);}}});
+  return order.filter(function(id){return by[id];}).map(function(id){return by[id];}).slice(0,2000);
+}
+function wikiEntries(){return overlay(newer(S.wiki,S.wikiFile),S.wikiDocs,'w');}
+function archEntries(){return overlay(newer(S.arch,S.archFile),S.archDocs,'a');}
 function tickets(){return S.gh&&S.gh.state==='live'?S.gh.tickets:[];}
 function ids(x){return Array.isArray(x)?x.map(String):[];}
 function open(t){return t.status!=='merged';}
@@ -725,7 +741,7 @@ function model(){
     var own=[e.id].concat(e.type==='FEAT'?ids(e.userflow):[]);
     return m.rfcs.filter(function(r){return ids(r.targets).some(function(x){return own.indexOf(x)>-1;});});
   };
-  var ar=newer(S.arch,S.archFile); m.apps=Object.keys((ar&&ar.apps&&typeof ar.apps==='object')?ar.apps:{});
+  var ar=newer(S.arch,S.archFile), ov=archEntries().filter(function(e){return e.type==='OVERVIEW'&&e.app_map&&typeof e.app_map==='object';})[0]; m.apps=Object.keys(ov?ov.app_map:(ar&&ar.apps&&typeof ar.apps==='object')?ar.apps:{});
   /* the apps an entry concerns: its own (an RFC, an ADR, a ticket), else those of the RFCs that cover it; none = the whole project */
   m.appsOf=function(e){
     if(Array.isArray(e.apps)&&e.apps.length)return e.apps.map(String);

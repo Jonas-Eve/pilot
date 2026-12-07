@@ -12,6 +12,7 @@
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
   pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
+  pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack                                   # the prototype bundle
@@ -665,6 +666,68 @@ def write_snapshot(doc, out):
         files.append(path)
         documents.append({"file": path, "id_suffix": "" if part["part"] == 1 else f"--{part['part']}"})
     return {"ok": True, "file": out, "files": files, "documents": documents, "parts": len(files), "total": doc["total"], "truncated": doc["truncated"]}
+
+
+SYNC_BATCH_OPS, SYNC_BATCH_BYTES = 50, 60_000  # a `db_write` holds at most 50 ops; the bytes keep one call small enough to pass through a conversation
+
+
+def entry_hash(row):
+    return hashlib.sha1(json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()[:10]
+
+
+def sync_plan(repo, have, out_dir, seed=False, bundles=None):
+    """The entries of the wiki and the architecture that differ from the last sync (`have`: the `meta/sync` document, its `hashes` `{"<kind>/<id>": hash}`).
+    Each changed entry is one small database document `<repo>~<id>~<stamp>` (a new id every time: no version to read, the page keeps the latest `at` of an id),
+    a removed one a `deleted` document. With `seed`, no document: the whole bundle as the page's `data/<kind>-<n>.json` files, the base the documents overlay."""
+    at = now_iso()
+    old = (have or {}).get("hashes") or {}
+    current, rows_by_kind = {}, {}
+    for kind, bundle in (bundles or (("wiki", Wiki()), ("architecture", Architecture()))):
+        try:
+            doc = bundle.snapshot()
+        except Refused:
+            continue  # the module is off or the folder absent: its entries count as removed
+        apps = doc.get("apps")
+        rows = [dict(r, app_map=apps) if r.get("type") == "OVERVIEW" and isinstance(apps, dict) else r for r in doc["entries"]]
+        rows_by_kind[kind] = {**doc, "at": at, "entries": rows}
+        for row in rows:
+            current[f"{kind}/{row['id']}"] = (kind, row, entry_hash(row))
+    meta = {"repo": repo, "at": at, "hashes": {k: v[2] for k, v in current.items()}}
+    answer = {"ok": True, "repo": repo, "at": at, "total": len(current), "full": not old, "meta": meta}
+    os.makedirs(out_dir, exist_ok=True)
+    meta_file = os.path.join(out_dir, "sync-meta.json")
+    with open(meta_file, "w", encoding="utf-8") as handle:
+        json.dump(meta, handle, ensure_ascii=False, separators=(",", ":"))
+    if seed:
+        files = []
+        for doc in rows_by_kind.values():
+            files += write_snapshot_files(doc, out_dir)["files"]
+        return {**{k: v for k, v in answer.items() if k != "meta"}, "files": files, "changed": len(current), "deleted": 0, "batches": [], "meta_file": meta_file}
+    stamp = re.sub(r"\D", "", at)
+    prefix = (repo or "local").replace("/", "__")
+    ops = []
+    for key, (kind, row, digest) in current.items():
+        if old.get(key) != digest:
+            ops.append({"op": "set", "path": f"{kind}/{prefix}~{row['id']}~{stamp}{digest[:4]}", "data": {"kind": kind, "repo": repo, "id": row["id"], "at": at, "entry": row}})
+    gone = [k for k in old if k not in current]
+    for key in gone:
+        kind, ident = key.split("/", 1)
+        ops.append({"op": "set", "path": f"{kind}/{prefix}~{ident}~{stamp}gone", "data": {"kind": kind, "repo": repo, "id": ident, "at": at, "deleted": True}})
+    changed = len(ops) - len(gone)
+    batches, current_ops, used = [], [], 0
+    for op in ops + [None]:
+        cost = len(json.dumps(op, ensure_ascii=False, separators=(",", ":")).encode()) if op else 0
+        if op is None or (current_ops and (len(current_ops) >= SYNC_BATCH_OPS or used + cost > SYNC_BATCH_BYTES)):
+            if current_ops:
+                path = os.path.join(out_dir, f"sync-{len(batches) + 1}.json")
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump({"ops": current_ops}, handle, ensure_ascii=False, separators=(",", ":"))
+                batches.append({"file": path, "ops": len(current_ops), "bytes": os.path.getsize(path)})
+            current_ops, used = [], 0
+        if op is not None:
+            current_ops.append(op)
+            used += cost
+    return {**{k: v for k, v in answer.items() if k != "meta"}, "changed": changed, "deleted": len(gone), "batches": batches, "meta_file": meta_file}
 
 
 class Refused(Exception):
@@ -2158,6 +2221,10 @@ def build_parser():
     p.add_argument("--height", type=int)
     p = sub.add_parser("snapshot")
     p.add_argument("--out", help="write the document to this file and print only a summary")
+    p = sub.add_parser("sync")
+    p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`sync-<n>.json`, each `{ops}`) and the new `meta/sync` document (`sync-meta.json`)")
+    p.add_argument("--have", help="the `meta/sync` document as last written (JSON file); absent: everything is new")
+    p.add_argument("--seed", action="store_true", help="write the whole wiki and architecture as `data/<kind>-<n>.json` files for the page instead of database writes")
     p = sub.add_parser("doctor")
     p.add_argument("--verbose", action="store_true", help="list every check, not only failures")
     p.add_argument("--no-wiki", action="store_true", help="skip the wiki check (a wiki skill repairing a missing wiki/)")
@@ -2424,6 +2491,14 @@ def run(args, gh):
         with open(args.out, "w", encoding="utf-8") as handle:
             json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
         return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"]}
+    if args.cmd == "sync":
+        have = None
+        if args.have:
+            with open(args.have, encoding="utf-8") as handle:
+                have = json.load(handle)
+        if not (gh and gh.repo):
+            raise Refused({"ok": False, "reason": "no-repo", "hint": "pass --repo OWNER/NAME or run in a clone with a GitHub remote"})
+        return sync_plan(gh.repo, have, args.out_dir, args.seed)
     if args.cmd == "doctor":
         report = machine.doctor(WIKI_DIR, {} if args.no_wiki else None)
         if not args.verbose:
@@ -2437,7 +2512,7 @@ def main(argv=None):
         return refuse_companions()
     args = build_parser().parse_args(argv)
     try:
-        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
+        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot", "sync") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
         result = run(args, GhClient(repo) if repo else None)
     except Refused as refusal:
         print(json.dumps(refusal.payload, ensure_ascii=False))

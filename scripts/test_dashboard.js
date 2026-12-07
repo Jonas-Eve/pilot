@@ -222,6 +222,20 @@ const STUB = (docs) => `
   check('a stale part of an earlier snapshot is ignored', (await wikiTab([mk(all.entries.slice(0, k), 1, 2), mk(all.entries.slice(k), 2, 2), mk([{ id: 'FEAT-777', type: 'FEAT', title: 'old', status: 'specified', path: 'x' }], 3, 3, '2000-01-01T00:00:00Z')])) === `Wiki (${n})`);
   check('a single document without part still shows', (await wikiTab([all])) === `Wiki (${n})`);
 
+  // the entries changed since the last sync are documents of their own (id + entry, or deleted), laid over the snapshot: the latest of an id wins, a removed one disappears
+  const ed = (id, at, extra) => Object.assign({ kind: 'wiki', repo: all.repo, id, at }, extra);
+  const row = (id, title) => ({ id, type: 'FEAT', title, description: '', status: 'specified', path: `feat/${id}.md`, sections: {} });
+  const wikiPage = async (docs, text) => { const pg = await open({}, Object.assign({}, base, { wiki: docs })); const label = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Wiki/.test(x))[0] || ''); let found = null;
+    if (text) { await pg.click('#tabs a:has-text("Wiki")'); await pg.waitForTimeout(300); found = (await pg.textContent('body')).includes(text); } await pg.close(); return { label, found }; };
+  const LATER = '2999-01-01T00:00:00Z', OLDER = '2000-01-01T00:00:00Z', fid = all.entries.find((e) => e.type === 'FEAT').id;
+  check('entry documents alone show their entries', (await wikiPage([ed('FEAT-901', LATER, { entry: row('FEAT-901', 'Un') }), ed('FEAT-902', LATER, { entry: row('FEAT-902', 'Deux') })])).label === 'Wiki (2)');
+  check('an entry document is added to the snapshot', (await wikiPage([all, ed('FEAT-901', LATER, { entry: row('FEAT-901', 'Nouvelle entree') })], 'Nouvelle entree')).label === `Wiki (${n + 1})`);
+  check('an entry document replaces the same id of the snapshot', (await wikiPage([all, ed(fid, LATER, { entry: row(fid, 'Titre remplace') })], 'Titre remplace')).found === true);
+  check('a deleted document removes the entry', (await wikiPage([all, ed(fid, LATER, { deleted: true })])).label === `Wiki (${n - 1})`);
+  check('the latest document of an id wins', (await wikiPage([all, ed(fid, LATER, { deleted: true }), ed(fid, '2999-06-01T00:00:00Z', { entry: row(fid, 'Revenue') })], 'Revenue')).label === `Wiki (${n})`);
+  check('a document older than the snapshot is ignored', (await wikiPage([all, ed(fid, OLDER, { deleted: true })])).label === `Wiki (${n})`);
+  check('an entry document of another repository is ignored', (await wikiPage([all, ed('FEAT-903', LATER, { repo: 'someone/else', entry: row('FEAT-903', 'x') })])).label === `Wiki (${n})`);
+
   // the snapshots published as files beside the page: the page fetches data/<kind>-<n>.json, the newer of file and database wins
   const FILES = { 'wiki-1.json': mk(all.entries.slice(0, k), 1, 2, '2999-01-01T00:00:00Z'), 'wiki-2.json': mk(all.entries.slice(k), 2, 2, '2999-01-01T00:00:00Z') };
   const withFiles = async (files, docs) => {

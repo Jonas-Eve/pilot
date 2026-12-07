@@ -112,6 +112,11 @@ def sh(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
+def read_json(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 class Project:
     """A temporary project: git repository, bare origin, a wiki and an architecture, the working directory for the test."""
 
@@ -405,6 +410,57 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual([f["as"] for f in answer["files"]], [f"data/wiki-{n}.json" for n in range(1, answer["parts"] + 1)])
             self.assertTrue(all((p["kind"], p["repo"], p["at"], p["parts"]) == ("wiki", "o/r", doc["at"], answer["parts"]) for p in parts))
             self.assertEqual(sum(len(p["entries"]) for p in parts), len(doc["entries"]))
+
+    def test_a_sync_writes_every_entry_once_then_only_what_changed(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out:
+            first = pilot.sync_plan("o/r", None, out)
+            self.assertTrue(first["full"])
+            self.assertEqual((first["changed"], first["deleted"]), (first["total"], 0))
+            ops = [op for b in first["batches"] for op in read_json(b["file"])["ops"]]
+            self.assertEqual(len(ops), first["total"])
+            self.assertTrue(all(op["op"] == "set" and op["path"].split("/")[0] in ("wiki", "architecture") and "~" in op["path"] for op in ops))
+            self.assertEqual(len({op["path"] for op in ops}), len(ops))  # a new id every time: no version to read before writing
+            feat = next(op for op in ops if op["data"]["id"] == "FEAT-001")
+            self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki", "o/r", "FEAT"))
+            meta = read_json(first["meta_file"])
+            self.assertEqual(len(meta["hashes"]), first["total"])
+            nothing = pilot.sync_plan("o/r", meta, out)
+            self.assertEqual((nothing["full"], nothing["changed"], nothing["deleted"], nothing["batches"]), (False, 0, 0, []))
+            changed = dict(meta, hashes={**meta["hashes"], "wiki/FEAT-001": "stale", "wiki/GONE-001": "x"})  # an edited entry, a removed one
+            delta = pilot.sync_plan("o/r", changed, out)
+            self.assertEqual((delta["changed"], delta["deleted"]), (1, 1))
+            sent = [op["data"] for b in delta["batches"] for op in read_json(b["file"])["ops"]]
+            self.assertEqual(sorted((d["id"], bool(d.get("deleted"))) for d in sent), [("FEAT-001", False), ("GONE-001", True)])
+            self.assertTrue(all(d["at"] == delta["at"] for d in sent))
+
+    def test_a_sync_cuts_its_writes_into_batches_a_database_call_holds(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SYNC_BATCH_OPS", 3):
+            answer = pilot.sync_plan("o/r", None, out)
+            self.assertGreater(len(answer["batches"]), 1)
+            self.assertTrue(all(b["ops"] <= 3 for b in answer["batches"]))
+            self.assertEqual(sum(b["ops"] for b in answer["batches"]), answer["total"])
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SYNC_BATCH_BYTES", 1):
+            answer = pilot.sync_plan("o/r", None, out)
+            self.assertTrue(all(b["ops"] == 1 for b in answer["batches"]))  # an entry never splits
+
+    def test_a_seed_writes_the_data_files_and_the_hashes_instead_of_documents(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out:
+            answer = pilot.sync_plan("o/r", None, out, seed=True)
+            self.assertEqual(sorted(f["as"] for f in answer["files"]), ["data/architecture-1.json", "data/wiki-1.json"])
+            self.assertEqual((answer["batches"], len(read_json(answer["meta_file"])["hashes"])), ([], answer["total"]))
+            with open(os.path.join(out, "data", "wiki-1.json"), encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)["at"], answer["at"])  # the documents of later syncs are newer than this base
+
+    def test_a_sync_needs_a_repository_and_skips_a_module_that_is_off(self):
+        Project(self, remote=False)
+        code, out = cli("sync", "--out-dir", "x")
+        self.assertEqual((code, out["reason"]), (1, "no-repo"))
+        with tempfile.TemporaryDirectory() as dirs:
+            only = pilot.sync_plan("o/r", None, dirs, bundles=(("wiki", pilot.Wiki(os.path.join(dirs, "absent"))),))
+            self.assertEqual(only["total"], 0)
 
     def test_the_out_and_data_dir_flags_are_exclusive(self):
         Project(self, remote=False)
