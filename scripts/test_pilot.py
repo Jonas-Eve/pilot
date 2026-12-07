@@ -481,7 +481,8 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual(sorted(f["as"] for f in answer["files"]), ["data/architecture-1.json", "data/wiki-1.json"])
             self.assertEqual((answer["batches"], len(read_json(answer["meta_file"])["entries"])), ([], answer["total"]))
             with open(os.path.join(out, "data", "wiki-1.json"), encoding="utf-8") as handle:
-                self.assertEqual(json.load(handle)["at"], answer["at"])  # the documents of later syncs are newer than this base
+                part = json.load(handle)
+            self.assertEqual((part["at"], part["repo"]), (answer["at"], "o/r"))  # newer than the later documents; the page ignores a file without its repository
 
     def test_a_sync_needs_a_repository_and_skips_a_module_that_is_off(self):
         Project(self, remote=False)
