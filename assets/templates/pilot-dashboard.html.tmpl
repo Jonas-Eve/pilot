@@ -526,7 +526,10 @@ function rebuildRuns(){
 }
 function watchDoc(coll,kind,set){
   try{S.db.collection(coll).onSnapshot(function(snap){
-    set(null); snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo))set(v);}); render();
+    var all=[]; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo))all.push(v);});
+    /* a snapshot too big for one document comes in parts: show it once every part of part 1's snapshot is there, ignoring a stale part left from an earlier one */
+    var first=all.filter(function(v){return (v.part||1)===1;})[0], parts=first?all.filter(function(v){return v.at===first.at&&(v.part||1)<=(first.parts||1);}).sort(function(x,y){return (x.part||1)-(y.part||1);}):[];
+    set(first&&parts.length===(first.parts||1)?Object.assign({},first,{entries:[].concat.apply([],parts.map(function(v){return Array.isArray(v.entries)?v.entries:[];}))}):null); render();
   },function(){});}catch(e){} /* a dashboard published before a tab has no rule for its collection: ignore the error */
 }
 function watchLive(){

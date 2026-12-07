@@ -626,6 +626,35 @@ def session_info(environ=None, session_id=None, session_url=None):
 SNAPSHOT_MAX_BYTES = 240_000  # a database document holds at most 256 KiB
 
 
+def snapshot_parts(doc):
+    """A wiki or architecture snapshot cut into documents of at most SNAPSHOT_MAX_BYTES: same fields, a slice of `entries`, `part` and `parts`."""
+    size = lambda value: len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+    base = size({**doc, "entries": [], "part": 1000, "parts": 1000})
+    slices, current, used = [], [], base
+    for row in doc["entries"]:
+        cost = size(row) + 1
+        if current and used + cost > SNAPSHOT_MAX_BYTES:
+            slices.append(current)
+            current, used = [], base
+        current.append(row)
+        used += cost
+    slices.append(current)
+    return [{**doc, "entries": rows, "part": n, "parts": len(slices)} for n, rows in enumerate(slices, 1)]
+
+
+def write_snapshot(doc, out):
+    """Write the parts of `doc`: part 1 to `out`, part n to `out` with `.n` before its extension. The files are listed in the answer."""
+    root, ext = os.path.splitext(out)
+    files, documents = [], []
+    for part in snapshot_parts(doc):
+        path = out if part["part"] == 1 else f"{root}.{part['part']}{ext}"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(part, handle, ensure_ascii=False, separators=(",", ":"))
+        files.append(path)
+        documents.append({"file": path, "id_suffix": "" if part["part"] == 1 else f"--{part['part']}"})
+    return {"ok": True, "file": out, "files": files, "documents": documents, "parts": len(files), "total": doc["total"], "truncated": doc["truncated"]}
+
+
 class Refused(Exception):
     """A precondition failed: the JSON payload explains, exit status 1."""
 
@@ -2271,9 +2300,7 @@ def run_bundle(args, gh):
         doc = bundle.snapshot(gh)
         if not args.out:
             return doc
-        with open(args.out, "w", encoding="utf-8") as handle:
-            json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
-        return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"]}
+        return write_snapshot(doc, args.out)
     return bundle.set(args.id, args.status, args.title)
 
 

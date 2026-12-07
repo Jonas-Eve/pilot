@@ -202,6 +202,14 @@ const STUB = (docs) => `
   check('an entry’s title and description are text, never markup', (await page.evaluate(() => window.__xss)) === undefined && !!(await page.$('[data-id="FEAT-666"]')) && (await page.$$('[data-id="FEAT-666"] img')).length === 0);
   await page.close();
 
+  const base = load(), all = base.wiki[0], n = all.entries.length, k = Math.floor(n / 2);
+  const mk = (rows, part, parts, at) => Object.assign({}, all, { entries: rows, part, parts, at: at || all.at });
+  const wikiTab = async (docs) => { const pg = await open({}, Object.assign({}, base, { wiki: docs })); const t = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Wiki/.test(x))[0] || ''); await pg.close(); return t; };
+  check('a wiki snapshot in two parts shows all its entries', (await wikiTab([mk(all.entries.slice(k), 2, 2), mk(all.entries.slice(0, k), 1, 2)])) === `Wiki (${n})`, await wikiTab([mk(all.entries.slice(k), 2, 2), mk(all.entries.slice(0, k), 1, 2)]));
+  check('a missing part shows no wiki until it arrives', !/\(/.test(await wikiTab([mk(all.entries.slice(0, k), 1, 2)])));
+  check('a stale part of an earlier snapshot is ignored', (await wikiTab([mk(all.entries.slice(0, k), 1, 2), mk(all.entries.slice(k), 2, 2), mk([{ id: 'FEAT-777', type: 'FEAT', title: 'old', status: 'specified', path: 'x' }], 3, 3, '2000-01-01T00:00:00Z')])) === `Wiki (${n})`);
+  check('a single document without part still shows', (await wikiTab([all])) === `Wiki (${n})`);
+
   await browser.close();
   const failed = results.filter((x) => !x).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
