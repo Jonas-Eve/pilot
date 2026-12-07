@@ -424,15 +424,43 @@ class FlatBundleTests(unittest.TestCase):
             feat = next(op for op in ops if op["data"]["id"] == "FEAT-001")
             self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki", "o/r", "FEAT"))
             meta = read_json(first["meta_file"])
-            self.assertEqual(len(meta["hashes"]), first["total"])
+            self.assertEqual(len(meta["entries"]), first["total"])
             nothing = pilot.sync_plan("o/r", meta, out)
             self.assertEqual((nothing["full"], nothing["changed"], nothing["deleted"], nothing["batches"]), (False, 0, 0, []))
-            changed = dict(meta, hashes={**meta["hashes"], "wiki/FEAT-001": "stale", "wiki/GONE-001": "x"})  # an edited entry, a removed one
+            changed = dict(meta, entries={**meta["entries"], "wiki/FEAT-001": "stale.2020", "wiki/GONE-001": "x.2020"})  # an edited entry, a removed one
             delta = pilot.sync_plan("o/r", changed, out)
             self.assertEqual((delta["changed"], delta["deleted"]), (1, 1))
             sent = [op["data"] for b in delta["batches"] for op in read_json(b["file"])["ops"]]
             self.assertEqual(sorted((d["id"], bool(d.get("deleted"))) for d in sent), [("FEAT-001", False), ("GONE-001", True)])
             self.assertTrue(all(d["at"] == delta["at"] for d in sent))
+
+    def test_a_sync_prunes_the_documents_an_entry_replaces_and_a_seed_prunes_them_all(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out:
+            meta = read_json(pilot.sync_plan("o/r", None, out)["meta_file"])
+            self.assertTrue(all(v.split(".")[1] for v in meta["entries"].values()))  # every entry has the document it lives in
+            edited = dict(meta, entries={**meta["entries"], "wiki/FEAT-001": "stale.20200101000000abcd", "wiki/GONE-001": "x.20200101000000beef"})
+            delta = pilot.sync_plan("o/r", edited, out)
+            pruned = [op for b in delta["prune"] for op in read_json(b["file"])["ops"]]
+            self.assertEqual(sorted(op["path"] for op in pruned), ["wiki/o__r~FEAT-001~20200101000000abcd", "wiki/o__r~GONE-001~20200101000000beef"])
+            self.assertTrue(all(op["op"] == "delete" and op["ifVersion"] == 1 for op in pruned))
+            self.assertEqual(pilot.sync_plan("o/r", meta, out)["prune"], [])  # nothing changed, nothing superseded
+            seeded = pilot.sync_plan("o/r", meta, out, seed=True)
+            self.assertEqual(sum(b["ops"] for b in seeded["prune"]), len(meta["entries"]))  # the files are the base: every earlier document is obsolete
+            self.assertTrue(all(v.endswith(".") for v in read_json(seeded["meta_file"])["entries"].values()))
+
+    def test_a_sync_refuses_a_bad_have_file_and_a_meta_document_over_the_limit(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out:
+            bad = os.path.join(out, "have.json")
+            with open(bad, "w", encoding="utf-8") as handle:
+                handle.write("{not json")
+            code, answer = cli("--repo", "o/r", "sync", "--out-dir", out, "--have", bad)
+            self.assertEqual((code, answer["reason"]), (1, "bad-have"))
+            self.assertEqual(cli("--repo", "o/r", "sync", "--out-dir", out, "--have", os.path.join(out, "absent.json"))[1]["reason"], "bad-have")
+            with unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", 50), self.assertRaises(pilot.Refused) as refused:
+                pilot.sync_plan("o/r", None, out)
+            self.assertEqual(refused.exception.payload["reason"], "sync-too-large")
 
     def test_a_sync_cuts_its_writes_into_batches_a_database_call_holds(self):
         Project(self, remote=False)
@@ -450,7 +478,7 @@ class FlatBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             answer = pilot.sync_plan("o/r", None, out, seed=True)
             self.assertEqual(sorted(f["as"] for f in answer["files"]), ["data/architecture-1.json", "data/wiki-1.json"])
-            self.assertEqual((answer["batches"], len(read_json(answer["meta_file"])["hashes"])), ([], answer["total"]))
+            self.assertEqual((answer["batches"], len(read_json(answer["meta_file"])["entries"])), ([], answer["total"]))
             with open(os.path.join(out, "data", "wiki-1.json"), encoding="utf-8") as handle:
                 self.assertEqual(json.load(handle)["at"], answer["at"])  # the documents of later syncs are newer than this base
 

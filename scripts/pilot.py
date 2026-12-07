@@ -676,11 +676,13 @@ def entry_hash(row):
 
 
 def sync_plan(repo, have, out_dir, seed=False, bundles=None):
-    """The entries of the wiki and the architecture that differ from the last sync (`have`: the `meta/sync` document, its `hashes` `{"<kind>/<id>": hash}`).
+    """The entries of the wiki and the architecture that differ from the last sync (`have`: the `meta/sync` document, its `entries` `{"<kind>/<id>": "<hash>.<stamp>"}`).
     Each changed entry is one small database document `<repo>~<id>~<stamp>` (a new id every time: no version to read, the page keeps the latest `at` of an id),
-    a removed one a `deleted` document. With `seed`, no document: the whole bundle as the page's `data/<kind>-<n>.json` files, the base the documents overlay."""
+    a removed one a `deleted` document; the document an entry replaces is deleted in a `prune` batch (a created document has version 1). With `seed`, no entry
+    document: the whole bundle as the page's `data/<kind>-<n>.json` files, the base the documents overlay, and every earlier document pruned."""
     at = now_iso()
-    old = (have or {}).get("hashes") or {}
+    old = (have or {}).get("entries") or {}
+    stamp_of = lambda value: value.split(".", 1)[1] if "." in value else ""
     current, rows_by_kind = {}, {}
     for kind, bundle in (bundles or (("wiki", Wiki()), ("architecture", Architecture()))):
         try:
@@ -692,9 +694,36 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
         rows_by_kind[kind] = {**doc, "at": at, "entries": rows}
         for row in rows:
             current[f"{kind}/{row['id']}"] = (kind, row, entry_hash(row))
-    meta = {"repo": repo, "at": at, "hashes": {k: v[2] for k, v in current.items()}}
-    answer = {"ok": True, "repo": repo, "at": at, "total": len(current), "full": not old, "meta": meta}
+    prefix = (repo or "local").replace("/", "__")
+    stamp = re.sub(r"\D", "", at)
+    doc_path = lambda key, tag: f"{key.split('/', 1)[0]}/{prefix}~{key.split('/', 1)[1]}~{tag}"
+    entries = {}
+    for key, (kind, row, digest) in current.items():
+        entries[key] = f"{digest}." if seed else (f"{digest}.{stamp}{digest[:4]}" if old.get(key, "").split(".")[0] != digest else old[key])
+    meta = {"repo": repo, "at": at, "entries": entries}
+    if len(json.dumps(meta, separators=(",", ":")).encode()) > SNAPSHOT_MAX_BYTES:
+        raise Refused({"ok": False, "reason": "sync-too-large", "entries": len(entries), "hint": "meta/sync holds one line per entry in one document"})
+    answer = {"ok": True, "repo": repo, "at": at, "total": len(current), "full": not old}
     os.makedirs(out_dir, exist_ok=True)
+
+    def write_batches(ops, name):
+        batches, chunk, used = [], [], 0
+        for op in ops + [None]:
+            cost = len(json.dumps(op, ensure_ascii=False, separators=(",", ":")).encode()) if op else 0
+            if op is None or (chunk and (len(chunk) >= SYNC_BATCH_OPS or used + cost > SYNC_BATCH_BYTES)):
+                if chunk:
+                    path = os.path.join(out_dir, f"{name}-{len(batches) + 1}.json")
+                    with open(path, "w", encoding="utf-8") as handle:
+                        json.dump({"ops": chunk}, handle, ensure_ascii=False, separators=(",", ":"))
+                    batches.append({"file": path, "ops": len(chunk), "bytes": os.path.getsize(path)})
+                chunk, used = [], 0
+            if op is not None:
+                chunk.append(op)
+                used += cost
+        return batches
+
+    superseded = [k for k in old if stamp_of(old[k]) and (seed or k not in current or old[k].split(".")[0] != entries[k].split(".")[0])]
+    prune = [{"op": "delete", "path": doc_path(k, stamp_of(old[k])), "ifVersion": 1} for k in superseded]
     meta_file = os.path.join(out_dir, "sync-meta.json")
     with open(meta_file, "w", encoding="utf-8") as handle:
         json.dump(meta, handle, ensure_ascii=False, separators=(",", ":"))
@@ -702,32 +731,12 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
         files = []
         for doc in rows_by_kind.values():
             files += write_snapshot_files(doc, out_dir)["files"]
-        return {**{k: v for k, v in answer.items() if k != "meta"}, "files": files, "changed": len(current), "deleted": 0, "batches": [], "meta_file": meta_file}
-    stamp = re.sub(r"\D", "", at)
-    prefix = (repo or "local").replace("/", "__")
-    ops = []
-    for key, (kind, row, digest) in current.items():
-        if old.get(key) != digest:
-            ops.append({"op": "set", "path": f"{kind}/{prefix}~{row['id']}~{stamp}{digest[:4]}", "data": {"kind": kind, "repo": repo, "id": row["id"], "at": at, "entry": row}})
+        return {**answer, "files": files, "changed": len(current), "deleted": 0, "batches": [], "prune": write_batches(prune, "prune"), "meta_file": meta_file}
+    ops = [{"op": "set", "path": doc_path(key, entries[key].split(".", 1)[1]), "data": {"kind": kind, "repo": repo, "id": row["id"], "at": at, "entry": row}}
+           for key, (kind, row, digest) in current.items() if old.get(key, "").split(".")[0] != digest]
     gone = [k for k in old if k not in current]
-    for key in gone:
-        kind, ident = key.split("/", 1)
-        ops.append({"op": "set", "path": f"{kind}/{prefix}~{ident}~{stamp}gone", "data": {"kind": kind, "repo": repo, "id": ident, "at": at, "deleted": True}})
-    changed = len(ops) - len(gone)
-    batches, current_ops, used = [], [], 0
-    for op in ops + [None]:
-        cost = len(json.dumps(op, ensure_ascii=False, separators=(",", ":")).encode()) if op else 0
-        if op is None or (current_ops and (len(current_ops) >= SYNC_BATCH_OPS or used + cost > SYNC_BATCH_BYTES)):
-            if current_ops:
-                path = os.path.join(out_dir, f"sync-{len(batches) + 1}.json")
-                with open(path, "w", encoding="utf-8") as handle:
-                    json.dump({"ops": current_ops}, handle, ensure_ascii=False, separators=(",", ":"))
-                batches.append({"file": path, "ops": len(current_ops), "bytes": os.path.getsize(path)})
-            current_ops, used = [], 0
-        if op is not None:
-            current_ops.append(op)
-            used += cost
-    return {**{k: v for k, v in answer.items() if k != "meta"}, "changed": changed, "deleted": len(gone), "batches": batches, "meta_file": meta_file}
+    ops += [{"op": "set", "path": doc_path(k, f"{stamp}gone"), "data": {"kind": k.split("/", 1)[0], "repo": repo, "id": k.split("/", 1)[1], "at": at, "deleted": True}} for k in gone]
+    return {**answer, "changed": len(ops) - len(gone), "deleted": len(gone), "batches": write_batches(ops, "sync"), "prune": write_batches(prune, "prune"), "meta_file": meta_file}
 
 
 class Refused(Exception):
@@ -2494,8 +2503,13 @@ def run(args, gh):
     if args.cmd == "sync":
         have = None
         if args.have:
-            with open(args.have, encoding="utf-8") as handle:
-                have = json.load(handle)
+            try:
+                with open(args.have, encoding="utf-8") as handle:
+                    have = json.load(handle)
+                if not isinstance(have, dict):
+                    raise ValueError("not an object")
+            except (OSError, ValueError) as err:
+                raise Refused({"ok": False, "reason": "bad-have", "detail": str(err)[:200], "hint": "pass the meta/sync document as a JSON file, or leave --have out for a full sync"})
         if not (gh and gh.repo):
             raise Refused({"ok": False, "reason": "no-repo", "hint": "pass --repo OWNER/NAME or run in a clone with a GitHub remote"})
         return sync_plan(gh.repo, have, args.out_dir, args.seed)
