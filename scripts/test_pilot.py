@@ -384,12 +384,12 @@ class FlatBundleTests(unittest.TestCase):
     def test_a_snapshot_is_written_as_the_data_files_a_cockpit_page_loads(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out:
-            answer = cli("wiki", "snapshot", "--data-dir", out)[1]
+            answer = cli("--repo", "o/r", "wiki", "snapshot", "--data-dir", out)[1]
             self.assertEqual([f["as"] for f in answer["files"]], ["data/wiki-1.json"])
             with open(os.path.join(out, "data", "wiki-1.json"), encoding="utf-8") as handle:
                 part = json.load(handle)
             self.assertEqual((part["kind"], part["part"], part["parts"], len(part["entries"])), ("wiki", 1, 1, answer["total"]))
-            self.assertEqual([f["as"] for f in cli("arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
+            self.assertEqual([f["as"] for f in cli("--repo", "o/r", "arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
 
     def test_the_data_files_hold_every_part_with_the_fields_the_page_checks(self):
         Project(self, remote=False)
@@ -408,8 +408,12 @@ class FlatBundleTests(unittest.TestCase):
 
     def test_the_out_and_data_dir_flags_are_exclusive(self):
         Project(self, remote=False)
-        code, out = cli("wiki", "snapshot", "--out", "a.json", "--data-dir", "d")
+        code, out = cli("--repo", "o/r", "wiki", "snapshot", "--out", "a.json", "--data-dir", "d")
         self.assertEqual((code, out["reason"]), (1, "out-and-data-dir"))
+        code, out = cli("wiki", "snapshot", "--data-dir", "d")  # no remote, no --repo: the page would ignore the files
+        self.assertEqual((code, out["reason"]), (1, "no-repo"))
+        with unittest.mock.patch.object(pilot, "repo_or_none", return_value="o/r"):  # the repository comes from the remote
+            self.assertEqual([cli(c, "snapshot")[1]["repo"] for c in ("wiki", "arch")], ["o/r", "o/r"])
 
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
@@ -1262,7 +1266,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cli("ticket", "bug", "TICKET-001", "--criterion", "FEAT-001#AC1", "--comment", "fix it")[1]["id"], "BUG-001")
         self.assertEqual(cli("arch", "snapshot")[1]["total"], 4)  # the RFC, two tickets and the BUG
         with tempfile.TemporaryDirectory() as out:
-            answer = cli("wiki", "snapshot", "--out", os.path.join(out, "w.json"))[1]
+            answer = cli("--repo", "o/r", "wiki", "snapshot", "--out", os.path.join(out, "w.json"))[1]
             self.assertEqual((answer["file"], answer["files"][0], answer["documents"][0]["id_suffix"]), (os.path.join(out, "w.json"),) * 2 + ("",))
 
     def test_a_companion_missing_next_to_the_script_is_refused(self):

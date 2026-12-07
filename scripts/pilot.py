@@ -2313,6 +2313,8 @@ def run_bundle(args, gh):
         return bundle.lint(gh)
     if cmd == "snapshot":
         doc = bundle.snapshot(gh)
+        if (args.data_dir or args.out) and not doc.get("repo"):
+            raise Refused({"ok": False, "reason": "no-repo", "hint": "the cockpit page ignores a snapshot without its repository: give --repo or run in a clone with a GitHub remote"})
         if args.data_dir and args.out:
             raise Refused({"ok": False, "reason": "out-and-data-dir", "hint": "give --out or --data-dir, not both"})
         if args.data_dir:
