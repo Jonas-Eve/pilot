@@ -677,7 +677,7 @@ def entry_hash(row):
 
 def sync_plan(repo, have, out_dir, seed=False, bundles=None):
     """The entries of the wiki and the architecture that differ from the last sync (`have`: the `meta/sync` document, its `entries` `{"<kind>/<id>": "<hash>.<stamp>"}`).
-    Each changed entry is one small database document `<repo>~<id>~<stamp>` (a new id every time: no version to read, the page keeps the latest `at` of an id),
+    Each changed entry is one small database document `<repo>~<id>~<stamp>` (of `kind` `<kind>-entry`, so a page that predates them ignores it; a new id every time: no version to read, the page keeps the latest `at` of an id),
     a removed one a `deleted` document; the document an entry replaces is deleted in a `prune` batch (a created document has version 1). With `seed`, no entry
     document: the whole bundle as the page's `data/<kind>-<n>.json` files, the base the documents overlay, and every earlier document pruned."""
     at = now_iso()
@@ -735,10 +735,10 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
         for doc in rows_by_kind.values():
             files += write_snapshot_files(doc, out_dir)["files"]
         return {**answer, "files": files, "changed": len(current), "deleted": 0, "batches": [], "prune": write_batches(prune, "prune"), "meta_file": meta_file}
-    ops = [{"op": "set", "path": doc_path(key, entries[key].split(".", 1)[1]), "data": {"kind": kind, "repo": repo, "id": row["id"], "at": at, "entry": row}}
+    ops = [{"op": "set", "path": doc_path(key, entries[key].split(".", 1)[1]), "data": {"kind": f"{kind}-entry", "repo": repo, "id": row["id"], "at": at, "entry": row}}
            for key, (kind, row, digest) in current.items() if old.get(key, "").split(".")[0] != digest]
     gone = [k for k in old if k not in current]
-    ops += [{"op": "set", "path": doc_path(k, f"{stamp}gone"), "data": {"kind": k.split("/", 1)[0], "repo": repo, "id": k.split("/", 1)[1], "at": at, "deleted": True}} for k in gone]
+    ops += [{"op": "set", "path": doc_path(k, f"{stamp}gone"), "data": {"kind": f"{k.split('/', 1)[0]}-entry", "repo": repo, "id": k.split("/", 1)[1], "at": at, "deleted": True}} for k in gone]
     return {**answer, "changed": len(ops) - len(gone), "deleted": len(gone), "batches": write_batches(ops, "sync"), "prune": write_batches(prune, "prune"), **({"meta_file": meta_file} if meta_file else {})}
 
 

@@ -526,9 +526,9 @@ function rebuildRuns(){
 }
 function watchDoc(coll,kind,set,setDocs){
   try{S.db.collection(coll).onSnapshot(function(snap){
-    var all=[], docs={}; snap.docs.forEach(function(d){var v=d.data(); if(!(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo)))return;
-      /* an entry changed since the last sync is a document of its own (`id` + `entry`, or `deleted`): the latest of each id is kept and overlays the snapshot */
-      if(v.id&&(v.entry||v.deleted)){if(!docs[v.id]||String(v.at)>String(docs[v.id].at))docs[v.id]=v;}else all.push(v);});
+    var all=[], docs={}; snap.docs.forEach(function(d){var v=d.data(); if(!(v&&v.repo&&snapId(v.repo)===snapId(S.repo)))return;
+      /* an entry changed since the last sync is a document of its own (`<kind>-entry`: `id` + `entry`, or `deleted`): the latest of each id is kept and overlays the snapshot */
+      if(v.kind===kind+'-entry'){if(v.id&&(v.entry||v.deleted)&&(!docs[v.id]||String(v.at)>String(docs[v.id].at)))docs[v.id]=v;}else if(v.kind===kind)all.push(v);});
     if(setDocs)setDocs(docs);
     /* a snapshot too big for one document comes in parts: show it once every part of part 1's snapshot is there, ignoring a stale part left from an earlier one */
     var first=all.filter(function(v){return (v.part||1)===1;})[0], parts=first?all.filter(function(v){return v.at===first.at&&(v.part||1)<=(first.parts||1);}).sort(function(x,y){return (x.part||1)-(y.part||1);}):[];

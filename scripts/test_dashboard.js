@@ -223,7 +223,7 @@ const STUB = (docs) => `
   check('a single document without part still shows', (await wikiTab([all])) === `Wiki (${n})`);
 
   // the entries changed since the last sync are documents of their own (id + entry, or deleted), laid over the snapshot: the latest of an id wins, a removed one disappears
-  const ed = (id, at, extra) => Object.assign({ kind: 'wiki', repo: all.repo, id, at }, extra);
+  const ed = (id, at, extra) => Object.assign({ kind: 'wiki-entry', repo: all.repo, id, at }, extra);
   const row = (id, title) => ({ id, type: 'FEAT', title, description: '', status: 'specified', path: `feat/${id}.md`, sections: {} });
   const wikiPage = async (docs, text) => { const pg = await open({}, Object.assign({}, base, { wiki: docs })); const label = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Wiki/.test(x))[0] || ''); let found = null;
     if (text) { await pg.click('#tabs a:has-text("Wiki")'); await pg.waitForTimeout(300); found = (await pg.textContent('body')).includes(text); } await pg.close(); return { label, found }; };
@@ -239,7 +239,7 @@ const STUB = (docs) => `
   const archDoc = base.architecture[0];
   const archTabs = async (docs, text) => { const pg = await open({}, Object.assign({}, base, { architecture: docs })); const label = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Architecture/.test(x))[0] || ''); let found = null;
     if (text) { await pg.click('#tabs a:has-text("Architecture")'); await pg.waitForTimeout(300); found = (await pg.textContent('body')).includes(text); } await pg.close(); return { label, found }; };
-  const ad = (id, at, extra) => Object.assign({ kind: 'architecture', repo: archDoc.repo, id, at }, extra);
+  const ad = (id, at, extra) => Object.assign({ kind: 'architecture-entry', repo: archDoc.repo, id, at }, extra);
   check('an architecture entry document appears in the Architecture tab', (await archTabs([archDoc, ad('ADR-901', '2999-01-01T00:00:00Z', { entry: { id: 'ADR-901', type: 'ADR', title: 'Decision synchronisee', description: '', status: 'accepted', path: 'adr/ADR-901.md', sections: {} } })], 'Decision synchronisee')).found === true);
   const withApps = async (map) => { const pg = await open({}, Object.assign({}, base, { architecture: [Object.assign({}, archDoc, { apps: {} }), ad('OVERVIEW', '2999-01-01T00:00:00Z', { entry: { id: 'OVERVIEW', type: 'OVERVIEW', title: 'Overview', description: '', status: '', path: 'OVERVIEW.md', sections: {}, app_map: map } })] })); const n = (await pg.$$('.tog.app')).length; await pg.close(); return n; };
   check('the apps of the overview entry document give the app filters', (await withApps({ alpha: 'apps/alpha', beta: 'apps/beta' })) === 2 && (await withApps({ alpha: 'apps/alpha' })) === 0);

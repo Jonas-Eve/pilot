@@ -422,7 +422,7 @@ class FlatBundleTests(unittest.TestCase):
             self.assertTrue(all(op["op"] == "set" and op["path"].split("/")[0] in ("wiki", "architecture") and "~" in op["path"] for op in ops))
             self.assertEqual(len({op["path"] for op in ops}), len(ops))  # a new id every time: no version to read before writing
             feat = next(op for op in ops if op["data"]["id"] == "FEAT-001")
-            self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki", "o/r", "FEAT"))
+            self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki-entry", "o/r", "FEAT"))
             meta = read_json(first["meta_file"])
             self.assertEqual(len(meta["entries"]), first["total"])
             nothing = pilot.sync_plan("o/r", meta, out)
