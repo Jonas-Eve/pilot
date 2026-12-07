@@ -691,7 +691,7 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
             continue  # the module is off or the folder absent: its entries count as removed
         apps = doc.get("apps")
         rows = [dict(r, app_map=apps) if r.get("type") == "OVERVIEW" and isinstance(apps, dict) else r for r in doc["entries"]]
-        rows_by_kind[kind] = {**doc, "at": at, "entries": rows}
+        rows_by_kind[kind] = {**doc, "repo": repo, "at": at, "entries": rows}
         for row in rows:
             current[f"{kind}/{row['id']}"] = (kind, row, entry_hash(row))
     prefix = (repo or "local").replace("/", "__")
