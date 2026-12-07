@@ -212,6 +212,16 @@ const STUB = (docs) => `
   await page.click('[data-tile="human"]');
   const humCards = await page.$$eval('.board .card', (cs) => cs.map((c) => c.classList.contains('g-human')));
   check('"attendent un humain" keeps only the cards a human is awaited on', humCards.length > 0 && humCards.every(Boolean), JSON.stringify(humCards));
+  const lock = (events) => page.evaluate((evs) => {
+    const board = document.querySelector('.board'), card = board.querySelector('.card') || board;
+    const fire = (type, touches) => card.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: touches.map(([x, y]) => new Touch({ identifier: 1, target: card, clientX: x, clientY: y })) }));
+    const seen = [];
+    evs.forEach(([type, ...pts]) => { fire(type, pts); seen.push(board.style.overflowX + '/' + board.style.overflowY); });
+    return seen;
+  }, events);
+  check('a horizontal touch locks the vertical scroll until it ends', JSON.stringify(await lock([['touchstart', [10, 10]], ['touchmove', [40, 12]], ['touchend']])) === JSON.stringify(['/', '/hidden', '/']));
+  check('a vertical touch locks the horizontal scroll until it ends', JSON.stringify(await lock([['touchstart', [10, 10]], ['touchmove', [12, 50]], ['touchend']])) === JSON.stringify(['/', 'hidden/', '/']));
+  check('a two-finger touch locks nothing', JSON.stringify(await lock([['touchstart', [10, 10], [20, 20]], ['touchmove', [40, 12]], ['touchend']])) === JSON.stringify(['/', '/', '/']));
   await page.close();
 
   const base = load(), all = base.wiki[0], n = all.entries.length, k = Math.floor(n / 2);
