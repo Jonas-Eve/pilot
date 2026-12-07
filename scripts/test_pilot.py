@@ -365,6 +365,20 @@ class FlatBundleTests(unittest.TestCase):
         tk = {r["id"]: r for r in pilot.Architecture().snapshot()["entries"]}["TICKET-001"]
         self.assertEqual(tk["allowed_files"], ["web/**"])
 
+    def test_a_snapshot_over_the_document_limit_is_cut_into_parts_that_hold_every_entry(self):
+        doc = {"kind": "wiki", "at": "t", "total": 300, "truncated": False, "entries": [{"id": f"FEAT-{n:03}", "text": "x" * 3000} for n in range(300)]}
+        parts = pilot.snapshot_parts(doc)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual([p["part"] for p in parts], list(range(1, len(parts) + 1)))
+        self.assertTrue(all(p["parts"] == len(parts) and len(json.dumps(p).encode()) <= pilot.SNAPSHOT_MAX_BYTES for p in parts))
+        self.assertEqual([r["id"] for p in parts for r in p["entries"]], [r["id"] for r in doc["entries"]])
+        small = pilot.snapshot_parts({**doc, "entries": doc["entries"][:3]})
+        self.assertEqual((len(small), small[0]["part"], small[0]["parts"]), (1, 1, 1))
+        with tempfile.TemporaryDirectory() as out:
+            answer = pilot.write_snapshot(doc, os.path.join(out, "w.json"))
+            self.assertEqual([os.path.basename(f) for f in answer["files"]][:2], ["w.json", "w.2.json"])
+            self.assertTrue(all(os.path.exists(f) for f in answer["files"]))
+
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
         self.assertEqual(pilot.Architecture().show("RFC-001")["tickets"], ["TICKET-001", "TICKET-002"])

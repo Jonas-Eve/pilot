@@ -54,7 +54,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    enabled, the same way with `python3 .pilot/pilot.py wiki snapshot --out <temp file>` on
    `wiki/<owner>__<repo>` — the Wiki tab and the detail page of an entry read it (every entry carries its sections, cut short); a project without the module skips this. Likewise with the
    `architecture` module: `python3 .pilot/pilot.py arch snapshot --out <temp file>` on
-   `architecture/<owner>__<repo>`, which the Architecture tab reads.
+   `architecture/<owner>__<repo>`, which the Architecture tab reads. A document holds at most 256 KiB: a wiki or architecture snapshot over it is cut into parts, and the answer's `files` lists them in order. `set` part 1 on `<owner>__<repo>` and part *n* on `<owner>__<repo>--<n>`, each with its own `file_path`; a stale part left from a longer earlier snapshot is `delete`d.
 5. **Prune** (with step 4). `events` documents whose `at` is older than the snapshot's `at`
    are obsolete: list the
    collection (read it into the conversation: `out_dir` is refused for documents others may

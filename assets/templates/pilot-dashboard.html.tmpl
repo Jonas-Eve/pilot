@@ -526,7 +526,10 @@ function rebuildRuns(){
 }
 function watchDoc(coll,kind,set){
   try{S.db.collection(coll).onSnapshot(function(snap){
-    set(null); snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo))set(v);}); render();
+    var parts=[]; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind===kind&&v.repo&&snapId(v.repo)===snapId(S.repo))parts.push(v);});
+    parts.sort(function(a,b){return (a.part||1)-(b.part||1);});
+    var first=parts[0]; /* a snapshot too big for one document comes in parts: show it once every part is there */
+    set(first&&parts.length>=(first.parts||1)?Object.assign({},first,{entries:[].concat.apply([],parts.map(function(v){return Array.isArray(v.entries)?v.entries:[];}))}):null); render();
   },function(){});}catch(e){} /* a dashboard published before a tab has no rule for its collection: ignore the error */
 }
 function watchLive(){
