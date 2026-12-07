@@ -642,6 +642,18 @@ def snapshot_parts(doc):
     return [{**doc, "entries": rows, "part": n, "parts": len(slices)} for n, rows in enumerate(slices, 1)]
 
 
+def write_snapshot_files(doc, directory):
+    """Write the parts of `doc` as `<directory>/data/<kind>-<n>.json`, the files a cockpit page loads from beside itself. `files` lists them as `publish_files` takes them."""
+    os.makedirs(os.path.join(directory, "data"), exist_ok=True)
+    files = []
+    for part in snapshot_parts(doc):
+        name = f"data/{doc['kind']}-{part['part']}.json"
+        with open(os.path.join(directory, name), "w", encoding="utf-8") as handle:
+            json.dump(part, handle, ensure_ascii=False, separators=(",", ":"))
+        files.append({"as": name, "path": os.path.join(directory, name)})
+    return {"ok": True, "files": files, "parts": len(files), "total": doc["total"], "truncated": doc["truncated"]}
+
+
 def write_snapshot(doc, out):
     """Write the parts of `doc`: part 1 to `out`, part n to `out` with `.n` before its extension. The files are listed in the answer."""
     root, ext = os.path.splitext(out)
@@ -1865,7 +1877,8 @@ class Flat:
         rows = [self._view(e) | self._row_extra(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
                 | ({"allowed_files": pilot_checks.ticket_files(e["doc"])} if e["type"] == "TICKET" else {})
                 for e in self.parse()]
-        return {"kind": self.__class__.__name__.lower(), "at": now_iso(), "total": len(rows), "truncated": False, "entries": rows} | self._snapshot_extra()
+        return {"kind": self.__class__.__name__.lower(), "repo": getattr(gh, "repo", None), "at": now_iso(), "total": len(rows), "truncated": False,
+                "entries": rows} | self._snapshot_extra()
 
     def _row_extra(self, e):
         return {}
@@ -2252,6 +2265,7 @@ def build_parser():
     ws.add_parser("lint", help="mechanical checks, no judgment")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's wiki document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
+    w.add_argument("--data-dir", help="write the parts as DIR/data/wiki-N.json, the files the cockpit page loads from beside itself")
     w = ws.add_parser("set", help="rewrite an entry's status or title (the only writer of them)")
     w.add_argument("id")
     w.add_argument("--status")
@@ -2271,6 +2285,7 @@ def build_parser():
     ws.add_parser("lint", help="mechanical checks, no judgment")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's architecture document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
+    w.add_argument("--data-dir", help="write the parts as DIR/data/architecture-N.json, the files the cockpit page loads from beside itself")
     w = ws.add_parser("set", help="rewrite an entry's status or title (the only writer of them)")
     w.add_argument("id")
     w.add_argument("--status")
@@ -2298,6 +2313,12 @@ def run_bundle(args, gh):
         return bundle.lint(gh)
     if cmd == "snapshot":
         doc = bundle.snapshot(gh)
+        if (args.data_dir or args.out) and not doc.get("repo"):
+            raise Refused({"ok": False, "reason": "no-repo", "hint": "the cockpit page ignores a snapshot without its repository: give --repo or run in a clone with a GitHub remote"})
+        if args.data_dir and args.out:
+            raise Refused({"ok": False, "reason": "out-and-data-dir", "hint": "give --out or --data-dir, not both"})
+        if args.data_dir:
+            return write_snapshot_files(doc, args.data_dir)
         if not args.out:
             return doc
         return write_snapshot(doc, args.out)
@@ -2416,7 +2437,7 @@ def main(argv=None):
         return refuse_companions()
     args = build_parser().parse_args(argv)
     try:
-        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot") else None
+        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
         result = run(args, GhClient(repo) if repo else None)
     except Refused as refusal:
         print(json.dumps(refusal.payload, ensure_ascii=False))
