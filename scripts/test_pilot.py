@@ -381,6 +381,15 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual([d["id_suffix"] for d in answer["documents"]][:2], ["", "--2"])
             self.assertEqual([d["file"] for d in answer["documents"]], answer["files"])
 
+    def test_a_snapshot_is_written_as_the_data_files_a_cockpit_page_loads(self):
+        Project(self, remote=False)
+        with tempfile.TemporaryDirectory() as out:
+            answer = cli("wiki", "snapshot", "--data-dir", out)[1]
+            self.assertEqual([f["as"] for f in answer["files"]], ["data/wiki-1.json"])
+            part = json.load(open(os.path.join(out, "data", "wiki-1.json")))
+            self.assertEqual((part["kind"], part["part"], part["parts"], len(part["entries"])), ("wiki", 1, 1, answer["total"]))
+            self.assertEqual([f["as"] for f in cli("arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
+
     def test_show_derives_the_reverse_links(self):
         self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
         self.assertEqual(pilot.Architecture().show("RFC-001")["tickets"], ["TICKET-001", "TICKET-002"])

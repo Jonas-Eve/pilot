@@ -546,6 +546,19 @@ function watchLive(){
   watchDoc('wiki','wiki',function(v){S.wiki=v;});
   watchDoc('architecture','architecture',function(v){S.arch=v;});
 }
+/* the wiki and architecture snapshots are also published as files beside the page (data/<kind>-<n>.json, parts of one snapshot): the newer of file and database wins */
+function loadParts(kind,set){
+  function get(n){return fetch('data/'+kind+'-'+n+'.json',{cache:'no-store'}).then(function(r){if(!r.ok)throw new Error('missing');return r.json();});}
+  get(1).then(function(first){
+    if(!first||first.kind!==kind||!first.repo||snapId(first.repo)!==snapId(S.repo))return;
+    var n=first.parts||1, rest=[]; for(var i=2;i<=n;i++)rest.push(get(i));
+    return Promise.all(rest).then(function(ps){
+      var all=[first].concat(ps).filter(function(v){return v&&v.at===first.at;});
+      if(all.length===n){set(Object.assign({},first,{entries:[].concat.apply([],all.map(function(v){return Array.isArray(v.entries)?v.entries:[];}))}));render();}
+    });
+  }).catch(function(){});
+}
+function newer(db,file){return !file?db:!db?file:String(file.at)>=String(db.at)?file:db;}
 
 var KIND_LABEL={'human-start':'humain','human-gate':'humain (gate)','human-optional':'humain (si besoin)','agent':'agent','validator':'validateur','judge':'juge','check':'contrôle','wait':'attente','end':'fin'};
 var AWAITED={'human-gate':'décision humaine à ce gate','human-optional':'réponse humaine à la question posée','human-start':'direction donnée par l’humain','wait':'un humain doit lever la condition d’attente'};
@@ -694,8 +707,8 @@ function foldCard(box,key,title){
   return body;
 }
 /* ---------- entries: what the board shows, from the snapshot (tickets, runs) and the wiki and architecture documents (user flows, features, RFCs) ---------- */
-function wikiEntries(){return S.wiki&&Array.isArray(S.wiki.entries)?S.wiki.entries.slice(0,2000):[];}
-function archEntries(){return S.arch&&Array.isArray(S.arch.entries)?S.arch.entries.slice(0,2000):[];}
+function wikiEntries(){var w=newer(S.wiki,S.wikiFile);return w&&Array.isArray(w.entries)?w.entries.slice(0,2000):[];}
+function archEntries(){var a=newer(S.arch,S.archFile);return a&&Array.isArray(a.entries)?a.entries.slice(0,2000):[];}
 function tickets(){return S.gh&&S.gh.state==='live'?S.gh.tickets:[];}
 function ids(x){return Array.isArray(x)?x.map(String):[];}
 function open(t){return t.status!=='merged';}
@@ -712,7 +725,7 @@ function model(){
     var own=[e.id].concat(e.type==='FEAT'?ids(e.userflow):[]);
     return m.rfcs.filter(function(r){return ids(r.targets).some(function(x){return own.indexOf(x)>-1;});});
   };
-  m.apps=Object.keys((S.arch&&S.arch.apps&&typeof S.arch.apps==='object')?S.arch.apps:{});
+  var ar=newer(S.arch,S.archFile); m.apps=Object.keys((ar&&ar.apps&&typeof ar.apps==='object')?ar.apps:{});
   /* the apps an entry concerns: its own (an RFC, an ADR, a ticket), else those of the RFCs that cover it; none = the whole project */
   m.appsOf=function(e){
     if(Array.isArray(e.apps)&&e.apps.length)return e.apps.map(String);
@@ -1434,6 +1447,8 @@ buildDesign();
 buildProtoNew();
 BUILT=true;
 render();
+loadParts('wiki',function(v){S.wikiFile=v;});
+loadParts('architecture',function(v){S.archFile=v;});
 if(window.claude&&window.claude.use){
   window.claude.use('db').then(function(d){S.db=d;watchSnapshots();watchLive();}).catch(function(){S.db=null;watchSnapshots();});
 }else{
