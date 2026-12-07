@@ -473,7 +473,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, ro:{},
+  tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{}, evRuns:{},
@@ -765,7 +765,7 @@ function ago(iso){
 function fold(x){return String(x==null?'':x).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();}
 var TYPES=[['uf','Parcours','User flows'],['feat','Fonctionnalités','Features'],['rfc','RFC','RFCs'],['ticket','Tickets','Tickets']];
 function typeKey(x){return x.deps?'ticket':x.type==='UF'?'uf':x.type==='FEAT'?'feat':x.type==='RFC'?'rfc':'';}
-function filtering(){return !!S.q.trim()||!!S.app||Object.keys(S.types).some(function(k){return S.types[k];});}
+function filtering(){return !!S.q.trim()||!!S.app||!!S.tile||Object.keys(S.types).some(function(k){return S.types[k];});}
 /* the search words must all be in the id, title or description; a type filter keeps those types */
 function matches(x){
   var tk=Object.keys(S.types).filter(function(k){return S.types[k];});
@@ -826,13 +826,20 @@ function stageOpen(k,n){
   var r=ROLE_STAGES[S.role]; return !r||r.indexOf(k)>-1;
 }
 function setStage(k,v){(S.so[S.role]=S.so[S.role]||{})[k]=v;}
+/* a counter above the board is a filter: the columns it counts, or the entries a human is awaited on */
+var TILE_COLS={plan:['plan'],ready:['ready'],doing:['in_progress','in_review'],blocked:['blocked'],accept:['accept'],human:null};
+function tileOk(x,col){
+  if(!S.tile)return true;
+  if(S.tile==='human'){var r=runFor(x.id); return !!r&&r.state==='waiting-human';}
+  return (TILE_COLS[S.tile]||[]).indexOf(col)>-1;
+}
 /* the cards of each column key, filtered and in order; `done` is the strip of verified entries */
 function columns(){
   var m=model(), c={plan:[],rfc:[],ready:[],in_progress:[],in_review:[],blocked:[],accept:[],done:[]}, ent=m.ufs.concat(m.feats);
   ent.forEach(function(e){var s=stageOf(e); if(s==='plan'||s==='accept'||s==='done')c[s].push(e);});
   m.rfcs.forEach(function(r){var s=stageOf(r); if(s==='build')c.rfc.push(r); else if(s==='accept'||s==='done')c[s].push(r);});
   m.tks.forEach(function(t){var k=t.status==='failed'?'blocked':t.status; if(open(t)&&c[k])c[k].push(t);});
-  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).sort(urgent);});
+  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).filter(function(x){return tileOk(x,k);}).sort(urgent);});
   return c;
 }
 function colCards(list,stage){
@@ -873,10 +880,12 @@ function vBoard(){
 }
 /* the counts above the board */
 function vTally(){
-  var c=columns(), hum=Object.keys(S.runs).filter(function(k){return S.runs[k].state==='waiting-human';}).length;
-  var t=[[L('à planifier','to plan'),c.plan.length,''],[L('prêts','ready'),c.ready.length,''],[L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
-    [L('bloqués','blocked'),c.blocked.length,c.blocked.length?'warn':''],[L('à recetter','to verify'),c.accept.length,''],[L('attendent un humain','wait for a human'),hum,hum?'warn':'']];
-  return h('div',{class:'tally','aria-label':L('Synthèse','Summary')},t.map(function(x){return h('div',{class:'tile'+(x[1]?'':' zero')+(x[2]?' '+x[2]:'')},h('strong',{},String(x[1])),h('span',{},x[0]));}));
+  var on0=S.tile, c, hum=Object.keys(S.runs).filter(function(k){return S.runs[k].state==='waiting-human';}).length; S.tile=''; c=columns(); S.tile=on0; /* the counts ignore the counter filter itself */
+  var t=[['plan',L('à planifier','to plan'),c.plan.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
+    ['blocked',L('bloqués','blocked'),c.blocked.length,c.blocked.length?'warn':''],['accept',L('à recetter','to verify'),c.accept.length,''],['human',L('attendent un humain','wait for a human'),hum,hum?'warn':'']];
+  return h('div',{class:'tally',role:'group','aria-label':L('Synthèse','Summary')},t.map(function(x){
+    var on=S.tile===x[0];
+    return h('button',{class:'tile'+(x[2]?'':' zero')+(x[3]?' '+x[3]:'')+(on?' on':''),type:'button','data-tile':x[0],'aria-pressed':String(on),title:L('Filtrer : ','Filter: ')+x[1],onclick:function(){S.tile=on?'':x[0]; render();}},h('strong',{},String(x[2])),h('span',{},x[1]));}));
 }
 
 /* ---------- runs: every run in progress, its session, what it waits for, its steps ---------- */

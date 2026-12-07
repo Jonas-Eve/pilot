@@ -200,6 +200,18 @@ const STUB = (docs) => `
   const evil = load(); evil.wiki[0].entries.push({ id: 'FEAT-666', type: 'FEAT', title: '<img src=x onerror="window.__xss=1">', description: '<script>window.__xss=1</script>', status: 'specified', path: 'feat/FEAT-666.md' });
   page = await open({}, evil);
   check('an entry’s title and description are text, never markup', (await page.evaluate(() => window.__xss)) === undefined && !!(await page.$('[data-id="FEAT-666"]')) && (await page.$$('[data-id="FEAT-666"] img')).length === 0);
+  // a counter above the board is a filter: one click keeps what it counts, a second click lifts it
+  const planCount = await page.$eval('[data-tile="plan"] strong', (e) => +e.textContent);
+  check('the counters are buttons', (await page.$$('button.tile')).length === 6);
+  await page.click('[data-tile="plan"]');
+  const afterPlan = await page.$$eval('.board .card', (cs) => cs.length);
+  check('a counter keeps only what it counts', afterPlan === planCount && (await page.$eval('[data-tile="plan"]', (e) => e.getAttribute('aria-pressed'))) === 'true', afterPlan + ' vs ' + planCount);
+  check('a counter keeps its own count while on', (await page.$eval('[data-tile="plan"] strong', (e) => +e.textContent)) === planCount);
+  await page.click('[data-tile="plan"]');
+  check('a second click lifts the filter', (await page.$$eval('.board .card', (cs) => cs.length)) > afterPlan);
+  await page.click('[data-tile="human"]');
+  const humCards = await page.$$eval('.board .card', (cs) => cs.map((c) => c.classList.contains('g-human')));
+  check('"attendent un humain" keeps only the cards a human is awaited on', humCards.length > 0 && humCards.every(Boolean), JSON.stringify(humCards));
   await page.close();
 
   const base = load(), all = base.wiki[0], n = all.entries.length, k = Math.floor(n / 2);
