@@ -768,7 +768,7 @@ function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.tk
 /* the runs that work on an entry (a run's `target`) */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).indexOf(id)>-1;});}
 var CMD_OF={plan:'/pilot-plan ',build:'/pilot-build ',accept:'/pilot-accept '};
-/* the tickets of an RFC, a feature or a flow that `/pilot-build <id>` would launch: ready, no run on them (a ticket waiting on a dependency is launched too, its run waits) */
+/* the tickets of an RFC, a feature or a flow that `/pilot-build <id>` would launch: ready, no run on them (a ticket waiting on a dependency is launched too, its run waits); a claim with no run on it is not seen here, `pool build --of` still skips it */
 function buildable(x){return model().ticketsOf(x).filter(function(t){return t.status==='ready'&&!runsOf(t.id).length;});}
 /* the command an entry takes now, or '' */
 function cmdFor(x,stage){

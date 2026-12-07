@@ -910,8 +910,11 @@ class Machine:
                 elif status != "ready":
                     skipped.append({"target": t, "rfc": rfc, "reason": status or "no-status"})
                 else:
-                    waits = [d for d in fl(doc, "depends_on") if d in arch and fv(arch[d][1]["front"], "status") not in ("merged", "failed")]
-                    launch.append({"target": t, "rfc": rfc, "waits_on": waits})
+                    deps = {d: fv(arch[d][1]["front"], "status") for d in fl(doc, "depends_on") if d in arch}
+                    if "failed" in deps.values():
+                        skipped.append({"target": t, "rfc": rfc, "reason": "dep-failed"})
+                    else:
+                        launch.append({"target": t, "rfc": rfc, "waits_on": [d for d, st in deps.items() if st != "merged"]})
         return {"phase": "build", "of": of, "rfcs": rfcs, "launch": launch, "skipped": skipped, "rfcs_without_tickets": bare}
 
     def resolve(self, workflow, target, resume=False):

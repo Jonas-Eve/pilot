@@ -593,6 +593,12 @@ class PoolTests(unittest.TestCase):
         out = self.m.build_scope("RFC-001")
         self.assertEqual((out["launch"], out["skipped"]), ([], [{"target": "TICKET-001", "rfc": "RFC-001", "reason": "claimed"}, {"target": "TICKET-002", "rfc": "RFC-001", "reason": "merged"}]))
 
+    def test_build_of_skips_a_ticket_whose_dependency_failed(self):
+        pilot.Architecture().set("TICKET-001", status="failed")
+        out = self.m.build_scope("RFC-001")
+        self.assertEqual(out["launch"], [])
+        self.assertIn({"target": "TICKET-002", "rfc": "RFC-001", "reason": "dep-failed"}, out["skipped"])
+
     def test_build_of_an_rfc_without_tickets_or_an_unknown_id(self):
         for t in ("TICKET-001", "TICKET-002"):
             os.remove(next(pathlib.Path("architecture/tickets").glob(f"{t}-*.md")))

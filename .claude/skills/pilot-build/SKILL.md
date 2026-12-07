@@ -1,6 +1,6 @@
 ---
 name: pilot-build
-description: "Runs the build workflow on a ready ticket file: the dev writes its tests first, then the code within the ticket's allowed files; code checks, a judge and a validator, then a review of the local diff by the PM, architect and designer where they apply, e2e tests, and finally one PR that only has to pass the CI before the script merges it. Asks a human only when a choice is covered by nothing, and for the final gate before the merge unless the project waives it."
+description: "Runs the build workflow on a ready ticket file, or on an RFC, a feature or a user flow (one session per ready ticket): the dev writes its tests first, then the code within the ticket's allowed files; code checks, a judge and a validator, then a review of the local diff by the PM, architect and designer where they apply, e2e tests, and finally one PR that only has to pass the CI before the script merges it. Asks a human only when a choice is covered by nothing, and for the final gate before the merge unless the project waives it."
 argument-hint: "[<TICKET-nnn | BUG-nnn | RFC-nnn | FEAT-nnn | UF-nnn>] | --resume <TICKET-nnn>"
 ---
 
@@ -10,7 +10,7 @@ Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workf
 
 **Target.** The id given, else `pilot.py pool build`: a ticket file at `ready` whose `depends_on` are merged and that no claim holds. `resolve` (a ticket whose `depends_on` are open answers `start` with `waits_on`: the run starts and waits), then `run start build --target <id>` claims it before any work.
 
-**An RFC, a feature or a user flow.** `pilot.py pool build --of <id>` lists what to launch: `launch` (each ticket with its `waits_on`), `skipped` (claimed, merged, not ready), `rfcs_without_tickets` (they need `/pilot-plan`). Nothing to launch: say why and stop. Else show the list and its count, ask for confirmation, then open one session per ticket with `create_session`, its prompt starting with words, never a slash: "Run the PILOT build workflow on <TICKET-nnn>: /pilot-build <TICKET-nnn>". No `create_session`: print the commands, one per ticket. This session starts no run of its own.
+**An RFC, a feature or a user flow.** `pilot.py pool build --of <id>` lists what to launch: `launch` (each ticket with its `waits_on`), `skipped` (claimed, merged, not ready, a failed dependency), `rfcs_without_tickets` (they need `/pilot-plan`). Nothing to launch: say why and stop. Else show the list and its count, ask for confirmation, then open one session per ticket with `create_session`, its prompt starting with words, never a slash: "Run the PILOT build workflow on <TICKET-nnn>: /pilot-build <TICKET-nnn>". No `create_session`: print the commands, one per ticket. This session starts no run of its own.
 
 **Waiting on dependencies.** When `run advance` answers `waiting` on `ticket-deps-merged`, run `pilot.py run park`, call `subscribe_pr_activity` on the open PR of each ticket in `waits_on` (`pilot-run/build/<ticket>`), tell the human the run is paused on them, and end the turn. On the event that merges the last of them, `run resume <run>` and go on; a dependency that ends `failed` is refused by the claim check, not waited for.
 
