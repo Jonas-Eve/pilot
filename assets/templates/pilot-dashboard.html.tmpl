@@ -1159,7 +1159,7 @@ function vDesign(){
   return h('div',{class:'list'},h('h2',{},'Design · mis à jour '+ago(d.at)),mr,
     secs[S.sub.design]||secs.charter);
 }
-/* ---------- wiki tab: the project's `wiki` document (built by `pilot.py wiki snapshot`), read-only ---------- */
+/* ---------- wiki tab: the snapshot with the entries synced since laid over it, read-only ---------- */
 /* ---------- wiki and architecture tabs: every entry of the bundle, read-only, with the command that changes it ---------- */
 var KIND_NAME={VISION:['Vision','Vision'],UF:['Parcours utilisateur','User flows'],FEAT:['Fonctionnalités','Features'],PERSONA:['Personas','Personas'],
   OVERVIEW:['Vue d’ensemble','Overview'],RFC:['RFC','RFCs'],ADR:['Décisions (ADR)','Decisions (ADRs)'],TICKET:['Tickets','Tickets'],RUNBOOK:['Procédures','Runbooks']};

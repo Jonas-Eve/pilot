@@ -427,6 +427,7 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual(len(meta["entries"]), first["total"])
             nothing = pilot.sync_plan("o/r", meta, out)
             self.assertEqual((nothing["full"], nothing["changed"], nothing["deleted"], nothing["batches"]), (False, 0, 0, []))
+            self.assertNotIn("meta_file", nothing)  # nothing moved: `meta/sync` stays as it is
             changed = dict(meta, entries={**meta["entries"], "wiki/FEAT-001": "stale.2020", "wiki/GONE-001": "x.2020"})  # an edited entry, a removed one
             delta = pilot.sync_plan("o/r", changed, out)
             self.assertEqual((delta["changed"], delta["deleted"]), (1, 1))

@@ -725,8 +725,11 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
     superseded = [k for k in old if stamp_of(old[k]) and (seed or k not in current or old[k].split(".")[0] != entries[k].split(".")[0])]
     prune = [{"op": "delete", "path": doc_path(k, stamp_of(old[k])), "ifVersion": 1} for k in superseded]
     meta_file = os.path.join(out_dir, "sync-meta.json")
-    with open(meta_file, "w", encoding="utf-8") as handle:
-        json.dump(meta, handle, ensure_ascii=False, separators=(",", ":"))
+    if seed or any(old.get(k) != v for k, v in entries.items()) or len(old) != len(entries):  # `meta/sync` is rewritten only when an entry moved
+        with open(meta_file, "w", encoding="utf-8") as handle:
+            json.dump(meta, handle, ensure_ascii=False, separators=(",", ":"))
+    else:
+        meta_file = None
     if seed:
         files = []
         for doc in rows_by_kind.values():
@@ -736,7 +739,7 @@ def sync_plan(repo, have, out_dir, seed=False, bundles=None):
            for key, (kind, row, digest) in current.items() if old.get(key, "").split(".")[0] != digest]
     gone = [k for k in old if k not in current]
     ops += [{"op": "set", "path": doc_path(k, f"{stamp}gone"), "data": {"kind": k.split("/", 1)[0], "repo": repo, "id": k.split("/", 1)[1], "at": at, "deleted": True}} for k in gone]
-    return {**answer, "changed": len(ops) - len(gone), "deleted": len(gone), "batches": write_batches(ops, "sync"), "prune": write_batches(prune, "prune"), "meta_file": meta_file}
+    return {**answer, "changed": len(ops) - len(gone), "deleted": len(gone), "batches": write_batches(ops, "sync"), "prune": write_batches(prune, "prune"), **({"meta_file": meta_file} if meta_file else {})}
 
 
 class Refused(Exception):
