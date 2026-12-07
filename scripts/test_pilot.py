@@ -583,6 +583,26 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(out["pick"], None)
         self.assertIn({"target": "TICKET-001", "reason": "claimed"}, out["excluded"])
 
+    def test_build_of_an_rfc_a_feature_or_a_flow_lists_the_tickets_to_launch(self):
+        for of in ("RFC-001", "FEAT-001", "UF-001"):
+            out = self.m.build_scope(of)
+            self.assertEqual((out["rfcs"], out["rfcs_without_tickets"], out["skipped"]), (["RFC-001"], [], []), of)
+            self.assertEqual([(t["target"], t["waits_on"]) for t in out["launch"]], [("TICKET-001", []), ("TICKET-002", ["TICKET-001"])], of)
+        sh("branch", "pilot-claim/build/TICKET-001", cwd=self.p.root)
+        pilot.Architecture().set("TICKET-002", status="merged")
+        out = self.m.build_scope("RFC-001")
+        self.assertEqual((out["launch"], out["skipped"]), ([], [{"target": "TICKET-001", "rfc": "RFC-001", "reason": "claimed"}, {"target": "TICKET-002", "rfc": "RFC-001", "reason": "merged"}]))
+
+    def test_build_of_an_rfc_without_tickets_or_an_unknown_id(self):
+        for t in ("TICKET-001", "TICKET-002"):
+            os.remove(next(pathlib.Path("architecture/tickets").glob(f"{t}-*.md")))
+        self.assertEqual(self.m.build_scope("FEAT-001")["rfcs_without_tickets"], ["RFC-001"])
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.build_scope("RFC-999")
+        self.assertEqual(caught.exception.payload["reason"], "not-found")
+        code, out = cli("pool", "plan", "--of", "RFC-001")
+        self.assertEqual((code, out["reason"]), (1, "of-is-for-build"))
+
     def test_plan_takes_specified_features_not_yet_planned(self):
         self.assertEqual(self.m.pool("plan", 5)["candidates"], [])  # FEAT-001 is the target of RFC-001
         os.remove("architecture/rfc/RFC-001-filter.md")

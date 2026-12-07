@@ -3,7 +3,7 @@
 
   pilot.py workflow list|show [ID] [--step S|--raw]|check   # the workflows as data, one step at a time; check validates them all
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
-  pilot.py pool    <workflow> [--limit N]              # the targets a workflow may take now
+  pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of an RFC, a feature or a user flow
   pilot.py resolve <workflow> <target> [--resume]
   pilot.py run     start|list|show|note|advance [--override REASON]|answer|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
@@ -884,6 +884,35 @@ class Machine:
             ok, reason = (False, "claimed") if target in held else self._eligible(workflow, target)
             (candidates if ok else excluded).append({"target": target} if ok else {"target": target, "reason": reason})
         return {"pick": candidates[0] if candidates else None, "candidates": candidates[:limit], "candidate_count": len(candidates), "excluded": excluded}
+
+    def build_scope(self, of):
+        """The tickets `build` can launch for an RFC, a feature or a user flow: `launch` (ready, not claimed; `waits_on` its open dependencies, the run starts and waits), `skipped` with the reason, the RFCs that have no ticket."""
+        self._cfg("build")
+        wiki, arch = pilot_checks.wiki_docs("."), pilot_checks.arch_docs(".")
+        fv, fl = pilot_checks.front_value, pilot_checks.front_list
+        if of.startswith("RFC-") and of in arch:
+            rfcs = [of]
+        elif of.startswith(("FEAT-", "UF-")) and of in wiki:
+            ids = {of, *pilot_checks.feature_ids(wiki, [of])} if of.startswith("UF-") else {of}
+            rfcs = sorted(i for i, (_p, d) in arch.items() if i.startswith("RFC-") and ids & set(fl(d, "targets")))
+        else:
+            raise Refused({"ok": False, "reason": "not-found", "target": of})
+        held = {c["target"] for c in self.claims("build")}
+        launch, skipped, bare = [], [], []
+        for rfc in rfcs:
+            mine = sorted(i for i, (_p, d) in arch.items() if i.startswith(("TICKET-", "BUG-")) and fv(d["front"], "rfc") == rfc)
+            if not mine:
+                bare.append(rfc)
+            for t in mine:
+                doc, status = arch[t][1], fv(arch[t][1]["front"], "status")
+                if t in held:
+                    skipped.append({"target": t, "rfc": rfc, "reason": "claimed"})
+                elif status != "ready":
+                    skipped.append({"target": t, "rfc": rfc, "reason": status or "no-status"})
+                else:
+                    waits = [d for d in fl(doc, "depends_on") if d in arch and fv(arch[d][1]["front"], "status") not in ("merged", "failed")]
+                    launch.append({"target": t, "rfc": rfc, "waits_on": waits})
+        return {"phase": "build", "of": of, "rfcs": rfcs, "launch": launch, "skipped": skipped, "rfcs_without_tickets": bare}
 
     def resolve(self, workflow, target, resume=False):
         """What to do with a target: `start` (free and eligible), `ask-resume` (claimed: possibly still running), `resume-orphaned` (`--resume` of a claimed one), or `stop` and why."""
@@ -2221,6 +2250,7 @@ def build_parser():
     p = sub.add_parser("pool", help="the targets a workflow may take now (not claimed, eligible from the files)")
     p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
+    p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for an RFC, a feature or a user flow, instead of the next one")
     p = sub.add_parser("resolve", help="what to do with a target: start, ask-resume, resume-orphaned or stop")
     p.add_argument("phase", choices=phases)
     p.add_argument("target")
@@ -2479,6 +2509,10 @@ def run(args, gh):
             return arch.ticket_bug(args.ticket, args.criterion, args.comment, args.rfc, split_csv(args.files))
         return arch.purge(args.ids)
     machine = Machine(gh)
+    if args.cmd == "pool" and args.of:
+        if args.phase != "build":
+            raise Refused({"ok": False, "reason": "of-is-for-build"})
+        return machine.build_scope(args.of)
     if args.cmd == "pool":
         return {"phase": args.phase, **machine.pool(args.phase, args.limit)}
     if args.cmd == "resolve":
