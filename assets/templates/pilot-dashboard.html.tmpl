@@ -1003,6 +1003,15 @@ function dossierView(c){
   if(c.dossier.unchecked)return h('details',{class:'dossier'},h('summary',{},L('Dossier (non vérifié)','Dossier (unchecked)')),h('p',{class:'note'},c.dossier.unchecked));
   return h('details',{class:'dossier',open:'open'},h('summary',{},L('Dossier','Dossier')),h('dl',{},Object.keys(c.dossier).map(function(k){return [h('dt',{},k),h('dd',{},c.dossier[k])];})));
 }
+/* what the run changed, assembled by code from its saved commit (`card.changes`): each file links to its place on the run's branch */
+function changesView(c){
+  if(!c||!c.files||!c.files.length)return null;
+  var br=c.branch?String(c.branch).split('/').map(encodeURIComponent).join('/'):'';
+  function blob(f){return 'https://github.com/'+S.repo+'/blob/'+br+'/'+String(f.path).split('/').map(encodeURIComponent).join('/');}
+  return h('details',{class:'dossier changes',open:'open'},h('summary',{},L('Changements','Changes')+' · '+c.total),
+    h('ul',{},c.files.map(function(f){var name=f.title||f.path; return h('li',{},h('code',{},f.status),' ',f.status!=='D'&&br?h('a',{href:blob(f),target:'_blank',rel:'noopener'},name):name,f.title?h('span',{class:'note'},' '+f.path):null);})),
+    c.total>c.files.length?h('p',{class:'note'},'… +'+(c.total-c.files.length)):null);
+}
 function listView(label,items){return items&&items.length?h('div',{class:'dlist'},h('strong',{},label),h('ul',{},items.map(function(x){return h('li',{},String(x));}))):null;}
 function decideCard(r){
   var a=awOf(r), c=r.card||{}, d=dDraft(r), ch=decideChoices(r), open=a.kind==='question'&&!ch.length, tg=ids(r.target), ready=replyReady(r,d), esc=c.escalated||(c.kind==='escalation'?c:null);
@@ -1014,7 +1023,7 @@ function decideCard(r){
   else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
   else body.push(waitNote(r));
   if(esc)body.push(h('div',{class:'dlist'},h('strong',{},escText(esc,true)),listView(L('Problèmes','Problems'),esc.problems)));
-  if(a.kind==='gate'){body.push(dossierView(c),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
+  if(a.kind==='gate'){body.push(dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
   var canReply=(a.kind==='question'||a.kind==='gate')&&(a.kind==='gate'?ch.length>0:true)&&a.wait_id!=null&&!!wfInfo(r.workflow);
   if(canReply){
     var sync=function(){var b=document.querySelector('[data-reply="'+r.run+'"]'); if(b){var ok=replyReady(r,d); b.disabled=!ok; b.setAttribute('aria-disabled',String(!ok));}};

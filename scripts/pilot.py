@@ -359,7 +359,7 @@ MODULES = {
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
-CARD_ITEM_MAX, CARD_ITEMS = 160, 8  # a line of a gate card (an assumption, a problem, a need) and how many of them
+CARD_ITEM_MAX, CARD_ITEMS, CARD_FILES = 160, 8, 12  # a line of a gate card (an assumption, a problem, a need), how many of them, and how many changed files
 
 
 class GhError(Exception):
@@ -1425,6 +1425,29 @@ class Machine:
                        "hint": "the workflow no longer has this step: `pilot.py run end` this run, then start it again"})
 
     @staticmethod
+    def changes_card(record):
+        """What the run changed, for the human who validates it, by code: the files of the run's last saved commit against the default branch
+        (`.pilot/` left out), at most CARD_FILES, each with its status and, for a wiki or architecture entry, its title. None where the commit is not in this clone."""
+        commit = record.get("commit")
+        if not commit or git("cat-file", "-e", f"{commit}^{{commit}}").returncode:
+            return None
+        base = next((m for m in (git_out("merge-base", commit, ref) for ref in ("origin/main", "main", "origin/master", "master")) if m), None)
+        if not base:
+            return None
+        listed = git_out("diff", "--name-status", "--no-renames", "-z", base, commit).split("\0")
+        rows = [(listed[i], listed[i + 1]) for i in range(0, len(listed) - 1, 2) if not listed[i + 1].startswith(".pilot/")]
+        files = []
+        for status, path in rows[:CARD_FILES]:
+            entry = {"path": path, "status": status[:1]}
+            if status[:1] != "D" and path.endswith(".md") and path.split("/")[0] in ("wiki", "architecture"):
+                front, _body = pilot_checks.split_front(git_out("show", f"{commit}:{path}"))
+                title = pilot_checks.front_value(front, "title")
+                if title:
+                    entry["title"] = str(title)[:CARD_ITEM_MAX]
+            files.append(entry)
+        return {"total": len(rows), "files": files, "branch": record.get("branch")} if rows else None
+
+    @staticmethod
     def gate_card(record, steps):
         """What a human decides at a gate or after an escalation, bounded for the snapshot: assembled by code from the run, never written by an agent
         except the dossier (checked by `pilot_checks.parse_dossier`). None when the run waits for no gate or escalation."""
@@ -1454,6 +1477,9 @@ class Machine:
                                  "problems": [cut(p) for p in (escalated.get("problems") or [])[:CARD_ITEMS]]}
         if data.get("pr") is not None:
             card["pr"] = data["pr"]
+        changes = Machine.changes_card(record)
+        if changes:
+            card["changes"] = changes
         if data.get("dossier"):
             sections, _problems = pilot_checks.parse_dossier(data["dossier"])
             card["dossier"] = sections if sections else {"unchecked": str(data["dossier"])[:pilot_checks.DOSSIER_SECTION_MAX * 2]}
