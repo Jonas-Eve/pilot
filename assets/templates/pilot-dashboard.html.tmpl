@@ -473,7 +473,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
   merged:['fusionné','merged','ok'],blocked:['bloqué','blocked','crit'],failed:['en échec','failed','crit']};
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
-  repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
+  mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
   gate:'', tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
@@ -582,7 +582,7 @@ function sinceL(iso){
   return L('depuis ','for ')+v+' '+u;
 }
 function sessChip(r){
-  var v=sess(r); if(!v)return null; var s=v.s, who=s.who?'@'+s.who:'?', since=sinceL(s.started), st=v.ci?'ci':v.mine?'mine':'other';
+  var v=sess(r); if(!v)return null; var s=v.s, who=s.who?'@'+s.who:L('@anonyme','@anonymous'), since=sinceL(s.started), st=v.ci?'ci':v.mine?'mine':'other';
   var txt=(v.ci?L('exécution CI','CI run')+' · '+who:L('lancé par ','started by ')+who)+(since?' · '+since:'');
   return h('span',{class:'chip','data-session':st,title:s.kind==='ci'?'CI':s.kind==='session'?L('session Claude Code','Claude Code session'):''},txt);
 }
@@ -787,7 +787,7 @@ function ago(iso){
 function fold(x){return String(x==null?'':x).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();}
 var TYPES=[['uf','Parcours','User flows'],['feat','Fonctionnalités','Features'],['rfc','RFC','RFCs'],['ticket','Tickets','Tickets']];
 function typeKey(x){return x.deps?'ticket':x.type==='UF'?'uf':x.type==='FEAT'?'feat':x.type==='RFC'?'rfc':'';}
-function filtering(){return !!S.q.trim()||!!S.app||!!S.tile||Object.keys(S.types).some(function(k){return S.types[k];});}
+function filtering(){return !!S.q.trim()||!!S.app||!!S.tile||S.mine||Object.keys(S.types).some(function(k){return S.types[k];});}
 /* the search words must all be in the id, title or description; a type filter keeps those types */
 function matches(x){
   var tk=Object.keys(S.types).filter(function(k){return S.types[k];});
@@ -855,13 +855,20 @@ function tileOk(x,col){
   if(S.tile==='human'){var r=runFor(x.id); return !!r&&r.state==='waiting-human';}
   return (TILE_COLS[S.tile]||[]).indexOf(col)>-1;
 }
+/* the "mes runs" filter: only the entries a run of the viewer's own is on (the login typed above); not remembered */
+function mineOk(x){return !S.mine||runsOf(x.id).some(function(r){return r.state!=='done'&&mineS(r.session);});}
+function vMine(){
+  return h('button',{class:'btn'+(S.mine?' primary':''),type:'button','data-mine':'1','aria-pressed':String(S.mine),disabled:S.me?null:'disabled','aria-disabled':S.me?'false':'true',
+    title:S.me?L('Ne montrer que les entrées où vous avez un run','Only show the entries you have a run on'):L('Renseignez votre identifiant GitHub (en haut de la page) pour filtrer','Enter your GitHub username (top of the page) to filter'),
+    onclick:function(){S.mine=!S.mine;render();}},L('Mes runs','My runs'));
+}
 /* the cards of each column key, filtered and in order; `done` is the strip of verified entries */
 function columns(){
   var m=model(), c={plan:[],rfc:[],ready:[],in_progress:[],in_review:[],blocked:[],accept:[],done:[]}, ent=m.ufs.concat(m.feats);
   ent.forEach(function(e){var s=stageOf(e); if(s==='plan'||s==='accept'||s==='done')c[s].push(e);});
   m.rfcs.forEach(function(r){var s=stageOf(r); if(s==='build')c.rfc.push(r); else if(s==='accept'||s==='done')c[s].push(r);});
   m.tks.forEach(function(t){var k=t.status==='failed'?'blocked':t.status; if(open(t)&&c[k])c[k].push(t);});
-  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).filter(function(x){return tileOk(x,k);}).sort(urgent);});
+  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).filter(mineOk).filter(function(x){return tileOk(x,k);}).sort(urgent);});
   return c;
 }
 function colCards(list,stage){
@@ -933,7 +940,7 @@ function moduleRuns(wids){
   return rs.length?h('section',{class:'list','aria-label':L('Runs de ce module','Runs of this module')},idBanner(),rs.map(runRow)):null;
 }
 function vRuns(){
-  var rs=runList(); if(!rs.length)return null;
+  var rs=runList().filter(function(r){return !S.mine||mineS(r.session);}); if(!rs.length)return null;
   return h('section',{class:'list','aria-label':L('Runs en cours','Runs in progress')},h('h2',{},L('Runs en cours','Runs in progress')+' · '+rs.length),idBanner(),rs.map(runRow));
 }
 var GATE_NAME={always:['toujours','always'],features:['seulement si un critère de feature','only for a feature criterion'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
@@ -944,7 +951,7 @@ function vGate(){
     h('select',{'data-gate':'1',onchange:function(ev){S.gate=ev.target.value; render();}},opts.map(function(o){return h('option',{value:o[0],selected:S.gate===o[0]},o[1]);})));
 }
 function vWork(){
-  return h('div',{class:'list'},vTally(),vGate(),vBoard(),vRuns());
+  return h('div',{class:'list'},vTally(),vMine(),vGate(),vBoard(),vRuns());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
@@ -1478,7 +1485,7 @@ fromHash();
 markStatic();
 var sv0=store('cp.lang'); setLang(sv0==='fr'||sv0==='en'?sv0:'en',false);
 var me=document.getElementById('meInput'); me.value=S.me;
-me.addEventListener('input',function(){S.me=me.value.trim().replace(/^@/,'');store('cp.me',S.me);render();});
+me.addEventListener('input',function(){S.me=me.value.trim().replace(/^@/,'');if(!S.me)S.mine=false;store('cp.me',S.me);render();});
 buildIdea();
 /* one finger scrolls the board along one axis only: the first movement of a touch picks it, the other axis is locked until the finger lifts */
 (function(){

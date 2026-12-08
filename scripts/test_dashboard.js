@@ -133,10 +133,18 @@ const STUB = (docs) => `
 
   check('a run waiting for a human flags its card and the tally', await page.$eval('[data-id="TICKET-004"]', (c) => c.classList.contains('g-human')) && /6\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
   check('no identity: a banner asks for one and every session counts as someone else’s (no "Ouvrir la session")', /Indiquez votre identifiant/.test(await text(page, '#view')) && (await page.$$('[data-run] [data-act="open-session"]')).length === 0);
+  check('no identity: the “Mes runs” filter is disabled', await page.$eval('[data-mine]', (b) => b.disabled));
   await page.close();
   page = await open({ me: 'alice' });
   check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-run="build/TICKET-002"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-run="build/TICKET-002"] [data-act="resume"]')).length === 1);
   check('someone else’s run: "Reprendre" alone', (await page.$$('[data-run="build/TICKET-004"] [data-act="open-session"]')).length === 0 && (await page.$$('[data-run="build/TICKET-004"] [data-act="resume"]')).length === 1);
+  check('“Mes runs” is off at first and not kept', (await page.$eval('[data-mine]', (b) => !b.disabled && b.getAttribute('aria-pressed'))) === 'false');
+  await page.click('[data-mine]');
+  check('“Mes runs” keeps the cards and the runs of the viewer’s own sessions only', (await page.$$('[data-id="TICKET-002"]')).length === 1 && (await page.$$('[data-id="TICKET-004"]')).length === 0 && (await page.$$('[data-run="build/TICKET-002"]')).length === 1 && (await page.$$('[data-run="build/TICKET-004"]')).length === 0);
+  await page.fill('#meInput', '');
+  check('emptying the identity lifts “Mes runs” and shows the board again', (await page.$eval('[data-mine]', (b) => b.disabled)) && (await page.$$('[data-id="TICKET-004"]')).length === 1);
+  await page.fill('#meInput', 'alice'); await page.click('[data-mine]'); await page.click('[data-mine]');
+  check('a second click lifts the filter', (await page.$$('[data-id="TICKET-004"]')).length === 1 && (await page.$$('[data-run="build/TICKET-004"]')).length === 1);
   check('a CI run offers "Voir le run" and "Reprendre"', (await page.$$('[data-run="accept/UF-003"] [data-act="view-ci"]')).length === 1);
   await page.click('[data-run="build/TICKET-004"] [data-act="resume"]');
   check('resuming asks a confirmation, then launches /pilot-build --resume on the ticket', (await page.$$('.dlg')).length === 1 && (await hrefOf(page, '[data-act="confirm-resume"]')) === '/pilot-build --resume TICKET-004');
