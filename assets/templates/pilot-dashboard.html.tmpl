@@ -79,6 +79,7 @@ a.chip{text-decoration:none} a.chip:hover{filter:brightness(.95);text-decoration
 .row .num{font-family:var(--mono);color:var(--muted)}
 .row .acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 .tally{display:flex;flex-wrap:wrap;gap:8px}
+.gatepick{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--muted)} .gatepick select{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px 8px;min-height:32px}
 .tile{display:flex;align-items:baseline;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 12px}
 .tile strong{font-size:18px;font-variant-numeric:tabular-nums}
 .tile span{color:var(--muted);font-size:13px}
@@ -431,7 +432,7 @@ var CONTRACTS={"need":{"c":[],"k":null,"p":["active","deprecated","specified"]},
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient les entrées de wiki qu’elle crée ou change (vision, parcours, fonctionnalités, personas), validées par l’humain à un gate, fusionnées par une PR de documentation.','A request becomes the wiki entries it creates or changes (vision, user flows, features, personas), validated by the human at one gate, merged by one docs PR.'],
   ['plan','/pilot-plan',1,'Conception technique','Technical plan','Des fonctionnalités spécifiées, un parcours ou un besoin technique deviennent des RFC, des ADR si une contrainte est transverse, et des tickets prêts à construire ; l’humain décide à un seul gate.','Specified features, a user flow or a technical need become RFCs, ADRs where a constraint is transverse, and tickets ready to build; the human decides at a single gate.'],
-  ['build','/pilot-build',1,'Réalisation','Build','Un ticket prêt (ou, pour une RFC, une feature ou un flux, une session par ticket prêt) : tests d’abord, puis code dans ses fichiers autorisés ; contrôles, juge et validateur ; relecture du diff ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet l’écarte).','A ready ticket (or, for an RFC, a feature or a flow, one session per ready ticket): tests first, then code within its allowed files; checks, judge and validator; review of the diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project waives it).'],
+  ['build','/pilot-build',1,'Réalisation','Build','Un ticket prêt (ou, pour une RFC, une feature ou un flux, une session par ticket prêt) : tests d’abord, puis code dans ses fichiers autorisés ; contrôles, juge et validateur ; relecture du diff ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet ou le run l’écarte).','A ready ticket (or, for an RFC, a feature or a flow, one session per ready ticket): tests first, then code within its allowed files; checks, judge and validator; review of the diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project or the run waives it).'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, qu’une fonctionnalité, un parcours ou une RFC construits font ce qui est décrit ; une PR marque ce qui est passé « recetté » et purge ses tickets, un critère en échec devient un ticket de correction.','Verifies on the deployed main, by a human or an AI, that a built feature, user flow or RFC behaves as described; one PR marks what passed verified and purges its tickets, a failed criterion becomes a correction ticket.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
@@ -473,7 +474,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
+  gate:'', tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{}, evRuns:{},
@@ -496,7 +497,7 @@ function pickSnapshot(){
   if(!s){S.gh={state:'empty',msg:'',at:null};return;}
   var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;};
   S.gh={state:'live',msg:'',tickets:(s.tickets||[]).map(normTicket),runs:Array.isArray(s.runs)?s.runs:[],at:s.at,total:s.total,truncated:!!s.truncated,modules:obj(s.modules),
-    workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:obj(s.workflowSteps),workflowPatterns:obj(s.workflowPatterns)};
+    workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:obj(s.workflowSteps),workflowPatterns:obj(s.workflowPatterns),gate:s.gate&&['always','features','smart','never'].indexOf(s.gate.build)>-1?s.gate.build:null};
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
 }
 function watchSnapshots(){
@@ -768,12 +769,14 @@ function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.tk
 /* the runs that work on an entry (a run's `target`) */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).indexOf(id)>-1;});}
 var CMD_OF={plan:'/pilot-plan ',build:'/pilot-build ',accept:'/pilot-accept '};
+/* the build command: the final gate chosen above the board rides with it (`--gate`), on the board only: no other view shows the choice */
+function buildCmd(id){return CMD_OF.build+id+(S.gate&&S.tab==='travail'&&!S.detail?' --gate '+S.gate:'');}
 /* the tickets of an RFC, a feature or a flow that `/pilot-build <id>` would launch: ready, no run on them (a ticket waiting on a dependency is launched too, its run waits); a ticket with a failed dependency is left out like `pool build --of` does; a claim with no run on it is not seen here, that command still skips it */
 function buildable(x){return model().ticketsOf(x).filter(function(t){return t.status==='ready'&&!runsOf(t.id).length&&!(t.deps||[]).some(function(d){var y=model().tks.filter(function(z){return z.id===d;})[0];return y&&y.status==='failed';});});}
 /* the command an entry takes now, or '' */
 function cmdFor(x,stage){
-  if(x.type==='TICKET'||x.deps){return x.status==='ready'&&!waitingOn(x).length?CMD_OF.build+x.id:'';}
-  return stage==='plan'?CMD_OF.plan+x.id:stage==='accept'?CMD_OF.accept+x.id:stage==='build'&&buildable(x).length?CMD_OF.build+x.id:'';
+  if(x.type==='TICKET'||x.deps){return x.status==='ready'&&!waitingOn(x).length?buildCmd(x.id):'';}
+  return stage==='plan'?CMD_OF.plan+x.id:stage==='accept'?CMD_OF.accept+x.id:stage==='build'&&buildable(x).length?buildCmd(x.id):'';
 }
 function cmdLabel(x,stage){var n=stage==='build'&&!x.deps&&x.type!=='TICKET'?buildable(x).length:0; return n?L('Construire ('+n+')','Build ('+n+')'):L('Lancer','Run');}
 function ago(iso){
@@ -933,8 +936,15 @@ function vRuns(){
   var rs=runList(); if(!rs.length)return null;
   return h('section',{class:'list','aria-label':L('Runs en cours','Runs in progress')},h('h2',{},L('Runs en cours','Runs in progress')+' · '+rs.length),idBanner(),rs.map(runRow));
 }
+var GATE_NAME={always:['toujours','always'],features:['seulement si un critère de feature','only for a feature criterion'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
+/* the human final gate of a build: the project's mode, and a choice for the builds launched from here */
+function vGate(){
+  var proj=S.gh&&S.gh.gate, opts=[['',proj?L('projet : ','project: ')+L(GATE_NAME[proj][0],GATE_NAME[proj][1]):L('projet','project')]].concat(['always','features','smart','never'].map(function(k){return [k,L(GATE_NAME[k][0],GATE_NAME[k][1])];}));
+  return h('label',{class:'gatepick'},L('Validation humaine finale du build : ','Final human approval of a build: '),
+    h('select',{'data-gate':'1',onchange:function(ev){S.gate=ev.target.value; render();}},opts.map(function(o){return h('option',{value:o[0],selected:S.gate===o[0]},o[1]);})));
+}
 function vWork(){
-  return h('div',{class:'list'},vTally(),vBoard(),vRuns());
+  return h('div',{class:'list'},vTally(),vGate(),vBoard(),vRuns());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */

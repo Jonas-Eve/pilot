@@ -662,7 +662,7 @@
  ],
  "doc": {
   "eyebrow": "Run · build of a ticket",
-  "lede": "A ticket file becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project waives it, approved by a human on a dossier. Behavior is validated afterwards, by the accept workflow.",
+  "lede": "A ticket file becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project or the run waives it, approved by a human on a dossier. Behavior is validated afterwards, by the accept workflow.",
   "contract": [
    [
     "Triggered by",
@@ -674,7 +674,7 @@
    ],
    [
     "Human",
-    "Human T validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features`: only a ticket that covers a feature criterion). Otherwise a human only answers a question."
+    "Human T validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features`: only a ticket that covers a feature criterion; or to `smart`: only when the run escalated, recorded an assumption, was sent back by a judge or the validator, or covers a criterion verified by judgment) or the run's `--gate` says so (it replaces `gate.build` for that run). Otherwise a human only answers a question."
    ]
   ],
   "notes": [

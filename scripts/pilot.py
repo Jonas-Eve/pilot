@@ -1116,6 +1116,7 @@ class Machine:
         if modules is not None:
             doc["modules"] = modules
         doc["language"] = read_language()
+        doc["gate"] = {"build": pilot_checks.read_gate_build()}
         doc["workflows"] = sorted(self.wfs)
         doc["workflowSteps"] = workflow_steps(self.wfs)
         doc["workflowPatterns"] = workflow_patterns(self.wfs)
@@ -1130,6 +1131,10 @@ class Machine:
         """Start a run: a target (ids, comma separated) is claimed with the run's branch, pushed together (`lost-race` when another run holds one); a run with no
         target is named by a short random id. The run is `<workflow>/<name>`."""
         wf = self._wf(workflow)
+        if data is not None and not isinstance(data, dict):
+            raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
+        if (data or {}).get("gate") is not None and (workflow != "build" or data["gate"] not in pilot_checks.GATE_BUILD):
+            raise Refused({"ok": False, "reason": "bad-gate", "allowed": list(pilot_checks.GATE_BUILD), "build_only": True})
         targets = split_csv(target) if target else []
         if wf_cfg(self.wfs, workflow)["consumes"] and not targets:
             raise Refused({"ok": False, "reason": "target-required", "workflow": workflow, "hint": "`pilot.py pool` lists what is free"})
@@ -1347,7 +1352,7 @@ class Machine:
         fn = pilot_checks.CONDITIONS.get(condition)
         if fn is None:
             return []
-        ctx = pilot_checks.Ctx({"ticket": (record.get("target") or [""])[0]}, ".", record.get("data"), self)
+        ctx = pilot_checks.Ctx({"ticket": (record.get("target") or [""])[0]}, ".", record.get("data"), self, record)
         return [p for p in fn(ctx) if not p.get("info")]
 
     def _wait_condition(self, step, number, record):
@@ -1449,6 +1454,10 @@ class Machine:
 
     def run_note(self, number, assumption=None, data=None):
         """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
+        if data is not None and not isinstance(data, dict):
+            raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
+        if "gate" in (data or {}):
+            raise Refused({"ok": False, "reason": "gate-fixed-at-start", "hint": "`run start build --data '{\"gate\": ...}'` is the only way: a run does not waive its own gate"})
         cid, record = self._run_comment(number)
         for a in ([assumption] if isinstance(assumption, str) else assumption or []):
             record["assumptions"].append(a)
@@ -2217,9 +2226,9 @@ def run_check(args, gh):
         raise Refused({"ok": False, "reason": "bad-arg", "arg": next(a for a in args.arg if "=" not in a), "detail": "expected key=value"})
     given = dict(a.split("=", 1) for a in args.arg)
     machine = Machine(gh) if (gh or args.run) else None
-    run = machine.run_show(args.run)["data"] if machine and args.run else {}
+    shown = machine.run_show(args.run) if machine and args.run else {}
     try:
-        problems = fn(pilot_checks.Ctx(given, ".", run, machine))
+        problems = fn(pilot_checks.Ctx(given, ".", shown.get("data") or {}, machine, shown))
     except KeyError as err:
         raise Refused({"ok": False, "reason": "missing-arg", "arg": str(err).strip("'\"")})
     except pilot_checks.BadArg as err:
@@ -2289,7 +2298,7 @@ def build_parser():
     w = rs.add_parser("start", parents=[common])
     w.add_argument("workflow")
     w.add_argument("--target", help="what it works (ids, comma separated): claimed with the run's branch; none: the run is named by a random id")
-    w.add_argument("--data", help="JSON object kept in the run (e.g. the executant)")
+    w.add_argument("--data", help="JSON object kept in the run (e.g. the executant; on build, {\"gate\": \"always|features|smart|never\"} replaces gate.build for this run)")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     rs.add_parser("session", help="the session this process would record on a run (kind, id, url), read from the environment")
