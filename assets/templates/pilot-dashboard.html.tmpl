@@ -53,7 +53,7 @@ a.btn.primary{color:var(--accent-fg)}
 
 button.btn[aria-disabled="true"]{opacity:.65;cursor:default} .row .acts .busy{flex-basis:100%;text-align:right} .card .acts .busy{flex-basis:100%}
 .dlg-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
-.dlg{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:16px;max-width:420px;width:100%;box-shadow:0 8px 30px rgba(0,0,0,.3)}
+.dlg{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:16px;max-width:420px;width:100%;max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 8px 30px rgba(0,0,0,.3)}
 nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow-x:auto}
 nav.tabs a{padding:8px 14px;color:var(--muted);text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap;margin-bottom:-1px}
 nav.tabs a[aria-current="page"]{color:var(--fg);border-bottom-color:var(--accent);font-weight:600}
@@ -141,7 +141,7 @@ a.chip:hover{text-decoration:underline}
 .empty{color:var(--muted);font-size:13px;padding:14px;border:1px dashed var(--line);border-radius:10px;text-align:center}
 .note{color:var(--muted);font-size:13px;margin:0}
 .note.ok{color:var(--ok)} .note.crit{color:var(--crit)}
-.decisions{display:flex;flex-direction:column;gap:14px} .decide .dbody{display:flex;flex-direction:column;gap:6px;margin-top:6px} .decide .dq{margin:0} .decide .dopt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap} .decide fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px} .decide legend{font-weight:600;padding:0;margin-bottom:2px} .decide .dtext{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical} .dossier dt{font-weight:600;margin-top:4px} .dossier dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .dlist ul{margin:2px 0 0;padding-left:18px}
+.decisions>summary,.runsfold>summary{cursor:pointer;font-weight:600;margin-bottom:8px} .decisions>section{margin-bottom:14px} .toprow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center} .decide .dbody{display:flex;flex-direction:column;gap:6px;margin-top:6px} .decide .dq{margin:0} .decide .dopt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap} .decide fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px} .decide legend{font-weight:600;padding:0;margin-bottom:2px} .decide .dtext{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical} .dossier dt{font-weight:600;margin-top:4px} .dossier dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .dlist ul{margin:2px 0 0;padding-left:18px}
 .refresh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .idea{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
 .ttl{display:flex;align-items:center;gap:10px}
@@ -475,7 +475,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  gate:'', tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
+  runsOpen:false, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{}, evRuns:{}, drafts:{},
@@ -740,7 +740,8 @@ function model(){
   m.tks.forEach(function(t){if(t.rfc&&!known[t.rfc]){known[t.rfc]=1; var r={id:t.rfc,type:'RFC',title:t.rfc,description:'',status:'specified',targets:[],synth:true}; m.by[r.id]=r; m.rfcs.push(r);}});
   m.tkOf={}; m.tks.forEach(function(t){if(t.rfc)(m.tkOf[t.rfc]=m.tkOf[t.rfc]||[]).push(t); m.by[t.id]=m.by[t.id]||t;});
   m.rfcsOf=function(e){
-    var own=[e.id].concat(e.type==='FEAT'?ids(e.userflow):[]);
+    /* a flow takes the RFCs of its features too, as `pilot.py pool build --of UF-…` does; a feature takes its flow's RFCs (it is covered by them) */
+    var own=[e.id].concat(e.type==='FEAT'?ids(e.userflow):e.type==='UF'?m.feats.filter(function(f){return ids(f.userflow).indexOf(e.id)>-1;}).map(function(f){return f.id;}):[]);
     return m.rfcs.filter(function(r){return ids(r.targets).some(function(x){return own.indexOf(x)>-1;});});
   };
   var ar=newer(S.arch,S.archFile), ov=archEntries().filter(function(e){return e.type==='OVERVIEW'&&e.app_map&&typeof e.app_map==='object';})[0]; m.apps=Object.keys(ov?ov.app_map:(ar&&ar.apps&&typeof ar.apps==='object')?ar.apps:{});
@@ -748,7 +749,7 @@ function model(){
   m.appsOf=function(e){
     if(Array.isArray(e.apps)&&e.apps.length)return e.apps.map(String);
     if(e.type==='RFC'||e.type==='ADR'||e.deps)return [];
-    var out=[]; (e.type==='UF'?m.feats.filter(function(f){return ids(f.userflow).indexOf(e.id)>-1;}).reduce(function(a,f){return a.concat(m.rfcsOf(f));},[]):m.rfcsOf(e)).forEach(function(r){(r.apps||[]).forEach(function(a){if(out.indexOf(a)<0)out.push(a);});});
+    var out=[]; m.rfcsOf(e).forEach(function(r){(r.apps||[]).forEach(function(a){if(out.indexOf(a)<0)out.push(a);});});
     return out;
   };
   m.ticketsOf=function(e){var out=[]; (e.type==='RFC'?[e]:m.rfcsOf(e)).forEach(function(r){out=out.concat(m.tkOf[r.id]||[]);}); return out;};
@@ -761,6 +762,7 @@ function stageOf(e){
   if(e.status==='verified')return 'done';
   var tks=m.ticketsOf(e);
   if(e.type==='RFC')return tks.length&&!tks.some(open)?'accept':'build';
+  if(e.type==='UF'&&m.feats.some(function(f){return ids(f.userflow).indexOf(e.id)>-1&&f.status==='specified'&&!m.rfcsOf(f).length;}))return 'plan'; /* a feature of the flow still to plan keeps the flow there, whatever its other features' RFCs */
   if(!m.rfcsOf(e).length)return e.status==='in_build'?'accept':'plan';
   if(tks.some(open))return 'build';
   return tks.length||e.status==='in_build'?'accept':'build';
@@ -770,8 +772,8 @@ function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.tk
 /* the runs that work on an entry (a run's `target`) */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).indexOf(id)>-1;});}
 var CMD_OF={plan:'/pilot-plan ',build:'/pilot-build ',accept:'/pilot-accept '};
-/* the build command: the final gate chosen above the board rides with it (`--gate`), on the board only: no other view shows the choice */
-function buildCmd(id){return CMD_OF.build+id+(S.gate&&S.tab==='travail'&&!S.detail?' --gate '+S.gate:'');}
+/* the build command; `gate` (chosen in the launch confirmation) rides with it as `--gate`: it applies to the runs this command starts, never to one in progress */
+function buildCmd(id,gate){return CMD_OF.build+id+(gate?' --gate '+gate:'');}
 /* the tickets of an RFC, a feature or a flow that `/pilot-build <id>` would launch: ready, no run on them (a ticket waiting on a dependency is launched too, its run waits); a ticket with a failed dependency is left out like `pool build --of` does; a claim with no run on it is not seen here, that command still skips it */
 function buildable(x){return model().ticketsOf(x).filter(function(t){return t.status==='ready'&&!runsOf(t.id).length&&!(t.deps||[]).some(function(d){var y=model().tks.filter(function(z){return z.id===d;})[0];return y&&y.status==='failed';});});}
 /* the command an entry takes now, or '' */
@@ -780,6 +782,30 @@ function cmdFor(x,stage){
   return stage==='plan'?CMD_OF.plan+x.id:stage==='accept'?CMD_OF.accept+x.id:stage==='build'&&buildable(x).length?buildCmd(x.id):'';
 }
 function cmdLabel(x,stage){var n=stage==='build'&&!x.deps&&x.type!=='TICKET'?buildable(x).length:0; return n?L('Construire ('+n+')','Build ('+n+')'):L('Lancer','Run');}
+/* a build is launched through a confirmation (the tickets it opens, the final gate of these runs); any other command is a plain link */
+function launchLink(x,stage,cmd,primary){
+  if(cmd.indexOf(CMD_OF.build)!==0)return openLink(cmd,cmdLabel(x,stage),primary);
+  return h('button',{class:'btn'+(primary?' primary':''),type:'button','data-act':'launch-build',onclick:function(){confirmBuild(x);}},cmdLabel(x,stage));
+}
+function confirmBuild(x){
+  var prev=document.activeElement, bg=document.createElement('div'), proj=S.gh&&S.gh.gate, single=x.type==='TICKET'||!!x.deps, tk=single?[x]:buildable(x), gate='';
+  bg.className='dlg-bg';
+  var go=h('a',{class:'btn primary','data-act':'confirm-build',target:'_blank',rel:'noopener',onclick:function(){close();}},L('Confirmer','Confirm')), cmdEl=h('div',{class:'cmd'});
+  function upd(){var c=buildCmd(x.id,gate); cmdEl.textContent=c; go.setAttribute('href',claudeCodeUrl(c));}
+  var opts=[['',proj?L('projet : ','project: ')+L(GATE_NAME[proj][0],GATE_NAME[proj][1]):L('projet','project')]].concat(['always','features','smart','never'].map(function(k){return [k,L(GATE_NAME[k][0],GATE_NAME[k][1])];}));
+  var box=h('div',{class:'dlg',role:'alertdialog','aria-modal':'true','aria-labelledby':'dlgT'},
+    h('p',{id:'dlgT'},single?L('Construire ','Build ')+x.id+' ?':L('Construire '+tk.length+' ticket(s) de '+x.id+', une session chacun ?','Build '+tk.length+' ticket(s) of '+x.id+', one session each?')),
+    single?null:h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){var w=waitingOn(t); return h('li',{},t.id+' · '+str(t.title||t.t||'',60),w.length?h('span',{class:'note'},' — '+L('attend ','waits for ')+w.join(', ')):null);})),
+    h('label',{class:'gatepick'},L('Validation humaine finale de ces builds : ','Final human approval of these builds: '),
+      h('select',{'data-gate':'1',onchange:function(ev){gate=ev.target.value; upd();}},opts.map(function(o){return h('option',{value:o[0]},o[1]);}))),
+    h('p',{class:'note'},L('La gate vaut pour les runs lancés ici ; un run en cours garde la sienne.','The gate applies to the runs started here; a run in progress keeps its own.')),
+    cmdEl,
+    h('div',{class:'refresh'},go,h('button',{class:'btn','data-act':'cancel-build',type:'button',onclick:function(){close();}},L('Annuler','Cancel'))));
+  function key(e){if(e.key==='Escape')close();}
+  function close(){document.removeEventListener('keydown',key);bg.remove();if(prev&&prev.focus&&document.body.contains(prev))prev.focus();}
+  upd(); document.addEventListener('keydown',key); bg.appendChild(box); document.body.appendChild(bg);
+  var sel=box.querySelector('select'); if(sel)sel.focus();
+}
 function ago(iso){
   if(!iso)return ''; var d=(Date.now()-new Date(iso).getTime())/1000;
   if(!isFinite(d))return ''; if(d<3600)return 'il y a '+Math.max(1,Math.round(d/60))+' min';
@@ -809,7 +835,7 @@ function card(x,stage,child){
   var run=runFor(x.id), tk=x.deps?null:model().ticketsOf(x), d=tk?tk.filter(function(t){return !open(t);}).length:0, act=null, wait=waitingOn(x.deps?x:{deps:[]});
   var cmd=cmdFor(x,stage), q=run&&run.state==='waiting-human'?waitParts(run):null;
   if(run&&wfInfo(run.workflow)){var a=runActs(run.run,run); act=a.length?a:null;}
-  else if(cmd)act=[openLink(cmd,cmdLabel(x,stage),false),h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(cmd,e.target);}},L('Copier','Copy'))];
+  else if(cmd)act=[launchLink(x,stage,cmd,false),h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(cmd,e.target);}},L('Copier','Copy'))];
   else if(x.deps&&(x.status==='in_progress'||x.status==='in_review'))act=[openLink('/pilot-build --resume '+x.id,L('Reprendre','Resume'),false)];
   var flag=!!(run&&run.state==='waiting-human');
   return h('div',{class:'card'+(child?' child':'')+(flag?' g-human flag':run?' g-going':''),'data-id':x.id},
@@ -940,9 +966,11 @@ function moduleRuns(wids){
   var rs=runList().filter(function(r){return wids.indexOf(r.workflow)>-1;});
   return rs.length?h('section',{class:'list','aria-label':L('Runs de ce module','Runs of this module')},idBanner(),rs.map(runRow)):null;
 }
+/* the runs waiting for a human are the decision cards above: only the others are listed here, folded */
 function vRuns(){
-  var rs=runList().filter(function(r){return !S.mine||mineS(r.session);}); if(!rs.length)return null;
-  return h('section',{class:'list','aria-label':L('Runs en cours','Runs in progress')},h('h2',{},L('Runs en cours','Runs in progress')+' · '+rs.length),idBanner(),rs.map(runRow));
+  var rs=runList().filter(function(r){return r.state!=='waiting-human'&&(!S.mine||mineS(r.session));}); if(!rs.length)return null;
+  return h('details',{class:'runsfold','aria-label':L('Runs en cours','Runs in progress'),open:S.runsOpen?'open':null,ontoggle:function(e){S.runsOpen=e.target.open;}},
+    h('summary',{},L('Runs en cours','Runs in progress')+' · '+rs.length),h('section',{class:'list'},rs.map(runRow)));
 }
 /* ---------- decisions: the human stops of the runs, as cards answered here, resumed in a session ---------- */
 /* a card's choices as [value, label, hint]; the question's or the gate's own, plus the free answer where `run reply` takes one */
@@ -995,12 +1023,13 @@ function decideCard(r){
     body.push(h('textarea',{class:'dtext','data-remark':r.run,rows:2,maxlength:1500,'aria-label':open?L('Votre réponse','Your answer'):L('Remarque','Remark'),
       placeholder:open?L('Votre réponse','Your answer'):L('Remarque (obligatoire pour certains choix)','Remark (required for some choices)'),oninput:function(e){d.text=e.target.value;sync();}},d.text));
   }
+  if(r.branch)body.push(branchNote(r.branch)); /* where the work to validate is parked: a gate of the plan or the need has no PR, the documents are on this branch */
   var acts=[];
   if(canReply)acts.push(h('button',{class:'btn primary','data-reply':r.run,type:'button',disabled:ready?null:'disabled','aria-disabled':String(!ready),
     onclick:function(){if(replyReady(r,d))confirmLaunch(L('Une nouvelle session va reprendre ce run avec votre réponse ; elle ne démarre que si vous l’envoyez.','A new session will resume this run with your answer; it only starts once you send it.'),replyCmd(r,d));}},L('Répondre et reprendre','Answer and resume')));
-  else acts=runActs(r.run,r);
+  acts=acts.concat(runActs(r.run,r)); acts.push(wfButton('r'+r.run,r.workflow));
   if((a.kind==='question'||a.kind==='gate')&&!canReply)body.push(h('p',{class:'note','data-noreply':'1'},L('Réponse impossible ici : reprenez le run dans une session.','Cannot be answered here: resume the run in a session.')));
-  return h('div',{class:'row flag decide','data-decide':r.run,'data-kind':a.kind},head,h('div',{class:'dbody'},body),h('div',{class:'acts'},acts));
+  return h('div',{class:'row flag decide','data-decide':r.run,'data-kind':a.kind},head,h('div',{class:'dbody'},body),h('div',{class:'acts'},acts),S.wfOpen['r'+r.run]?wfTimeline(r.workflow,r):null);
 }
 /* the three groups: to decide (questions), to validate (gates), to unblock (escalations, inputs, discussions: a session is needed) */
 function decideGroup(rs,kinds){return rs.filter(function(r){return kinds.indexOf(awOf(r).kind)>-1;});}
@@ -1008,17 +1037,11 @@ function vDecide(){
   var rs=runList().filter(function(r){return r.state==='waiting-human'&&(!S.mine||mineS(r.session));}); if(!rs.length)return null;
   var G=[['decide',L('À décider','To decide'),['question']],['validate',L('À valider','To validate'),['gate']],['unblock',L('À débloquer','To unblock'),['escalation','input','discussion']]];
   var secs=G.map(function(g){var l=decideGroup(rs,g[2]); return l.length?h('section',{class:'list','data-group':g[0],'aria-label':g[1]},h('h2',{},g[1]+' · '+l.length),l.map(decideCard)):null;});
-  return h('div',{class:'decisions'},secs);
+  return h('details',{class:'decisions',open:S.decOpen?'open':null,ontoggle:function(e){S.decOpen=e.target.open;}},h('summary',{},L('Décisions','Decisions')+' · '+rs.length),secs);
 }
 var GATE_NAME={always:['toujours','always'],features:['seulement si un critère de feature','only for a feature criterion'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
-/* the human final gate of a build: the project's mode, and a choice for the builds launched from here */
-function vGate(){
-  var proj=S.gh&&S.gh.gate, opts=[['',proj?L('projet : ','project: ')+L(GATE_NAME[proj][0],GATE_NAME[proj][1]):L('projet','project')]].concat(['always','features','smart','never'].map(function(k){return [k,L(GATE_NAME[k][0],GATE_NAME[k][1])];}));
-  return h('label',{class:'gatepick'},L('Validation humaine finale du build : ','Final human approval of a build: '),
-    h('select',{'data-gate':'1',onchange:function(ev){S.gate=ev.target.value; render();}},opts.map(function(o){return h('option',{value:o[0],selected:S.gate===o[0]},o[1]);})));
-}
 function vWork(){
-  return h('div',{class:'list'},vTally(),vMine(),vGate(),vDecide(),vBoard(),vRuns());
+  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vBoard(),vRuns());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
@@ -1263,7 +1286,7 @@ function editCmd(e){
 function entryRow(e,kids){
   var k=kindOf(e), m=model(), st=(k==='UF'||k==='FEAT'||k==='RFC')?stageOf(e):'', cmd=cmdFor(e,st), ec=editCmd(e), run=runFor(e.id), acts=[], links=[];
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
-  else if(cmd)acts.push(openLink(cmd,cmdLabel(e,st),true));
+  else if(cmd)acts.push(launchLink(e,st,cmd,true));
   if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
   if(k==='FEAT')ids(e.userflow).forEach(function(u){links.push(chipLink(u));});
   if(k==='UF'){ids(e.personas).forEach(function(p){links.push(chipLink(p));});}
@@ -1390,7 +1413,7 @@ function vDetail(){
   if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail));
   var k=e.type, st=(k==='UF'||k==='FEAT'||k==='RFC')?stageOf(e):'', cmd=cmdFor(e,st), run=runFor(e.id), acts=[], ec=editCmd(e);
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
-  else if(cmd)acts.push(openLink(cmd,cmdLabel(e,st),true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
+  else if(cmd)acts.push(launchLink(e,st,cmd,true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
   if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
   var files=ids(e.allowed_files);
   return h('div',{class:'detail'},crumbs(e),
