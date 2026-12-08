@@ -431,7 +431,7 @@ var CONTRACTS={"need":{"c":[],"k":null,"p":["active","deprecated","specified"]},
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient les entrées de wiki qu’elle crée ou change (vision, parcours, fonctionnalités, personas), validées par l’humain à un gate, fusionnées par une PR de documentation.','A request becomes the wiki entries it creates or changes (vision, user flows, features, personas), validated by the human at one gate, merged by one docs PR.'],
   ['plan','/pilot-plan',1,'Conception technique','Technical plan','Des fonctionnalités spécifiées, un parcours ou un besoin technique deviennent des RFC, des ADR si une contrainte est transverse, et des tickets prêts à construire ; l’humain décide à un seul gate.','Specified features, a user flow or a technical need become RFCs, ADRs where a constraint is transverse, and tickets ready to build; the human decides at a single gate.'],
-  ['build','/pilot-build',1,'Réalisation','Build','Un ticket prêt : tests d’abord, puis code dans ses fichiers autorisés ; contrôles, juge et validateur ; relecture du diff ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet l’écarte).','A ready ticket: tests first, then code within its allowed files; checks, judge and validator; review of the diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project waives it).'],
+  ['build','/pilot-build',1,'Réalisation','Build','Un ticket prêt (ou, pour une RFC, une feature ou un flux, une session par ticket prêt) : tests d’abord, puis code dans ses fichiers autorisés ; contrôles, juge et validateur ; relecture du diff ; tests e2e ; une PR qui passe la CI, puis la validation finale d’un humain sur un dossier (sauf si le projet l’écarte).','A ready ticket (or, for an RFC, a feature or a flow, one session per ready ticket): tests first, then code within its allowed files; checks, judge and validator; review of the diff; e2e tests; one PR that passes the CI, then a human’s final approval on a dossier (unless the project waives it).'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, qu’une fonctionnalité, un parcours ou une RFC construits font ce qui est décrit ; une PR marque ce qui est passé « recetté » et purge ses tickets, un critère en échec devient un ticket de correction.','Verifies on the deployed main, by a human or an AI, that a built feature, user flow or RFC behaves as described; one PR marks what passed verified and purges its tickets, a failed criterion becomes a correction ticket.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
@@ -768,11 +768,14 @@ function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.tk
 /* the runs that work on an entry (a run's `target`) */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).indexOf(id)>-1;});}
 var CMD_OF={plan:'/pilot-plan ',build:'/pilot-build ',accept:'/pilot-accept '};
+/* the tickets of an RFC, a feature or a flow that `/pilot-build <id>` would launch: ready, no run on them (a ticket waiting on a dependency is launched too, its run waits); a ticket with a failed dependency is left out like `pool build --of` does; a claim with no run on it is not seen here, that command still skips it */
+function buildable(x){return model().ticketsOf(x).filter(function(t){return t.status==='ready'&&!runsOf(t.id).length&&!(t.deps||[]).some(function(d){var y=model().tks.filter(function(z){return z.id===d;})[0];return y&&y.status==='failed';});});}
 /* the command an entry takes now, or '' */
 function cmdFor(x,stage){
   if(x.type==='TICKET'||x.deps){return x.status==='ready'&&!waitingOn(x).length?CMD_OF.build+x.id:'';}
-  return stage==='plan'?CMD_OF.plan+x.id:stage==='accept'?CMD_OF.accept+x.id:'';
+  return stage==='plan'?CMD_OF.plan+x.id:stage==='accept'?CMD_OF.accept+x.id:stage==='build'&&buildable(x).length?CMD_OF.build+x.id:'';
 }
+function cmdLabel(x,stage){var n=stage==='build'&&!x.deps&&x.type!=='TICKET'?buildable(x).length:0; return n?L('Construire ('+n+')','Build ('+n+')'):L('Lancer','Run');}
 function ago(iso){
   if(!iso)return ''; var d=(Date.now()-new Date(iso).getTime())/1000;
   if(!isFinite(d))return ''; if(d<3600)return 'il y a '+Math.max(1,Math.round(d/60))+' min';
@@ -802,7 +805,7 @@ function card(x,stage,child){
   var run=runFor(x.id), tk=x.deps?null:model().ticketsOf(x), d=tk?tk.filter(function(t){return !open(t);}).length:0, act=null, wait=waitingOn(x.deps?x:{deps:[]});
   var cmd=cmdFor(x,stage), q=run&&run.state==='waiting-human'?waitParts(run):null;
   if(run&&wfInfo(run.workflow)){var a=runActs(run.run,run); act=a.length?a:null;}
-  else if(cmd)act=[openLink(cmd,L('Lancer','Run'),false),h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(cmd,e.target);}},L('Copier','Copy'))];
+  else if(cmd)act=[openLink(cmd,cmdLabel(x,stage),false),h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(cmd,e.target);}},L('Copier','Copy'))];
   else if(x.deps&&(x.status==='in_progress'||x.status==='in_review'))act=[openLink('/pilot-build --resume '+x.id,L('Reprendre','Resume'),false)];
   var flag=!!(run&&run.state==='waiting-human');
   return h('div',{class:'card'+(child?' child':'')+(flag?' g-human flag':run?' g-going':''),'data-id':x.id},
@@ -1176,7 +1179,7 @@ function editCmd(e){
 function entryRow(e,kids){
   var k=kindOf(e), m=model(), st=(k==='UF'||k==='FEAT'||k==='RFC')?stageOf(e):'', cmd=cmdFor(e,st), ec=editCmd(e), run=runFor(e.id), acts=[], links=[];
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
-  else if(cmd)acts.push(openLink(cmd,L('Lancer','Run'),true));
+  else if(cmd)acts.push(openLink(cmd,cmdLabel(e,st),true));
   if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
   if(k==='FEAT')ids(e.userflow).forEach(function(u){links.push(chipLink(u));});
   if(k==='UF'){ids(e.personas).forEach(function(p){links.push(chipLink(p));});}
@@ -1303,7 +1306,7 @@ function vDetail(){
   if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail));
   var k=e.type, st=(k==='UF'||k==='FEAT'||k==='RFC')?stageOf(e):'', cmd=cmdFor(e,st), run=runFor(e.id), acts=[], ec=editCmd(e);
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
-  else if(cmd)acts.push(openLink(cmd,L('Lancer','Run'),true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
+  else if(cmd)acts.push(openLink(cmd,cmdLabel(e,st),true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
   if(ec){acts.push(openLink(ec[0]+' --edit '+e.id+' ',L('Modifier','Edit'),false)); if(!ec[1])acts.push(openLink(ec[0]+' --remove '+e.id,L('Retirer','Retire'),false));}
   var files=ids(e.allowed_files);
   return h('div',{class:'detail'},crumbs(e),

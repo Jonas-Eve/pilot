@@ -209,6 +209,8 @@ const STUB = (docs) => `
   check('a counter keeps its own count while on', (await page.$eval('[data-tile="plan"] strong', (e) => +e.textContent)) === planCount);
   await page.click('[data-tile="plan"]');
   check('a second click lifts the filter', (await page.$$eval('.board .card', (cs) => cs.length)) > afterPlan);
+  check('an RFC with ready tickets offers to build them all, with their count', (await page.$eval('[data-id="RFC-004"] a.btn', (a) => a.textContent)) === 'Construire (2)' && (await hrefOf(page, '[data-id="RFC-004"] a.btn')) === '/pilot-build RFC-004');
+  check('an RFC with nothing left to build offers no build', !(await page.$$eval('[data-id="RFC-002"] a.btn', (as) => as.some((a) => /Construire/.test(a.textContent)))));
   await page.click('[data-tile="human"]');
   const humCards = await page.$$eval('.board .card', (cs) => cs.map((c) => c.classList.contains('g-human')));
   check('"attendent un humain" keeps only the cards a human is awaited on', humCards.length > 0 && humCards.every(Boolean), JSON.stringify(humCards));

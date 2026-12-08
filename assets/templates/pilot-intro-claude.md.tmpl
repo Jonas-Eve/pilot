@@ -2,7 +2,7 @@ Work (functional or purely technical) goes through **PILOT**, a lightweight agen
 work is a **workflow**, a data-defined sequence of steps (`python3 .pilot/pilot.py workflow list`, then
 `workflow show <id>`), run by a skill in isolated, low-token agent contexts instead of one accumulating one.
 The run skills are `/pilot-need` (a request becomes wiki entries), `/pilot-plan` (specified features
-become RFCs and buildable ticket files), `/pilot-build` (a ticket becomes a merged PR), `/pilot-accept` (the Recette
+become RFCs and buildable ticket files), `/pilot-build` (a ticket becomes a merged PR; an RFC, a feature or a flow: one session per ready ticket), `/pilot-accept` (the Recette
 on the deployed main). Each is driven on its own; no single command runs them all.
 Its skills (`.claude/skills/pilot-*`) and agent personas (`.claude/agents/pilot-*.md`) are copied into this
 repo from the `pilot` distribution repo (github.com/Jonas-Eve/pilot), not written here. `.pilot/pilot-process.md`
