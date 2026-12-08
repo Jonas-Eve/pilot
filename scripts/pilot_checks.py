@@ -212,10 +212,10 @@ class BadArg(Exception):
 
 
 class Ctx:
-    """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data (when given)."""
+    """What a check may read. `args` are the `--arg key=value` of the command; `run` is the run record's data and `record` the whole record (when given)."""
 
-    def __init__(self, args=None, root=".", run=None, machine=None):
-        self.args, self.root, self.run, self.machine = args or {}, root, run or {}, machine
+    def __init__(self, args=None, root=".", run=None, machine=None, record=None):
+        self.args, self.root, self.run, self.machine, self.record = args or {}, root, run or {}, machine, record or {}
 
     def need(self, key):
         if key not in self.args:
@@ -757,7 +757,17 @@ def plan_check_2(ctx):
     return problems
 
 
-GATE_BUILD = ("always", "features", "never")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
+GATE_BUILD = ("always", "features", "never", "smart")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
+
+
+def read_gate_build(root="."):
+    """`gate.build` of the project's `.pilot/state.json`: a known mode, else `always`."""
+    try:
+        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            mode = ((json.load(handle) or {}).get("gate") or {}).get("build")
+    except (OSError, ValueError, AttributeError):
+        mode = None
+    return mode if mode in GATE_BUILD else "always"
 
 
 def find_ticket(ctx):
@@ -898,20 +908,36 @@ def adr_rules(adrs):
     return found
 
 
+def smart_gate_reasons(ctx):
+    """Why a human has something to decide at the final gate (`gate.build` smart): the run escalated, the dev recorded an assumption, a judge or the validator sent the work back,
+    or a criterion the ticket covers is verified `by: judgment` (no test checks it). Empty: nothing asks for one."""
+    rec, why = ctx.record or {}, []
+    if (ctx.run or {}).get("escalated") or any(h.get("escalated") for h in rec.get("history") or []):  # a resolved escalation stays in the history only
+        why.append("escalated")
+    if rec.get("assumptions"):
+        why.append("assumption")
+    if any((rec.get("loops") or {}).get(step) for step in ("judge", "validate")):
+        why.append("rework")
+    if any((c.get("by") or "").strip() == "judgment" for c in ticket_criteria(ctx, find_ticket(ctx)[1]).values()):
+        why.append("judgment")
+    return why
+
+
 @condition("build.gate-required")
 @check("build.gate-required")
 def gate_required(ctx):
     """--arg ticket=<id>: the build's final human gate applies to this ticket (ok), or `gate-not-required` says why not. `gate.build` of `.pilot/state.json` is `always` (default),
-    `features` (only a ticket that covers a feature criterion) or `never`."""
-    try:
-        with open(os.path.join(ctx.root, ".pilot", "state.json"), encoding="utf-8") as handle:
-            mode = ((json.load(handle) or {}).get("gate") or {}).get("build")
-    except (OSError, ValueError, AttributeError):
-        mode = None
+    `features` (only a ticket that covers a feature criterion), `smart` (only when a human has something to decide: see `smart_gate_reasons`) or `never`; the `gate` of the run's data (`run start --data`) overrides it for that run."""
+    mode = read_gate_build(ctx.root)
+    src = "gate.build"
+    if (ctx.run or {}).get("gate") in GATE_BUILD:
+        mode, src = ctx.run["gate"], "the run's gate"
     if mode == "never":
-        return [problem("gate-not-required", reason="gate.build is never")]
+        return [problem("gate-not-required", reason=f"{src} is never")]
     if mode == "features" and not ticket_criteria(ctx, find_ticket(ctx)[1]):
-        return [problem("gate-not-required", reason="gate.build is features and the ticket covers no feature criterion")]
+        return [problem("gate-not-required", reason=f"{src} is features and the ticket covers no feature criterion")]
+    if mode == "smart" and not smart_gate_reasons(ctx):
+        return [problem("gate-not-required", reason=f"{src} is smart and nothing asks for a human: no escalation, no assumption, no rework by a judge or validator, no criterion verified by judgment")]
     return []
 
 

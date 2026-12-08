@@ -68,7 +68,7 @@ def snapshot():
             "tickets": [{"id": i, "t": t, "status": s, "rfc": r, "depends_on": d, "apps": [ticket_app(i)]} for i, t, s, r, d in TICKETS],
             "runs": runs, "claims": [{"workflow": "build", "target": "TICKET-002", "branch": "pilot-claim/build/TICKET-002"}],
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
-            "language": "fr", "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
+            "language": "fr", "gate": {"build": "features"}, "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
             "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 

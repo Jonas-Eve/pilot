@@ -577,6 +577,47 @@ class PoolTests(unittest.TestCase):
         pilot.Architecture().set("TICKET-001", status="merged")
         self.assertEqual([c["target"] for c in self.m.pool("build", 5)["candidates"]], ["TICKET-002"])
 
+    def test_the_gate_of_a_run_overrides_the_gate_of_the_project(self):
+        gate = pilot_checks.CONDITIONS["build.gate-required"]
+        ask = lambda run: [p["code"] for p in gate(pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", run))]
+        self.assertEqual(ask({}), [])  # the default is `always`
+        self.assertEqual(ask({"gate": "never"}), ["gate-not-required"])
+        self.assertEqual(gate(pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", {"gate": "never"}))[0]["reason"], "the run's gate is never")
+        pilot.config_set("gate.build", "never")
+        self.assertEqual(ask({}), ["gate-not-required"])
+        self.assertEqual(ask({"gate": "always"}), [])  # the run's choice wins over the project's
+        for workflow, value in (("build", "sometimes"), ("plan", "never")):
+            with self.assertRaises(pilot.Refused) as caught:
+                self.m.run_start(workflow, "TICKET-001", {"gate": value})
+            self.assertEqual(caught.exception.payload["reason"], "bad-gate")
+        self.m.run_start("build", "TICKET-001", {"gate": "never"})  # through the run record, as the runner reads it
+        self.assertEqual(ask(self.m.run_show("build/TICKET-001")["data"]), ["gate-not-required"])
+        with self.assertRaises(pilot.Refused) as caught:  # a run does not waive its own gate afterwards
+            self.m.run_note("build/TICKET-001", data={"gate": "never"})
+        self.assertEqual(caught.exception.payload["reason"], "gate-fixed-at-start")
+        for call in (lambda: self.m.run_start("build", "TICKET-002", [1]), lambda: self.m.run_note("build/TICKET-001", data=[1])):
+            with self.assertRaises(pilot.Refused) as caught:
+                call()
+            self.assertEqual(caught.exception.payload["reason"], "bad-data")
+
+    def test_the_smart_gate_asks_for_a_human_only_when_there_is_something_to_decide(self):
+        gate = pilot_checks.CONDITIONS["build.gate-required"]
+
+        def ask(record, criteria=None):
+            ctx = pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", {"gate": "smart", **record.get("data", {})}, None, record)
+            with unittest.mock.patch.object(pilot_checks, "ticket_criteria", return_value=criteria or {}):
+                return [p["code"] for p in gate(ctx)]
+        self.assertEqual(ask({}), ["gate-not-required"])  # a clean run, no criterion left to judgment
+        self.assertEqual(ask({"assumptions": ["the default"]}), [])
+        self.assertEqual(ask({"loops": {"validate": 1}}), [])
+        self.assertEqual(ask({"loops": {"check": 2}}), ["gate-not-required"])  # a failed code check is routine
+        self.assertEqual(ask({"data": {"escalated": {"from": "judge"}}}), [])
+        self.assertEqual(ask({"history": [{"step": "judge", "escalated": {"from": "judge", "failures": 3}}]}), [])  # resolved by a human: kept in the history only
+        self.assertEqual(ask({}, {"FEAT-001#AC1": {"by": "judgment"}}), [])
+        self.assertEqual(ask({}, {"FEAT-001#AC1": {"by": "test"}}), ["gate-not-required"])  # a test checks it
+        pilot.config_set("gate.build", "smart")
+        self.assertEqual(pilot_checks.read_gate_build("."), "smart")
+
     def test_a_claimed_target_is_out_of_the_pool(self):
         sh("branch", "pilot-claim/build/TICKET-001", cwd=self.p.root)
         out = self.m.pool("build", 5)
@@ -950,6 +991,9 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual((doc["total"], [t["id"] for t in doc["tickets"]]), (2, ["TICKET-001", "TICKET-002"]))
         self.assertEqual([c["target"] for c in doc["claims"]], ["TICKET-001"])
         self.assertEqual(doc["workflows"], sorted(pilot.load_workflows()))
+        self.assertEqual(doc["gate"], {"build": "always"})  # the cockpit shows the project's mode
+        pilot.config_set("gate.build", "features")
+        self.assertEqual(self.m.snapshot()["gate"], {"build": "features"})
 
 
 class WaitConditionTests(unittest.TestCase):

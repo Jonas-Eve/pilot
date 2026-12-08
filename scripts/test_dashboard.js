@@ -211,6 +211,16 @@ const STUB = (docs) => `
   check('a second click lifts the filter', (await page.$$eval('.board .card', (cs) => cs.length)) > afterPlan);
   check('an RFC with ready tickets offers to build them all, with their count', (await page.$eval('[data-id="RFC-004"] a.btn', (a) => a.textContent)) === 'Construire (2)' && (await hrefOf(page, '[data-id="RFC-004"] a.btn')) === '/pilot-build RFC-004');
   check('an RFC with nothing left to build offers no build', !(await page.$$eval('[data-id="RFC-002"] a.btn', (as) => as.some((a) => /Construire/.test(a.textContent)))));
+  check('the final gate of a build shows the project mode', /projet : seulement si un critère de feature/.test(await text(page, '.gatepick')));
+  check('the gate select offers the project mode and the four modes', JSON.stringify(await page.$$eval('select[data-gate] option', (os) => os.map((o) => o.value))) === JSON.stringify(['', 'always', 'features', 'smart', 'never']));
+  check('without a choice the build command carries no gate', (await hrefOf(page, '[data-id="TICKET-009"] a.btn')) === '/pilot-build TICKET-009');
+  await page.selectOption('select[data-gate]', 'never');
+  check('an RFC build command carries the chosen gate too', (await hrefOf(page, '[data-id="RFC-004"] a.btn')) === '/pilot-build RFC-004 --gate never');
+  check('a chosen gate is added to the build command', (await hrefOf(page, '[data-id="TICKET-009"] a.btn')) === '/pilot-build TICKET-009 --gate never');
+  await page.evaluate(() => { location.hash = '#e/TICKET-009'; }); await page.waitForSelector('.detail a.btn');
+  check('outside the board a chosen gate does not ride with the command', (await hrefOf(page, '.detail a.btn')) === '/pilot-build TICKET-009', await hrefOf(page, '.detail a.btn'));
+  await page.evaluate(() => { location.hash = '#travail'; }); await page.reload(); await page.waitForSelector('select[data-gate]');
+  check('a chosen gate is not kept: a reload brings the project mode back', (await page.$eval('select[data-gate]', (s) => s.value)) === '');
   await page.click('[data-tile="human"]');
   const humCards = await page.$$eval('.board .card', (cs) => cs.map((c) => c.classList.contains('g-human')));
   check('"attendent un humain" keeps only the cards a human is awaited on', humCards.length > 0 && humCards.every(Boolean), JSON.stringify(humCards));
