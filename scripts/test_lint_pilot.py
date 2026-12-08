@@ -197,7 +197,7 @@ class LintTests(unittest.TestCase):
         self.assertEqual({tuple(r[:3]): r[4] for r in rows}, data)
 
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
-        self.edit("CLAUDE.md", lambda t: t.replace("answer, park, restore, resume", "resume", 1))
+        self.edit("CLAUDE.md", lambda t: t.replace("answer, reply, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))
 
     def test_every_command_of_the_parser_is_listed_in_the_docstring_and_claude_md(self):

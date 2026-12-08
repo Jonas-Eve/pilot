@@ -1,7 +1,7 @@
 ---
 name: pilot-build
 description: "Runs the build workflow on a ready ticket file, or on an RFC, a feature or a user flow (one session per ready ticket): the dev writes its tests first, then the code within the ticket's allowed files; code checks, a judge and a validator, then a review of the local diff by the PM, architect and designer where they apply, e2e tests, and finally one PR that only has to pass the CI before the script merges it. Asks a human only when a choice is covered by nothing, to confirm the sessions an RFC, a feature or a flow opens, and for the final gate before the merge unless the project or the run waives it."
-argument-hint: "[<TICKET-nnn | BUG-nnn | RFC-nnn | FEAT-nnn | UF-nnn>] [--gate always|features|smart|never] | --resume <TICKET-nnn>"
+argument-hint: "[<TICKET-nnn | BUG-nnn | RFC-nnn | FEAT-nnn | UF-nnn>] [--gate always|features|smart|never] | --resume <TICKET-nnn> [--reply <json>] [--unattended]"
 ---
 
 # PILOT — build

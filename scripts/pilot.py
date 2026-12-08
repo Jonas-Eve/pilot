@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of an RFC, a feature or a user flow
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start|list|show|note|advance [--override REASON]|answer|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start|list|show|note|advance [--override REASON]|answer|reply|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
@@ -1311,6 +1311,8 @@ class Machine:
             event["result"] = record["result"]  # a finished run's outcome (a prototype's accepted or rejected), shown by the dashboard
         if record.get("wait"):
             event["reason"] = record["wait"]["reason"]  # a coded wait condition not met yet
+        if record["state"] == "waiting-human":
+            event["wait_id"] = self.wait_id(record)  # which wait it is: `run reply` refuses a reply written for another
         if record.get("awaiting"):
             event["awaiting"] = record["awaiting"]  # what the human is asked at a human step: {kind: gate|input|discussion|question, step}
         session = record.get("session")
@@ -1339,6 +1341,11 @@ class Machine:
         if record.get("awaiting"):
             return dict(record["awaiting"])
         return {"kind": "escalation", "step": record["step"]}
+
+    @staticmethod
+    def wait_id(record):
+        """Changes at every advance, answer or end of a step: a reply written for one wait cannot be applied to a later wait at the same step."""
+        return str(len(record.get("history") or []))
 
     def _new_session(self, session_id=None, session_url=None):
         info = session_info(self.environ, session_id, session_url)
@@ -1434,7 +1441,7 @@ class Machine:
         if step is None:  # the workflow is no longer shipped, or the step is gone: no hollow card
             return None
         card = {"kind": "gate", "step": record.get("step"), "title": step.get("title"),
-                "choices": [{"result": "ok", "label": "validate"}] + [
+                "choices": [{"result": "ok", "label": "validate", "note": False}] + [
                     {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
@@ -1467,7 +1474,7 @@ class Machine:
         asked = (record.get("question") or {}).get("text")
         awaiting = Machine.awaiting(record)
         if awaiting:
-            row["awaiting"] = {"kind": awaiting["kind"], "step": awaiting["step"]}
+            row["awaiting"] = {"kind": awaiting["kind"], "step": awaiting["step"], "wait_id": Machine.wait_id(record)}
             if asked:
                 row["awaiting"]["text"] = cut(asked)
         if asked:
@@ -1737,6 +1744,44 @@ class Machine:
         return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
                 "event": self._run_event(number, record, "answer")}
 
+    def run_reply(self, number, step, wait_id, choice, text=None):
+        """A human's decision, recorded in one call (from the cockpit's prefilled link): `step` and `wait_id` (`Machine.wait_id`) are those of the wait
+        the human saw, refused `stale-reply` when the run has moved since, even back to the same step. A question: `choice` is an option's label of its card, `other` (with `text`) or,
+        for an open question, `answer` (with `text`): it goes through `run answer`. A gate: `choice` is a `result` of its card (`ok`, `reject:<label>`;
+        `text` is the remark, required where the card says so): it goes through `run advance`. Any other wait is decided in a session."""
+        _cid, record = self._run_comment(number)
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        awaiting = self.awaiting(record)
+        if not awaiting:
+            raise Refused({"ok": False, "reason": "not-waiting", "run": number, "state": record["state"]})
+        if awaiting["step"] != step or self.wait_id(record) != str(wait_id):
+            raise Refused({"ok": False, "reason": "stale-reply", "run": number, "step": step, "awaiting": awaiting,
+                           "hint": "the run is not where the reply was written: show `run resume`'s `ask_human` and ask again"})
+        text = (text or "").strip()
+        if awaiting["kind"] == "question":
+            card = record["question"].get("card") or {"kind": "open"}
+            if card["kind"] == "open":
+                expected = ["answer"]
+            else:
+                expected = [o["label"] for o in card["options"]] + ["other"]
+            if choice not in expected:
+                raise Refused({"ok": False, "reason": "bad-choice", "run": number, "expected": expected})
+            if not text and choice in ("answer", "other"):
+                raise Refused({"ok": False, "reason": "text-required", "run": number})
+            answer = text if choice in ("answer", "other") else choice + (f" — {text}" if text else "")
+            return self.run_answer(number, answer)
+        if awaiting["kind"] == "gate":
+            card = self.gate_card(record, self._wf(record["workflow"])["steps"])
+            choices = {c["result"]: c for c in (card or {}).get("choices", [])}
+            if choice not in choices:
+                raise Refused({"ok": False, "reason": "bad-choice", "run": number, "expected": list(choices)})
+            if choices[choice]["note"] and not text:
+                raise Refused({"ok": False, "reason": "note-required", "run": number, "choice": choice})
+            return self.run_advance(number, choice, note=text or None)
+        raise Refused({"ok": False, "reason": "reply-unsupported", "run": number, "kind": awaiting["kind"],
+                       "hint": "an escalation, an input or a discussion is decided in a session: `run resume`"})
+
     def run_restore(self, number):
         """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
         refused when the working tree holds changes that differ from the parked ones."""
@@ -1825,7 +1870,7 @@ class Machine:
         if waiting:
             shown["waiting"], shown["current"] = waiting, None
         elif was is not None:
-            ask = {"kind": was["kind"], "step": was["step"]}
+            ask = {"kind": was["kind"], "step": was["step"], "wait_id": self.wait_id(record)}
             if was["kind"] == "question":
                 ask["text"] = record["question"]["text"]
             elif (record["data"] or {}).get("escalated"):
@@ -2396,6 +2441,12 @@ def build_parser():
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
     w.add_argument("--text", required=True)
+    w = rs.add_parser("reply", parents=[common], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
+    w.add_argument("run")
+    w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
+    w.add_argument("--wait-id", required=True, help="the `wait_id` of the wait the human saw (`stale-reply` when the run waits again at the same step)")
+    w.add_argument("--choice", required=True, help="question: an option's label, `other` or `answer` (open); gate: `ok` or `reject:<label>`")
+    w.add_argument("--text", help="the free answer (`other`, `answer`) or the remark (a gate's `reject`, an option's addition)")
     w = rs.add_parser("park", parents=[common], help="commit the run's working tree on pilot-run/<run> and push it")
     w.add_argument("run")
     w = rs.add_parser("restore", parents=[common], help="bring the saved branch back onto the current branch")
@@ -2540,6 +2591,8 @@ def run_runs(args, gh):
         return machine.run_advance(args.run, args.result, args.note, args.question, args.problem, args.override)
     if cmd == "answer":
         return machine.run_answer(args.run, args.text)
+    if cmd == "reply":
+        return machine.run_reply(args.run, args.step, args.wait_id, args.choice, args.text)
     if cmd == "park":
         return machine.run_park(args.run)
     if cmd == "restore":

@@ -1773,6 +1773,121 @@ DOSSIER = ("**Change**: the CLI prints at most N places.\n**Criteria**: FEAT-009
            "- **Assumptions**: the limit applies after the sort.\n**Risks**: PR is green but e2e was skipped.\n**PR**: #12")
 
 
+class ReplyTests(unittest.TestCase):
+    """A human's decision from the cockpit, applied in one call and refused when the run has moved."""
+
+    def setUp(self):
+        self.p = Project(self, remote=False)
+        self.m = pilot.Machine(None)
+        self.run = "build/TICKET-001"
+        self.m.run_start("build", "TICKET-001")
+        self.m.run_advance(self.run, "ok")
+        self.m.run_advance(self.run, "ok")  # at `implement`
+
+    def ask(self, card):
+        out = self.m.run_advance(self.run, "blocked", question=card)
+        return out["waiting"]["step"] if "waiting" in out else self.m.run_show(self.run)["step"]
+
+    def wait_id(self):
+        return pilot.Machine.wait_id(self.m.run_show(self.run))
+
+    def reply(self, step, choice, text=None, wait_id=None):
+        return self.m.run_reply(self.run, step, self.wait_id() if wait_id is None else wait_id, choice, text)
+
+    def refused(self, *args, **kw):
+        with self.assertRaises(pilot.Refused) as caught:
+            self.reply(*args, **kw)
+        return caught.exception.payload
+
+    def test_an_option_of_the_card_answers_the_question(self):
+        step = self.ask(CARD_CHOICE)
+        out = self.reply(step, "web", "keep it light")
+        self.assertEqual(out["state"], "answered")
+        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "web — keep it light")
+
+    def test_other_and_an_open_answer_need_a_text(self):
+        step = self.ask(CARD_CHOICE)
+        self.assertEqual(self.refused(step, "other")["reason"], "text-required")
+        self.assertEqual(self.reply(step, "other", "a third way")["state"], "answered")
+        step = self.ask(CARD_OPEN)
+        self.assertEqual(self.refused(step, "answer")["reason"], "text-required")
+        self.assertEqual(self.refused(step, "web")["expected"], ["answer"])
+        self.assertEqual(self.reply(step, "answer", "daily")["state"], "answered")
+
+    def test_the_wait_id_is_on_the_event_the_row_and_resume(self):
+        step = self.ask(CARD_CHOICE)
+        row = next(r for r in self.m.run_list()["runs"] if r["run"] == self.run)
+        _cid, record = self.m._run_comment(self.run)
+        wait_id = self.wait_id()
+        self.assertEqual((row["awaiting"]["wait_id"], self.m._run_event(self.run, record, "advance:blocked")["wait_id"]), (wait_id, wait_id))
+        self.assertEqual(self.m.run_resume(self.run)["ask_human"]["wait_id"], wait_id)
+
+    def test_a_choice_that_is_not_on_the_card_is_refused(self):
+        step = self.ask(CARD_CHOICE)
+        payload = self.refused(step, "mobile")
+        self.assertEqual((payload["reason"], payload["expected"]), ("bad-choice", ["web", "api", "other"]))
+
+    def test_a_reply_written_for_another_step_is_stale(self):
+        step = self.ask(CARD_CHOICE)
+        payload = self.refused("final-gate", "web")
+        self.assertEqual((payload["reason"], payload["awaiting"]["step"]), ("stale-reply", step))
+        self.reply(step, "web")  # the run moved on: the same reply is now refused
+        self.assertEqual(self.refused(step, "web")["reason"], "not-waiting")
+
+    def test_a_run_not_waiting_or_done_takes_no_reply(self):
+        self.assertEqual(self.refused("implement", "ok")["reason"], "not-waiting")
+        self.m.run_end(self.run, "ko")
+        self.assertEqual(self.refused("implement", "ok")["reason"], "run-done")
+
+    def test_the_wait_id_does_not_change_while_the_run_only_parks_or_resumes(self):
+        self.ask(CARD_CHOICE)
+        before = self.wait_id()
+        self.m.run_resume(self.run)
+        self.m.run_park(self.run)
+        self.assertEqual(self.wait_id(), before)
+
+    def test_a_yes_no_card_is_answered_by_yes_or_no(self):
+        yes_no = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
+        step = self.ask(yes_no)
+        self.assertEqual(self.refused(step, "maybe")["expected"], ["yes", "no", "other"])
+        self.reply(step, "yes")
+        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "yes")
+
+    def test_an_old_reply_cannot_decide_a_later_wait_at_the_same_step(self):
+        self._at_final_gate()
+        old = self.wait_id()
+        self.reply("final-gate", "reject:modification", "fix it")  # back to `implement`
+        self._at_final_gate()  # the run reaches the final gate again, with another dossier
+        payload = self.refused("final-gate", "ok", wait_id=old)
+        self.assertEqual(payload["reason"], "stale-reply")
+        self.assertEqual(self.reply("final-gate", "ok")["step"]["id"], "merge")  # the new wait's own wait_id works
+
+    def _at_final_gate(self):
+        cid, record = self.m._run_comment(self.run)
+        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        self.m._run_write(self.run, cid, record)
+
+    def test_a_gate_is_decided_through_the_cards_choices(self):
+        self._at_final_gate()
+        self.assertEqual(self.refused("final-gate", "approve")["reason"], "bad-choice")
+        self.assertEqual(self.refused("final-gate", "reject:modification")["reason"], "note-required")
+        out = self.reply("final-gate", "reject:modification", "the limit must apply after the sort")
+        self.assertEqual(out["step"]["id"], "implement")
+
+    def test_approving_a_gate_goes_on_to_the_merge(self):
+        self._at_final_gate()
+        self.assertEqual(self.reply("final-gate", "ok")["step"]["id"], "merge")
+
+    def test_an_escalation_is_not_decided_by_a_reply(self):
+        run = lambda r="ok", **kw: self.m.run_advance(self.run, r, **kw)
+        run()  # `check`
+        for _ in range(2):
+            run("fail", problems=["tests-failing: x"]); run()
+        run("fail", problems=["tests-failing: x"])
+        payload = self.refused("check", "ok")
+        self.assertEqual((payload["reason"], payload["kind"]), ("reply-unsupported", "escalation"))
+
+
 class GateCardTests(unittest.TestCase):
     """What a human decides at a gate or after an escalation: assembled by code, the dossier checked."""
 
@@ -1918,6 +2033,10 @@ class QuestionCardTests(unittest.TestCase):
         self.assertIn("yes-no-options", self.codes(three_in_yes_no))
         long = "QUESTION [yes-no]: " + "x" * 200 + "\n- yes | effect: e | cost: c\n- no | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
         self.assertIn("field-too-long", self.codes(long))
+
+    def test_an_option_cannot_take_a_reserved_reply_as_its_label(self):
+        card = "QUESTION [choice]: which?\n- other | effect: e | cost: c\n- api | effect: f | cost: d\nRECOMMENDATION: api | why: x"
+        self.assertIn("option-label-reserved", self.codes(card))
 
     def test_a_recommendation_is_required_and_names_an_option(self):
         base = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: f | cost: d"

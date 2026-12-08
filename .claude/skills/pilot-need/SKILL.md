@@ -1,7 +1,7 @@
 ---
 name: pilot-need
 description: "Runs the need workflow: a request becomes the wiki entries it creates or changes (features, user flow, personas, the vision), validated by human F at one gate, merged by one docs PR (the plan then takes the `specified` features). Takes a raw request, an accepted prototype or an entry sent back for rework. --edit and --remove of a feature, user flow, persona or the vision go through it too."
-argument-hint: "\"<request>\" [--proto <prototype run>] | --rework <entry id> | --edit <id> \"<change>\" | --remove <id> | --resume <run>"
+argument-hint: "\"<request>\" [--proto <prototype run>] | --rework <entry id> | --edit <id> \"<change>\" | --remove <id> | --resume <run> [--reply <json>] [--unattended]"
 ---
 
 # PILOT — need
