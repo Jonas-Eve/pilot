@@ -760,6 +760,116 @@ def plan_check_2(ctx):
 GATE_BUILD = ("always", "features", "never", "smart")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
 
 
+QUESTION_KINDS = ("yes-no", "choice", "open")
+QUESTION_MAX_OPTIONS = 3  # a closed question stays simple: past this, it is an open one
+QUESTION_FIELD_MAX = 160  # a point, an effect, a cost, a reason: one sentence (agents write 80 to 150 characters; measured on ten cards)
+QUESTION_LABEL_MAX = 40
+QUESTION_OPEN_MAX = 1600  # the body of an open question: the point, what is understood, what is missing
+QUESTION_RETRIES = 2      # a malformed card is refused this many times for a step; the next one goes through as an open question
+
+
+def question_from(text):
+    """The agent's return from its first `QUESTION` line on (the paths and `ASSUMPTION:` lines before it are not the question); the text as is when it has none."""
+    match = re.search(r"(?m)^[ \t*_#>]*(QUESTION\b)", str(text or ""))  # `**QUESTION [choice]:**` as an agent may format it
+    return str(text)[match.start(1):].strip() if match else str(text or "").strip()
+
+
+def open_card(text):
+    """A card that failed its checks three times, kept as an open question so that no agent loops on the format: the first line is the point
+    (without a `QUESTION [kind]:` tag), the rest the body, cut to the open limit. `fallback` tells the cockpit it was not checked."""
+    lines = [l.strip() for l in str(text or "").strip().splitlines() if l.strip()]
+    first = re.sub(r"^QUESTION\s*(\[[^\]]*\])?\s*:?\s*", "", lines[0]).lstrip("*_ ") if lines else ""
+    point, rest = first[:QUESTION_FIELD_MAX * 2], first[QUESTION_FIELD_MAX * 2:]  # a long first line goes on in the body
+    body = "\n".join(([rest] if rest else []) + lines[1:])[:QUESTION_OPEN_MAX]  # bounded: the whole text stays in `question.text`
+    return {"kind": "open", "point": point, "body": body.split("\n") if body else [], "fallback": True}
+
+
+def parse_question(text):
+    """The card of a QUESTION an agent asks, as `(card, problems)`; `card` is None when `problems` is not empty.
+
+        QUESTION [yes-no|choice|open]: <the point, one sentence>
+        - <option> | effect: <one sentence> | cost: <one sentence>      (yes-no: `yes` and `no`; choice: 2 to 3; open: none)
+        RECOMMENDATION: <an option> | why: <one sentence>              (required unless open)
+
+    An `open` question has a free body (the point, what is understood, what is missing; bullets are text) and no option."""
+    problems, lines = [], [l.strip() for l in str(text or "").strip().splitlines() if l.strip()]
+    head = re.match(r"^QUESTION\s*\[([\w-]+)\]\s*[*_]*\s*:\s*(.*)$", lines[0]) if lines else None
+    if not head or head.group(1) not in QUESTION_KINDS:
+        return None, [{"code": "question-tag-missing", "expected": f"QUESTION [{'|'.join(QUESTION_KINDS)}]: <the point>"}]
+    kind, point = head.group(1), head.group(2).strip().strip("*_ ")
+    options, recommendation, body = [], None, []
+    for line in lines[1:]:
+        if line.startswith("- ") and kind != "open":  # an open body is free: a bulleted list of what is missing is text
+            cells = [c.strip() for c in line[2:].split("|")]
+            fields, last = {}, None
+            for c in cells[1:]:
+                k, _, v = c.partition(":")
+                if k.strip().lower() in ("effect", "cost"):
+                    last = k.strip().lower()
+                    fields[last] = v.strip()
+                elif last:  # a `|` inside a sentence: the cell goes on with the field before it
+                    fields[last] += " | " + c
+            if not cells[0] or not fields.get("effect") or not fields.get("cost"):
+                problems.append({"code": "option-malformed", "line": line[:80], "expected": "- <option> | effect: … | cost: …"})
+                continue
+            options.append({"label": cells[0], "effect": fields["effect"], "cost": fields["cost"]})
+        elif re.match(r"^RECOMMENDATION\s*:", line):
+            cells = [c.strip() for c in line.split(":", 1)[1].split("|")]
+            why_at = next((i for i, c in enumerate(cells) if i and c.lower().startswith("why")), None)
+            why = " | ".join([cells[why_at].partition(":")[2].strip()] + cells[why_at + 1:]) if why_at else ""
+            if recommendation:
+                problems.append({"code": "recommendation-twice"})
+            recommendation = {"option": cells[0], "why": why}
+        else:
+            body.append(line)
+    if not point and not (kind == "open" and body):
+        problems.append({"code": "question-point-missing"})
+    if kind == "open":
+        if recommendation:
+            problems.append({"code": "open-has-recommendation", "hint": "an open question has no recommendation; closed questions are yes-no or choice"})
+        if len(" ".join([point] + body)) > QUESTION_OPEN_MAX:
+            problems.append({"code": "open-too-long", "max": QUESTION_OPEN_MAX})
+    else:
+        if body:
+            problems.append({"code": "extra-text", "line": body[0][:80], "hint": "a closed question is the point, its options and a recommendation only"})
+        if len(point) > QUESTION_FIELD_MAX:
+            problems.append({"code": "field-too-long", "field": "point", "max": QUESTION_FIELD_MAX})
+        for i, o in enumerate(options, 1):
+            for f in ("effect", "cost"):
+                if len(o[f]) > QUESTION_FIELD_MAX:
+                    problems.append({"code": "field-too-long", "field": f"option {i} {f}", "max": QUESTION_FIELD_MAX})
+            if len(o["label"]) > QUESTION_LABEL_MAX:
+                problems.append({"code": "field-too-long", "field": f"option {i} label", "max": QUESTION_LABEL_MAX})
+        labels = [o["label"].lower() for o in options]
+        if kind == "yes-no" and sorted(labels) != ["no", "yes"]:
+            problems.append({"code": "yes-no-options", "hint": "a yes-no question has exactly the options `yes` and `no`; otherwise it is a choice, or open"})
+        if kind == "choice":
+            if len(options) < 2:
+                problems.append({"code": "too-few-options", "min": 2})
+            if len(options) > QUESTION_MAX_OPTIONS:
+                problems.append({"code": "too-many-options", "max": QUESTION_MAX_OPTIONS, "hint": "past three options the question is open"})
+        if len(set(labels)) < len(labels) or len({(o["effect"].lower(), o["cost"].lower()) for o in options}) < len(options):
+            problems.append({"code": "options-not-distinct", "hint": "two options with the same label, or the same effect and cost, are not a choice"})
+        if not recommendation:
+            problems.append({"code": "recommendation-missing"})
+        else:
+            if recommendation["option"].lower() not in labels:
+                problems.append({"code": "recommendation-unknown", "option": recommendation["option"][:40]})
+            if not recommendation["why"]:
+                problems.append({"code": "recommendation-why-missing"})
+            elif len(recommendation["why"]) > QUESTION_FIELD_MAX:
+                problems.append({"code": "field-too-long", "field": "why", "max": QUESTION_FIELD_MAX})
+    if problems:
+        return None, problems
+    card = {"kind": kind, "point": point}
+    if kind == "open":
+        card["body"] = body
+    else:
+        card["options"] = options
+        card["recommendation"] = recommendation
+    return card, []
+
+
 def read_gate_build(root="."):
     """`gate.build` of the project's `.pilot/state.json`: a known mode, else `always`."""
     try:

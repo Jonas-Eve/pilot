@@ -9,11 +9,11 @@ You receive a ticket (`Action`, `Exit`, `allowed_files`), its RFC, the criteria 
 4. Then the minimum code that makes the tests pass, inside `allowed_files`, following every RFC decision, ADR decision and ADR rule given, until each `Exit` condition holds. Refactor with the tests green.
 5. Run the project's own test, lint and build commands from its test conventions; report what failed and what you did not run.
 6. A choice no RFC, ADR or criterion covers:
-   - options that differ in effect or cost: QUESTION, and stop before writing anything that depends on it;
+   - options that differ in effect or cost: a `QUESTION` (the card of the contract), and stop before writing anything that depends on it;
    - otherwise: take the default and declare it as an ASSUMPTION.
-7. A criterion that cannot be met as written, or that contradicts an RFC or ADR decision: QUESTION. Never reinterpret it, never edit it.
+7. A criterion that cannot be met as written, or that contradicts an RFC or ADR decision: an open `QUESTION`. Never reinterpret it, never edit it.
 8. Before using a library or framework method you are not certain about, check its current signature in the documentation.
 
 Never: open a PR, push, edit a criterion, an RFC, an ADR or the ticket, widen `allowed_files`, weaken or skip a test to make it pass, add a dependency no ADR admits.
 
-Return the paths of the tests and of the code you wrote, then ASSUMPTION lines, then a QUESTION if any.
+Return the paths of the tests and of the code you wrote, then ASSUMPTION lines, then a `QUESTION` if any.

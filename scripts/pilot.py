@@ -1297,6 +1297,8 @@ class Machine:
             event["target"] = record["target"]
         if record.get("question"):
             event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
+            if record["question"].get("card"):
+                event["card"] = record["question"]["card"]
         if record.get("branch"):
             event["branch"] = record["branch"]  # where the run's work in progress is parked
         if (record.get("data") or {}).get("escalated"):
@@ -1431,6 +1433,8 @@ class Machine:
                 row["awaiting"]["text"] = cut(asked)
         if asked:
             row["question"] = cut(asked)
+            if record["question"].get("card"):
+                row["card"] = record["question"]["card"]  # the checked card (bounded by the parser): what the cockpit will render as buttons
         escalated = (record.get("data") or {}).get("escalated")
         if escalated:
             row["escalated"] = {k: escalated[k] for k in ("from", "failures") if k in escalated}
@@ -1483,7 +1487,8 @@ class Machine:
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
-        waits for `run answer`; only a step that carries `ask`). A human-optional step opened only by `blocked` is skipped here.
+        waits for `run answer`; only a step that carries `ask`; its `question` is a `QUESTION [yes-no|choice|open]` card checked by code,
+        refused `bad-question` twice per step, the next malformed one kept as an open question). A human-optional step opened only by `blocked` is skipped here.
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
         when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
         `override` (a non-empty reason, with `ok`) is a human advancing past a recorded failing outcome of a check or judge; it is kept in the history with who and when."""
@@ -1497,12 +1502,30 @@ class Machine:
         if record.get("question"):
             raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
                            "hint": "`pilot.py run answer` records the human's answer first"})
+        refused = record.get("question_refused")  # cleared only by a non-blocked advance from the step: a run that ends keeps it, and is over
+        if result != "blocked" and refused and refused.pop(cur["id"], None) is not None and not refused:
+            record.pop("question_refused")  # the step was left without a question: its count of refused cards starts over
         if result == "blocked":
             if not cur.get("ask"):
                 raise Refused({"ok": False, "reason": "no-ask-here", "step": cur["id"],
                                "hint": "this step cannot ask: record an assumption with `run note --assumption` and go on"})
             if not (question or "").strip():
                 raise Refused({"ok": False, "reason": "question-required", "step": cur["id"]})
+            question = pilot_checks.question_from(question)
+            card, card_problems = pilot_checks.parse_question(question)
+            refused = record.setdefault("question_refused", {})
+            if card_problems:
+                tries = refused.get(cur["id"], 0) + 1
+                if tries <= pilot_checks.QUESTION_RETRIES:  # a third malformed card goes through as an open question: no agent loops on the format
+                    refused[cur["id"]] = tries
+                    self._run_write(number, cid, record)
+                    raise Refused({"ok": False, "reason": "bad-question", "step": cur["id"], "problems": card_problems, "attempt": tries,
+                                   "hint": "write the card as `pilot-link-agent-contract.md` says: QUESTION [yes-no|choice|open], its options, a RECOMMENDATION; in doubt, open. "
+                                           + ("The next card that fails is kept as an open question." if tries == pilot_checks.QUESTION_RETRIES else "")})
+                card = pilot_checks.open_card(question)
+            refused.pop(cur["id"], None)
+            if not refused:
+                record.pop("question_refused")
         if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
             raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
                            "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
@@ -1549,7 +1572,7 @@ class Machine:
                 record["state"] = "done"
                 target = None
         elif result == "blocked":
-            record["question"] = {"step": cur["id"], "text": question.strip(), "at": now_iso()}
+            record["question"] = {"step": cur["id"], "text": question.strip(), "card": card, "at": now_iso()}
             record["state"] = "waiting-human"
             target = jump(cur["ask"])
         elif result == "loop":
@@ -2314,7 +2337,7 @@ def build_parser():
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
     w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
-    w.add_argument("--question", help="with --result blocked: the question (only a step that carries `ask`)")
+    w.add_argument("--question", help="with --result blocked: the QUESTION card from its QUESTION line on (pilot-link-agent-contract.md; only a step that carries `ask`); refused `bad-question` up to twice, then kept as an open question")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
     w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
