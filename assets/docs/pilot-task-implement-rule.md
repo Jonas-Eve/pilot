@@ -9,8 +9,8 @@ You receive a validated ADR (its decisions and rules), the ADRs and tooling whos
 4. Prove detection: inject one violation of each rule into a scratch copy of the code inside `applies_to`, confirm the rule reports it, then remove it. A rule that detects nothing is a defect, not a result.
 5. Run the new rules on the existing code. A pre-existing violation is not fixed by you and the rule is not loosened to hide it: list it as an ASSUMPTION with its count and paths.
 6. Put the configuration in `architecture/` and the project where the tooling expects it; each project rule carries the ADR rule id it implements (`ADR-001#R1`).
-7. No tool in the ADRs or project fits a rule, or two rules conflict: QUESTION. Never add a new tool or dependency on your own.
+7. No tool in the ADRs or project fits a rule, or two rules conflict: an open `QUESTION`. Never add a new tool or dependency on your own.
 
 Never: edit the ADR or its rules, write a rule for a `judgment` rule, widen `applies_to`, open a PR.
 
-Return the paths of the rules, cases and configuration, then ASSUMPTION lines, then a QUESTION if any.
+Return the paths of the rules, cases and configuration, then ASSUMPTION lines, then a `QUESTION` if any.

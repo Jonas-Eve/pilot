@@ -12,7 +12,7 @@ Do:
 - Durable design only: approach, contracts, states. Never `allowed_files`, `shared_locks`, `depends_on`, a split or an estimate: tickets carry those, written after the gate.
 - Respect the direction and the ADRs that apply; never decide what an accepted ADR already decides. A rule that must change replaces the ADR (a new ADR with `replaces`), never edits it.
 - An ADR (`architecture/adr/ADR-<nnn>-<topic>.md`, or `architecture/apps/<app>/adr/` with `apps: [<app>]` when it binds one app; status `accepted`, `applies_to` globs or `global`) only for a constraint that outlives the features, across the project or across one app: Decision, Context, and Rules (`by: rule` when a tool can check it, else `judgment`). A change of the overview (a new app, another technology) is a diff of `architecture/OVERVIEW.md`, in the words the human confirmed.
-- A functional impact no feature frames (a visible behavior, a user rule) is not designed here: stop and write `QUESTION:` naming it, so the run waits for `/pilot-need`.
-- A choice between options that differ in effect or cost and that nothing decided is a `QUESTION:`; the others are `ASSUMPTION:` lines.
+- A functional impact no feature frames (a visible behavior, a user rule) is not designed here: stop and write an open `QUESTION` naming it, so the run waits for `/pilot-need`.
+- A choice between options that differ in effect or cost and that nothing decided is a `QUESTION` (the card of the contract); the others are `ASSUMPTION:` lines.
 
 Never: write code, a ticket or a migration plan; invent a component or a path (read the code); restate what the human already answered.

@@ -117,6 +117,10 @@ def read_json(path):
         return json.load(handle)
 
 
+CARD_CHOICE = "QUESTION [choice]: web or api?\n- web | effect: one page, fast | cost: no mobile\n- api | effect: any client | cost: a week more\nRECOMMENDATION: web | why: the criterion names a page"
+CARD_OPEN = "QUESTION [open]: the criterion names no limit. I understood a daily one; what is missing is the unit."
+
+
 class Project:
     """A temporary project: git repository, bare origin, a wiki and an architecture, the working directory for the test."""
 
@@ -923,8 +927,10 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_question_waits_for_the_answer_then_the_step_reruns_with_it(self):
         self.advance()  # at `implement`, which carries `ask`
-        out = self.advance("blocked", question="web or api?")
+        out = self.advance("blocked", question=CARD_CHOICE)
         self.assertEqual((out["state"], out["waiting"]["kind"]), ("waiting-human", "question"))
+        self.assertEqual(out["event"]["card"]["kind"], "choice")
+        self.assertEqual(self.m.run_show(self.run)["question"]["card"]["kind"], "choice")
         with self.assertRaises(pilot.Refused) as caught:
             self.advance()
         self.assertEqual(caught.exception.payload["reason"], "question-open")
@@ -934,9 +940,74 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual((back["state"], back["step"]["id"]), ("answered", "implement"))
         self.assertEqual(back["step"]["answers"][0]["answer"], "web")
 
+    def test_the_question_is_kept_as_a_card_and_a_malformed_one_is_refused(self):
+        self.advance()
+        with self.assertRaises(pilot.Refused) as caught:
+            self.advance("blocked", question="web or api?")
+        self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["problems"][0]["code"]), ("bad-question", "question-tag-missing"))
+        out = self.advance("blocked", question=CARD_CHOICE)
+        self.assertEqual(out["question"]["card"]["options"][1]["label"], "api")
+        self.assertEqual(self.m.snapshot()["runs"][0]["card"]["kind"], "choice")
+
+    def test_the_card_is_cut_from_its_question_line_by_the_script(self):
+        self.advance()
+        out = self.advance("blocked", question="- web/page.html\nASSUMPTION: a | question: b | default: c\n" + CARD_CHOICE)
+        self.assertEqual(out["question"]["card"]["kind"], "choice")
+        self.assertTrue(out["question"]["text"].startswith("QUESTION [choice]"))
+
+    def test_markdown_around_the_tag_and_a_bar_inside_a_field(self):
+        self.advance()
+        out = self.advance("blocked", question="- web/page.html\n**QUESTION [choice]:** web or api?\n- web | effect: a | b | cost: c\n- api | effect: d | cost: e\nRECOMMENDATION: web | why: x | y")
+        card = out["question"]["card"]
+        self.assertEqual((card["kind"], card["point"], card["options"][0]["effect"], card["recommendation"]["why"]), ("choice", "web or api?", "a | b", "x | y"))
+
+    def test_bold_closing_before_or_after_the_colon(self):
+        for text in ("**QUESTION [open]: what is missing?**\nIt is the limit.", "**QUESTION [open]**: what is missing?\nIt is the limit."):
+            card, problems = pilot_checks.parse_question(pilot_checks.question_from(text))
+            self.assertEqual((problems, card["point"]), ([], "what is missing?"), text)
+
+    def test_a_long_single_line_card_loses_nothing_it_can_keep(self):
+        long_line = "QUESTION " + "word " * 120  # 600 characters on one line, no tag
+        card = pilot_checks.open_card(long_line)
+        self.assertEqual(len(card["point"]) + len("".join(card["body"])), len(long_line.strip()) - len("QUESTION "))
+
+    def test_a_third_malformed_card_goes_through_as_an_open_question(self):
+        self.advance()
+        for attempt in (1, 2):
+            with self.assertRaises(pilot.Refused) as caught:
+                self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+            self.assertEqual(caught.exception.payload["attempt"], attempt)
+        out = self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+        card = out["question"]["card"]
+        self.assertEqual((card["kind"], card["fallback"], card["point"]), ("open", True, "which?"))
+        _cid, record = self.m._run_comment(self.run)
+        self.assertNotIn("question_refused", record)  # the count is cleared once a question is accepted
+
+    def test_the_refusal_count_starts_over_when_the_step_is_left_and_the_open_fallback_is_bounded(self):
+        self.advance()
+        bad = "QUESTION [choice]: which?\n- a | effect: e | cost: c"
+        for _ in (1, 2):
+            with self.assertRaises(pilot.Refused):
+                self.advance("blocked", question=bad)
+        self.advance("ok")  # an assumption instead: the step is left
+        _cid, record = self.m._run_comment(self.run)
+        self.assertNotIn("question_refused", record)
+        self.assertEqual(pilot_checks.open_card("x\n" + "y" * 5000)["body"][0], "y" * pilot_checks.QUESTION_OPEN_MAX)
+
+    def test_a_run_waiting_on_a_question_without_a_card_still_works(self):
+        self.advance()
+        self.advance("blocked", question=CARD_CHOICE)
+        cid, record = self.m._run_comment(self.run)
+        del record["question"]["card"]  # a run recorded before the card existed
+        self.m._run_write(self.run, cid, record)
+        row = self.m.snapshot()["runs"][0]
+        self.assertEqual((row["awaiting"]["kind"], "card" in row), ("question", False))
+        self.assertNotIn("card", self.m.run_show(self.run).get("question", {}) or {})
+        self.assertEqual(self.m.run_answer(self.run, "web")["state"], "answered")
+
     def test_a_step_that_cannot_ask_refuses_blocked(self):
         with self.assertRaises(pilot.Refused) as caught:
-            self.advance("blocked", question="q")  # `claim` has no `ask`
+            self.advance("blocked", question=CARD_OPEN)  # `claim` has no `ask`
         self.assertEqual(caught.exception.payload["reason"], "no-ask-here")
 
     def test_only_a_human_optional_step_is_skipped_by_hand(self):
@@ -1696,6 +1767,46 @@ class SeededDefectsTests(unittest.TestCase):
         self.assertEqual(rows["a ticket claimed while its dependency is open"], ["depends-on-open"])
         self.assertEqual(rows["a test that passes whatever the code does"], [])  # only a judge or a reviewer sees it
         self.assertGreaterEqual(sum(1 for codes in rows.values() if codes), 9)
+
+
+class QuestionCardTests(unittest.TestCase):
+    def parse(self, text):
+        return pilot_checks.parse_question(text)
+
+    def codes(self, text):
+        return [p["code"] for p in self.parse(text)[1]]
+
+    def test_the_three_kinds_parse(self):
+        yn = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
+        self.assertEqual(self.parse(yn)[0]["recommendation"]["option"], "yes")
+        self.assertEqual(self.parse(CARD_CHOICE)[0]["kind"], "choice")
+        self.assertEqual(self.parse(CARD_OPEN)[0]["kind"], "open")
+
+    def test_a_closed_question_stays_simple(self):
+        four = "QUESTION [choice]: which?\n" + "".join(f"- o{i} | effect: e{i} | cost: c{i}\n" for i in range(4)) + "RECOMMENDATION: o0 | why: x"
+        self.assertIn("too-many-options", self.codes(four))
+        same = "QUESTION [choice]: which?\n- a | effect: e | cost: c\n- b | effect: e | cost: c\nRECOMMENDATION: a | why: x"
+        self.assertIn("options-not-distinct", self.codes(same))
+        same_yes_no = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: e | cost: c\nRECOMMENDATION: yes | why: x"
+        self.assertIn("options-not-distinct", self.codes(same_yes_no))
+        three_in_yes_no = "QUESTION [yes-no]: which?\n- yes | effect: e | cost: c\n- maybe | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
+        self.assertIn("yes-no-options", self.codes(three_in_yes_no))
+        long = "QUESTION [yes-no]: " + "x" * 200 + "\n- yes | effect: e | cost: c\n- no | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
+        self.assertIn("field-too-long", self.codes(long))
+
+    def test_a_recommendation_is_required_and_names_an_option(self):
+        base = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: f | cost: d"
+        self.assertIn("recommendation-missing", self.codes(base))
+        self.assertIn("recommendation-unknown", self.codes(base + "\nRECOMMENDATION: later | why: x"))
+        self.assertIn("recommendation-twice", self.codes(base + "\nRECOMMENDATION: yes | why: x\nRECOMMENDATION: no | why: y"))
+        self.assertIn("recommendation-why-missing", self.codes(base + "\nRECOMMENDATION: yes"))
+        self.assertIn("field-too-long", self.codes(base + "\nRECOMMENDATION: yes | why: " + "x" * 300))
+
+    def test_an_open_question_has_no_options_and_the_tag_is_required(self):
+        self.assertIn("open-has-recommendation", self.codes(CARD_OPEN + "\nRECOMMENDATION: a | why: x"))
+        self.assertEqual(self.parse(CARD_OPEN + "\n- the unit\n- the window")[0]["body"], ["- the unit", "- the window"])
+        self.assertEqual(self.codes("web or api?"), ["question-tag-missing"])
+        self.assertEqual(self.codes("QUESTION [maybe]: x"), ["question-tag-missing"])
 
 
 if __name__ == "__main__":

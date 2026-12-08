@@ -13,7 +13,7 @@ Do:
 - **A modified entry.** Same file, same id, same ids of lines. A criterion that no longer holds is replaced by a new id, never renumbered; the PR's diff is the history.
 - Start from the delta: the entry it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
 - With a prototype: criteria describe what the human accepted in it; anything it does not show is not a criterion.
-- A criterion you cannot make verifiable without a choice of the human's goes to `QUESTION:`; a choice of wording, grain or order goes to `ASSUMPTION:`.
+- A criterion you cannot make verifiable without a choice of the human's goes to a `QUESTION` (the card of the contract); a choice of wording, grain or order goes to `ASSUMPTION:`.
 - On a later turn, apply the human's answer or the gate's return to the same entries and change nothing else.
 
 Never:

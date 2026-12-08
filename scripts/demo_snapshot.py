@@ -78,7 +78,7 @@ def runs_in_progress():
     for d in live_documents().values():
         if d["kind"] != "run" or d["state"] == "done":
             continue
-        row = {k: d[k] for k in ("run", "workflow", "target", "step", "state", "awaiting", "question", "escalated", "branch", "reason", "at") if k in d}
+        row = {k: d[k] for k in ("run", "workflow", "target", "step", "state", "awaiting", "question", "card", "escalated", "branch", "reason", "at") if k in d}
         if d.get("loops"):
             row["loops"] = d["loops"]
         if d.get("session"):
@@ -111,6 +111,7 @@ def live_documents():
         # a question: alice's session still waits for her
         run("FEAT-004", "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["FEAT-004", "FEAT-005"],
             awaiting={"kind": "question", "step": "ask"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
+            card={"kind": "choice", "point": "Découper par parcours ou par écran ?", "options": [{"label": "parcours", "effect": "livre plus tôt", "cost": "plus de dépendances"}, {"label": "écran", "effect": "évite les doublons", "cost": "livre plus tard"}], "recommendation": {"option": "parcours", "why": "le besoin est décrit par parcours"}},
             branch="pilot-run/plan/FEAT-004", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
         run("TICKET-005", "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["TICKET-005"], escalated={"from": "check", "failures": 3}, session=session("bob")),
