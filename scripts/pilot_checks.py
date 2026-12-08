@@ -784,6 +784,39 @@ def open_card(text):
     return {"kind": "open", "point": point, "body": body.split("\n") if body else [], "fallback": True}
 
 
+DOSSIER_SECTIONS = ("Change", "Criteria", "Checks", "Assumptions", "Risks", "PR")
+DOSSIER_SECTION_MAX = 600  # characters of one section on the cockpit's card
+DOSSIER_RETRIES = 2
+_DOSSIER_HEAD = re.compile(r"^\s*(?:#{1,6}\s+(" + "|".join(DOSSIER_SECTIONS) + r")(?![A-Za-z0-9_])\s*:?\s*(.*)|(?:[-*]\s+)?\*\*(" + "|".join(DOSSIER_SECTIONS) + r")(?::\*\*|\*\*\s*:)\s*(.*))$")
+
+
+def parse_dossier(text):
+    """The dossier of a human gate (`pilot-task-write-dossier.md`) as `(sections, problems)`: `sections` maps each heading of DOSSIER_SECTIONS
+    to its text (`## Change` or `**Change**: …`, nothing else is a heading, in any order); it is None when `problems` is not empty."""
+    sections, current, problems = {}, None, []
+    for line in str(text or "").splitlines():
+        head = _DOSSIER_HEAD.match(line)
+        if head:
+            current, rest = (head.group(1), head.group(2)) if head.group(1) else (head.group(3), head.group(4))
+            if current in sections:
+                problems.append({"code": "dossier-section-twice", "section": current})
+            sections.setdefault(current, [])
+            if rest and rest.strip():
+                sections[current].append(rest.strip())
+        elif current and line.strip():
+            sections[current].append(line.strip())
+    for name in DOSSIER_SECTIONS:
+        if name not in sections:
+            problems.append({"code": "dossier-section-missing", "section": name})
+        elif not sections[name]:
+            problems.append({"code": "dossier-section-empty", "section": name})
+        elif len("\n".join(sections[name])) > DOSSIER_SECTION_MAX:
+            problems.append({"code": "dossier-section-too-long", "section": name, "max": DOSSIER_SECTION_MAX})
+    if problems:
+        return None, problems
+    return {name: "\n".join(sections[name]) for name in DOSSIER_SECTIONS}, []
+
+
 def parse_question(text):
     """The card of a QUESTION an agent asks, as `(card, problems)`; `card` is None when `problems` is not empty.
 

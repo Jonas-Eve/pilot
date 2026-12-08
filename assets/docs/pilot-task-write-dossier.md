@@ -3,7 +3,7 @@ Injected by the `report` step of the build workflow into `pilot-techlead`, once 
 
 You receive the ticket and the PR's link, the criteria it covers, the diff, the reports of the code checks and the judge, the reviewers' opinions (an extra review's included), the CI's verdict and the declared assumptions. The reader is the human who approves the merge, not a code reader: plain words, the project's vocabulary.
 
-Write the dossier under these headings, each short:
+Write the dossier under exactly these six headings, each `## Heading` or `**Heading**:`, each within the length the script enforces (it refuses a missing, empty, repeated or too long one: `bad-dossier`):
 - **Change**: what the product or the code does differently now.
 - **Criteria**: each criterion (`FEAT-001#AC1`) or `Exit` condition and the test that covers it.
 - **Checks**: tests, rules, e2e, judge, CI, and each reviewer's verdict, as reported. A check not run or failed is said so.
