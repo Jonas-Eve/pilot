@@ -152,9 +152,46 @@ const STUB = (docs) => `
   check('a run without target resumes by its run id', await (async () => { await page.click('[data-run="need/a1b2c3d4"] [data-act="resume"]'); const c = await hrefOf(page, '[data-act="confirm-resume"]'); await page.click('[data-act="cancel-resume"]'); return c === '/pilot-need --resume need/a1b2c3d4'; })());
   await page.click('[data-run="build/TICKET-005"] button:has-text("Workflow")');
   check('the steps of a run’s workflow, the current one marked', (await page.$$('[data-run="build/TICKET-005"] .tl li')).length > 5 && (await page.$$('[data-run="build/TICKET-005"] .tl li.cur')).length === 1);
+  // ---- the decisions: cards answered here, resumed in a session ----
+  check('three groups: to decide (1 question), to validate (2 gates), to unblock (2 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:1","validate:2","unblock:3"]');
+  check('a question card shows its options with effect, cost and the recommendation', /parcours/.test(await text(page, '[data-decide="plan/FEAT-004"]')) && /recommandé/.test(await text(page, '[data-decide="plan/FEAT-004"]')) && (await page.$$('[data-decide="plan/FEAT-004"] input[type=radio]')).length === 3);
+  check('the reply button waits for a choice', await page.$eval('[data-reply="plan/FEAT-004"]', (b) => b.disabled));
+  await page.check('[data-decide="plan/FEAT-004"] [data-choice="parcours"]');
+  check('a chosen option enables it', !(await page.$eval('[data-reply="plan/FEAT-004"]', (b) => b.disabled)));
+  await page.click('[data-reply="plan/FEAT-004"]');
+  check('it asks a confirmation, then prefills /pilot-plan --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume plan/FEAT-004 --reply '{"step":"ask","wait_id":"4","choice":"parcours","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  await page.click('[data-act="cancel-resume"]');
+  await page.check('[data-decide="build/TICKET-004"] [data-choice="reject:modification"]');
+  check('a gate choice that needs a remark keeps the button disabled until one is typed', await page.$eval('[data-reply="build/TICKET-004"]', (b) => b.disabled));
+  await page.fill('[data-remark="build/TICKET-004"]', "l'e2e manque");
+  check('a typed remark enables it', !(await page.$eval('[data-reply="build/TICKET-004"]', (b) => b.disabled)));
+  await page.click('[data-reply="build/TICKET-004"]');
+  check('the gate reply carries the choice and the remark, a quote escaped for the shell', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"5","choice":"reject:modification","text":"l'\\''e2e manque"}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  await page.click('[data-act="cancel-resume"]');
+  check('a gate shows its dossier', /Le CLI affiche au plus N lieux/.test(await text(page, '[data-decide="build/TICKET-004"]')));
+  check('an escalation or a discussion offers resuming in a session, no reply', (await page.$$('[data-decide="build/TICKET-005"] [data-reply]')).length === 0 && (await page.$$('[data-decide="need/a1b2c3d4"] [data-act="resume"]')).length === 1 && /tests-failing/.test(await text(page, '[data-decide="build/TICKET-005"]')));
+  check('a gate without a card cannot be answered here', (await page.$$('[data-decide="technical-frame/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="technical-frame/77aa"] [data-act="resume"]')).length === 1);
   await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'build/TICKET-002', workflow: 'build', target: ['TICKET-002'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
   await page.waitForTimeout(200);
   check('a live "done" event removes the run', (await page.$$('[data-run="build/TICKET-002"]')).length === 0);
+  const gateCard = { kind: 'gate', step: 'final-gate', title: 'Final gate', choices: [{ result: 'ok', label: 'validate', note: false }, { result: 'reject:modification', label: 'modification', to: 'implement', note: true }] };
+  const at = (ms) => new Date(Date.now() + ms).toISOString();
+  await page.evaluate(([a, b, c]) => {
+    window.__push('events', 'live2', { kind: 'run', run: 'build/TICKET-004', workflow: 'build', target: ['TICKET-004'], step: 'final-gate', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '8', awaiting: { kind: 'gate', step: 'final-gate' }, card: a, at: b });
+    window.__push('events', 'live3', { kind: 'run', run: 'plan/FEAT-009', workflow: 'plan', target: ['FEAT-009'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', wait_id: '3', question: 'Garder la limite ?', card: { kind: 'yes-no', point: 'Garder la limite ?', options: [{ label: 'yes', effect: 'simple', cost: 'rigide' }, { label: 'no', effect: 'souple', cost: 'complexe' }] }, at: c });
+  }, [gateCard, at(6000), at(7000)]);
+  await page.waitForTimeout(250);
+  check('a live event moves the run on: the draft of the earlier wait is dropped', (await page.inputValue('[data-remark="build/TICKET-004"]')) === '' && (await page.$$('[data-decide="build/TICKET-004"] input:checked')).length === 0);
+  await page.check('[data-decide="build/TICKET-004"] [data-choice="ok"]'); await page.click('[data-reply="build/TICKET-004"]');
+  check('a gate known from a live event (wait_id at the top) is answered with that wait_id', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"8","choice":"ok","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  await page.click('[data-act="cancel-resume"]');
+  check('a question known from a live event (no awaiting) is a card to decide, not an escalation', (await page.$$('[data-group="decide"] [data-decide="plan/FEAT-009"]')).length === 1);
+  await page.check('[data-decide="plan/FEAT-009"] [data-choice="no"]'); await page.click('[data-reply="plan/FEAT-009"]');
+  check('its reply carries the yes-no label', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume FEAT-009 --reply '{"step":"ask","wait_id":"3","choice":"no","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  await page.click('[data-act="cancel-resume"]');
+  await page.evaluate((b) => window.__push('events', 'live4', { kind: 'run', run: 'plan/FEAT-009', workflow: 'plan', target: ['FEAT-009'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', question: 'Sans identifiant', at: b }), at(8000));
+  await page.waitForTimeout(250);
+  check('a question without wait_id cannot be answered here: a note and the resume button', (await page.$$('[data-decide="plan/FEAT-009"] [data-reply]')).length === 0 && (await page.$$('[data-decide="plan/FEAT-009"] [data-noreply]')).length === 1 && (await page.$$('[data-decide="plan/FEAT-009"] [data-act="resume"]')).length === 1);
   check('no page errors', page.errors.length === 0, page.errors.join('|'));
   await page.close();
 
