@@ -1,18 +1,20 @@
 # PILOT-owned (`/pilot-update` replaces it): keeps the cockpit current. Every move of a run or a claim, and every push to the default
-# branch, rewrites the single file of the branch `pilot-cockpit`: the dashboard snapshot, which the cockpit page reads.
+# branch (or a manual run), rewrites the single file of the branch `pilot-cockpit`: the dashboard snapshot, which the cockpit page reads.
 name: pilot-cockpit
 on:
   push:
     branches: ["**"]
   delete:
+  workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: pilot-cockpit
-  cancel-in-progress: true
+  # one group serializes the writes (a pending run is replaced by the newest); an event the job skips (another branch's push or deletion) must not replace a pending one
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))) && 'pilot-cockpit' || 'pilot-cockpit-ignored' }}
+  cancel-in-progress: false
 jobs:
   snapshot:
-    if: (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
