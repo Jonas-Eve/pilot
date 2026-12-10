@@ -739,6 +739,16 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual((record["workflow"], record["target"], record["state"]), ("build", ["TICKET-001"], "running"))
         self.assertEqual(sh("ls-files", ".pilot/runs", cwd=self.p.root).stdout, "")  # the record is never on the work branch
 
+    def test_who_typed_in_the_cockpit_owns_the_session_on_start_and_resume(self):
+        self.m.run_start("build", "TICKET-001", who="@Jonas-Eve")
+        self.assertEqual(self.m.run_show("build/TICKET-001")["session"]["who"], "Jonas-Eve")
+        self.m.run_park("build/TICKET-001")
+        self.m.run_resume("build/TICKET-001", who="someone")
+        self.assertEqual(self.m.run_show("build/TICKET-001")["session"]["who"], "someone")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_start("build", "TICKET-002", who="not a login!")
+        self.assertEqual(caught.exception.payload["reason"], "bad-who")
+
     def test_a_target_is_required_where_a_workflow_works_one(self):
         with self.assertRaises(pilot.Refused) as caught:
             self.m.run_start("build")
@@ -1720,6 +1730,30 @@ class BootstrapTests(unittest.TestCase):
     def boot(self, root, **kw):
         import pilot_bootstrap
         return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+
+    def test_the_cockpit_workflow_is_installed_replaced_and_never_deleted(self):
+        root = self.project()
+        path = os.path.join(root, ".github/workflows/pilot-cockpit.yml")
+        out = self.boot(root)
+        self.assertIn(".github/workflows/pilot-cockpit.yml", out["files"]["add"])
+        self.assertTrue(os.path.isfile(path))
+        write(path, "name: stale\n")
+        out = self.boot(root)
+        self.assertNotIn(".github/workflows/pilot-cockpit.yml", [d["path"] for d in out["files"]["delete"]])
+        self.assertIn(".github/workflows/pilot-cockpit.yml", out["files"]["update"] + [k["path"] for k in out["files"]["keep"]])
+        self.assertNotEqual(pathlib.Path(path).read_text(encoding="utf-8"), "name: stale\n")  # `boot` forces: the stale copy is replaced
+
+    def test_the_cockpit_workflow_names_the_run_and_claim_branches_the_engine_uses(self):
+        text = (ROOT / "assets/github/pilot-cockpit.yml").read_text(encoding="utf-8")
+        source = (ROOT / "scripts/pilot.py").read_text(encoding="utf-8")
+        page = (ROOT / "assets/templates/pilot-dashboard.html.tmpl").read_text(encoding="utf-8")
+        for prefix in ("pilot-run/", "pilot-claim/"):
+            self.assertIn(f'f"{prefix}', source)
+            self.assertIn(f"startsWith(github.ref_name, '{prefix}')", text)
+            self.assertIn(f"startsWith(github.event.ref, '{prefix}')", text)
+        self.assertIn("HEAD:refs/heads/pilot-cockpit", text)
+        self.assertIn("ref:'refs/heads/pilot-cockpit'", page)
+        self.assertIn("path:'snapshot.json'", page)
 
     def test_doctor_does_not_flag_the_legacy_folders_after_the_migration(self):
         root = self.project()

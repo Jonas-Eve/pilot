@@ -186,7 +186,7 @@ class LintTests(unittest.TestCase):
         self.assertTrue(self.errors("ask-human"))
 
     def test_the_engine_outside_the_adapter_must_not_read_a_session_kind(self):
-        self.edit("scripts/pilot.py", lambda t: t.replace('        login = self._me()\n', '        login = self._me()\n        if login == "ci" or info.get("kind") == "ci":\n            pass\n', 1))
+        self.edit("scripts/pilot.py", lambda t: t.replace('        now = now_iso()\n        return {**info,', '        if info.get("kind") == "ci":\n            pass\n        now = now_iso()\n        return {**info,', 1))
         self.assertTrue(self.errors("adapter"))
 
     def test_the_judge_audit_doc_lists_every_question_with_its_fail_on(self):

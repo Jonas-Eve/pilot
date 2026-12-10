@@ -10,7 +10,7 @@ The one limit: a frozen old skill cannot know the bootstrap exists. It copies th
 
 ## What the bootstrap automates
 
-- Files: adds or updates every PILOT-owned file (skills, agents, `.pilot/pilot.py`, `pilot_checks.py`, `formats.json`, `workflows/`, `pilot-*.md`), deletes what upstream no longer has (orphan skills, agents, docs, workflows, the GitHub Action `pilot-status-on-merge.yml`), adds `.pilot/__pycache__/` and `.pilot/runs/` to `.gitignore`.
+- Files: adds or updates every PILOT-owned file (skills, agents, `.pilot/pilot.py`, `pilot_checks.py`, `formats.json`, `workflows/`, `pilot-*.md`, the GitHub Action `.github/workflows/pilot-cockpit.yml`, replaced verbatim: Actions must be enabled), deletes what upstream no longer has (orphan skills, agents, docs, workflows, the GitHub Action `pilot-status-on-merge.yml`), adds `.pilot/__pycache__/` and `.pilot/runs/` to `.gitignore`.
 - Edits: a file is overwritten or deleted only if it is byte-identical to a version PILOT once committed (blob ids from the clone's git history). Anything else is kept and listed in `files.keep` and `todo`. A shallow clone cannot tell: refusal `history-unavailable` (`git fetch --unshallow`, or `--force`).
 - `state.json`: drops every key `doctor` calls obsolete (`apps`, `archInitialized`, `dashboardHash`, `scopes`, `last*SyncAt`, `workflow`, …; the values are in the output), sets `pilotVersion`, derives `modules` when absent.
 - `PILOT:*` blocks: INTRO and MAINTENANCE are replaced; ARCHITECTURE and COMMANDS only when their text is one PILOT once shipped (`assets/templates/pilot-legacy-blocks.json`, built from the history of the snippets), otherwise kept as the project's own. A file with no markers is left alone.

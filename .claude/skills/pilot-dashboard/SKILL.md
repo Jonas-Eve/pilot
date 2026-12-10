@@ -47,7 +47,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
 
    Capabilities, always the full set and nothing else: `db` with rules
    `snapshots` (read `view`, write `admin`), `meta` (read `view`, write `interact`), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (read `view`, write
-   `interact`).
+   `interact`), and `mcp` with the server `GitHub` and the tool `get_file_contents` (the page reads, every minute and with the viewer's own connector, the snapshot that `.github/workflows/pilot-cockpit.yml` keeps on the branch `pilot-cockpit`).
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
    that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets (id, title, status, RFC, dependencies), the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
@@ -65,5 +65,5 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    `dashboardUrl`, and only the first time, leaving every other field alone: a `--refresh` never leaves a change to commit.
 7. **Report.** The address; created, updated or unchanged; the snapshot's ticket and run counts, and the wiki's and architecture's entry counts when published. The
    page is private until shared from the artifact's Share menu — people whose sessions should
-   push events or edit the design system need the Contributor level. The page only reads the project's own data: a file
+   push events or edit the design system need the Contributor level. The page follows the runs by itself (that branch, written by the project's CI at each move of a run); a file
    changed by hand shows up at the next run's sync, or at `--refresh`; nothing needs scheduling.

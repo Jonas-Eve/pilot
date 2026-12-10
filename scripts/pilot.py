@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of an RFC, a feature or a user flow
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L]|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
@@ -1161,7 +1161,7 @@ class Machine:
         doc["total"] = len(tickets)
         return doc
 
-    def run_start(self, workflow, target=None, data=None, session_id=None, session_url=None):
+    def run_start(self, workflow, target=None, data=None, session_id=None, session_url=None, who=None):
         """Start a run: a target (ids, comma separated) is claimed with the run's branch, pushed together (`lost-race` when another run holds one); a run with no
         target is named by a short random id. The run is `<workflow>/<name>`."""
         wf = self._wf(workflow)
@@ -1180,7 +1180,7 @@ class Machine:
         if old and old["state"] != "done":
             raise Refused({"ok": False, "reason": "run-in-progress", "run": run, "step": old["step"], "hint": "`pilot.py run resume`"})
         record = {"v": 2, "workflow": workflow, "target": targets, "state": "running", "step": wf["steps"][0]["id"], "history": [], "loops": {},
-                  "assumptions": [], "data": data or {}, "started": now_iso(), "session": self._new_session(session_id, session_url)}
+                  "assumptions": [], "data": data or {}, "started": now_iso(), "session": self._new_session(session_id, session_url, who)}
         waiting = self._enter(record, wf["steps"][0])
         self._touch(record)
         self._run_write(run, None, record, wf["steps"][0]["id"], claim=targets)
@@ -1386,11 +1386,14 @@ class Machine:
         """Changes at every advance, answer or end of a step: a reply written for one wait cannot be applied to a later wait at the same step."""
         return str(len(record.get("history") or []))
 
-    def _new_session(self, session_id=None, session_url=None):
+    def _new_session(self, session_id=None, session_url=None, who=None):
+        """`who`, the login the human typed in the cockpit (it launched the session), wins over what the environment or the token says."""
         info = session_info(self.environ, session_id, session_url)
-        login = self._me()
+        who = (who or "").strip().lstrip("@")
+        if who and not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", who):
+            raise Refused({"ok": False, "reason": "bad-who", "hint": f"--who {who!r} is not a GitHub login"})
         now = now_iso()
-        return {**info, "who": info["who"] or login,
+        return {**info, "who": who or info["who"] or self._me(),
                 "started": now, "token": secrets.token_hex(8)}
 
     def _touch(self, record, fresh=None):
@@ -1900,7 +1903,7 @@ class Machine:
             git("commit", "-q", "-m", "chore(pilot): untrack the run records", env=git_identity(), check=True)
         return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
 
-    def run_resume(self, number, session_id=None, session_url=None):
+    def run_resume(self, number, session_id=None, session_url=None, who=None):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
         session takes the run, refused (`session-race`) when another session wrote its own right after (whether the
         session on the run is still alive is the skills' and the cockpit's check, not the engine's).
@@ -1911,7 +1914,7 @@ class Machine:
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         was = self.awaiting(record)
-        fresh = self._new_session(session_id, session_url)
+        fresh = self._new_session(session_id, session_url, who)
         steps = self._wf(record["workflow"])["steps"]
         index = self._step_index(record, steps)
         waiting = None
@@ -2491,6 +2494,7 @@ def build_parser():
     w.add_argument("--data", help="JSON object kept in the run (e.g. the executant; on build, {\"gate\": \"always|features|smart|never\"} replaces gate.build for this run)")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    w.add_argument("--who", help="the GitHub login recorded as the session's owner (the one typed in the cockpit), instead of the token's")
     rs.add_parser("session", help="the session this process would record on a run (kind, id, url), read from the environment")
     rs.add_parser("list", parents=[common], help="the runs in progress")
     rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
@@ -2524,6 +2528,7 @@ def build_parser():
     w.add_argument("run")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
+    w.add_argument("--who", help="the GitHub login recorded as the session's owner (the one typed in the cockpit), instead of the token's")
     w = rs.add_parser("end", parents=[common])
     w.add_argument("run")
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
@@ -2654,7 +2659,7 @@ def run_runs(args, gh):
     if cmd == "wake":
         return machine.run_wake()
     if cmd == "start":
-        return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url)
+        return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url, args.who)
     if cmd == "show":
         return machine.run_show(args.run)
     if cmd == "note":
@@ -2670,7 +2675,7 @@ def run_runs(args, gh):
     if cmd == "restore":
         return machine.run_restore(args.run)
     if cmd == "resume":
-        return machine.run_resume(args.run, args.session_id, args.session_url)
+        return machine.run_resume(args.run, args.session_id, args.session_url, args.who)
     record = None
     if args.record:
         record = read_json_arg(args.record, "record")
