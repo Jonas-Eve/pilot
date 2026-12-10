@@ -316,32 +316,72 @@ class WorkflowDataTests(unittest.TestCase):
             self.assertNotIn(gone, choices)
 
 
+class BuildSourceScanTests(unittest.TestCase):
+    """The code side of the build's judge: what the source diff adds that no spec text states."""
+
+    def test_test_files_and_fixtures_are_not_source(self):
+        for path in ("apps/x/tests-realdb/fixtures/modeCoreActive.ts", "src/a.test.ts", "tests/test_a.py", "pkg/a_test.go", "src/__tests__/a.ts"):
+            self.assertTrue(pilot_checks.TEST_PATH.search(path), path)
+        self.assertFalse(pilot_checks.TEST_PATH.search("src/modes/UpdateMode.ts"))
+
+    def test_a_number_or_a_message_no_spec_text_states_is_unexplained_and_a_stated_one_is_not(self):
+        lines = {"a.ts": ["const t = 60_000;", "retries = 3", "const a = [0];", 'throw new Error("Mode refused here");', "// 99 in a comment", "import x from './a-b-c'"]}
+        found = pilot_checks.unexplained_literals(lines, "the limit is 3 retries")
+        self.assertEqual(sorted(v for _p, _l, v in found), ["60_000", "Mode refused here"])
+        ordinary = {"a.tsx": ['"use client"', "res.status(404)", "Math.round(x * 100)", 'className="flex items-center gap-2"', 'fmt = "%Y-%m-%d %H:%M"', "const x = 5 // 10 items"]}
+        self.assertEqual([v for _p, _l, v in pilot_checks.unexplained_literals(ordinary, "nothing")], ["5"])  # a status, a usual 100, a class, a directive and a comment are not inventions
+        self.assertEqual(pilot_checks.unexplained_literals(lines, "wait 60 000 ms; the message mode refused here; 3 retries"), [])
+
+    def test_the_digits_of_an_id_or_a_date_state_no_number_and_structure_is_not_a_constant(self):
+        spec = "---\nid: T\ndate: 2026-12-10\n---\nTICKET-004 covers FEAT-001#AC3 and lists items, page of 25"
+        self.assertEqual(sorted(pilot_checks.spec_numbers(spec)), ["25"])
+        lines = {"a.py": ["RETRIES = 3", "z = a[5]", "tail = items[2:9]", "pattern = re.compile(r'\\d{3,4}')", "limit = 25", "x = [5, 6]"]}
+        self.assertEqual(sorted(v for _p, _l, v in pilot_checks.unexplained_literals(lines, spec)), ["3", "5", "6"])  # the list literal's 5 and 6 are values; the index, the slice and the quantifier are not
+        msg = {"a.py": ['raise ValueError(f"Bad {name} value for the limit")']}
+        self.assertEqual(pilot_checks.unexplained_literals(msg, "bad value for the limit"), [])
+        self.assertEqual(len(pilot_checks.unexplained_literals(msg, "something else")), 1)
+
+    def test_a_declared_assumption_names_what_the_spec_does_not(self):
+        self.assertEqual(pilot_checks.unexplained_literals({"a.py": ["TIMEOUT = 45"]}, "nothing")[0][2], "45")
+        self.assertEqual(pilot_checks.unexplained_literals({"a.py": ["TIMEOUT = 45"]}, "nothing\ndeclared: the timeout is 45 seconds"), [])
+
+    def test_an_entry_point_is_explained_by_its_name_or_the_words_of_it(self):
+        lines = {"a.ts": ["export async function parseLimit(x) {", 'router.get("/modes/active", h)'], "b.py": ["def main():", "def _private():", "    def nested():"]}
+        found = pilot_checks.unexplained_entry_points(lines, "a bounded limit parse")
+        self.assertEqual(found, [("a.ts", "/modes/active"), ("b.py", "main")])
+        self.assertEqual(pilot_checks.unexplained_entry_points(lines, "limit parse; the route /modes/active; main"), [])
+
+    def test_docstrings_and_comments_carry_no_code(self):
+        lines = ['"""A docstring with 77 and words', "still inside 88", '"""', "x = 5  # c", "# 99"]
+        self.assertEqual(list(pilot_checks.code_lines(lines)), ["x = 5  # c"])
+
+
 class JudgeTests(unittest.TestCase):
     def passes(self, answers):
         return [[{"q": i, "answer": a, "quote": "x"} for i, a in enumerate(row)] for row in answers]
 
     def test_two_agreeing_passes_with_quotes_pass(self):
-        n = len(next(s for s in pilot.load_workflows()["build"]["steps"] if s.get("judge") == "build.judge")["questions"])
-        out = pilot.judge_check(pilot.load_workflows(), "build.judge", self.passes([["no"] * n] * 2))
+        n = len(next(s for s in pilot.load_workflows()["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
+        out = pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["no"] * n] * 2))
         self.assertTrue(out["passed"], out)
 
     def test_a_failing_answer_is_listed_by_its_polarity(self):
-        n = len(next(s for s in pilot.load_workflows()["build"]["steps"] if s.get("judge") == "build.judge")["questions"])
-        out = pilot.judge_check(pilot.load_workflows(), "build.judge", self.passes([["yes"] * n] * 2))
+        n = len(next(s for s in pilot.load_workflows()["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
+        out = pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["yes"] * n] * 2))
         self.assertTrue(out["ok"])
         self.assertEqual([f["q"] for f in out["failing"]], list(range(n)))
         self.assertFalse(out["passed"])
 
     def test_disagreement_a_missing_quote_and_a_bad_answer_are_problems(self):
-        rows = self.passes([["no", "no"], ["yes", "no"]])
+        rows = self.passes([["no", "no", "no"], ["yes", "no", "no"]])
         rows[1][1]["quote"] = ""
         rows[0][1]["answer"] = "maybe"
-        codes = {p["code"] for p in pilot.judge_check(pilot.load_workflows(), "build.judge", rows)["problems"]}
+        codes = {p["code"] for p in pilot.judge_check(pilot.load_workflows(), "need.judge", rows)["problems"]}
         self.assertTrue({"passes-disagree", "no-quote", "answer-not-yes-or-no"} <= codes)
 
     def test_one_pass_or_an_unknown_judge_is_refused(self):
         with self.assertRaises(pilot.Refused):
-            pilot.judge_check(pilot.load_workflows(), "build.judge", self.passes([["no", "no"]]))
+            pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["no", "no", "no"]]))
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(pilot.load_workflows(), "nope", [[], []])
 
@@ -1244,6 +1284,44 @@ class ChecksTests(unittest.TestCase):
         write("web/a.test.js", "test('FEAT-001#AC1 filters', () => {})\n")
         results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js::FEAT-001#AC1"]}})
         self.assertEqual(self.codes("build.check", ticket="TICKET-001", results=results, base="HEAD"), [])
+
+    def test_the_build_check_flags_an_unexplained_literal_in_source_only_and_a_declared_one_passes(self):
+        write("web/a.test.js", "test('FEAT-001#AC1 filters', () => {})\nconst slow = 60000;\n")  # a test file: not scanned
+        write("web/a.js", "export function applyFilter(x) {\n  return x.slice(0, 7777);\n}\n")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js::FEAT-001#AC1"]}})
+        out = self.run_check("build.check", ticket="TICKET-001", results=results, base="HEAD")
+        self.assertEqual([(p["code"], p["value"]) for p in out if p["code"] == "literal-unexplained"], [("literal-unexplained", "7777")])
+        ctx = pilot_checks.Ctx({"ticket": "TICKET-001", "results": results, "base": "HEAD"}, ".", {}, None, {"assumptions": ["the page size is 7777"]})
+        self.assertNotIn("literal-unexplained", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])
+
+    def test_a_docstring_or_block_comment_edit_is_not_code_and_an_unreadable_base_is_said(self):
+        write("web/a.py", '"""Doc.\n\nRetries up to 5 times.\n"""\nx = 1\n/* c */\n')
+        sh("add", "-A", cwd=self.p.root); sh("commit", "-qm", "a", cwd=self.p.root)
+        write("web/a.py", '"""Doc.\n\nRetries up to 6 times.\n"""\nx = 1\n')  # only the docstring line changed
+        self.assertEqual(pilot_checks.added_source_lines(".", "HEAD"), {})
+        write("web/b.js", "/*\n waits 45 s\n*/\nconst t = 9;\n")
+        self.assertEqual(pilot_checks.added_source_lines(".", "HEAD"), {"web/b.js": ["const t = 9;"]})
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {}})
+        self.assertIn("source-scan-skipped", self.codes("build.check", ticket="TICKET-001", results=results, base="no-such-ref"))
+
+    def test_the_scan_reads_the_work_against_the_branch_point_and_non_ascii_names(self):
+        write("web/m.py", "TIMEOUT = 45\n")
+        sh("add", "-A", cwd=self.p.root); sh("commit", "-qm", "m", cwd=self.p.root)
+        sh("checkout", "-q", "-b", "work", cwd=self.p.root)
+        sh("checkout", "-q", "main", cwd=self.p.root)
+        write("web/m.py", "TIMEOUT = 50\n")
+        sh("commit", "-qam", "main moves on", cwd=self.p.root)
+        sh("checkout", "-q", "work", cwd=self.p.root)
+        write("web/café.ts", "const t = 8888;\n")
+        found = pilot_checks.added_source_lines(".", "main")  # main moved past the branch point: its lines are not the work's
+        self.assertEqual(found, {"web/café.ts": ["const t = 8888;"]})
+
+    def test_the_judge_applies_only_when_the_diff_adds_an_entry_point_no_spec_names(self):
+        ctx = lambda: pilot_checks.Ctx({"ticket": "TICKET-001", "base": "HEAD"}, ".", {}, None)
+        cond = pilot_checks.CONDITIONS["build.entry-points-unexplained"]
+        self.assertEqual([p["code"] for p in cond(ctx())], ["no-entry-point-unexplained"])  # nothing added: no judge
+        write("web/a.js", "export function zzQuuxHandler() {}\n")
+        self.assertEqual(cond(ctx()), [])
 
     def test_the_build_check_names_a_missing_ticket(self):
         with self.assertRaises(pilot_checks.BadArg):
