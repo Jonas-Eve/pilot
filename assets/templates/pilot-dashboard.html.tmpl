@@ -141,6 +141,7 @@ a.chip:hover{text-decoration:underline}
 .empty{color:var(--muted);font-size:13px;padding:14px;border:1px dashed var(--line);border-radius:10px;text-align:center}
 .note{color:var(--muted);font-size:13px;margin:0}
 .note.ok{color:var(--ok)} .note.crit{color:var(--crit)}
+.decisions{display:flex;flex-direction:column;gap:14px} .decide .dbody{display:flex;flex-direction:column;gap:6px;margin-top:6px} .decide .dq{margin:0} .decide .dopt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap} .decide fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px} .decide legend{font-weight:600;padding:0;margin-bottom:2px} .decide .dtext{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical} .dossier dt{font-weight:600;margin-top:4px} .dossier dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .dlist ul{margin:2px 0 0;padding-left:18px}
 .refresh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .idea{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
 .ttl{display:flex;align-items:center;gap:10px}
@@ -477,7 +478,7 @@ var S={
   gate:'', tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
-  db:null, snaps:{}, events:{}, runs:{}, evRuns:{},
+  db:null, snaps:{}, events:{}, runs:{}, evRuns:{}, drafts:{},
   gh:{state:'init',msg:'',at:null}
 };
 var unGh=null;
@@ -943,6 +944,72 @@ function vRuns(){
   var rs=runList().filter(function(r){return !S.mine||mineS(r.session);}); if(!rs.length)return null;
   return h('section',{class:'list','aria-label':L('Runs en cours','Runs in progress')},h('h2',{},L('Runs en cours','Runs in progress')+' · '+rs.length),idBanner(),rs.map(runRow));
 }
+/* ---------- decisions: the human stops of the runs, as cards answered here, resumed in a session ---------- */
+/* a card's choices as [value, label, hint]; the question's or the gate's own, plus the free answer where `run reply` takes one */
+function decideChoices(r){
+  var c=r.card||{}, a=awOf(r);
+  if(a.kind==='gate')return (c.choices||[]).map(function(x){return [x.result,x.label,x.note?L('remarque requise','remark required'):'',!!x.note];});
+  if(!c.kind||c.kind==='open')return [];
+  var rec=c.recommendation&&c.recommendation.option, out=(c.options||[]).map(function(o){return [o.label,o.label,[o.effect&&L('effet : ','effect: ')+o.effect,o.cost&&L('coût : ','cost: ')+o.cost,o.label===rec?L('recommandé','recommended'):''].filter(Boolean).join(' · '),false];});
+  if(c.kind==='choice')out.push(['other',L('Autre…','Other…'),'',true]);
+  return out;
+}
+/* what the run waits for, whether it comes from the snapshot's row (`awaiting` with its `wait_id`) or from a live event (`wait_id` at the top, `awaiting` only for a gate, an input or a discussion) */
+function awOf(r){var a=r.awaiting||{}; return {kind:a.kind||(r.question?'question':'escalation'),step:a.step||r.step,wait_id:a.wait_id!=null?a.wait_id:r.wait_id};}
+/* the human's draft belongs to one wait: a run that moved on starts a blank one */
+function dDraft(r){var w=awOf(r), key=w.step+':'+w.wait_id, d=S.drafts[r.run]; if(!d||d.w!==key)d=S.drafts[r.run]={w:key,choice:'',text:''}; return d;}
+/* what `run reply` takes: step and wait_id of the card the human saw, so a reply to an older wait is refused */
+function replyJson(r,d){
+  var a=awOf(r), open=!r.card||!r.card.kind||r.card.kind==='open';
+  return JSON.stringify({step:a.step,wait_id:String(a.wait_id),choice:open?'answer':d.choice,text:String(d.text||'').replace(/\s*\n\s*/g,' ').trim()});
+}
+function replyCmd(r,d){return runCmd(r.run,r)+" --reply '"+replyJson(r,d).replace(/'/g,"'\\''")+"'";}
+function replyReady(r,d){
+  var a=awOf(r), ch=decideChoices(r), open=!ch.length, sel=ch.filter(function(x){return x[0]===d.choice;})[0], txt=String(d.text||'').trim();
+  if(a.wait_id==null||!wfInfo(r.workflow))return false;
+  if(open)return !!txt;
+  return !!sel&&(!sel[3]||!!txt);
+}
+function dossierView(c){
+  if(!c.dossier)return null;
+  if(c.dossier.unchecked)return h('details',{class:'dossier'},h('summary',{},L('Dossier (non vérifié)','Dossier (unchecked)')),h('p',{class:'note'},c.dossier.unchecked));
+  return h('details',{class:'dossier',open:'open'},h('summary',{},L('Dossier','Dossier')),h('dl',{},Object.keys(c.dossier).map(function(k){return [h('dt',{},k),h('dd',{},c.dossier[k])];})));
+}
+function listView(label,items){return items&&items.length?h('div',{class:'dlist'},h('strong',{},label),h('ul',{},items.map(function(x){return h('li',{},String(x));}))):null;}
+function decideCard(r){
+  var a=awOf(r), c=r.card||{}, d=dDraft(r), ch=decideChoices(r), open=a.kind==='question'&&!ch.length, tg=ids(r.target), ready=replyReady(r,d), esc=c.escalated||(c.kind==='escalation'?c:null);
+  var head=h('div',{class:'main'},
+    h('div',{class:'t'},h('span',{class:'num'},r.run+' '),tg.length?tg.map(titleOf).join(' · '):''),
+    h('div',{class:'meta'},h('span',{class:'chip acc'},(wfInfo(r.workflow)?L(wfInfo(r.workflow)[3],wfInfo(r.workflow)[4]):r.workflow)),r.step?h('span',{class:'chip'},r.step):null,sessChip(r),h('span',{class:'note'},ago(r.at))));
+  var body=[];
+  if(a.kind==='question')body.push(h('p',{class:'dq'},h('strong',{},c.point||r.question||'')));
+  else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
+  else body.push(waitNote(r));
+  if(esc)body.push(h('div',{class:'dlist'},h('strong',{},escText(esc,true)),listView(L('Problèmes','Problems'),esc.problems)));
+  if(a.kind==='gate'){body.push(dossierView(c),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
+  var canReply=(a.kind==='question'||a.kind==='gate')&&(a.kind==='gate'?ch.length>0:true)&&a.wait_id!=null&&!!wfInfo(r.workflow);
+  if(canReply){
+    var sync=function(){var b=document.querySelector('[data-reply="'+r.run+'"]'); if(b){var ok=replyReady(r,d); b.disabled=!ok; b.setAttribute('aria-disabled',String(!ok));}};
+    if(ch.length)body.push(h('fieldset',{class:'dopts'},h('legend',{},a.kind==='gate'?(c.title||L('Décision','Decision')):(c.point||r.question||L('Choix','Choice'))),ch.map(function(x){
+      return h('label',{class:'dopt'},h('input',{type:'radio',name:'d-'+r.run,value:x[0],checked:d.choice===x[0]?'checked':null,'data-choice':x[0],onchange:function(){d.choice=x[0];sync();}}),' ',h('strong',{},x[1]),x[2]?h('span',{class:'note'},' — '+x[2]):null);})));
+    body.push(h('textarea',{class:'dtext','data-remark':r.run,rows:2,maxlength:1500,'aria-label':open?L('Votre réponse','Your answer'):L('Remarque','Remark'),
+      placeholder:open?L('Votre réponse','Your answer'):L('Remarque (obligatoire pour certains choix)','Remark (required for some choices)'),oninput:function(e){d.text=e.target.value;sync();}},d.text));
+  }
+  var acts=[];
+  if(canReply)acts.push(h('button',{class:'btn primary','data-reply':r.run,type:'button',disabled:ready?null:'disabled','aria-disabled':String(!ready),
+    onclick:function(){if(replyReady(r,d))confirmLaunch(L('Une nouvelle session va reprendre ce run avec votre réponse ; elle ne démarre que si vous l’envoyez.','A new session will resume this run with your answer; it only starts once you send it.'),replyCmd(r,d));}},L('Répondre et reprendre','Answer and resume')));
+  else acts=runActs(r.run,r);
+  if((a.kind==='question'||a.kind==='gate')&&!canReply)body.push(h('p',{class:'note','data-noreply':'1'},L('Réponse impossible ici : reprenez le run dans une session.','Cannot be answered here: resume the run in a session.')));
+  return h('div',{class:'row flag decide','data-decide':r.run,'data-kind':a.kind},head,h('div',{class:'dbody'},body),h('div',{class:'acts'},acts));
+}
+/* the three groups: to decide (questions), to validate (gates), to unblock (escalations, inputs, discussions: a session is needed) */
+function decideGroup(rs,kinds){return rs.filter(function(r){return kinds.indexOf(awOf(r).kind)>-1;});}
+function vDecide(){
+  var rs=runList().filter(function(r){return r.state==='waiting-human'&&(!S.mine||mineS(r.session));}); if(!rs.length)return null;
+  var G=[['decide',L('À décider','To decide'),['question']],['validate',L('À valider','To validate'),['gate']],['unblock',L('À débloquer','To unblock'),['escalation','input','discussion']]];
+  var secs=G.map(function(g){var l=decideGroup(rs,g[2]); return l.length?h('section',{class:'list','data-group':g[0],'aria-label':g[1]},h('h2',{},g[1]+' · '+l.length),l.map(decideCard)):null;});
+  return h('div',{class:'decisions'},secs);
+}
 var GATE_NAME={always:['toujours','always'],features:['seulement si un critère de feature','only for a feature criterion'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
 /* the human final gate of a build: the project's mode, and a choice for the builds launched from here */
 function vGate(){
@@ -951,7 +1018,7 @@ function vGate(){
     h('select',{'data-gate':'1',onchange:function(ev){S.gate=ev.target.value; render();}},opts.map(function(o){return h('option',{value:o[0],selected:S.gate===o[0]},o[1]);})));
 }
 function vWork(){
-  return h('div',{class:'list'},vTally(),vMine(),vGate(),vBoard(),vRuns());
+  return h('div',{class:'list'},vTally(),vMine(),vGate(),vDecide(),vBoard(),vRuns());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
