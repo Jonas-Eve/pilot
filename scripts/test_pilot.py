@@ -1904,6 +1904,32 @@ class GateCardTests(unittest.TestCase):
         record["step"] = "report"
         self.m._run_write(self.run, cid, record)
 
+    def test_a_gate_card_lists_what_the_run_changed_against_the_default_branch(self):
+        write(os.path.join(self.p.root, "wiki/feat/FEAT-009-new.md"), '---\nid: FEAT-009\ntitle: "A new feature"\ndescription: "d"\nstatus: specified\n---\n')
+        write(os.path.join(self.p.root, "src/app.py"), "print(1)\n")
+        cid, record = self.m._run_comment(self.run)
+        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        self.m._run_write(self.run, cid, record)
+        _cid, record = self.m._run_comment(self.run)
+        changes = pilot.Machine.gate_card(record, self.steps)["changes"]
+        files = {f["path"]: f for f in changes["files"]}
+        self.assertEqual(files["wiki/feat/FEAT-009-new.md"], {"path": "wiki/feat/FEAT-009-new.md", "status": "A", "title": "A new feature"})
+        self.assertEqual(files["src/app.py"]["status"], "A")
+        self.assertFalse([p for p in files if p.startswith(".pilot/")])  # the run's own record is not a change to validate
+        self.assertEqual((changes["total"], changes["branch"]), (len(files), record["branch"]))
+
+    def test_the_changes_are_bounded_and_absent_without_a_saved_commit(self):
+        for n in range(pilot.CARD_FILES + 3):
+            write(os.path.join(self.p.root, f"src/f{n}.py"), "x\n")
+        cid, record = self.m._run_comment(self.run)
+        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        self.m._run_write(self.run, cid, record)
+        _cid, record = self.m._run_comment(self.run)
+        changes = pilot.Machine.gate_card(record, self.steps)["changes"]
+        self.assertEqual((len(changes["files"]), changes["total"]), (pilot.CARD_FILES, pilot.CARD_FILES + 3))
+        record["commit"] = "0" * 40  # a commit this clone does not hold: no changes, no failure
+        self.assertNotIn("changes", pilot.Machine.gate_card(record, self.steps))
+
     def test_the_dossier_parses_whatever_the_markup(self):
         sections, problems = pilot_checks.parse_dossier(DOSSIER)
         self.assertEqual((problems, list(sections)), ([], list(pilot_checks.DOSSIER_SECTIONS)))
