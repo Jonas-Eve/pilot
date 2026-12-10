@@ -183,6 +183,13 @@ const STUB = (docs) => `
   await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'build/TICKET-002', workflow: 'build', target: ['TICKET-002'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
   await page.waitForTimeout(200);
   check('a live "done" event removes the run', (await page.$$('[data-run="build/TICKET-002"]')).length === 0);
+  await page.evaluate(() => window.__push('events', 'live-ip', { kind: 'run', run: 'build/TICKET-009', workflow: 'build', target: ['TICKET-009'], step: 'implement', state: 'running', loops: {}, action: 'advance:ok', at: new Date(Date.now() + 6000).toISOString() }));
+  await page.waitForTimeout(200);
+  check('a ready ticket with a running run is in progress, not ready, and no longer launchable', (await col(page, 'in_progress')).indexOf('TICKET-009') > -1 && (await col(page, 'ready')).indexOf('TICKET-009') < 0 && (await page.$$('[data-id="TICKET-009"] [data-act="launch-build"]')).length === 0);
+  await page.evaluate(() => window.__push('events', 'live-ip', { kind: 'run', run: 'build/TICKET-009', workflow: 'build', target: ['TICKET-009'], step: 'implement', state: 'waiting', reason: 'deps', loops: {}, action: 'park', at: new Date(Date.now() + 7000).toISOString() }));
+  await page.waitForTimeout(200);
+  check('a ticket whose run waits on a condition stays ready', (await col(page, 'ready')).indexOf('TICKET-009') > -1);
+  await page.evaluate(() => window.__push('events', 'live-ip', { kind: 'run', run: 'build/TICKET-009', workflow: 'build', target: ['TICKET-009'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 8000).toISOString() }));
   const gateCard = { kind: 'gate', step: 'final-gate', title: 'Final gate', choices: [{ result: 'ok', label: 'validate', note: false }, { result: 'reject:modification', label: 'modification', to: 'implement', note: true }] };
   const at = (ms) => new Date(Date.now() + ms).toISOString();
   await page.evaluate(([a, b, c]) => {
