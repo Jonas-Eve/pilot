@@ -973,10 +973,19 @@ function vRuns(){
     h('summary',{},L('Runs en cours','Runs in progress')+' · '+rs.length),h('section',{class:'list'},rs.map(runRow)));
 }
 /* ---------- decisions: the human stops of the runs, as cards answered here, resumed in a session ---------- */
+/* the buttons of a gate belong to the cockpit, so they follow its language: the card carries the workflow's own label (`validate`, `substance`, …), shown here as [fr, en, fr help, en help]; an unknown label is shown as it is */
+var GATE_CHOICE={
+  validate:['Valider','Validate','C’est bon tel quel : le run continue.','Good as it is: the run goes on.'],
+  substance:['Revoir le fond','Rework the substance','Ce n’est pas ce qu’il fallait : le run reprend au début, avec votre remarque.','Not what was needed: the run starts again from the beginning, with your remark.'],
+  wording:['Revoir la rédaction','Rework the wording','Le fond est bon, la formulation ne va pas : le run refait la rédaction avec votre remarque.','The substance is right, the wording is not: the run redoes the writing with your remark.'],
+  execution:['Revoir l’exécution','Rework the execution','Le cadrage est bon, le résultat ne convient pas : le run refait l’étape de travail.','The framing is right, the result is not: the run redoes the work step.'],
+  modification:['Demander une modification','Request a change','Le développeur reprend le code avec votre remarque.','The developer takes the code up again with your remark.'],
+  review:['Demander un autre avis','Ask another opinion','Un autre rôle donne son avis avant que vous décidiez : votre remarque est la question posée.','Another role gives an opinion before you decide: your remark is the question asked.']
+};
 /* a card's choices as [value, label, hint]; the question's or the gate's own, plus the free answer where `run reply` takes one */
 function decideChoices(r){
   var c=r.card||{}, a=awOf(r);
-  if(a.kind==='gate')return (c.choices||[]).map(function(x){return [x.result,x.label,x.note?L('remarque requise','remark required'):'',!!x.note];});
+  if(a.kind==='gate')return (c.choices||[]).map(function(x){var g=GATE_CHOICE[x.label]; return [x.result,g?L(g[0],g[1]):x.label,[g&&L(g[2],g[3]),x.note?L('remarque requise','remark required'):''].filter(Boolean).join(' · '),!!x.note];});
   if(!c.kind||c.kind==='open')return [];
   var rec=c.recommendation&&c.recommendation.option, out=(c.options||[]).map(function(o){return [o.label,o.label,[o.effect&&L('effet : ','effect: ')+o.effect,o.cost&&L('coût : ','cost: ')+o.cost,o.label===rec?L('recommandé','recommended'):''].filter(Boolean).join(' · '),false];});
   if(c.kind==='choice')out.push(['other',L('Autre…','Other…'),'',true]);

@@ -1898,6 +1898,20 @@ class GateCardTests(unittest.TestCase):
         self.m.run_start("build", "TICKET-001")
         self.steps = self.m._wf("build")["steps"]
 
+    def test_every_gate_choice_label_has_a_cockpit_text(self):
+        """A button of a human gate is translated by the cockpit: its label is a key of GATE_CHOICE, else it would show raw."""
+        tmpl = (ROOT / "assets" / "templates" / "pilot-dashboard.html.tmpl").read_text(encoding="utf-8")
+        block = re.search(r"var GATE_CHOICE=\{(.*?)\n\};", tmpl, re.S).group(1)
+        known = set(re.findall(r"^\s+(\w+):\[", block, re.M))
+        wanted = {"validate"}
+        for path in sorted((ROOT / "assets" / "workflows").glob("*.json")):
+            if path.name.startswith("_"):
+                continue
+            for step in self.m._wf(path.stem)["steps"]:
+                if step.get("kind") == "human-gate":
+                    wanted |= {r["label"] for r in step.get("on_reject") or []}
+        self.assertEqual(wanted - known, set())
+
     def _at_report(self):
         """Put the run on build's `report` step."""
         cid, record = self.m._run_comment(self.run)
