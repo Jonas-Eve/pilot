@@ -494,7 +494,8 @@ function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 function snapId(repo){return String(repo).replace('/','__');}
 function normTicket(i){return {id:String(i.id||''),title:i.t||String(i.id||''),status:i.status||'',rfc:i.rfc||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(String):[],apps:Array.isArray(i.apps)?i.apps.map(String):[]};}
 function pickSnapshot(){
-  var s=S.snaps[snapId(S.repo)];
+  var s=S.snaps[snapId(S.repo)], b=S.branchSnap; /* the snapshot the project's CI keeps on the branch `pilot-cockpit` replaces an older one of the database */
+  if(b&&(!s||String(b.at)>String(s.at)))s=b;
   if(!s){S.gh={state:'empty',msg:'',at:null};return;}
   var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;};
   S.gh={state:'live',msg:'',tickets:(s.tickets||[]).map(normTicket),runs:Array.isArray(s.runs)?s.runs:[],at:s.at,total:s.total,truncated:!!s.truncated,modules:obj(s.modules),
@@ -695,7 +696,8 @@ var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un h
 var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project','design système manquant']};
 /* the coded waits whose condition the snapshot can tell is still unmet, by reason */
 var UNMET={'design-system-missing':function(){return !S.design;}};
-function claudeCodeUrl(cmd){return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
+/* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
+function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|design-system|technical-frame)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
 function openLink(cmd,label,primary){return h('a',{class:'btn'+(primary?' primary':''),href:claudeCodeUrl(cmd),target:'_blank',rel:'noopener'},label);}
 function copyCmd(text,btn){
   var orig=btn.textContent;
@@ -1616,7 +1618,33 @@ BUILT=true;
 render();
 loadParts('wiki',function(v){S.wikiFile=v;});
 loadParts('architecture',function(v){S.archFile=v;});
+/* the file's text out of whatever shape the connector answers in: a string, an object with `text` or a base64 `content`, or a list of them */
+function fileJson(x,d){
+  if(d>6||x==null)return null;
+  if(typeof x==='string'){try{var v=JSON.parse(x);if(v&&typeof v==='object'&&v.repo)return v;}catch(e){} return null;}
+  if(Array.isArray(x)){for(var i=0;i<x.length;i++){var r=fileJson(x[i],d+1);if(r)return r;}return null;}
+  if(typeof x==='object'){
+    if(x.repo&&x.at)return x;
+    if(typeof x.content==='string'&&x.encoding==='base64'){try{return fileJson(decodeURIComponent(escape(atob(x.content.replace(/\s/g,'')))),d+1);}catch(e){return null;}}
+    return fileJson(x.text,d+1)||fileJson(x.content,d+1)||fileJson(x.result,d+1)||fileJson(x.payload,d+1)||fileJson(x.resource,d+1);
+  }
+  return null;
+}
+/* the project's CI rewrites `snapshot.json` on the branch `pilot-cockpit` at every move of a run: read it every minute through the viewer's GitHub connector (nothing when it is not there) */
+function watchBranch(){
+  if(!window.claude||!window.claude.use)return;
+  window.claude.use('mcp').then(function(m){
+    if(!m||!m.watchTool)return;
+    var p=String(S.repo).split('/');
+    m.watchTool('GitHub','get_file_contents',{owner:p[0],repo:p[1],path:'snapshot.json',ref:'refs/heads/pilot-cockpit'},function(ev){
+      if(!ev||ev.type!=='data')return;
+      var v=fileJson(ev.result&&ev.result.payload!==undefined?ev.result.payload:ev.result,0);
+      if(v&&v.at&&snapId(v.repo)===snapId(S.repo)&&(!S.branchSnap||String(v.at)>String(S.branchSnap.at))){S.branchSnap=v;pickSnapshot();render();}
+    },{refetchInterval:60000});
+  }).catch(function(){});
+}
 if(window.claude&&window.claude.use){
+  watchBranch();
   window.claude.use('db').then(function(d){S.db=d;watchSnapshots();watchLive();}).catch(function(){S.db=null;watchSnapshots();});
 }else{
   S.gh={state:'none',msg:'Ouvrez cette page dans claude.ai pour lire les données.',at:null};render();

@@ -24,6 +24,7 @@ import pilot_checks  # noqa: E402
 
 BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
+COCKPIT_WORKFLOW = ".github/workflows/pilot-cockpit.yml"  # keeps the branch `pilot-cockpit` current: the snapshot the page reads
 OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml",)  # the merge is the workflow's now (`pr merge`, `reconcile`)
 SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-plan", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
               "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
@@ -78,6 +79,7 @@ def wanted_files(src):
     for f in ("pilot.py", "pilot_checks.py"):
         out[f".pilot/{f}"] = os.path.join(src, "scripts", f)
     out[".pilot/formats.json"] = os.path.join(src, "assets", "formats.json")
+    out[COCKPIT_WORKFLOW] = os.path.join(src, "assets", "github", "pilot-cockpit.yml")
     for kind, ext, target in (("workflows", ".json", ".pilot/workflows/"), ("docs", ".md", ".pilot/")):
         folder = os.path.join(src, "assets", kind)
         for f in sorted(os.listdir(folder)):
@@ -88,7 +90,7 @@ def wanted_files(src):
 
 def present_owned(project):
     """The project's files that look PILOT-owned (by place and name), whether or not the clone still has them."""
-    found = set(OBSOLETE_FILES)
+    found = set(OBSOLETE_FILES) | {COCKPIT_WORKFLOW}
     for base, dirs, files in os.walk(os.path.join(project, ".claude", "skills")):
         if base == os.path.join(project, ".claude", "skills"):
             dirs[:] = [d for d in dirs if d.startswith("pilot-")]

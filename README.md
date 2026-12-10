@@ -32,7 +32,7 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
   skills; `agent-contract` goes into every agent call), `pilot-task-<duty>.md` (one persona, one duty).
 - **Scripts** (`scripts/`): `pilot.py` and `pilot_checks.py`, the deterministic mechanics and code checks
   as a CLI (copied as `.pilot/pilot.py`, `.pilot/pilot_checks.py`).
-- **Templates** (`assets/templates/`) and **GitHub** (`assets/github/`: the PR template).
+- **Templates** (`assets/templates/`) and **GitHub** (`assets/github/`: the PR template and the cockpit's snapshot workflow).
 
 ## Installing in a project
 

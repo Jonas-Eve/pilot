@@ -50,6 +50,7 @@ const STUB = (docs) => `
     window.__uses.push(name);
     if (name === 'db') return { collection: (c) => Object.assign(sub(c), { orderBy: () => ({ limit: () => sub(c) }) }),
       doc: (p) => ({ get: async () => { const [c, id] = p.split('/'); const d = (data[c] || {})[id]; return { id, exists: !!d, data: () => d }; } }) };
+    if (name === 'mcp' && window.__branch) return { watchTool: (srv, tool, input, handler) => { window.__watched = [srv, tool, input]; setTimeout(() => handler({ type: 'data', result: { payload: window.__branch } }), 50); } };
     return null;
   } };
 })();`;
@@ -76,7 +77,10 @@ const STUB = (docs) => `
   // ---- the board ----
   let page = await open();
   check('title and heading carry the project name', (await page.title()) === 'Cockpit pilot' && /Cockpit pilot/.test(await text(page, 'h1')), await page.title());
-  check('only the database capability is requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["db"]');
+  const bad = await open({ me: 'john smith' });
+  check('a login that is not a GitHub login is not added to the launched commands', (await bad.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.map((a) => decodeURIComponent(a.href)))).every((h) => h.indexOf('--who') < 0));
+  await bad.close();
+  check('only the database and the connector capabilities are requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["mcp","db"]');
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
   check('À planifier: the flow and the feature with no RFC, the feature of the flow under it', JSON.stringify((await col(page, 'plan')).sort()) === JSON.stringify(['FEAT-004', 'FEAT-005', 'FEAT-010', 'UF-002']), JSON.stringify(await col(page, 'plan')));
   check('a feature sits under its flow (child card)', await page.$eval('[data-id="FEAT-004"]', (c) => c.classList.contains('child')));
@@ -153,9 +157,9 @@ const STUB = (docs) => `
   check('a second click lifts the filter', (await page.$$('[data-id="TICKET-004"]')).length === 1 && (await page.$$('[data-decide="build/TICKET-004"]')).length === 1);
   check('a CI run offers "Voir le run" and "Reprendre"', (await page.$$('[data-run="accept/UF-003"] [data-act="view-ci"]')).length === 1);
   await page.click('[data-decide="build/TICKET-004"] [data-act="resume"]');
-  check('resuming asks a confirmation, then launches /pilot-build --resume on the ticket', (await page.$$('.dlg')).length === 1 && (await hrefOf(page, '[data-act="confirm-resume"]')) === '/pilot-build --resume TICKET-004');
+  check('resuming asks a confirmation, then launches /pilot-build --resume on the ticket', (await page.$$('.dlg')).length === 1 && (await hrefOf(page, '[data-act="confirm-resume"]')) === '/pilot-build --resume TICKET-004 --who alice');
   await page.click('[data-act="cancel-resume"]');
-  check('a run without target resumes by its run id', await (async () => { await page.click('[data-decide="need/a1b2c3d4"] [data-act="resume"]'); const c = await hrefOf(page, '[data-act="confirm-resume"]'); await page.click('[data-act="cancel-resume"]'); return c === '/pilot-need --resume need/a1b2c3d4'; })());
+  check('a run without target resumes by its run id', await (async () => { await page.click('[data-decide="need/a1b2c3d4"] [data-act="resume"]'); const c = await hrefOf(page, '[data-act="confirm-resume"]'); await page.click('[data-act="cancel-resume"]'); return c === '/pilot-need --resume need/a1b2c3d4 --who alice'; })());
   await page.click('[data-decide="build/TICKET-005"] button:has-text("Workflow")');
   check('the steps of a run’s workflow, the current one marked', (await page.$$('[data-decide="build/TICKET-005"] .tl li')).length > 5 && (await page.$$('[data-decide="build/TICKET-005"] .tl li.cur')).length === 1);
   // ---- the decisions: cards answered here, resumed in a session ----
@@ -166,14 +170,14 @@ const STUB = (docs) => `
   await page.check('[data-decide="plan/FEAT-004"] [data-choice="parcours"]');
   check('a chosen option enables it', !(await page.$eval('[data-reply="plan/FEAT-004"]', (b) => b.disabled)));
   await page.click('[data-reply="plan/FEAT-004"]');
-  check('it asks a confirmation, then prefills /pilot-plan --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume plan/FEAT-004 --reply '{"step":"ask","wait_id":"4","choice":"parcours","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('it asks a confirmation, then prefills /pilot-plan --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume plan/FEAT-004 --reply '{"step":"ask","wait_id":"4","choice":"parcours","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.check('[data-decide="build/TICKET-004"] [data-choice="reject:modification"]');
   check('a gate choice that needs a remark keeps the button disabled until one is typed', await page.$eval('[data-reply="build/TICKET-004"]', (b) => b.disabled));
   await page.fill('[data-remark="build/TICKET-004"]', "l'e2e manque");
   check('a typed remark enables it', !(await page.$eval('[data-reply="build/TICKET-004"]', (b) => b.disabled)));
   await page.click('[data-reply="build/TICKET-004"]');
-  check('the gate reply carries the choice and the remark, a quote escaped for the shell', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"5","choice":"reject:modification","text":"l'\\''e2e manque"}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('the gate reply carries the choice and the remark, a quote escaped for the shell', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"5","choice":"reject:modification","text":"l'\\''e2e manque"}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   check('a gate lists what the run changed, each file linking to its branch', await page.evaluate(() => { const l = [...document.querySelectorAll('[data-decide="build/TICKET-004"] .changes a')]; return l.length === 3 && /Changements · 14/.test(document.querySelector('[data-decide="build/TICKET-004"] .changes summary').textContent) && l[0].href === 'https://github.com/Jonas-Eve/pilot/blob/pilot-run/build/TICKET-004/src/places.py' && /… \+11/.test(document.querySelector('[data-decide="build/TICKET-004"] .changes').textContent); }));
   check('a gate’s buttons follow the cockpit language (French here) and explain themselves; the value sent stays the workflow’s result', await page.evaluate(() => { const d = document.querySelector('[data-decide="build/TICKET-004"]'); const lab = (v) => d.querySelector('[data-choice="' + v + '"]').closest('label').textContent; return /^\s*Valider/.test(lab('ok')) && /^\s*Demander une modification/.test(lab('reject:modification')) && /^\s*Demander un autre avis/.test(lab('reject:review')) && /Le développeur reprend le code/.test(lab('reject:modification')) && [...d.querySelectorAll('.dopt strong')].every((x) => !['validate', 'modification', 'review', 'substance', 'wording', 'execution'].includes(x.textContent)); }));
@@ -199,11 +203,11 @@ const STUB = (docs) => `
   await page.waitForTimeout(250);
   check('a live event moves the run on: the draft of the earlier wait is dropped', (await page.inputValue('[data-remark="build/TICKET-004"]')) === '' && (await page.$$('[data-decide="build/TICKET-004"] input:checked')).length === 0);
   await page.check('[data-decide="build/TICKET-004"] [data-choice="ok"]'); await page.click('[data-reply="build/TICKET-004"]');
-  check('a gate known from a live event (wait_id at the top) is answered with that wait_id', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"8","choice":"ok","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('a gate known from a live event (wait_id at the top) is answered with that wait_id', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume TICKET-004 --reply '{"step":"final-gate","wait_id":"8","choice":"ok","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   check('a question known from a live event (no awaiting) is a card to decide, not an escalation', (await page.$$('[data-group="decide"] [data-decide="plan/FEAT-009"]')).length === 1);
   await page.check('[data-decide="plan/FEAT-009"] [data-choice="no"]'); await page.click('[data-reply="plan/FEAT-009"]');
-  check('its reply carries the yes-no label', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume FEAT-009 --reply '{"step":"ask","wait_id":"3","choice":"no","text":""}'`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('its reply carries the yes-no label', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-plan --resume FEAT-009 --reply '{"step":"ask","wait_id":"3","choice":"no","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.evaluate((b) => window.__push('events', 'live4', { kind: 'run', run: 'plan/FEAT-009', workflow: 'plan', target: ['FEAT-009'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', question: 'Sans identifiant', at: b }), at(8000));
   await page.waitForTimeout(250);
@@ -349,6 +353,22 @@ const STUB = (docs) => `
   check('a file part missing shows no wiki', !/\(/.test(await withFiles({ 'wiki-1.json': FILES['wiki-1.json'] }, noWiki)));
   check('the database document wins over an older file', (await withFiles({ 'wiki-1.json': mk(all.entries.slice(0, 2), 1, 1, '2000-01-01T00:00:00Z') }, base)) === `Wiki (${n})`);
 
+  // the snapshot the project's CI keeps on the branch pilot-cockpit, read through the viewer's GitHub connector: newer than the database's, it wins
+  const branchPage = async (payloadOf) => {
+    const docs = load(), s = docs.snapshots[0], run = { run: 'build/TICKET-009', workflow: 'build', step: 'implement', state: 'running', target: ['TICKET-009'], at: '2999-01-01T00:00:00Z' };
+    const snap = Object.assign({}, s, { at: '2999-01-01T00:00:00Z', runs: [run] });
+    const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
+    await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
+    await pg.addInitScript(STUB(docs));
+    await pg.addInitScript(`window.__branch = ${JSON.stringify(payloadOf(snap))};`);
+    await pg.goto(FILE); await pg.waitForTimeout(700); return pg;
+  };
+  for (const [label, shape] of [['a text', (x) => JSON.stringify(x)], ['an object with text', (x) => ({ text: JSON.stringify(x) })], ['the connector\'s own answer', (x) => ({ content: [{ text: 'successfully downloaded text file (SHA: abc)', type: 'text' }, { resource: { mimeType: 'text/plain', text: JSON.stringify(x), uri: 'repo://x' }, type: 'resource' }] })], ['a base64 content', (x) => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(x)).toString('base64') })]]) {
+    const pg = await branchPage(shape);
+    const inProgress = await col(pg, 'in_progress'), watched = await pg.evaluate(() => window.__watched);
+    check(`the branch snapshot (${label}) shows its run, and is read from pilot-cockpit by the GitHub connector`, inProgress.indexOf('TICKET-009') > -1 && watched[0] === 'GitHub' && watched[1] === 'get_file_contents' && watched[2].path === 'snapshot.json' && watched[2].ref === 'refs/heads/pilot-cockpit' && pg.errors.length === 0, JSON.stringify([inProgress, watched, pg.errors]));
+    await pg.close();
+  }
   const arch = base.architecture[0], am = (rows, part, parts, at, extra) => Object.assign({}, arch, { entries: rows, part, parts, at: at || arch.at }, extra || {});
   const archTab = async (files, docs) => { const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
     await pg.addInitScript(`(() => { const FILES = ${JSON.stringify(files)}, real = window.fetch; window.fetch = (u, o) => { const f = FILES[String(u).split('/').pop()]; return String(u).startsWith('data/') ? Promise.resolve(f ? new Response(JSON.stringify(f)) : new Response('', { status: 404 })) : real(u, o); }; })();`);

@@ -1,0 +1,33 @@
+# PILOT-owned (`/pilot-update` replaces it): keeps the cockpit current. Every move of a run or a claim, and every push to the default
+# branch, rewrites the single file of the branch `pilot-cockpit`: the dashboard snapshot, which the cockpit page reads.
+name: pilot-cockpit
+on:
+  push:
+    branches: ["**"]
+  delete:
+permissions:
+  contents: write
+concurrency:
+  group: pilot-cockpit
+  cancel-in-progress: true
+jobs:
+  snapshot:
+    if: (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Write the snapshot to the pilot-cockpit branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f .pilot/pilot.py ] || { echo "no PILOT on the default branch yet"; exit 0; }
+          python3 .pilot/pilot.py snapshot --out "$RUNNER_TEMP/snapshot.json"
+          git -c init.defaultBranch=pilot-cockpit init -q "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP/snapshot.json" "$RUNNER_TEMP/out/snapshot.json"
+          cd "$RUNNER_TEMP/out"
+          git add snapshot.json
+          git -c user.name=pilot-cockpit -c user.email=pilot-cockpit@users.noreply.github.com commit -q -m "cockpit snapshot"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/pilot-cockpit

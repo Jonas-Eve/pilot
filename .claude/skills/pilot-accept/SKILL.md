@@ -1,7 +1,7 @@
 ---
 name: pilot-accept
 description: "Runs the accept workflow (the Recette): verifies on the deployed main, by a human or an AI, that a built feature, user flow or RFC behaves as described, optionally as a persona. One PR marks what passed `verified`, purges the target's tickets and carries the record; a failed criterion gets a correction ticket."
-argument-hint: "<FEAT-nnn | UF-nnn | RFC-nnn> [--executant human|ai] [--persona <PERSONA-nnn>] [--version <deployed version>] | --resume <id> [--reply <json>] [--unattended]"
+argument-hint: "<FEAT-nnn | UF-nnn | RFC-nnn> [--executant human|ai] [--persona <PERSONA-nnn>] [--version <deployed version>] | --resume <id> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
 ---
 
 # PILOT — accept
