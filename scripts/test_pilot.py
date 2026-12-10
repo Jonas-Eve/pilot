@@ -879,6 +879,38 @@ class RunEngineTests(unittest.TestCase):
         write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
         self.assertEqual(m.run_resume("build/TICKET-002")["step"], "claim")
 
+    def test_wake_lists_the_parked_runs_whose_condition_holds_on_the_default_branch(self):
+        p = Project(self, remote=False)
+        m = pilot.Machine(None)
+        m.run_start("build", "TICKET-002", session_url="https://claude.ai/code/session_ABC")
+        m.run_advance("build/TICKET-002", "ok")  # parked on TICKET-001
+        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "build/TICKET-002", "reason": "depends-on-open"}]})
+        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
+        self.assertEqual(m.run_wake()["wake"], [])  # merged in the working tree only, not on the default branch
+        sh("commit", "-qam", "merge", cwd=p.root)
+        out = m.run_wake()
+        self.assertEqual(out["wake"], [{"run": "build/TICKET-002", "workflow": "build", "session_id": "session_ABC", "resume": "/pilot-build --resume TICKET-002"}])
+        self.assertEqual(out["waiting"], [])
+        self.assertEqual(pilot.Machine(FakeGh()).pr_merge(1)["wake"], out["wake"])  # a merge answers what it unblocks
+        os.remove(os.path.join(p.root, "architecture/tickets/TICKET-002-x.md"))  # a parked run whose ticket the default branch no longer has
+        sh("commit", "-qam", "purge", cwd=p.root)
+        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "build/TICKET-002", "reason": "condition-unreadable"}]})
+        self.assertEqual(pilot.Machine(FakeGh()).pr_merge(1)["wake"], [])
+        broken = pilot.Machine(FakeGh())
+        broken.run_wake = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+        self.assertEqual((lambda o: (o["merged"], o["wake"], o["wake_error"]))(broken.pr_merge(1)), (True, [], "boom"))
+
+    def test_wake_names_no_session_for_a_local_run_and_drops_a_resumed_one(self):
+        p = Project(self, remote=False)
+        m = pilot.Machine(None)
+        m.run_start("build", "TICKET-002")
+        m.run_advance("build/TICKET-002", "ok")
+        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
+        sh("commit", "-qam", "merge", cwd=p.root)
+        self.assertEqual([w["session_id"] for w in m.run_wake()["wake"]], [None])
+        m.run_resume("build/TICKET-002")
+        self.assertEqual(m.run_wake()["wake"], [])
+
     def test_a_finished_run_names_what_it_makes_startable(self):
         Project(self, remote=False)
         m = pilot.Machine(None)

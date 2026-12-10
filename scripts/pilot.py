@@ -5,11 +5,11 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of an RFC, a feature or a user flow
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start|list|show|note|advance [--override REASON]|answer|reply|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
-  pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green
+  pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
   pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
   pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
@@ -1032,6 +1032,39 @@ class Machine:
                 rows.append(row)
         return {"ok": True, "runs": rows}
 
+    def run_wake(self):
+        """The parked runs whose coded wait condition now holds on the default branch (their dependency, need or design system is merged): `wake` lists
+        each with the `session_id` that holds it (None: a local or unknown session) and the `resume` command that continues it; `waiting` the others."""
+        if git("remote", "get-url", "origin").returncode == 0:
+            git("fetch", "-q", "origin")
+        base = next((r for r in ("origin/main", "main", "origin/master", "master") if git("rev-parse", "--verify", "-q", r).returncode == 0), None)
+        parked = [i for i in self.list_runs() if i["record"].get("state") == "waiting" and (i["record"].get("wait") or {}).get("condition")]
+        if not base or not parked:
+            return {"ok": True, "wake": [], "waiting": [{"run": i["run"], "reason": (i["record"].get("wait") or {}).get("reason")} for i in parked]}
+        wake, waiting = [], []
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = os.path.join(tmp, "base")
+            if git("worktree", "add", "--detach", tree, base).returncode:
+                raise Refused({"ok": False, "reason": "git-failed", "command": "git worktree add"})
+            try:
+                for item in parked:
+                    record, wait = item["record"], item["record"]["wait"]
+                    ctx = pilot_checks.Ctx({"ticket": (record.get("target") or [""])[0]}, tree, record.get("data"), self, record)
+                    fn = pilot_checks.CONDITIONS.get(wait["condition"])
+                    try:
+                        problems = [p for p in fn(ctx) if not p.get("info")] if fn else []
+                    except Exception:  # e.g. the run's ticket is not on the default branch: that run stays parked, the others are still woken
+                        problems = [{"code": "condition-unreadable"}]
+                    if problems:
+                        waiting.append({"run": item["run"], "reason": problems[0]["code"]})
+                        continue
+                    url = ((record.get("session") or {}).get("url")) or ""
+                    wake.append({"run": item["run"], "workflow": record["workflow"], "session_id": url.rsplit("/", 1)[-1] if "/session_" in url else None,
+                                 "resume": f"/pilot-{record['workflow']} --resume {item['run'].split('/', 1)[1]}"})
+            finally:
+                git("worktree", "remove", "--force", tree)
+        return {"ok": True, "wake": wake, "waiting": waiting}
+
     def release(self, record):
         """Delete the claim branches of a run (local and origin)."""
         released = []
@@ -1283,7 +1316,13 @@ class Machine:
             if problems:
                 raise Refused({"ok": False, "reason": "outside-allowed-files", "pr": number, "problems": problems})
         done = self.gh.merge_pull(number, method)
-        return {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
+        out = {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
+        if out["merged"]:  # what this merge unblocks: the parked runs to wake (best effort, the merge stands)
+            try:
+                out["wake"] = self.run_wake()["wake"]
+            except Exception as err:  # the merge stands; the merging session tells the human to resume the parked runs
+                out["wake"], out["wake_error"] = [], (err.payload.get("reason") if isinstance(err, Refused) else str(err)[:200])
+        return out
 
     # ---- the run: state, steps, the session on it -------------------------------------------------------------
     def _wf(self, workflow):
@@ -2451,6 +2490,7 @@ def build_parser():
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     rs.add_parser("session", help="the session this process would record on a run (kind, id, url), read from the environment")
     rs.add_parser("list", parents=[common], help="the runs in progress")
+    rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("run")
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
@@ -2607,6 +2647,8 @@ def run_runs(args, gh):
         return {"ok": True, "session": session_info()}
     if cmd == "list":
         return machine.run_list()
+    if cmd == "wake":
+        return machine.run_wake()
     if cmd == "start":
         return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url)
     if cmd == "show":
