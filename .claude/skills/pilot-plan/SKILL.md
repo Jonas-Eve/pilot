@@ -1,7 +1,7 @@
 ---
 name: pilot-plan
 description: "Runs the plan workflow: one or more specified features, a user flow (all its features) or a technical need become RFCs, ADRs where a constraint is transverse, and tickets ready to build. Human T decides at one gate, on the design; the tickets are checked by code and a judge. A functional impact no feature frames sends the run back to /pilot-need."
-argument-hint: "<FEAT-id[,FEAT-id]> | <UF-id> | \"<technical need>\" | --resume <run>"
+argument-hint: "<FEAT-id[,FEAT-id]> | <UF-id> | \"<technical need>\" | --resume <run> [--reply <json>] [--unattended]"
 ---
 
 # PILOT — plan

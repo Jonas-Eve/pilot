@@ -1,7 +1,7 @@
 ---
 name: pilot-technical-frame
 description: "Creates or changes an entry of the project's technical frame, kept in architecture/: an ADR (a transverse decision and its rules), a runbook (how to operate the product) or the overview. \"<concern>\" creates; --edit <id> \"<change>\" changes entry <id>. Runs the `technical-frame` workflow (architect leads the discussion, code checks, judge, validator, a first gate on the entry, then the implementation of its `by: rule` rules and a second gate only if there are any, one PR). Works no ticket; the RFCs and ticket files are written by /pilot-plan; questions about the architecture are /pilot-architecture."
-argument-hint: "\"<concern>\" | --edit <id> \"<change>\" | --resume <run id>"
+argument-hint: "\"<concern>\" | --edit <id> \"<change>\" | --resume <run id> [--reply <json>] [--unattended]"
 disable-model-invocation: true
 ---
 

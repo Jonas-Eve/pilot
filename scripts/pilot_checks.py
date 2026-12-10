@@ -881,6 +881,8 @@ def parse_question(text):
                 problems.append({"code": "too-few-options", "min": 2})
             if len(options) > QUESTION_MAX_OPTIONS:
                 problems.append({"code": "too-many-options", "max": QUESTION_MAX_OPTIONS, "hint": "past three options the question is open"})
+        if {"other", "answer"} & set(labels):
+            problems.append({"code": "option-label-reserved", "hint": "`other` and `answer` are the replies a human can always give: name the option otherwise"})
         if len(set(labels)) < len(labels) or len({(o["effect"].lower(), o["cost"].lower()) for o in options}) < len(options):
             problems.append({"code": "options-not-distinct", "hint": "two options with the same label, or the same effect and cost, are not a choice"})
         if not recommendation:
