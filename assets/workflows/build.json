@@ -204,11 +204,11 @@
    "judge": "build.judge",
    "questions": [
     {
-     "q": "Is there a numeric or string literal added by the diff (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion, no RFC element and no declared assumption?",
+     "q": "Is there a numeric or string literal added by the diff outside the test files and their fixtures (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion, no RFC element and no declared assumption?",
      "fail_on": "yes"
     },
     {
-     "q": "Is there an entry point added by the diff (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names?",
+     "q": "Is there an entry point added by the diff outside the test files and their fixtures (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names?",
      "fail_on": "yes"
     }
    ],
