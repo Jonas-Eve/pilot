@@ -11,6 +11,7 @@ You receive a ticket (`Action`, `Exit`, `allowed_files`), its RFC, the criteria 
 6. A choice no RFC, ADR or criterion covers:
    - options that differ in effect or cost: a `QUESTION` (the card of the contract), and stop before writing anything that depends on it;
    - otherwise: take the default and declare it as an ASSUMPTION.
+   - the build check fails a number or a message of your source code that no criterion, RFC element or ASSUMPTION states, and the judge an entry point (export, route, command) none names: write the value or the name in the ASSUMPTION line.
 7. A criterion that cannot be met as written, or that contradicts an RFC or ADR decision: an open `QUESTION`. Never reinterpret it, never edit it.
 8. Before using a library or framework method you are not certain about, check its current signature in the documentation.
 

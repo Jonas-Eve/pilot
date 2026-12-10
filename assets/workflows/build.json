@@ -186,7 +186,7 @@
    "out": [
     [
      "REPORT",
-     "Run by the script from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured): tests, rules, mutation and changed-line coverage green; a rule `by: rule` with no `commands.rules` fails (`rule-unconfigured`); diff within the ticket's `allowed_files`, computed from git against `--arg base=origin/main`; assumptions declared; each covered criterion whose `by` is `test` referenced by a test, each cited test an existing file (`path` or `path::name`, the name found in it)"
+     "Run by the script from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured): tests, rules, mutation and changed-line coverage green; a rule `by: rule` with no `commands.rules` fails (`rule-unconfigured`); diff within the ticket's `allowed_files`, computed from git against `--arg base=origin/main`; assumptions declared; each covered criterion whose `by` is `test` referenced by a test, each cited test an existing file (`path` or `path::name`, the name found in it); no number or message in the source diff (tests, fixtures, comments left out) that no ticket, RFC, covered feature, ADR or declared assumption states (`literal-unexplained`); the added entry points no spec text names are listed (`entry-point-unexplained`, info) for the judge"
     ],
     [
      "TEXT",
@@ -202,13 +202,10 @@
    "actor": "Judge",
    "task": "judge",
    "judge": "build.judge",
+   "only_if": "build.entry-points-unexplained",
    "questions": [
     {
-     "q": "Is there a numeric or string literal added by the diff outside the test files and their fixtures (a constant, a threshold, a default; quote the diff line) whose value is written in no criterion, no RFC element and no declared assumption?",
-     "fail_on": "yes"
-    },
-    {
-     "q": "Is there an entry point added by the diff outside the test files and their fixtures (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names?",
+     "q": "Is there an entry point of the list (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names, even in other words?",
      "fail_on": "yes"
     }
    ],
@@ -227,8 +224,8 @@
      "Its RFC"
     ],
     [
-     "CODE",
-     "Diff"
+     "TEXT",
+     "The entry points the code check could not match (`entry-point-unexplained` of `build.check`)"
     ],
     [
      "TEXT",
@@ -238,7 +235,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no, each with a quote: the diff line of the literal and the closest criterion, RFC element or assumption; the entry point and the closest criterion or RFC element"
+     "Yes or no, with a quote: the entry point and the closest criterion or RFC element"
     ]
    ]
   },
