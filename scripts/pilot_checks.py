@@ -12,6 +12,7 @@ import os
 import posixpath
 import re
 import subprocess
+import unicodedata
 import time
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -457,9 +458,43 @@ def wiki_ids(root, skip=()):
     return found
 
 
+def section_texts(doc, sections):
+    """[(section id, line id, text)] of the lines of those sections: every field of the line, joined."""
+    return [(sec, x["id"], " ".join(str(v) for v in x["fields"].values())) for sec in sections for x in doc["sections"].get(sec, [])]
+
+
+def raw_texts(root, rels):
+    return "\n".join(open(os.path.join(root, r), encoding="utf-8", errors="replace").read() for r in rels if os.path.isfile(os.path.join(root, r))).lower()
+
+
+def fold(text):
+    """A text compared as written by a person: NFKC, typographic quotes and apostrophes made plain, lowercase, one space between words."""
+    text = unicodedata.normalize("NFKC", text).translate({0x2019: "'", 0x2018: "'", 0x201C: '"', 0x201D: '"', 0xAB: '"', 0xBB: '"'})
+    return " ".join(text.lower().split())
+
+
+def committed_text(root, rel):
+    """The text of an entry as the default branch has it (what a rewrite starts from), or ''."""
+    for ref in ("origin/main", "main", "origin/master", "master"):
+        out = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=root, capture_output=True, text=True)
+        if out.returncode == 0:
+            return out.stdout.lower()
+    return ""
+
+
+def unstated_values(text, source):
+    """The numbers (other than 0, 1, 2, -1; not a date, an id or a step marker) and the quoted texts (`"…"`, `«…»`, two characters or more) of `text` that `source` does not state."""
+    low, numbers = fold(source), spec_numbers(source)
+    plain = re.sub(r"(?i)\b(step|étape|etape|case|cas|point)\s+\d+|\(\d+\)", "", re.sub(r"(?<=\d)[ \u202f\u00a0,_](?=\d{3}\b)", "", text))
+    found = [n for n in re.findall(r"(?<![\w#-])\d+(?:\.\d+)?(?![\w]|-\d{2}\b)", plain) if n not in TRIVIAL_NUMBERS and n not in numbers]
+    found += [q for q in (a or b for a, b in re.findall(r'"([^"\n]{2,})"|«\s*([^»\n]{2,}?)\s*»', text)) if fold(q) not in low]
+    return found
+
+
 @check("need.check")
 def need_check(ctx):
-    """--arg entries=<csv of wiki paths: the entries the run writes> [--arg parcours=a,b: the accepted prototype's parcours]"""
+    """--arg entries=<csv of wiki paths: the entries the run writes> [--arg parcours=a,b: the accepted prototype's parcours] [--arg need=<the request and the need, text>]
+    With `need`, a number or a quoted text of a criterion, rule, edge case or step that neither the need nor an existing entry states is `value-not-in-need`."""
     paths, problems, docs = csv(ctx, "entries"), [], {}
     for rel in paths:
         kind = wiki_kind(rel)
@@ -488,6 +523,11 @@ def need_check(ctx):
         if ident in others or ident in ids:
             problems.append(problem("duplicate-entry-id", entry=rel, id=ident, other=others.get(ident) or ids[ident]))
         ids[ident] = rel
+    if ctx.args.get("need"):
+        source = str(ctx.args["need"]) + "\n" + raw_texts(ctx.root, [r for r in others.values()]) + "\n".join(committed_text(ctx.root, r) for r in docs)  # a rewrite keeps what its entry already stated
+        for rel, doc in docs.items():
+            for sec, line_id, text in section_texts(doc, ("Criteria", "Rules", "Edge cases", "Steps")):
+                problems += [problem("value-not-in-need", entry=rel, id=line_id, value=v, hint="state it in the need, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
     known = set(others) | set(ids)
     texts = [(x["fields"].get("step") or "") + " " + (x["fields"].get("when") or "") for d in docs.values() for sec in ("Steps", "Criteria") for x in d["sections"].get(sec, [])]
     problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if not any(p.lower() in t.lower() for t in texts)]
@@ -507,7 +547,7 @@ def need_check(ctx):
 def frame_check(ctx):
     """--arg entries=<csv of architecture paths: ADRs, runbooks, the overview> [--arg intent=<text>]
     Each file is valid in its format and its id is in the file name; an ADR is `accepted`, has `applies_to` and rules each `by: rule|judgment`; an ADR it `replaces` exists and is `superseded`
-    (or is among the entries); ids are unique; the intent is not empty."""
+    (or is among the entries); ids are unique; the intent is not empty; with `intent`, a number or a quoted text of a decision or a rule that neither the intent nor an accepted ADR states is `value-not-in-intent`."""
     problems, docs = [], {}
     arch_validate(ctx, csv(ctx, "entries"), ("ADR", "RUNBOOK", "OVERVIEW"), problems, docs)
     known = arch_docs(ctx.root, "ADR")
@@ -521,6 +561,12 @@ def frame_check(ctx):
             problems.append(problem("replaced-adr-not-superseded", entry=rel, id=old))
     if not str(ctx.args.get("intent", "x")).strip():
         problems.append(problem("intent-missing"))
+    elif ctx.args.get("intent"):
+        source = str(ctx.args["intent"]) + "\n" + raw_texts(ctx.root, [rel for ident, (rel, _d) in known.items() if ident not in docs]) + "\n".join(committed_text(ctx.root, rel) for rel, _d in docs.values())  # the accepted ADRs the run does not write, and what an ADR it rewrites already stated
+        for ident, (rel, doc) in docs.items():
+            if ident.startswith("ADR-"):
+                for sec, line_id, text in section_texts(doc, ("Decision", "Rules")):
+                    problems += [problem("value-not-in-intent", entry=rel, id=line_id, value=v, hint="state it in the intent, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
     return problems
 
 

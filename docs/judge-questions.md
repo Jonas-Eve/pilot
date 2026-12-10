@@ -6,6 +6,8 @@ Human-only document: no agent reads it.
 
 Audit of the workflows as they now stand: 15 questions, all closed with `fail_on: yes`.
 
+**Not moved to code, on purpose.** A contradiction (need 2, plan 1 and 2, technical-frame 1 and 2), a ticket with one goal, an `Exit` anyone can decide, an `expected` that restates its `then`, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
+
 **Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (need 1) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
 
 | Workflow | Step | # | Question | fail_on | Class | What the quote shows |
@@ -37,6 +39,8 @@ Question numbers below are those of the earlier audit. The choices are constants
 - technical-frame question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `technical-frame.check`. A statement that cites a Source and says something else is the judge's question 1.
 - build former question 0 (a literal no spec text states): `literal-unexplained` in `build.check`, a number (other than 0, 1, 2, -1) or a prose string of the source diff (tests, fixtures, comments, imports left out) that no ticket, RFC, covered feature, applicable ADR or declared assumption states. Build is the compiler of the intermediate language: an undeclared constant is an error, `run note --assumption` declares it.
 - build question (an entry point no spec text names): `entry-point-unexplained` in `build.check` lists the added exports, routes, commands and top-level definitions whose name no spec text carries; the judge runs (`only_if` `build.entry-points-unexplained`) only on that list, never on a diff with none.
+- need question 0 and technical-frame question 0, the values: `value-not-in-need` (`need.check`, with `--arg need`) and `value-not-in-intent` (`technical-frame.check`), a number or a quoted text of a criterion, rule, edge case, step, decision or ADR rule that neither the need or the intent nor an existing entry states. The judge keeps the words that assert something without a value.
+- Every judge, the quotes: `pilot.py judge --doc FILE` checks that each quote is found in the documents given (`quote-not-found`), as the task doc says; a quote invented by the judge no longer fails a run.
 - proto question 1 (screen outside the intent): `screen-without-parcours` in `proto.check`, a `data-screen` with no `data-parcours` on or inside it whose name is quoted nowhere else in the page (nothing links to it). A parcours inflated with an unrelated screen passes.
 
 The persona workflow and the design-system workflow have no judge step left (`drop` in their data).

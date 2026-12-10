@@ -379,6 +379,16 @@ class JudgeTests(unittest.TestCase):
         codes = {p["code"] for p in pilot.judge_check(pilot.load_workflows(), "need.judge", rows)["problems"]}
         self.assertTrue({"passes-disagree", "no-quote", "answer-not-yes-or-no"} <= codes)
 
+    def test_a_quote_found_in_no_given_document_is_a_problem(self):
+        rows = self.passes([["no"] * 3] * 2)
+        rows[0][0]["quote"] = "a  quoted\npassage"
+        wfs = pilot.load_workflows()
+        self.assertTrue(pilot.judge_check(wfs, "need.judge", rows)["passed"])  # no documents given: not checked
+        self.assertEqual({p["code"] for p in pilot.judge_check(wfs, "need.judge", rows, "other text")["problems"]}, {"quote-not-found"})
+        self.assertTrue(pilot.judge_check(wfs, "need.judge", [[dict(a, quote="x") for a in r] for r in rows], "a x b")["passed"])
+        rows[0][0]["quote"] = "x"
+        self.assertTrue(pilot.judge_check(wfs, "need.judge", rows, "a x b")["passed"])
+
     def test_one_pass_or_an_unknown_judge_is_refused(self):
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["no", "no", "no"]]))
@@ -1267,6 +1277,31 @@ class ChecksTests(unittest.TestCase):
 
     def codes(self, check_id, **args):
         return [p["code"] for p in self.run_check(check_id, **args)]
+
+    def test_a_value_of_a_criterion_the_need_does_not_state_is_flagged_and_a_stated_one_is_not(self):
+        args = dict(entries="wiki/feat/FEAT-001-filter.md,wiki/uf/UF-001-search.md")
+        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("only 3 journeys", "only 8 journeys"))  # a value the committed entry did not state
+        self.assertNotIn("value-not-in-need", self.codes("need.check", **args))  # no `need`: not checked
+        flagged = [p for p in self.run_check("need.check", need="filter the journeys, keep a few", **args) if p["code"] == "value-not-in-need"]
+        self.assertEqual({p["value"] for p in flagged}, {"8"})
+        self.assertNotIn("value-not-in-need", self.codes("need.check", need="only 8 journeys remain; filter", **args))
+
+    def test_the_value_comparison_forgives_typography_dates_step_markers_and_an_entrys_own_past(self):
+        self.assertEqual(pilot_checks.unstated_values('"l\'appli" and « Prête »', "l’appli est \"prête\""), [])
+        self.assertEqual(pilot_checks.unstated_values("affiche 2026-12-10 (12) step 3: ok", "le 2026-12-10"), [])
+        self.assertEqual(pilot_checks.unstated_values("garde 15 minutes", "garde 15 minutes"), [])
+        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("only 3 journeys", "only 3 journeys, then 9 more"))
+        sh("add", "-A", cwd=self.p.root); sh("commit", "-qm", "nine", cwd=self.p.root)
+        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("I tick the filter", "I tick the filter twice"))  # a rewrite of an entry that already stated 3 and 9
+        out = self.run_check("need.check", need="filter", entries="wiki/feat/FEAT-001-filter.md", base="HEAD")
+        self.assertEqual([p["value"] for p in out if p["code"] == "value-not-in-need"], [])
+
+    def test_a_value_of_an_adr_decision_the_intent_does_not_state_is_flagged(self):
+        write("architecture/adr/ADR-001-x.md", "---\nid: ADR-001\ntitle: \"X\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [\"web/**\"]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: retry 7 times, message \"Try again later\" | why: w\n")
+        args = dict(entries="architecture/adr/ADR-001-x.md")
+        out = [p for p in self.run_check("technical-frame.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
+        self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
+        self.assertNotIn("value-not-in-intent", self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args))
 
     def test_the_build_claim_needs_a_ready_ticket_with_merged_dependencies(self):
         self.assertEqual(self.codes("build.claim", ticket="TICKET-001"), [])
