@@ -359,6 +359,7 @@ MODULES = {
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
+CARD_ITEM_MAX, CARD_ITEMS = 160, 8  # a line of a gate card (an assumption, a problem, a need) and how many of them
 
 
 class GhError(Exception):
@@ -1026,7 +1027,7 @@ class Machine:
         """The runs in progress: {run, workflow, state, step, awaiting, who}."""
         rows = []
         for item in self.list_runs():
-            row = self._run_row(item["run"], item["record"])
+            row = self._run_row(item["run"], item["record"], (self.wfs.get(item["record"].get("workflow")) or {}).get("steps"))
             if row:
                 rows.append(row)
         return {"ok": True, "runs": rows}
@@ -1299,6 +1300,9 @@ class Machine:
             event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
             if record["question"].get("card"):
                 event["card"] = record["question"]["card"]
+        gate = Machine.gate_card(record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
+        if gate:
+            event["card"] = gate
         if record.get("branch"):
             event["branch"] = record["branch"]  # where the run's work in progress is parked
         if (record.get("data") or {}).get("escalated"):
@@ -1414,7 +1418,42 @@ class Machine:
                        "hint": "the workflow no longer has this step: `pilot.py run end` this run, then start it again"})
 
     @staticmethod
-    def _run_row(number, record):
+    def gate_card(record, steps):
+        """What a human decides at a gate or after an escalation, bounded for the snapshot: assembled by code from the run, never written by an agent
+        except the dossier (checked by `pilot_checks.parse_dossier`). None when the run waits for no gate or escalation."""
+        awaiting = Machine.awaiting(record)
+        if not awaiting or awaiting["kind"] not in ("gate", "escalation"):
+            return None
+        cut = lambda s: str(s or "")[:CARD_ITEM_MAX]
+        data = record.get("data") or {}
+        if awaiting["kind"] == "escalation":
+            escalated = data.get("escalated") or {}
+            return {"kind": "escalation", "from": escalated.get("from"), "failures": escalated.get("failures"),
+                    "problems": [cut(p) for p in (escalated.get("problems") or [])[:CARD_ITEMS]]}
+        step = next((x for x in steps or [] if x["id"] == record.get("step")), None)
+        if step is None:  # the workflow is no longer shipped, or the step is gone: no hollow card
+            return None
+        card = {"kind": "gate", "step": record.get("step"), "title": step.get("title"),
+                "choices": [{"result": "ok", "label": "validate"}] + [
+                    {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
+                "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
+                "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
+        overrides = sum(1 for h in record.get("history") or [] if h.get("override"))
+        if overrides:
+            card["overrides"] = overrides
+        escalated = data.get("escalated")
+        if escalated:  # a check, judge or validator out of loops with `then: gate`: the human decides at the gate, with what failed
+            card["escalated"] = {"from": escalated.get("from"), "failures": escalated.get("failures"),
+                                 "problems": [cut(p) for p in (escalated.get("problems") or [])[:CARD_ITEMS]]}
+        if data.get("pr") is not None:
+            card["pr"] = data["pr"]
+        if data.get("dossier"):
+            sections, _problems = pilot_checks.parse_dossier(data["dossier"])
+            card["dossier"] = sections if sections else {"unchecked": str(data["dossier"])[:pilot_checks.DOSSIER_SECTION_MAX * 2]}
+        return card
+
+    @staticmethod
+    def _run_row(number, record, steps=None):
         """A run in progress as the cockpit needs it (compact, never the private session `token`); None for a finished run."""
         if record.get("state") in (None, "done"):
             return None
@@ -1435,6 +1474,9 @@ class Machine:
             row["question"] = cut(asked)
             if record["question"].get("card"):
                 row["card"] = record["question"]["card"]  # the checked card (bounded by the parser): what the cockpit will render as buttons
+        gate = Machine.gate_card(record, steps)
+        if gate:
+            row["card"] = gate  # the gate's or escalation's dossier, assembled by code (bounded): what the cockpit shows the human
         escalated = (record.get("data") or {}).get("escalated")
         if escalated:
             row["escalated"] = {k: escalated[k] for k in ("from", "failures") if k in escalated}
@@ -1454,15 +1496,27 @@ class Machine:
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
-        return {"ok": True, "run": number, "overrides": overrides, **record, "current": self.step_out(record, step) if step else None}
+        gate = Machine.gate_card(record, self._wf(record["workflow"])["steps"])
+        return {"ok": True, "run": number, "overrides": overrides, **record, **({"card": gate} if gate else {}),
+                "current": self.step_out(record, step) if step else None}
 
     def run_note(self, number, assumption=None, data=None):
-        """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant)."""
+        """Record an assumption (with its default, shown at the gate) or a value the later steps need (e.g. the executant).
+        A `dossier` string noted at build's `report` step is checked (`bad-dossier` twice, then kept and shown unchecked)."""
         if data is not None and not isinstance(data, dict):
             raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
         if "gate" in (data or {}):
             raise Refused({"ok": False, "reason": "gate-fixed-at-start", "hint": "`run start build --data '{\"gate\": ...}'` is the only way: a run does not waive its own gate"})
         cid, record = self._run_comment(number)
+        if isinstance((data or {}).get("dossier"), str) and record.get("step") == "report":
+            _sections, problems = pilot_checks.parse_dossier(data["dossier"])
+            tries = (record.get("dossier_refused") or 0) + 1
+            if problems and tries <= pilot_checks.DOSSIER_RETRIES:  # the third malformed dossier is kept, shown unchecked: no agent loops on the format
+                record["dossier_refused"] = tries
+                self._run_write(number, cid, record)
+                raise Refused({"ok": False, "reason": "bad-dossier", "problems": problems, "attempt": tries,
+                               "hint": "write the dossier under the headings of `pilot-task-write-dossier.md`: " + ", ".join(pilot_checks.DOSSIER_SECTIONS)})
+            record.pop("dossier_refused", None)
         for a in ([assumption] if isinstance(assumption, str) else assumption or []):
             record["assumptions"].append(a)
         record["data"].update(data or {})
@@ -2331,7 +2385,7 @@ def build_parser():
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
     w.add_argument("run")
     w.add_argument("--assumption", action="append", help="repeatable: every one is kept, in order")
-    w.add_argument("--data", help="JSON object merged into the run's data")
+    w.add_argument("--data", help="JSON object merged into the run's data (build's `report` step: {\"dossier\": TEXT}, checked, `bad-dossier`)")
     w = rs.add_parser("advance", parents=[common], help="the next step, decided by the workflow's data")
     w.add_argument("run")
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")

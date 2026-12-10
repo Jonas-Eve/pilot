@@ -114,8 +114,14 @@ def live_documents():
             card={"kind": "choice", "point": "Découper par parcours ou par écran ?", "options": [{"label": "parcours", "effect": "livre plus tôt", "cost": "plus de dépendances"}, {"label": "écran", "effect": "évite les doublons", "cost": "livre plus tard"}], "recommendation": {"option": "parcours", "why": "le besoin est décrit par parcours"}},
             branch="pilot-run/plan/FEAT-004", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
-        run("TICKET-005", "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["TICKET-005"], escalated={"from": "check", "failures": 3}, session=session("bob")),
-        run("TICKET-004", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["TICKET-004"], awaiting={"kind": "gate", "step": "final-gate"}, session=session("bob")),
+        run("TICKET-005", "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["TICKET-005"], escalated={"from": "check", "failures": 3},
+            card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["tests-failing: test_limit_zero"]}, session=session("bob")),
+        run("TICKET-004", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["TICKET-004"], awaiting={"kind": "gate", "step": "final-gate"},
+            card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"],
+                  "choices": [{"result": "ok", "label": "validate"}, {"result": "reject:modification", "label": "modification", "to": "implement", "note": True}, {"result": "reject:review", "label": "review", "to": "extra-review", "note": True}],
+                  "needs": ["REPORT: The dossier", "TICKET: The ticket and the PR's link"],
+                  "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "FEAT-009#AC1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},
+            session=session("bob")),
         run("77aa", "technical-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate"}, session=session("alice")),
         run("a1b2c3d4", "need", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge"}, session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run

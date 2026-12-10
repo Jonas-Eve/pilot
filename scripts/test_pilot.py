@@ -1769,6 +1769,131 @@ class SeededDefectsTests(unittest.TestCase):
         self.assertGreaterEqual(sum(1 for codes in rows.values() if codes), 9)
 
 
+DOSSIER = ("**Change**: the CLI prints at most N places.\n**Criteria**: FEAT-009#AC1 covered by test_limit.\n## Checks\nTests, rules and CI green.\n"
+           "- **Assumptions**: the limit applies after the sort.\n**Risks**: PR is green but e2e was skipped.\n**PR**: #12")
+
+
+class GateCardTests(unittest.TestCase):
+    """What a human decides at a gate or after an escalation: assembled by code, the dossier checked."""
+
+    def setUp(self):
+        self.p = Project(self, remote=False)
+        self.m = pilot.Machine(None)
+        self.run = "build/TICKET-001"
+        self.m.run_start("build", "TICKET-001")
+        self.steps = self.m._wf("build")["steps"]
+
+    def _at_report(self):
+        """Put the run on build's `report` step."""
+        cid, record = self.m._run_comment(self.run)
+        record["step"] = "report"
+        self.m._run_write(self.run, cid, record)
+
+    def test_the_dossier_parses_whatever_the_markup(self):
+        sections, problems = pilot_checks.parse_dossier(DOSSIER)
+        self.assertEqual((problems, list(sections)), ([], list(pilot_checks.DOSSIER_SECTIONS)))
+        self.assertEqual(sections["Risks"], "PR is green but e2e was skipped.")  # a body line that starts with a heading word is text
+        self.assertEqual(sections["Checks"], "Tests, rules and CI green.")
+
+    def test_a_dossier_names_every_defect(self):
+        codes = lambda t: sorted((p["code"], p.get("section")) for p in pilot_checks.parse_dossier(t)[1])
+        self.assertIn(("dossier-section-missing", "Risks"), codes(DOSSIER.replace("**Risks**", "**Danger**")))
+        self.assertIn(("dossier-section-empty", "PR"), codes(DOSSIER.replace("**PR**: #12", "**PR**:")))
+        self.assertIn(("dossier-section-twice", "Change"), codes(DOSSIER + "\n**Change**: again"))
+        self.assertIn(("dossier-section-too-long", "Checks"), codes(DOSSIER.replace("Tests, rules and CI green.", "x" * 700)))
+
+    def test_a_bad_dossier_is_refused_twice_then_kept_unchecked(self):
+        self._at_report()
+        for attempt in (1, 2):
+            with self.assertRaises(pilot.Refused) as caught:
+                self.m.run_note(self.run, data={"dossier": "just prose"})
+            self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["attempt"]), ("bad-dossier", attempt))
+        self.m.run_note(self.run, data={"dossier": "just prose"})  # the third one goes through
+        self.assertEqual(self.m.run_show(self.run)["data"]["dossier"], "just prose")
+        self.m.run_note(self.run, data={"dossier": DOSSIER})
+        self.assertNotIn("dossier_refused", self.m.run_show(self.run))
+
+    def test_a_gate_card_is_assembled_from_the_run(self):
+        self.m.run_note(self.run, assumption="the limit applies after the sort", data={"pr": 12, "dossier": DOSSIER})
+        record = self.m.run_show(self.run)
+        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        card = pilot.Machine.gate_card(record, self.steps)
+        self.assertEqual((card["kind"], card["step"], card["pr"]), ("gate", "final-gate", 12))
+        self.assertEqual([c["result"] for c in card["choices"]], ["ok", "reject:modification", "reject:review"])
+        self.assertTrue(card["choices"][1]["note"])
+        self.assertEqual(card["assumptions"], ["the limit applies after the sort"])
+        self.assertEqual(card["dossier"]["PR"], "#12")
+        self.assertTrue(any(n.startswith("REPORT: ") for n in card["needs"]))
+
+    def _at_final_gate(self):
+        """Put the run, persisted, on build's final gate with its dossier."""
+        self.m.run_note(self.run, assumption="the limit applies after the sort", data={"pr": 12})
+        cid, record = self.m._run_comment(self.run)
+        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record["data"]["dossier"] = DOSSIER
+        self.m._run_write(self.run, cid, record)
+
+    def test_a_gate_card_is_the_same_in_run_show_the_event_and_the_row(self):
+        self._at_final_gate()
+        shown = self.m.run_show(self.run)["card"]
+        _cid, record = self.m._run_comment(self.run)
+        row = next(r for r in self.m.run_list()["runs"] if r["run"] == self.run)
+        self.assertEqual((shown["kind"], shown["pr"], shown["dossier"]["PR"]), ("gate", 12, "#12"))
+        self.assertEqual(self.m._run_event(self.run, record, "advance:ok")["card"], shown)
+        self.assertEqual(row["card"], shown)
+
+    def test_a_gate_reached_after_an_escalation_keeps_what_failed(self):
+        record = {"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"},
+                  "data": {"escalated": {"from": "judge", "failures": 3, "problems": ["criterion-uncovered: " + "x" * 300]}}}
+        card = pilot.Machine.gate_card(record, self.steps)
+        self.assertEqual((card["kind"], card["escalated"]["from"], card["escalated"]["failures"]), ("gate", "judge", 3))
+        self.assertLessEqual(len(card["escalated"]["problems"][0]), pilot.CARD_ITEM_MAX)
+
+    def test_a_dossier_line_starting_with_a_heading_word_is_text(self):
+        text = DOSSIER.replace("**Risks**: PR is green but e2e was skipped.", "**Risks**: e2e skipped\n- PR: not opened yet\nChecks: none")
+        sections, problems = pilot_checks.parse_dossier(text)
+        self.assertEqual(problems, [])
+        self.assertEqual(sections["Risks"], "e2e skipped\n- PR: not opened yet\nChecks: none")
+
+    def test_a_heading_that_only_starts_with_a_section_name_is_not_that_section(self):
+        for bad in ("## Changes", "## Changelog"):
+            codes = [(p["code"], p.get("section")) for p in pilot_checks.parse_dossier(DOSSIER.replace("**Change**:", bad + "\n"))[1]]
+            self.assertIn(("dossier-section-missing", "Change"), codes, bad)
+
+    def test_a_dossier_is_checked_only_at_the_report_step(self):
+        out = self.m.run_note(self.run, data={"dossier": "just prose"})  # the run is at `wait-deps`
+        self.assertTrue(out["ok"])
+
+    def test_a_dossier_kept_unchecked_is_marked_so_on_the_card(self):
+        record = {"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}, "data": {"dossier": "just prose"}}
+        self.assertEqual(pilot.Machine.gate_card(record, self.steps)["dossier"], {"unchecked": "just prose"})
+
+    def test_an_escalation_card_names_the_step_and_its_problems(self):
+        run = lambda r="ok", **kw: self.m.run_advance(self.run, r, **kw)
+        run(); run(); run()  # at `check`
+        for _ in range(2):
+            run("fail", problems=["tests-failing: x"]); run()
+        out = run("fail", problems=["tests-failing: x" + "y" * 300])
+        card = out["event"]["card"]
+        self.assertEqual((card["kind"], card["from"], card["failures"]), ("escalation", "check", 3))
+        self.assertTrue(all(len(p) <= pilot.CARD_ITEM_MAX for p in card["problems"]))
+        self.assertEqual(self.m.run_show(self.run)["card"], card)
+        row = next(r for r in self.m.run_list()["runs"] if r["run"] == self.run)
+        self.assertEqual(row["card"], card)
+
+    def test_the_event_of_a_run_on_a_removed_workflow_is_still_built(self):
+        self._at_final_gate()
+        _cid, record = self.m._run_comment(self.run)
+        self.m.wfs.pop("build")
+        event = self.m._run_event(self.run, record, "park")
+        self.assertEqual(event["step"], "final-gate")
+        self.assertNotIn("card", event)
+
+    def test_a_run_not_waiting_at_a_gate_has_no_card(self):
+        self.assertIsNone(pilot.Machine.gate_card(self.m.run_show(self.run), self.steps))
+        self.assertNotIn("card", next(r for r in self.m.run_list()["runs"] if r["run"] == self.run))
+
+
 class QuestionCardTests(unittest.TestCase):
     def parse(self, text):
         return pilot_checks.parse_question(text)
