@@ -2361,9 +2361,10 @@ def run_workflow(args):
             "steps": [Machine.step_view(s) for s in wf["steps"]]}
 
 
-def judge_check(wfs, jid, passes):
+def judge_check(wfs, jid, passes, docs=None):
     """A judge's answers are valid when both passes answer every question with yes or no and a quote, and agree. The failing
-    questions are those answered the way their `fail_on` says."""
+    questions are those answered the way their `fail_on` says. With `docs` (the texts the judge was given), a quote found in none of them is `quote-not-found`:
+    the answer is invalid, as the task doc says."""
     step = next((s for wf in wfs.values() for s in wf["steps"] if s.get("judge") == jid), None)
     if step is None:
         raise Refused({"ok": False, "reason": "unknown-judge", "expected": sorted(s["judge"] for wf in wfs.values() for s in wf["steps"] if s.get("judge"))})
@@ -2384,6 +2385,8 @@ def judge_check(wfs, jid, passes):
                 problems.append({"code": "answer-not-yes-or-no", "pass": n, "q": i})
             elif not str(a.get("quote") or "").strip():
                 problems.append({"code": "no-quote", "pass": n, "q": i})
+            elif docs is not None and " ".join(str(a["quote"]).split()) not in docs:
+                problems.append({"code": "quote-not-found", "pass": n, "q": i, "quote": " ".join(str(a["quote"]).split())[:120]})
             else:
                 row[i] = a["answer"]
         answers.append(row)
@@ -2565,6 +2568,7 @@ def build_parser():
     p.add_argument("id")
     p.add_argument("--input", required=True, help="the JSON file of the two passes")
     p.add_argument("--run", help="record the outcome on this run's current step")
+    p.add_argument("--doc", action="append", default=[], help="a file holding a document the judge was given (repeatable): every quote must be found in them")
     p = sub.add_parser("wiki")
     p.add_argument("--dir", default=WIKI_DIR, help="the wiki directory (default: wiki)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
@@ -2703,7 +2707,13 @@ def run(args, gh):
     if args.cmd == "workflow":
         return run_workflow(args)
     if args.cmd == "judge":
-        out = judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"))
+        docs = None
+        if args.doc:
+            try:
+                docs = " ".join(" ".join(open(path, encoding="utf-8").read().split()) for path in args.doc)
+            except OSError as err:
+                raise Refused({"ok": False, "reason": "doc-unreadable", "error": str(err)[:200]})
+        out = judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"), docs)
         if args.run:
             judge_run_outcome(args, gh, out)
         return out
