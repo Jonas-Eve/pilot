@@ -733,7 +733,8 @@ function open(t){return t.status!=='merged';}
 /* the model of one render: RFCs (the architecture document's, else made up from the tickets' `rfc`), the RFCs and tickets that cover a user flow or a feature, the stage of each */
 function model(){
   if(S._m)return S._m;
-  var m={by:{},rfcs:[],ufs:[],feats:[],tks:tickets().slice()};
+  /* a ticket file stays `ready` while a run works on it (the claim is a branch, not a status): a run that is not done and not parked on a condition makes it in progress here */
+  var m={by:{},rfcs:[],ufs:[],feats:[],tks:tickets().map(function(t){return t.status==='ready'&&runsOf(t.id).some(function(r){return r.state!=='done'&&r.state!=='waiting';})?Object.assign({},t,{status:'in_progress'}):t;})};
   wikiEntries().forEach(function(e){m.by[e.id]=e; if(e.type==='UF')m.ufs.push(e); else if(e.type==='FEAT')m.feats.push(e);});
   archEntries().forEach(function(e){if(e.type==='RFC'){m.by[e.id]=e; m.rfcs.push(e);}});
   var known={}; m.rfcs.forEach(function(r){known[r.id]=1;});
