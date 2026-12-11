@@ -1752,6 +1752,10 @@ class BootstrapTests(unittest.TestCase):
             self.assertIn(f"startsWith(github.ref_name, '{prefix}')", text)
             self.assertIn(f"startsWith(github.event.ref, '{prefix}')", text)
         self.assertIn("HEAD:refs/heads/pilot-cockpit", text)
+        group = re.search(r"group: \$\{\{ \((.*)\) && 'pilot-cockpit' \|\| 'pilot-cockpit-ignored' \}\}", text)
+        self.assertEqual(group.group(1), re.search(r"    if: (.*)\n", text).group(1))  # what the job skips never enters the group of the runs that write
+        self.assertIn("workflow_dispatch:", text)
+        self.assertIn("cancel-in-progress: false", text)  # the writes of the snapshot are serialized, never cancelled by an event the job skips
         self.assertIn("ref:'refs/heads/pilot-cockpit'", page)
         self.assertIn("path:'snapshot.json'", page)
 
