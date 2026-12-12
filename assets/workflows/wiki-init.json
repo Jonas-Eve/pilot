@@ -1,0 +1,205 @@
+{
+ "id": "wiki-init",
+ "title": "Wiki init",
+ "category": "admin",
+ "contract": {
+  "consumes": [],
+  "claims": null,
+  "produces": []
+ },
+ "pattern": "document",
+ "params": {
+  "human": "Human F",
+  "start_title": "Area",
+  "start_in": [
+   [
+    "TEXT",
+    "The area of the existing product to describe, in their words (a folder, a module, a domain)"
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "Area"
+   ]
+  ],
+  "lead": "pm",
+  "write_task": "write-wiki-init",
+  "ask": "ask",
+  "write_in": [
+   [
+    "TEXT",
+    "Area"
+   ],
+   [
+    "CODE",
+    "The code, tests and docs of the area: the only workflow whose writer reads code"
+   ],
+   [
+    "WIKI",
+    "The existing capabilities and personas"
+   ]
+  ],
+  "write_out": [
+   [
+    "WIKI",
+    "`wiki/<capability>.md` files: Purpose, requirements (SHALL/MUST) and scenarios, each `BY test` when a test states it, `BY human` otherwise; nothing invented. No `verified.json` entry"
+   ]
+  ],
+  "validator": "architect",
+  "validate_in": [
+   [
+    "TEXT",
+    "Area"
+   ],
+   [
+    "WIKI",
+    "Proposed capabilities"
+   ],
+   [
+    "CODE",
+    "The code, tests and docs they cite"
+   ]
+  ],
+  "check_in": [
+   [
+    "WIKI",
+    "Proposed capabilities"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "Valid grammar and ids, files under `wiki/` only, no `verified.json`, no ambiguous word, each requirement with at least one scenario"
+   ]
+  ],
+  "judge_actor": "AI, one fixed question, citation required",
+  "judge_questions": [
+   {
+    "q": "Is there a requirement or a scenario for which neither the code, nor a test, nor a document of the area states it (a citation of that evidence is required for each)?",
+    "fail_on": "yes"
+   }
+  ],
+  "judge_in": [
+   [
+    "WIKI",
+    "Proposed capabilities"
+   ],
+   [
+    "CODE",
+    "The code, tests and docs of the area"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no, with a quote of the evidence of the requirement or scenario concerned"
+   ]
+  ],
+  "gate_title": "Gate · Wiki",
+  "gate_in": [
+   [
+    "WIKI",
+    "Proposed capabilities"
+   ],
+   [
+    "REPORT",
+    "Code checks, judge and validator, all green"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Capabilities validated: merged to main by one docs PR, nothing to build"
+   ],
+   [
+    "TEXT",
+    "Or changes: back to the writer"
+   ]
+  ],
+  "reject": [
+   {
+    "label": "execution",
+    "to": "write"
+   }
+  ]
+ },
+ "drop": [
+  "audit",
+  "challenge"
+ ],
+ "steps": [
+  {
+   "id": "ask",
+   "kind": "human-optional",
+   "title": "Writer's question",
+   "actor": "Human F, only if the writer is blocked: answers its question",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options, the writer's recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the writer: it resumes"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write",
+   "after": "write"
+  },
+  {
+   "id": "end",
+   "kind": "end",
+   "title": "Wiki written",
+   "in": [
+    [
+     "VALIDATION",
+     "Gate passed, or not required by the mode"
+    ]
+   ],
+   "out": [
+    [
+     "WIKI",
+     "The capabilities on main, merged by one docs PR. Nothing is verified before a recette"
+    ]
+   ],
+   "after": "gate"
+  }
+ ],
+ "doc": {
+  "eyebrow": "Admin · existing product",
+  "lede": "A project that already has code gets its wiki without a change to build: the PM reads the code, tests and docs of one area and drafts the capabilities they already deliver, validated at one gate and merged by one docs PR.",
+  "contract": [
+   [
+    "Triggered by",
+    "An existing area of the product that has no capability in the wiki (once per area)."
+   ],
+   [
+    "Produces",
+    "`wiki/<capability>.md` files merged to main by one docs PR. No `verified.json` entry."
+   ],
+   [
+    "Human",
+    "Human F, at one gate, ruled by the mode `gate`."
+   ]
+  ],
+  "notes": [
+   [
+    "The only wiki writer that reads code",
+    "Every other workflow states what the product must do; this one states what it already does, so the judge asks for the evidence of each requirement: a requirement with none fails."
+   ],
+   [
+    "Verified comes later",
+    "A scenario is `BY test` when a test states it, `BY human` otherwise; nothing is recorded verified until `/pilot-accept` runs it."
+   ]
+  ]
+ },
+ "patch": {
+  "gate": {
+   "only_if": "wiki-init.gate-required"
+  }
+ }
+}

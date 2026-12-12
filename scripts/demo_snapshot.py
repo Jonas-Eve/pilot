@@ -8,14 +8,15 @@ Usage:
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
-The data covers every place of the board: a user flow and a feature to plan (UF-002, FEAT-010), an RFC with tickets ready, in progress, in review, blocked and failed
-(RFC-001), a ticket that waits for another (TICKET-003), a technical RFC with no target (RFC-005), a user flow built and to verify (UF-003), a verified one (UF-004).
+The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its plan phase waits for a human), one ready (CHG-005), one in progress with
+tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  build/TICKET-002 and proto/itineraire her runs running, plan/FEAT-004 her question, technical-frame/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
-  bob    build/TICKET-004 his build at the final gate (the dossier), build/TICKET-005 his escalation, proto/vocal a coded wait on the design system
+  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, technical-frame/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
+  bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on the design system
   carol  need/a1b2c3d4 her discussion, design-system/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
-accept/UF-003 is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
+Every workflow has an example of each case beside those: running, a question, a gate, an escalation, a coded wait (build/ticket `wait-deps`, `join`), a finished run;
+wiki-init has its own (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """
@@ -36,39 +37,33 @@ def iso(hours_ago=0.0):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# (id, title, status, rfc, depends_on)
-TICKETS = [
-    ("TICKET-001", "Modèle des contraintes du voyageur", "merged", "RFC-001", []),
-    ("TICKET-002", "Calcul d'itinéraire sans escalier", "in_progress", "RFC-001", ["TICKET-001"]),
-    ("TICKET-003", "Écran de choix des contraintes", "ready", "RFC-001", ["TICKET-002"]),
-    ("TICKET-004", "Prise en compte des ascenseurs en panne", "in_review", "RFC-001", ["TICKET-001"]),
-    ("TICKET-005", "Cache hors-ligne des itinéraires", "blocked", "RFC-001", ["TICKET-001"]),
-    ("TICKET-006", "Export de l'itinéraire", "failed", "RFC-001", ["TICKET-001"]),
-    ("TICKET-007", "Flux d'état des équipements", "merged", "RFC-002", []),
-    ("TICKET-008", "Carte des équipements", "merged", "RFC-002", ["TICKET-007"]),
-    ("TICKET-009", "Source des alertes ascenseur", "ready", "RFC-004", []),
-    ("TICKET-010", "Notification d'une alerte", "ready", "RFC-004", ["TICKET-009"]),
-    ("TICKET-011", "Journal des requêtes", "ready", "RFC-005", []),
-    ("BUG-001", "Itinéraire : un escalier reste proposé", "ready", "RFC-001", []),
+# (id, title, status, depends_on, has_plan, targets, touched, [(ticket, title, kind, depends_on, state)])
+CHANGES = [
+    ("CHG-001", "Itinéraire sans escalier", "in_build", [], True, ["journey-planning"], ["journey-planning#R1", "journey-planning#R2", "journey-planning#R3"],
+     [("TCK-01", "Modèle des contraintes du voyageur", "code", [], "merged"), ("TCK-02", "Calcul d'itinéraire sans escalier", "code", ["TCK-01"], "claimed"),
+      ("TCK-03", "Écran de choix des contraintes", "code", ["TCK-02"], "open"), ("TCK-04", "Prise en compte des ascenseurs en panne", "code", ["TCK-01"], "claimed"),
+      ("TCK-05", "Cache hors-ligne des itinéraires", "code", ["TCK-01"], "claimed"), ("TCK-06", "Parcours e2e : trajet sans escalier", "e2e", ["TCK-02"], "open")]),
+    ("CHG-002", "Carte temps réel des équipements", "in_build", [], True, ["equipment-tracking"], ["equipment-tracking#R1", "equipment-tracking#R2"],
+     [("TCK-01", "Flux d'état des équipements", "code", [], "merged"), ("TCK-02", "Carte des équipements", "code", ["TCK-01"], "merged")]),
+    ("CHG-003", "Relais vers un conseiller", "approved", [], False, ["help-relay"], ["help-relay#R1", "help-relay#R2"], []),
+    ("CHG-004", "Export du trajet en PDF", "approved", [], False, ["journey-planning"], ["journey-planning#R4"], []),
+    ("CHG-005", "Alertes ascenseur", "planned", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
+     [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
+    ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
 ]
 
 
 APPS = {"api": "api", "app": "app"}  # the demo overview's apps and their paths
-RFC_APPS = {"RFC-001": ["api"], "RFC-003": ["app"], "RFC-004": ["api"]}  # the other RFCs concern the whole project
-
-
-def ticket_app(ident):
-    """The app of a demo ticket: the one its `allowed_files` fall in."""
-    return "api" if ident.endswith(("1", "3", "5")) else "app"
 
 
 def snapshot():
     runs = runs_in_progress()
-    return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(TICKETS), "truncated": False,
-            "tickets": [{"id": i, "t": t, "status": s, "rfc": r, "depends_on": d, "apps": [ticket_app(i)]} for i, t, s, r, d in TICKETS],
-            "runs": runs, "claims": [{"workflow": "build", "target": "TICKET-002", "branch": "pilot-claim/build/TICKET-002"}],
+    changes = [{"id": i, "kind": "functional", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
+                "tickets": [{"id": k, "t": kt, "kind": kk, "depends_on": kd, "state": ks} for k, kt, kk, kd, ks in tk]} for i, ti, s, d, hp, tg, to, tk in CHANGES]
+    return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(changes), "truncated": False, "changes": changes,
+            "runs": runs, "claims": [{"workflow": "ticket", "target": "CHG-001/TCK-02", "branch": "pilot-claim/ticket/CHG-001/TCK-02"}],
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
-            "language": "fr", "gate": {"build": "features"}, "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
+            "language": "fr", "gate": {"mode": "smart", "critical_paths": ["api/payments/**"]}, "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
             "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 
@@ -105,22 +100,22 @@ def live_documents():
         return out
     runs = [
         # running: alice's live sessions (hers to open), bob's, carol's
-        run("TICKET-002", "build", "implement", "running", 0.4, "start", target=["TICKET-002"], session=session("alice")),
+        run("CHG-001/TCK-02", "ticket", "implement", "running", 0.4, "start", target=["CHG-001/TCK-02"], session=session("alice")),
         run("itineraire", "proto", "build", "running", 0.3, session=session("alice")),
         run("9f8e", "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("carol")),
         # a question: alice's session still waits for her
-        run("FEAT-004", "plan", "ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["FEAT-004", "FEAT-005"],
+        run("CHG-003", "build", "plan-ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
             awaiting={"kind": "question", "step": "ask", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
             card={"kind": "choice", "point": "Découper par parcours ou par écran ?", "options": [{"label": "parcours", "effect": "livre plus tôt", "cost": "plus de dépendances"}, {"label": "écran", "effect": "évite les doublons", "cost": "livre plus tard"}], "recommendation": {"option": "parcours", "why": "le besoin est décrit par parcours"}},
-            branch="pilot-run/plan/FEAT-004", session=session("alice")),
+            branch="pilot-run/build/CHG-003", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
-        run("TICKET-005", "build", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["TICKET-005"], escalated={"from": "check", "failures": 3},
+        run("CHG-001/TCK-05", "ticket", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["CHG-001/TCK-05"], escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["tests-failing: test_limit_zero"]}, session=session("bob")),
-        run("TICKET-004", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["TICKET-004"], awaiting={"kind": "gate", "step": "final-gate", "wait_id": "5"},
+        run("CHG-002", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["CHG-002"], awaiting={"kind": "gate", "step": "final-gate", "wait_id": "5"},
             card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"],
                   "choices": [{"result": "ok", "label": "validate", "note": False}, {"result": "reject:modification", "label": "modification", "to": "implement", "note": True}, {"result": "reject:review", "label": "review", "to": "extra-review", "note": True}],
                   "needs": ["REPORT: The dossier", "TICKET: The ticket and the PR's link"],
-                  "changes": {"total": 14, "branch": "pilot-run/build/TICKET-004", "files": [{"path": "src/places.py", "status": "M"}, {"path": "tests/test_limit.py", "status": "A"}, {"path": "architecture/tickets/TICKET-004-limit.md", "status": "M", "title": "Limite du nombre de lieux"}]}, "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "FEAT-009#AC1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},
+                  "changes": {"total": 14, "branch": "pilot-run/build/CHG-002", "files": [{"path": "src/places.py", "status": "M"}, {"path": "tests/test_limit.py", "status": "A"}, {"path": "architecture/tickets/TICKET-004-limit.md", "status": "M", "title": "Limite du nombre de lieux"}]}, "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "FEAT-009#AC1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},
             session=session("bob")),
         run("77aa", "technical-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "6"}, session=session("alice")),
         run("a1b2c3d4", "need", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge", "wait_id": "7"}, session=session("carol")),
@@ -128,93 +123,98 @@ def live_documents():
         run("c0ffee01", "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         run("alerte", "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/proto/alerte", session=session("alice", answered_by="carol")),
         run("vocal", "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
-        run("UF-003", "accept", "play", "running", 0.5, target=["UF-003"],
+        run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+        # one example of each case for every workflow (running, question, gate, escalation, coded wait), beside the ones above
+        run("CHG-004", "need", "write", "running", 0.2, session=session("bob")),
+        run("e5f6a7b8", "need", "ask", "waiting-human", 0.7, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "8"},
+            question="Le profil aidant doit-il voir le trajet du voyageur en temps réel ?",
+            card={"kind": "choice", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "oui", "effect": "rassure l'aidant", "cost": "consentement à recueillir"}, {"label": "non", "effect": "plus simple", "cost": "l'aidant reste dans le doute"}]},
+            session=session("carol")),
+        run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
+        run("CHG-007", "build", "gate", "waiting-human", 2.0, "advance:ok", target=["CHG-007"], awaiting={"kind": "gate", "step": "gate", "wait_id": "10"}, session=session("alice")),
+        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="child-ended", session=session("alice")),
+        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-change", session=session("bob")),
+        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-ticket", session=session("bob")),
+        run("CHG-008/TCK-04", "ticket", "ticket-gate", "waiting-human", 1.1, "advance:ok", target=["CHG-008/TCK-04"], awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "11"}, session=session("carol")),
+        run("CHG-008/TCK-06", "ticket", "implement", "waiting-human", 0.5, "advance:blocked", target=["CHG-008/TCK-06"], awaiting={"kind": "question", "step": "ask", "wait_id": "12"},
+            question="Le cache hors-ligne garde-t-il les itinéraires 24 h ou 7 jours ?", session=session("alice")),
+        run("equipment-tracking-human", "accept", "run-human", "running", 0.3, target=["equipment-tracking"], session=session("carol")),
+        run("profile", "accept", "gate", "waiting-human", 1.6, "advance:ok", target=["profile"], awaiting={"kind": "gate", "step": "gate", "wait_id": "13"}, session=session("bob")),
+        run("help-relay", "accept", "ask", "waiting-human", 0.4, "advance:blocked", target=["help-relay"], awaiting={"kind": "question", "step": "ask", "wait_id": "14"},
+            question="L'ascenseur du quai 4 est hors service : compte-t-il comme un échec du cas R1.2 ?", session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123457")),
+        run("5b6c7d8e", "technical-frame", "implement", "running", 0.35, session=session("alice")),
+        run("9a8b7c6d", "design-system", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
+        run("itineraire-2", "proto", "gate", "waiting-human", 1.3, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "16"}, session=session("alice")),
+        run("f0e1d2c3", "wiki-init", "write", "running", 0.25, session=session("bob")),
+        run("0a1b2c3d", "wiki-init", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
+            question="La zone « paiement » fait-elle partie du périmètre à documenter ?", session=session("carol")),
+        run("4d5e6f70", "wiki-init", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
+        run("81920a3b", "wiki-init", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
+            card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["ambiguous-word: « rapidement »"]}, session=session("bob")),
+        run("c3d4e5f6", "need", "judge", "waiting-human", 1.7, "advance:fail", escalated={"from": "judge", "failures": 3}, card={"kind": "escalation", "from": "judge", "failures": 3, "problems": ["judge: un scénario n'a aucun THEN observable"]}, session=session("alice")),
         # finished runs: no button
         run("relais", "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
         run("senior", "proto", "end", "done", 40, "end", result="accepted"),
         run("carte", "proto", "end", "done", 150, "end", result="accepted"),
         run("vocal-old", "proto", "end", "done", 260, "end", result="rejected"),
+        run("CHG-000", "build", "merge", "done", 70, "end", target=["CHG-000"], result="merged", session=session("alice")),
+        run("CHG-000/TCK-01", "ticket", "end", "done", 72, "end", target=["CHG-000/TCK-01"], result="merged", session=session("bob")),
+        run("a0b1c2d3", "need", "end", "done", 75, "end", result="merged", session=session("carol")),
+        run("profile-old", "accept", "end", "done", 90, "end", target=["profile"], result="verified", session=session("bob")),
+        run("e7f8a9b0", "technical-frame", "end", "done", 100, "end", result="merged", session=session("alice")),
+        run("1c2d3e4f", "design-system", "end", "done", 110, "end", result="merged", session=session("carol")),
+        run("5a6b7c8d", "wiki-init", "end", "done", 120, "end", result="merged", session=session("bob")),
     ]
     return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 
 
-def demo_sections(x):
-    """The sections `pilot.py wiki|arch snapshot` adds to an entry, made up from its title and description (the page's detail view shows them)."""
-    d, t, i = x["description"] or x["title"], x["title"], x["id"]
-    k = x["type"]
-    if k == "FEAT":
-        return {"Goal": [["G1", {"text": d}]], "Criteria": [["AC1", {"when": "la fonctionnalité est utilisée", "then": d, "by": "test"}],
-                                                          ["AC2", {"when": "une contrainte n'est pas satisfaite", "then": "Le voyageur voit pourquoi, en texte.", "by": "judgment"}]]}
-    if k == "UF":
-        return {"Goal": [["G1", {"text": d}]], "Steps": [["S1", {"step": "Le voyageur ouvre le parcours", "result": "L'écran d'accueil du parcours s'affiche"}],
-                                                       ["S2", {"step": "Il valide", "result": d}]]}
-    if k == "PERSONA":
-        return {"Profile": [["role", {"text": d}]], "Constraints": [["C1", {"text": "Cible de toucher d'au moins 44 px"}]]}
-    if k == "VISION":
-        return {"Intent": [["problem", {"text": "Voyager avec un handicap demande de tout vérifier à l'avance."}], ["value", {"text": d}],
-                           ["non-goal", {"text": "Ne remplace pas le service du transporteur."}]]}
-    if k == "RFC":
-        return {"Decision": [["D1", {"text": d, "why": "Répond aux critères des cibles."}]], "Components": [["C1", {"text": "api/" + t.split()[0].lower()}], ["C2", {"text": "app/" + t.split()[0].lower()}]]}
-    if k == "ADR":
-        return {"Context": [["X1", {"text": "Le réseau est instable dans les gares."}]], "Decision": [["D1", {"text": d}]], "Rules": [["R1", {"text": "Aucune requête réseau au démarrage", "by": "rule"}]]}
-    if k in ("TICKET", "BUG"):
-        return {"Action": [["T1", {"text": t}]], "Covers": [["V1", {"ref": (x.get("rfc") or ["RFC-001"])[0] + "#C1"}]], "Exit": [["X1", {"text": "Les tests du ticket passent"}]]}
-    return {"Body": [["B1", {"text": d}]]}
+# (capability, title, description, [(requirement, name, [scenario ids])], verified requirement ids)
+CAPABILITIES = [
+    ("journey-planning", "Planifier un trajet sans escalier", "Le voyageur indique ses contraintes et obtient un itinéraire vérifié.",
+     [("R1", "Choisir ses contraintes", ["R1.1", "R1.2"]), ("R2", "Calculer un itinéraire sans escalier", ["R2.1"]), ("R3", "Voir pourquoi une contrainte échoue", ["R3.1"])], []),
+    ("equipment-tracking", "Suivre l'état des équipements", "Le voyageur voit l'état des ascenseurs de son trajet.",
+     [("R1", "Voir la carte des équipements", ["R1.1"]), ("R2", "Être prévenu d'une panne", ["R2.1", "R2.2"])], ["R1"]),
+    ("profile", "Créer son profil", "Le voyageur décrit ses besoins une fois pour toutes.",
+     [("R1", "Profil senior", ["R1.1"]), ("R2", "Profil aidant", ["R2.1"])], ["R1", "R2"]),
+    ("help-relay", "Demander de l'aide à un conseiller", "Le voyageur en difficulté joint un conseiller depuis l'application.",
+     [("R1", "Joindre un conseiller", ["R1.1"])], []),
+]
+
+
+def capability_sections(req):
+    return {"Requirements": [{"type": "Requirement", "id": r, "name": n, "fields": {}, "children": s, "prose": "The system SHALL " + n[0].lower() + n[1:] + "."} for r, n, s in req]}
 
 
 def wiki_document():
-    """What `pilot.py wiki snapshot` writes: every entry of the wiki, with its links (a user flow's features and a persona's flows are derived by the page)."""
-    def e(i, kind, title, desc, status="", **links):
-        return {"id": i, "type": kind, "title": title, "description": desc, "status": status, "path": f"{kind.lower()}/{i}.md", **links}
+    """What `pilot.py wiki snapshot` writes: every entry of the wiki (the vision, the personas, one row per capability with the ids of its verified requirements)."""
+    def e(i, type_, title, desc, path, **extra):
+        return {"id": i, "type": type_, "title": title, "description": desc, "path": path, **extra}
     entries = [
-        e("VISION", "VISION", "Vision", "Un compagnon de déplacement qui anticipe le trajet, vérifie les équipements et relaie vers un humain en cas d'imprévu."),
-        e("PERSONA-001", "PERSONA", "Voyageur à mobilité réduite", "Se déplace en fauteuil ou avec une canne ; évite les escaliers et les quais sans ascenseur.", "active"),
-        e("PERSONA-002", "PERSONA", "Aidant", "Accompagne un proche ; prépare et surveille le trajet à distance.", "active"),
-        e("UF-001", "UF", "Planifier un trajet sans escalier", "Le voyageur indique ses contraintes et obtient un itinéraire vérifié.", "in_build", personas=["PERSONA-001", "PERSONA-002"]),
-        e("FEAT-001", "FEAT", "Choisir ses contraintes", "Le voyageur coche escalier, ascenseur et distance maximale avant le calcul.", "in_build", userflow=["UF-001"]),
-        e("FEAT-002", "FEAT", "Calculer l'itinéraire sans escalier", "L'itinéraire proposé ne comporte aucun escalier.", "in_build", userflow=["UF-001"]),
-        e("FEAT-003", "FEAT", "Voir les alertes ascenseur", "Une alerte prévient d'un ascenseur en panne sur le trajet.", "specified", userflow=["UF-001"]),
-        e("UF-002", "UF", "Demander de l'aide à un conseiller", "Le voyageur en difficulté joint un conseiller depuis l'application.", "specified", personas=["PERSONA-001"]),
-        e("FEAT-004", "FEAT", "Relais humain", "Un bouton met le voyageur en relation avec un conseiller.", "specified", userflow=["UF-002"]),
-        e("FEAT-005", "FEAT", "Historique des demandes", "Le voyageur retrouve ses demandes d'aide passées.", "specified", userflow=["UF-002"]),
-        e("UF-003", "UF", "Suivre son trajet en temps réel", "Le voyageur voit l'état des équipements de son trajet.", "in_build", personas=["PERSONA-001"]),
-        e("FEAT-006", "FEAT", "Carte des équipements", "Une carte montre ascenseurs et escaliers mécaniques avec leur état.", "in_build", userflow=["UF-003"]),
-        e("FEAT-007", "FEAT", "Notifications de panne", "Le voyageur est prévenu d'une panne sur son trajet.", "in_build", userflow=["UF-003"]),
-        e("UF-004", "UF", "Créer son profil", "Le voyageur décrit ses besoins une fois pour toutes.", "verified", personas=["PERSONA-001", "PERSONA-002"]),
-        e("FEAT-008", "FEAT", "Profil senior", "Un profil agrandit les textes et simplifie les écrans.", "verified", userflow=["UF-004"]),
-        e("FEAT-009", "FEAT", "Profil aidant", "L'aidant suit le trajet d'un proche.", "verified", userflow=["UF-004"]),
-        e("FEAT-010", "FEAT", "Export du trajet en PDF", "Le voyageur télécharge son trajet pour l'imprimer.", "specified"),
-        e("FEAT-011", "FEAT", "Mode sombre", "Un thème sombre pour les écrans.", "deprecated"),
+        e("VISION", "VISION", "Vision", "Un compagnon de déplacement qui anticipe le trajet, vérifie les équipements et relaie vers un humain en cas d'imprévu.", "wiki/VISION.md",
+          sections={"Problem": [{"type": "", "id": "", "name": "", "fields": {}, "children": [], "prose": "Voyager avec un handicap demande de tout vérifier à l'avance."}],
+                    "Value": [{"type": "", "id": "", "name": "", "fields": {}, "children": [], "prose": "Un trajet sûr, sans devoir tout vérifier soi-même."}]}),
+        e("personas", "PERSONAS", "Personas", "Le voyageur à mobilité réduite et l'aidant.", "wiki/personas.md",
+          sections={"Personas": [{"type": "Persona", "id": "P1", "name": "Voyageur à mobilité réduite", "fields": {}, "children": []}, {"type": "Persona", "id": "P2", "name": "Aidant", "fields": {}, "children": []}]}),
     ]
-    for x in entries:
-        x["sections"] = demo_sections(x)
+    for cap, title, desc, req, ok in CAPABILITIES:
+        entries.append(e(cap, "CAPABILITY", title, desc, f"wiki/{cap}.md", verified=ok, sections=capability_sections(req)))
     return {"kind": "wiki", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries}
 
 
 def architecture_document():
-    """What `pilot.py arch snapshot` writes: every entry of the architecture bundle, with its links (an RFC's tickets are derived by the page)."""
-    def e(i, kind, title, desc, status="", **links):
-        return {"id": i, "type": kind, "title": title, "description": desc, "status": status, "path": f"{kind.lower()}/{i}.md", **links}
+    """What `pilot.py arch snapshot` writes: the overview, the design system, the guidelines and the runbooks."""
+    def e(i, type_, title, desc, path, **extra):
+        return {"id": i, "type": type_, "title": title, "description": desc, "path": path, **extra}
     entries = [
-        e("OVERVIEW", "OVERVIEW", "Vue d'ensemble", "Une API et une application mobile ; les équipements viennent des flux des exploitants."),
-        e("RFC-001", "RFC", "Calcul d'itinéraire", "Un calcul d'itinéraire qui exclut les escaliers selon les contraintes du voyageur.", "in_build", targets=["UF-001"]),
-        e("RFC-002", "RFC", "Carte temps réel des équipements", "Un flux d'état des équipements affiché sur une carte.", "in_build", targets=["UF-003"]),
-        e("RFC-003", "RFC", "Profils voyageur", "Un profil stocké côté serveur et appliqué à l'interface.", "verified", targets=["UF-004"]),
-        e("RFC-004", "RFC", "Alertes ascenseur", "Une source d'alertes et la notification d'une panne.", "specified", targets=["FEAT-003"]),
-        e("RFC-005", "RFC", "Journalisation", "Journaliser les requêtes de l'API (besoin technique, sans parcours).", "specified"),
-        e("ADR-001", "ADR", "Cartographie hors-ligne", "Les cartes sont embarquées dans l'application pour fonctionner sans réseau.", "accepted"),
-        e("ADR-002", "ADR", "Flux en polling", "Les équipements sont lus par polling toutes les minutes.", "superseded"),
-        e("ADR-003", "ADR", "Flux en push", "Les équipements arrivent en push ; remplace le polling.", "accepted", replaces=["ADR-002"]),
-        e("RUNBOOK-001", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs."),
-    ] + [e(i, "BUG" if i.startswith("BUG") else "TICKET", t, "", s, rfc=[r], depends_on=d) for i, t, s, r, d in TICKETS]
-    for x in entries:
-        x["sections"] = demo_sections(x)
-        if x["type"] in ("TICKET", "BUG"):
-            x["allowed_files"] = [ticket_app(x["id"]) + "/**"]
-            x["apps"] = [ticket_app(x["id"])]
-        elif x["id"] in RFC_APPS:
-            x["apps"] = RFC_APPS[x["id"]]
+        e("OVERVIEW", "OVERVIEW", "Vue d'ensemble", "Une API et une application mobile ; les équipements viennent des flux des exploitants.", "architecture/OVERVIEW.md"),
+        e("design-system", "DESIGN", "Design system", "Couleurs, typographie et composants de l'application.", "architecture/design-system.md"),
+        e("offline-maps", "GUIDELINE", "Cartographie hors-ligne", "Les cartes sont embarquées dans l'application pour fonctionner sans réseau.", "architecture/guidelines/offline-maps.md", kind="guideline",
+          sections={"Decision": [{"type": "Decision", "id": "D1", "name": "Cartes embarquées", "fields": {"why": "Le réseau est instable dans les gares."}, "children": []}],
+                    "Rules": [{"type": "Rule", "id": "R1", "name": "Aucune requête réseau au démarrage", "fields": {"by": "rule"}, "children": []}]}),
+        e("equipment-feed", "GUIDELINE", "Flux d'équipements en push", "Les équipements arrivent en push.", "architecture/guidelines/equipment-feed.md", kind="guideline"),
+        e("silent-feed", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs.", "architecture/guidelines/silent-feed.md", kind="runbook"),
+    ]
     return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries, "apps": APPS}
 
 

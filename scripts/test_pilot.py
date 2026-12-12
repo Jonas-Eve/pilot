@@ -36,6 +36,75 @@ def tearDownModule():
     _TMP.cleanup()
 
 
+CAP = """---
+id: filter
+title: Filter
+description: d
+kind: capability
+personas: [P1]
+---
+## Purpose
+Filter journeys.
+
+## Requirements
+
+### Requirement: R1 Step-free filter
+The system SHALL filter the accessible journeys.
+
+#### Scenario: R1.1 Ticked
+- **WHEN** I tick the filter
+- **THEN** only 3 journeys remain
+- **BY** test
+"""
+PERSONAS = """---
+id: personas
+title: Personas
+description: d
+---
+## Personas
+
+### Persona: P1 Someone
+- **ROLE** someone
+- **CONSTRAINTS** none
+- **FRICTIONS** none
+"""
+DELTA = """## ADDED Requirements
+
+### Requirement: R2 Sort
+The system SHALL sort the journeys.
+
+#### Scenario: R2.1 Sorted
+- **WHEN** I sort
+- **THEN** the shortest comes first
+- **BY** test
+"""
+CHANGE = "---\nid: CHG-001\nstatus: {status}\ntargets: [filter]\n---\n## Intent\nSort journeys.\n"
+PLAN_HEAD = """---
+id: CHG-001
+kind: functional
+title: "Sort"
+description: "d"
+---
+## Technical Decisions
+### D1 Sort on the API
+- why: less data
+## Tickets
+"""
+PLAN_TICKET = """### {id} Ticket {id}
+- layer: web
+- kind: code
+- covers: filter#R2
+- decisions: D1
+- depends_on: {deps}
+- allowed_paths: {files}
+- check: true
+- do:
+  - add the sort
+- exit:
+  - 3 journeys
+"""
+
+
 FEAT = """---
 id: FEAT-001
 title: "Filter"
@@ -122,21 +191,22 @@ CARD_OPEN = "QUESTION [open]: the criterion names no limit. I understood a daily
 
 
 class Project:
-    """A temporary project: git repository, bare origin, a wiki and an architecture, the working directory for the test."""
+    """A temporary project: git repository, bare origin, a wiki, and one change CHG-001 with a plan of tickets, the working directory for the test."""
 
-    def __init__(self, test, remote=True, feat="specified", tickets=(("TICKET-001", "ready", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**"))):
+    def __init__(self, test, remote=True, feat="approved", tickets=(("TCK-01", "", "web/**"), ("TCK-02", "TCK-01", "api/**")), plan=True):
         self.tmp = tempfile.TemporaryDirectory()
         test.addCleanup(self.tmp.cleanup)
         self.root = os.path.join(self.tmp.name, "work")
         self.origin = os.path.join(self.tmp.name, "origin.git")
         os.makedirs(self.root)
-        write(os.path.join(self.root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: a problem\n- value | text: a value\n- non-goal | text: not this\n")
-        write(os.path.join(self.root, "wiki/feat/FEAT-001-filter.md"), FEAT.format(status=feat))
-        write(os.path.join(self.root, "wiki/uf/UF-001-search.md"), UF.format(status=feat))
-        write(os.path.join(self.root, "wiki/persona/PERSONA-001-p.md"), "---\nid: PERSONA-001\ntitle: \"P\"\ndescription: \"d\"\nstatus: active\n---\n\n## Profile\n- role | text: someone\n")
-        write(os.path.join(self.root, "architecture/rfc/RFC-001-filter.md"), RFC.format(status=feat))
-        for ident, status, deps, files in tickets:
-            write(os.path.join(self.root, f"architecture/tickets/{ident}-x.md"), TICKET.format(id=ident, status=status, deps=deps, files=files))
+        write(os.path.join(self.root, "wiki/VISION.md"), "---\nid: VISION\ntitle: V\ndescription: d\n---\n## Problem\np\n## Value\nv\n## Non-goals\nn\n")
+        write(os.path.join(self.root, "wiki/filter.md"), CAP)
+        write(os.path.join(self.root, "wiki/personas.md"), PERSONAS)
+        write(os.path.join(self.root, "architecture/OVERVIEW.md"), "---\nid: OVERVIEW\ntitle: Overview\ndescription: the apps\n---\n## Apps\n### App: web\n- purpose: the page\n- stack: JS\n- path: web\n")
+        write(os.path.join(self.root, "changes/CHG-001/change.md"), CHANGE.format(status=feat))
+        write(os.path.join(self.root, "changes/CHG-001/specs/filter.md"), DELTA)
+        if plan:
+            write(os.path.join(self.root, "changes/CHG-001/plan.md"), PLAN_HEAD + "".join(PLAN_TICKET.format(id=i, deps=d, files=f) for i, d, f in tickets))
         write(os.path.join(self.root, ".gitignore"), ".pilot/runs/\n__pycache__/\n")
         write(os.path.join(self.root, ".pilot/state.json"), json.dumps({"modules": {"wiki": True, "architecture": True}}))
         for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t"), ("add", "-A"), ("commit", "-qm", "init")):
@@ -148,6 +218,11 @@ class Project:
         self.previous = os.getcwd()
         os.chdir(self.root)
         test.addCleanup(os.chdir, self.previous)
+
+    def merge_ticket(self, ticket="TCK-01", change="CHG-001"):
+        """The ticket's branch merged into the change's branch, as origin has it."""
+        for ref in (f"refs/remotes/origin/change/{change}", f"refs/remotes/origin/ticket/{change}/{ticket}"):
+            sh("update-ref", ref, "HEAD", cwd=self.root)
 
     def clone(self, test):
         """A second container: a fresh clone of the origin (the ignored `.pilot/` state is not there)."""
@@ -288,7 +363,7 @@ class VersionBumpTests(unittest.TestCase):
 class WorkflowDataTests(unittest.TestCase):
     def test_the_seven_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "plan", "proto", "technical-frame"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "technical-frame", "ticket", "wiki-init"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -300,11 +375,11 @@ class WorkflowDataTests(unittest.TestCase):
 
     def test_each_workflow_that_works_a_target_consumes_a_status(self):
         wfs = pilot.load_workflows()
-        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"plan", "build", "accept"})
+        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"ticket", "build", "accept"})
 
     def test_a_step_is_served_one_at_a_time(self):
-        code, out = cli("workflow", "show", "build", "--step", "claim")
-        self.assertEqual((code, out["step"]["check"]), (0, "build.claim"))
+        code, out = cli("workflow", "show", "ticket", "--step", "claim")
+        self.assertEqual((code, out["step"]["check"]), (0, "ticket.claim"))
         code, out = cli("workflow", "show", "nope")
         self.assertEqual((code, out["reason"]), (1, "unknown-workflow"))
         self.assertEqual(cli("workflow", "check")[1]["problems"], [])
@@ -403,29 +478,64 @@ class JudgeTests(unittest.TestCase):
                     self.assertTrue(all(q["fail_on"] == "yes" for q in step["questions"]), (wid, step["id"]))
 
 
-class FlatBundleTests(unittest.TestCase):
+class BundleTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self)
 
-    def test_the_index_lists_every_entry_with_its_status_and_links(self):
+    def test_the_wiki_index_lists_every_entry_by_type(self):
         rows = {r["id"]: r for r in pilot.Wiki().index()["entries"]}
-        self.assertEqual(sorted(rows), ["FEAT-001", "PERSONA-001", "UF-001", "VISION"])
-        self.assertEqual((rows["FEAT-001"]["status"], rows["FEAT-001"]["userflow"]), ("specified", ["UF-001"]))
-        self.assertEqual([r["id"] for r in pilot.Wiki().index("feat")["entries"]], ["FEAT-001"])
-        tickets = pilot.Architecture().index("ticket")["entries"]
-        self.assertEqual([(t["id"], t["status"]) for t in tickets], [("TICKET-001", "ready"), ("TICKET-002", "ready")])
+        self.assertEqual(sorted(rows), ["VISION", "filter", "personas"])
+        self.assertEqual((rows["filter"]["type"], rows["VISION"]["type"], rows["personas"]["type"]), ("CAPABILITY", "VISION", "PERSONAS"))
+        self.assertEqual([r["id"] for r in pilot.Wiki().index("capability")["entries"]], ["filter"])
 
-    def test_the_snapshot_carries_the_sections_of_each_entry_and_the_files_of_a_ticket(self):
-        feat = {r["id"]: r for r in pilot.Wiki().snapshot()["entries"]}["FEAT-001"]
-        self.assertIn("Criteria", feat["sections"])
-        self.assertEqual(feat["sections"]["Criteria"][0][0][:2], "AC")
-        long = pilot.Flat._sections({"doc": {"sections": {"S": [{"id": "X1", "fields": {"text": "y" * 900}}] * 60}}})
-        self.assertEqual((len(long["S"]), len(long["S"][0][1]["text"])), (40, 400))  # cut short: the document stays small
-        tk = {r["id"]: r for r in pilot.Architecture().snapshot()["entries"]}["TICKET-001"]
-        self.assertEqual(tk["allowed_files"], ["web/**"])
+    def test_show_lists_the_requirements_of_a_capability_and_which_are_verified(self):
+        shown = pilot.Wiki().show("filter")
+        self.assertEqual([r["id"] for r in shown["requirements"]], ["R1"])
+        self.assertEqual(shown["requirements"][0]["verified"], False)
+        write("wiki/verified.json", json.dumps({"version": 1, "verified": {"filter#R1": {}}}))
+        self.assertTrue(pilot.Wiki().show("filter")["requirements"][0]["verified"])
+        self.assertEqual({r["id"] for r in pilot.Wiki().show("personas")["personas"]}, {"P1"})
+        with self.assertRaises(pilot.Refused):
+            pilot.Wiki().show("nope")
+
+    def test_the_architecture_index_tells_guidelines_runbooks_and_the_overview_apart(self):
+        os.makedirs("web", exist_ok=True)
+        write("architecture/guidelines/api-errors.md", "---\nid: api-errors\ntitle: E\ndescription: d\nkind: guideline\napplies_to: web/**\n---\n## Decisions\n### Decision: D1 One shape\n- why: clients\n## Rules\n### Rule: R1 Every error has a type\n- by: rule\n")
+        write("architecture/guidelines/release.md", "---\nid: release\ntitle: R\ndescription: d\nkind: runbook\n---\n## Steps\n### Step: S1 Tag\n- do: git tag\n- expect: tag exists\n")
+        write("architecture/apps/web/guidelines/web-only.md", "---\nid: web-only\ntitle: W\ndescription: d\nkind: guideline\napplies_to: web/**\n---\n## Decisions\n### Decision: D1 x\n- why: y\n")
+        rows = {r["id"]: r["type"] for r in pilot.Architecture().index()["entries"]}
+        self.assertEqual(rows, {"OVERVIEW": "OVERVIEW", "api-errors": "GUIDELINE", "release": "RUNBOOK", "web-only": "GUIDELINE"})
+        self.assertEqual(pilot.Architecture().show("api-errors")["rules"], [{"id": "R1", "by": "rule"}])
+        self.assertEqual(pilot.Architecture().lint()["problems"], [])
+        snap = {e["id"]: e for e in pilot.Architecture().snapshot()["entries"]}
+        self.assertEqual(snap["web-only"]["apps"], ["web"])
+        self.assertEqual(pilot.Architecture().snapshot()["apps"], {"web": "web"})
+        self.assertIn("Rules", snap["api-errors"]["sections"])
+
+    def test_the_snapshot_carries_the_blocks_of_each_entry_cut_short(self):
+        cap = {r["id"]: r for r in pilot.Wiki().snapshot()["entries"]}["filter"]
+        self.assertEqual(cap["sections"]["Requirements"][0]["id"], "R1")
+        self.assertEqual(cap["sections"]["Requirements"][0]["children"][0][:2], "R1")
+        entry = {"doc": {"sections": [{"name": "S", "prose": "", "blocks": [{"type": "X", "id": "X1", "name": "n" * 900, "bullets": [], "children": [], "prose": ""}] * 60}]}}
+        long = pilot.Bundle._sections(entry)
+        self.assertEqual((len(long["S"]), len(long["S"][0]["name"])), (40, 400))  # cut short: the document stays small
+
+    def test_lint_runs_the_formats_of_the_workflows_checks(self):
+        self.assertTrue(pilot.Wiki().lint()["ok"], pilot.Wiki().lint())
+        write("wiki/other.md", pathlib.Path("wiki/filter.md").read_text())  # id `filter` in the file `other`
+        codes = {p["code"] for p in pilot.Wiki().lint()["problems"]}
+        self.assertTrue({"id-not-file-name", "duplicate-entry-id"} <= codes, codes)
+        write("architecture/guidelines/x.md", "---\nid: x\ntitle: X\ndescription: d\nkind: guideline\n---\n")
+        self.assertIn("missing-frontmatter", {p["code"] for p in pilot.Architecture().lint()["problems"]})
+        write("architecture/apps/ghost/guidelines/g.md", "---\nid: g\ntitle: G\ndescription: d\nkind: runbook\n---\n## Steps\n### Step: S1 a\n- do: x\n- expect: y\n")
+        self.assertIn("app-not-declared", {p["code"] for p in pilot.Architecture().lint()["problems"]})
+
+    def test_search_ranks_the_title_and_the_text(self):
+        self.assertEqual(pilot.Wiki().search("filter journeys")["results"][0]["id"], "filter")
+        self.assertEqual(pilot.Wiki().search("zzzzzz")["results"], [])
 
     def test_a_snapshot_over_the_document_limit_is_cut_into_parts_that_hold_every_entry(self):
-        doc = {"kind": "wiki", "at": "t", "total": 300, "truncated": False, "entries": [{"id": f"FEAT-{n:03}", "text": "x" * 3000} for n in range(300)]}
+        doc = {"kind": "wiki", "at": "t", "total": 300, "truncated": False, "entries": [{"id": f"cap-{n:03}", "text": "x" * 3000} for n in range(300)]}
         parts = pilot.snapshot_parts(doc)
         self.assertGreater(len(parts), 1)
         self.assertEqual([p["part"] for p in parts], list(range(1, len(parts) + 1)))
@@ -440,6 +550,7 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual([d["id_suffix"] for d in answer["documents"]][:2], ["", "--2"])
             self.assertEqual([d["file"] for d in answer["documents"]], answer["files"])
 
+
     def test_a_snapshot_is_written_as_the_data_files_a_cockpit_page_loads(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out:
@@ -449,6 +560,7 @@ class FlatBundleTests(unittest.TestCase):
                 part = json.load(handle)
             self.assertEqual((part["kind"], part["part"], part["parts"], len(part["entries"])), ("wiki", 1, 1, answer["total"]))
             self.assertEqual([f["as"] for f in cli("--repo", "o/r", "arch", "snapshot", "--data-dir", out)[1]["files"]], ["data/architecture-1.json"])
+
 
     def test_the_data_files_hold_every_part_with_the_fields_the_page_checks(self):
         Project(self, remote=False)
@@ -465,6 +577,7 @@ class FlatBundleTests(unittest.TestCase):
             self.assertTrue(all((p["kind"], p["repo"], p["at"], p["parts"]) == ("wiki", "o/r", doc["at"], answer["parts"]) for p in parts))
             self.assertEqual(sum(len(p["entries"]) for p in parts), len(doc["entries"]))
 
+
     def test_a_sync_writes_every_entry_once_then_only_what_changed(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out:
@@ -475,34 +588,36 @@ class FlatBundleTests(unittest.TestCase):
             self.assertEqual(len(ops), first["total"])
             self.assertTrue(all(op["op"] == "set" and op["path"].split("/")[0] in ("wiki", "architecture") and "~" in op["path"] for op in ops))
             self.assertEqual(len({op["path"] for op in ops}), len(ops))  # a new id every time: no version to read before writing
-            feat = next(op for op in ops if op["data"]["id"] == "FEAT-001")
-            self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki-entry", "o/r", "FEAT"))
+            feat = next(op for op in ops if op["data"]["id"] == "filter")
+            self.assertEqual((feat["data"]["kind"], feat["data"]["repo"], feat["data"]["entry"]["type"]), ("wiki-entry", "o/r", "CAPABILITY"))
             meta = read_json(first["meta_file"])
             self.assertEqual(len(meta["entries"]), first["total"])
             nothing = pilot.sync_plan("o/r", meta, out)
             self.assertEqual((nothing["full"], nothing["changed"], nothing["deleted"], nothing["batches"]), (False, 0, 0, []))
             self.assertNotIn("meta_file", nothing)  # nothing moved: `meta/sync` stays as it is
-            changed = dict(meta, entries={**meta["entries"], "wiki/FEAT-001": "stale.2020", "wiki/GONE-001": "x.2020"})  # an edited entry, a removed one
+            changed = dict(meta, entries={**meta["entries"], "wiki/filter": "stale.2020", "wiki/gone": "x.2020"})  # an edited entry, a removed one
             delta = pilot.sync_plan("o/r", changed, out)
             self.assertEqual((delta["changed"], delta["deleted"]), (1, 1))
             sent = [op["data"] for b in delta["batches"] for op in read_json(b["file"])["ops"]]
-            self.assertEqual(sorted((d["id"], bool(d.get("deleted"))) for d in sent), [("FEAT-001", False), ("GONE-001", True)])
+            self.assertEqual(sorted((d["id"], bool(d.get("deleted"))) for d in sent), [("filter", False), ("gone", True)])
             self.assertTrue(all(d["at"] == delta["at"] for d in sent))
+
 
     def test_a_sync_prunes_the_documents_an_entry_replaces_and_a_seed_prunes_them_all(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out:
             meta = read_json(pilot.sync_plan("o/r", None, out)["meta_file"])
             self.assertTrue(all(v.split(".")[1] for v in meta["entries"].values()))  # every entry has the document it lives in
-            edited = dict(meta, entries={**meta["entries"], "wiki/FEAT-001": "stale.20200101000000abcd", "wiki/GONE-001": "x.20200101000000beef"})
+            edited = dict(meta, entries={**meta["entries"], "wiki/filter": "stale.20200101000000abcd", "wiki/gone": "x.20200101000000beef"})
             delta = pilot.sync_plan("o/r", edited, out)
             pruned = [op for b in delta["prune"] for op in read_json(b["file"])["ops"]]
-            self.assertEqual(sorted(op["path"] for op in pruned), ["wiki/o__r~FEAT-001~20200101000000abcd", "wiki/o__r~GONE-001~20200101000000beef"])
+            self.assertEqual(sorted(op["path"] for op in pruned), ["wiki/o__r~filter~20200101000000abcd", "wiki/o__r~gone~20200101000000beef"])
             self.assertTrue(all(op["op"] == "delete" and op["ifVersion"] == 1 for op in pruned))
             self.assertEqual(pilot.sync_plan("o/r", meta, out)["prune"], [])  # nothing changed, nothing superseded
             seeded = pilot.sync_plan("o/r", meta, out, seed=True)
             self.assertEqual(sum(b["ops"] for b in seeded["prune"]), len(meta["entries"]))  # the files are the base: every earlier document is obsolete
             self.assertTrue(all(v.endswith(".") for v in read_json(seeded["meta_file"])["entries"].values()))
+
 
     def test_a_sync_refuses_a_bad_have_file_and_a_meta_document_over_the_limit(self):
         Project(self, remote=False)
@@ -517,6 +632,7 @@ class FlatBundleTests(unittest.TestCase):
                 pilot.sync_plan("o/r", None, out)
             self.assertEqual(refused.exception.payload["reason"], "sync-too-large")
 
+
     def test_a_sync_cuts_its_writes_into_batches_a_database_call_holds(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SYNC_BATCH_OPS", 3):
@@ -528,6 +644,7 @@ class FlatBundleTests(unittest.TestCase):
             answer = pilot.sync_plan("o/r", None, out)
             self.assertTrue(all(b["ops"] == 1 for b in answer["batches"]))  # an entry never splits
 
+
     def test_a_seed_writes_the_data_files_and_the_hashes_instead_of_documents(self):
         Project(self, remote=False)
         with tempfile.TemporaryDirectory() as out:
@@ -538,6 +655,7 @@ class FlatBundleTests(unittest.TestCase):
                 part = json.load(handle)
             self.assertEqual((part["at"], part["repo"]), (answer["at"], "o/r"))  # newer than the later documents; the page ignores a file without its repository
 
+
     def test_a_sync_needs_a_repository_and_skips_a_module_that_is_off(self):
         Project(self, remote=False)
         code, out = cli("sync", "--out-dir", "x")
@@ -545,6 +663,7 @@ class FlatBundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dirs:
             only = pilot.sync_plan("o/r", None, dirs, bundles=(("wiki", pilot.Wiki(os.path.join(dirs, "absent"))),))
             self.assertEqual(only["total"], 0)
+
 
     def test_the_out_and_data_dir_flags_are_exclusive(self):
         Project(self, remote=False)
@@ -555,44 +674,6 @@ class FlatBundleTests(unittest.TestCase):
         with unittest.mock.patch.object(pilot, "repo_or_none", return_value="o/r"):  # the repository comes from the remote
             self.assertEqual([cli(c, "snapshot")[1]["repo"] for c in ("wiki", "arch")], ["o/r", "o/r"])
 
-    def test_show_derives_the_reverse_links(self):
-        self.assertEqual(pilot.Wiki().show("UF-001")["features"], ["FEAT-001"])
-        self.assertEqual(pilot.Architecture().show("RFC-001")["tickets"], ["TICKET-001", "TICKET-002"])
-        with self.assertRaises(pilot.Refused):
-            pilot.Wiki().show("FEAT-999")
-
-    def test_next_id_never_reuses_a_number_git_ever_had(self):
-        self.assertEqual(pilot.Wiki().next_id("feat")["next"], "FEAT-002")
-        self.assertEqual(pilot.Architecture().next_id("adr")["next"], "ADR-001")
-        sh("rm", "-q", "-r", "wiki/feat", cwd=self.p.root)
-        write("wiki/feat/FEAT-005-z.md", FEAT.format(status="specified").replace("FEAT-001", "FEAT-005"))
-        sh("add", "-A", cwd=self.p.root)
-        sh("commit", "-qm", "five", cwd=self.p.root)
-        os.remove("wiki/feat/FEAT-005-z.md")
-        self.assertEqual(pilot.Wiki().next_id("feat")["next"], "FEAT-006")  # the number of a deleted file is not given again
-
-    def test_set_is_the_writer_of_a_status_and_checks_it_against_the_format(self):
-        out = pilot.Wiki().set("FEAT-001", status="in_build")
-        self.assertEqual(out["status"], "in_build")
-        self.assertIn("status: in_build", pathlib.Path("wiki/feat/FEAT-001-filter.md").read_text())
-        with self.assertRaises(pilot.Refused) as caught:
-            pilot.Wiki().set("FEAT-001", status="done")
-        self.assertEqual(caught.exception.payload["reason"], "bad-status")
-        with self.assertRaises(pilot.Refused) as caught:
-            pilot.Wiki().set("VISION", status="specified")
-        self.assertEqual(caught.exception.payload["reason"], "no-status")
-        self.assertEqual(pilot.Architecture().set("TICKET-001", status="merged")["status"], "merged")
-
-    def test_lint_finds_a_dangling_link_and_a_wrong_file_name(self):
-        self.assertTrue(pilot.Wiki().lint()["ok"], pilot.Wiki().lint())
-        write("wiki/feat/FEAT-002-b.md", FEAT.format(status="specified").replace("FEAT-001", "FEAT-002").replace("UF-001", "UF-404"))
-        write("wiki/feat/FEAT-003-c.md", FEAT.format(status="specified").replace("FEAT-001", "FEAT-009"))
-        codes = {p["code"] for p in pilot.Wiki().lint()["problems"]}
-        self.assertTrue({"userflow-not-found", "id-not-in-file-name"} <= codes, codes)
-
-    def test_search_ranks_the_title_and_the_text(self):
-        self.assertEqual(pilot.Wiki().search("filter journeys")["results"][0]["id"], "FEAT-001")
-        self.assertEqual(pilot.Wiki().search("zzzzzz")["results"], [])
 
     def test_a_missing_bundle_is_refused_with_the_command_to_run(self):
         shutil.rmtree("wiki")
@@ -600,23 +681,6 @@ class FlatBundleTests(unittest.TestCase):
             pilot.Wiki().index()
         self.assertEqual(caught.exception.payload["reason"], "wiki-absent")
 
-    def test_a_correction_ticket_copies_the_rfc_and_files_of_its_ticket(self):
-        out = pilot.Architecture().ticket_bug("TICKET-001", "FEAT-001#AC1", "the filter ignores the access flag")
-        self.assertEqual((out["id"], out["rfc"]), ("BUG-001", "RFC-001"))
-        bug = pilot.Architecture().show("BUG-001")
-        self.assertEqual((bug["status"], bug["type"]), ("ready", "TICKET"))
-        self.assertEqual(pilot_checks.ticket_files(pilot.Architecture()._find("BUG-001")["doc"]), ["web/**"])
-        self.assertEqual(pilot.Architecture().next_id("bug")["next"], "BUG-002")
-        with self.assertRaises(pilot.Refused):
-            pilot.Architecture().ticket_bug("TICKET-404", "FEAT-001#AC1", "x")  # gone: --rfc and --files are needed
-
-    def test_purge_deletes_only_merged_and_failed_tickets(self):
-        with self.assertRaises(pilot.Refused) as caught:
-            pilot.Architecture().purge(["TICKET-001"])
-        self.assertEqual(caught.exception.payload["reason"], "not-purgeable")
-        pilot.Architecture().set("TICKET-001", status="merged")
-        self.assertEqual(pilot.Architecture().purge(["TICKET-001"])["purged"], ["TICKET-001"])
-        self.assertFalse(os.path.exists("architecture/tickets/TICKET-001-x.md"))
 
 
 class PoolTests(unittest.TestCase):
@@ -624,101 +688,99 @@ class PoolTests(unittest.TestCase):
         self.p = Project(self)
         self.m = pilot.Machine(None)
 
-    def test_build_offers_ready_tickets_whose_dependencies_are_merged(self):
+    def test_build_offers_the_approved_changes_whose_prerequisites_hold(self):
         out = self.m.pool("build", 5)
-        self.assertEqual([c["target"] for c in out["candidates"]], ["TICKET-001"])
-        self.assertEqual(out["excluded"], [{"target": "TICKET-002", "reason": "depends-on-open"}])
-        pilot.Architecture().set("TICKET-001", status="merged")
-        self.assertEqual([c["target"] for c in self.m.pool("build", 5)["candidates"]], ["TICKET-002"])
+        self.assertEqual([c["target"] for c in out["candidates"]], ["CHG-001"])
+        self.assertEqual(out["excluded"], [])
+        write("changes/CHG-001/change.md", CHANGE.format(status="draft"))  # a draft change is not buildable
+        out = self.m.pool("build", 5)
+        self.assertEqual(out["candidates"], [])
 
     def test_the_gate_of_a_run_overrides_the_gate_of_the_project(self):
-        gate = pilot_checks.CONDITIONS["build.gate-required"]
-        ask = lambda run: [p["code"] for p in gate(pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", run))]
+        gate = pilot_checks.CONDITIONS["build.plan-gate-required"]
+        ask = lambda run: [p["code"] for p in gate(pilot_checks.Ctx({"change": "CHG-001"}, ".", run))]
         self.assertEqual(ask({}), [])  # the default is `always`
         self.assertEqual(ask({"gate": "never"}), ["gate-not-required"])
-        self.assertEqual(gate(pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", {"gate": "never"}))[0]["reason"], "the run's gate is never")
-        pilot.config_set("gate.build", "never")
+        pilot.config_set("gate", "never")
         self.assertEqual(ask({}), ["gate-not-required"])
         self.assertEqual(ask({"gate": "always"}), [])  # the run's choice wins over the project's
-        for workflow, value in (("build", "sometimes"), ("plan", "never")):
-            with self.assertRaises(pilot.Refused) as caught:
-                self.m.run_start(workflow, "TICKET-001", {"gate": value})
-            self.assertEqual(caught.exception.payload["reason"], "bad-gate")
-        self.m.run_start("build", "TICKET-001", {"gate": "never"})  # through the run record, as the runner reads it
-        self.assertEqual(ask(self.m.run_show("build/TICKET-001")["data"]), ["gate-not-required"])
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_start("build", "CHG-001", {"gate": "sometimes"})
+        self.assertEqual(caught.exception.payload["reason"], "bad-gate")
+        self.m.run_start("ticket", "CHG-001/TCK-01", {"gate": "never"})  # through the run record, as the runner reads it
+        self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["data"]["gate"], "never")
         with self.assertRaises(pilot.Refused) as caught:  # a run does not waive its own gate afterwards
-            self.m.run_note("build/TICKET-001", data={"gate": "never"})
+            self.m.run_note("ticket/CHG-001/TCK-01", data={"gate": "never"})
         self.assertEqual(caught.exception.payload["reason"], "gate-fixed-at-start")
-        for call in (lambda: self.m.run_start("build", "TICKET-002", [1]), lambda: self.m.run_note("build/TICKET-001", data=[1])):
+        for call in (lambda: self.m.run_start("ticket", "CHG-001/TCK-02", [1]), lambda: self.m.run_note("ticket/CHG-001/TCK-01", data=[1])):
             with self.assertRaises(pilot.Refused) as caught:
                 call()
             self.assertEqual(caught.exception.payload["reason"], "bad-data")
 
-    def test_the_smart_gate_asks_for_a_human_only_when_there_is_something_to_decide(self):
-        gate = pilot_checks.CONDITIONS["build.gate-required"]
+    def test_the_ticket_gate_opens_only_for_a_sensitive_ticket_and_smart_adds_the_signals(self):
+        gate = pilot_checks.CONDITIONS["ticket.gate-required"]
 
-        def ask(record, criteria=None):
-            ctx = pilot_checks.Ctx({"ticket": "TICKET-001"}, ".", {"gate": "smart", **record.get("data", {})}, None, record)
-            with unittest.mock.patch.object(pilot_checks, "ticket_criteria", return_value=criteria or {}):
-                return [p["code"] for p in gate(ctx)]
-        self.assertEqual(ask({}), ["gate-not-required"])  # a clean run, no criterion left to judgment
-        self.assertEqual(ask({"assumptions": ["the default"]}), [])
-        self.assertEqual(ask({"loops": {"validate": 1}}), [])
-        self.assertEqual(ask({"loops": {"check": 2}}), ["gate-not-required"])  # a failed code check is routine
-        self.assertEqual(ask({"data": {"escalated": {"from": "judge"}}}), [])
-        self.assertEqual(ask({"history": [{"step": "judge", "escalated": {"from": "judge", "failures": 3}}]}), [])  # resolved by a human: kept in the history only
-        self.assertEqual(ask({}, {"FEAT-001#AC1": {"by": "judgment"}}), [])
-        self.assertEqual(ask({}, {"FEAT-001#AC1": {"by": "test"}}), ["gate-not-required"])  # a test checks it
-        pilot.config_set("gate.build", "smart")
-        self.assertEqual(pilot_checks.read_gate_build("."), "smart")
+        def ask(record=None, mode=None, critical=()):
+            data = {"gate": mode} if mode else {}
+            state = {"critical_paths": list(critical)}
+            write(".pilot/state.json", json.dumps(state))
+            ctx = pilot_checks.Ctx({"ticket": "CHG-001/TCK-01"}, ".", data, None, record or {})
+            return [p["code"] for p in gate(ctx)]
+        self.assertEqual(ask(), ["gate-not-required"])  # `always` opens the ticket gate for a sensitive ticket only
+        self.assertEqual(ask(critical=["web/**"]), [])  # TCK-01 edits web/**
+        self.assertEqual(ask(critical=["api/**"]), ["gate-not-required"])
+        self.assertEqual(ask(mode="never", critical=["web/**"]), ["gate-not-required"])
+        self.assertEqual(ask(mode="smart"), ["gate-not-required"])  # a clean run
+        self.assertEqual(ask({"assumptions": ["the default"]}, mode="smart"), [])
+        self.assertEqual(ask({"loops": {"validate": 1}}, mode="smart"), [])
+        self.assertEqual(ask({"loops": {"check": 2}}, mode="smart"), ["gate-not-required"])  # a failed code check is routine
+        self.assertEqual(ask({"history": [{"step": "judge", "escalated": {"from": "judge"}}]}, mode="smart"), [])
+        pilot.config_set("gate", "smart")
+        self.assertEqual(pilot_checks.gate_mode(pilot_checks.read_state(".")), "smart")
 
     def test_a_claimed_target_is_out_of_the_pool(self):
-        sh("branch", "pilot-claim/build/TICKET-001", cwd=self.p.root)
+        sh("branch", "pilot-claim/build/CHG-001", cwd=self.p.root)
         out = self.m.pool("build", 5)
         self.assertEqual(out["pick"], None)
-        self.assertIn({"target": "TICKET-001", "reason": "claimed"}, out["excluded"])
+        self.assertIn({"target": "CHG-001", "reason": "claimed"}, out["excluded"])
 
-    def test_build_of_an_rfc_a_feature_or_a_flow_lists_the_tickets_to_launch(self):
-        for of in ("RFC-001", "FEAT-001", "UF-001"):
-            out = self.m.build_scope(of)
-            self.assertEqual((out["rfcs"], out["rfcs_without_tickets"], out["skipped"]), (["RFC-001"], [], []), of)
-            self.assertEqual([(t["target"], t["waits_on"]) for t in out["launch"]], [("TICKET-001", []), ("TICKET-002", ["TICKET-001"])], of)
-        sh("branch", "pilot-claim/build/TICKET-001", cwd=self.p.root)
-        pilot.Architecture().set("TICKET-002", status="merged")
-        out = self.m.build_scope("RFC-001")
-        self.assertEqual((out["launch"], out["skipped"]), ([], [{"target": "TICKET-001", "rfc": "RFC-001", "reason": "claimed"}, {"target": "TICKET-002", "rfc": "RFC-001", "reason": "merged"}]))
+    def test_the_build_scope_lists_the_tickets_to_launch(self):
+        out = self.m.build_scope("CHG-001")
+        self.assertEqual([t["target"] for t in out["launch"]], ["CHG-001/TCK-01"])
+        self.assertEqual(out["waiting"], {"CHG-001/TCK-02": ["TCK-01"]})
+        self.assertFalse(out["complete"])
+        sh("branch", "pilot-claim/ticket/CHG-001/TCK-01", cwd=self.p.root)
+        sh("update-ref", "refs/remotes/origin/pilot-claim/ticket/CHG-001/TCK-01", "HEAD", cwd=self.p.root)
+        out = self.m.build_scope("CHG-001")
+        self.assertEqual((out["launch"], out["running"]), ([], ["CHG-001/TCK-01"]))
+        self.p.merge_ticket("TCK-01")
+        out = self.m.build_scope("CHG-001")
+        self.assertEqual([t["target"] for t in out["launch"]], ["CHG-001/TCK-02"])
+        self.assertEqual(out["skipped"], [{"target": "CHG-001/TCK-01", "reason": "done"}])
 
-    def test_build_of_skips_a_ticket_whose_dependency_failed(self):
-        pilot.Architecture().set("TICKET-001", status="failed")
-        out = self.m.build_scope("RFC-001")
-        self.assertEqual(out["launch"], [])
-        self.assertIn({"target": "TICKET-002", "rfc": "RFC-001", "reason": "dep-failed"}, out["skipped"])
-
-    def test_build_of_an_rfc_without_tickets_or_an_unknown_id(self):
-        for t in ("TICKET-001", "TICKET-002"):
-            os.remove(next(pathlib.Path("architecture/tickets").glob(f"{t}-*.md")))
-        self.assertEqual(self.m.build_scope("FEAT-001")["rfcs_without_tickets"], ["RFC-001"])
+    def test_the_build_scope_of_an_unknown_change_is_refused_and_pool_of_is_for_build(self):
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.build_scope("RFC-999")
+            self.m.build_scope("CHG-999")
         self.assertEqual(caught.exception.payload["reason"], "not-found")
-        code, out = cli("pool", "plan", "--of", "RFC-001")
+        code, out = cli("pool", "ticket", "--of", "CHG-001")
         self.assertEqual((code, out["reason"]), (1, "of-is-for-build"))
 
-    def test_plan_takes_specified_features_not_yet_planned(self):
-        self.assertEqual(self.m.pool("plan", 5)["candidates"], [])  # FEAT-001 is the target of RFC-001
-        os.remove("architecture/rfc/RFC-001-filter.md")
-        self.assertEqual([c["target"] for c in self.m.pool("plan", 5)["candidates"]], ["FEAT-001"])
-        self.assertEqual(self.m.resolve("plan", "UF-001")["action"], "start")  # a flow stands for its features
-        pilot.Wiki().set("FEAT-001", status="in_build")
-        self.assertEqual(self.m.resolve("plan", "FEAT-001"), {"action": "stop", "reason": "not-specified", "target": "FEAT-001", "run": "plan/FEAT-001"})
+    def test_a_ticket_waits_on_an_open_dependency_and_a_merged_one_is_done(self):
+        self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-02")["waits_on"], ["TCK-01"])
+        self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-01")["action"], "start")
+        self.p.merge_ticket("TCK-01")
+        self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-01")["reason"], "done")
+        self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-02")["action"], "start")
+        self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-09")["reason"], "not-found")
 
-    def test_accept_needs_the_work_built_and_every_ticket_merged(self):
-        self.assertEqual(self.m.resolve("accept", "FEAT-001")["reason"], "not-in-build")
-        pilot.Wiki().set("FEAT-001", status="in_build")
-        self.assertEqual(self.m.resolve("accept", "FEAT-001")["reason"], "ticket-open")
-        for t in ("TICKET-001", "TICKET-002"):
-            pilot.Architecture().set(t, status="merged")
-        self.assertEqual(self.m.resolve("accept", "FEAT-001")["action"], "start")
+    def test_accept_takes_the_capabilities_with_unverified_requirements(self):
+        self.assertEqual(self.m.resolve("accept", "filter")["action"], "start")
+        self.assertEqual(self.m.resolve("accept", "filter#R1")["action"], "start")
+        self.assertEqual(self.m.resolve("accept", "nowhere")["reason"], "not-found")
+        self.assertEqual([c["target"] for c in self.m.pool("accept", 5)["candidates"]], ["filter"])
+        out = pilot_checks.verified_update(".", ["filter#R1"], {"app_version": "1.0", "by": "human", "executor": "human", "run": "accept/filter"})
+        self.assertTrue(out["ok"])
+        self.assertEqual(self.m.resolve("accept", "filter")["reason"], "already-verified")
 
     def test_a_workflow_with_no_target_has_no_pool(self):
         with self.assertRaises(pilot.Refused) as caught:
@@ -732,41 +794,76 @@ class RunStartTests(unittest.TestCase):
         self.m = pilot.Machine(None)
 
     def test_start_claims_the_target_and_pushes_the_run_branch_atomically(self):
-        out = self.m.run_start("build", "TICKET-001")
-        self.assertEqual((out["run"], out["claimed"], out["step"]["id"]), ("build/TICKET-001", ["pilot-claim/build/TICKET-001"], "wait-deps"))
-        self.assertTrue({"pilot-claim/build/TICKET-001", "pilot-run/build/TICKET-001"} <= self.p.refs())
-        record = json.loads(sh("show", "pilot-run/build/TICKET-001:.pilot/runs/build__TICKET-001.json", cwd=self.p.root).stdout)
-        self.assertEqual((record["workflow"], record["target"], record["state"]), ("build", ["TICKET-001"], "running"))
+        out = self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.assertEqual((out["run"], out["claimed"], out["step"]["id"]), ("ticket/CHG-001/TCK-01", ["pilot-claim/ticket/CHG-001/TCK-01"], "wait-deps"))
+        self.assertTrue({"pilot-claim/ticket/CHG-001/TCK-01", "pilot-run/ticket/CHG-001/TCK-01"} <= self.p.refs())
+        record = json.loads(sh("show", "pilot-run/ticket/CHG-001/TCK-01:.pilot/runs/ticket__CHG-001__TCK-01.json", cwd=self.p.root).stdout)
+        self.assertEqual((record["workflow"], record["target"], record["state"]), ("ticket", ["CHG-001/TCK-01"], "running"))
         self.assertEqual(sh("ls-files", ".pilot/runs", cwd=self.p.root).stdout, "")  # the record is never on the work branch
 
     def test_who_typed_in_the_cockpit_owns_the_session_on_start_and_resume(self):
-        self.m.run_start("build", "TICKET-001", who="@Jonas-Eve")
-        self.assertEqual(self.m.run_show("build/TICKET-001")["session"]["who"], "Jonas-Eve")
-        self.m.run_park("build/TICKET-001")
-        self.m.run_resume("build/TICKET-001", who="someone")
-        self.assertEqual(self.m.run_show("build/TICKET-001")["session"]["who"], "someone")
+        self.m.run_start("ticket", "CHG-001/TCK-01", who="@Jonas-Eve")
+        self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["session"]["who"], "Jonas-Eve")
+        self.m.run_park("ticket/CHG-001/TCK-01")
+        self.m.run_resume("ticket/CHG-001/TCK-01", who="someone")
+        self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["session"]["who"], "someone")
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("build", "TICKET-002", who="not a login!")
+            self.m.run_start("ticket", "CHG-001/TCK-02", who="not a login!")
         self.assertEqual(caught.exception.payload["reason"], "bad-who")
 
     def test_a_target_is_required_where_a_workflow_works_one(self):
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("build")
+            self.m.run_start("ticket")
         self.assertEqual(caught.exception.payload["reason"], "target-required")
 
     def test_a_running_run_is_not_started_twice(self):
-        self.m.run_start("build", "TICKET-001")
+        self.m.run_start("ticket", "CHG-001/TCK-01")
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("build", "TICKET-001")
+            self.m.run_start("ticket", "CHG-001/TCK-01")
         self.assertEqual(caught.exception.payload["reason"], "run-in-progress")
 
     def test_a_claim_taken_elsewhere_loses_the_race(self):
         other = self.p.clone(self)
-        sh("push", "-q", "origin", "main:refs/heads/pilot-claim/build/TICKET-001", cwd=other)
+        sh("push", "-q", "origin", "main:refs/heads/pilot-claim/ticket/CHG-001/TCK-01", cwd=other)
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("build", "TICKET-001")
+            self.m.run_start("ticket", "CHG-001/TCK-01")
         self.assertEqual(caught.exception.payload["reason"], "lost-race")
-        self.assertNotIn("pilot-run/build/TICKET-001", self.p.refs())  # the atomic push left nothing behind
+        self.assertNotIn("pilot-run/ticket/CHG-001/TCK-01", self.p.refs())  # the atomic push left nothing behind
+
+    def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
+        parent = self.m.run_start("technical-frame")["run"]
+        out = self.m.run_needs(parent, "design-system", "add the FilterChip", "ask")
+        self.assertEqual(out["launch"]["command"], f'/pilot-design-system "add the FilterChip" --parent {parent}')
+        self.assertEqual(self.m.run_spawn_list()["spawn"][0]["launch"], out["launch"]["command"])
+        self.assertEqual(self.m._load(parent)["state"], "waiting")
+        held = self.m.run_resume(parent)  # no child yet: stays parked
+        self.assertEqual(held["waiting"]["reason"], "child-not-started")
+        child = self.m.run_start("design-system", parent=parent)["run"]
+        self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-running")
+        self.assertNotIn("launch", self.m.run_spawn_list()["spawn"][0])
+        self.m.run_end(child, result="rejected")
+        self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-not-accepted")
+        other = self.m.run_start("design-system", parent=parent)["run"]
+        self.m.run_end(other, result="accepted")
+        resumed = self.m.run_resume(parent)
+        self.assertNotIn("waiting", resumed)
+        record = self.m._load(parent)
+        self.assertEqual((record["state"], "waits_on" in record, "wait" in record), ("waiting-human", False, False))  # a human start
+        self.assertEqual(self.m.run_list()["runs"][0].get("parent"), None)
+
+    def test_the_needs_link_refuses_a_cycle_an_unknown_workflow_and_a_missing_parent(self):
+        parent = self.m.run_start("technical-frame")["run"]
+        for bad, reason in ((("technical-frame", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("design-system", " "), "intent-required")):
+            with self.assertRaises(pilot.Refused) as caught:
+                self.m.run_needs(parent, *bad)
+            self.assertEqual(caught.exception.payload["reason"], reason)
+        child = self.m.run_start("design-system", parent=parent)["run"]
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_start("technical-frame", parent=child)  # the parent's workflow is in the chain
+        self.assertEqual(caught.exception.payload["reason"], "needs-cycle")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_start("proto", parent="proto/nope")
+        self.assertEqual(caught.exception.payload["reason"], "parent-not-found")
 
     def test_a_run_with_no_target_is_named_by_a_random_id_and_claims_nothing(self):
         out = self.m.run_start("technical-frame")
@@ -775,34 +872,34 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(self.m.claims(), [])
 
     def test_resolve_and_the_pool_see_the_claim_of_another_container(self):
-        self.m.run_start("build", "TICKET-001")
+        self.m.run_start("ticket", "CHG-001/TCK-01")
         other = self.p.clone(self)
         previous = os.getcwd()
         os.chdir(other)
         try:
             self.addCleanup(os.chdir, previous)
             fresh = pilot.Machine(None)
-            self.assertEqual(fresh.resolve("build", "TICKET-001")["action"], "ask-resume")
-            self.assertEqual(fresh.resolve("build", "TICKET-001", resume=True)["action"], "resume-orphaned")
-            self.assertEqual(fresh.resolve("build", "TICKET-002", resume=True)["action"], "stop")
+            self.assertEqual(fresh.resolve("ticket", "CHG-001/TCK-01")["action"], "ask-resume")
+            self.assertEqual(fresh.resolve("ticket", "CHG-001/TCK-01", resume=True)["action"], "resume-orphaned")
+            self.assertEqual(fresh.resolve("ticket", "CHG-001/TCK-02", resume=True)["action"], "stop")
         finally:
             os.chdir(previous)
 
     def test_end_releases_the_claim_and_keeps_the_record_on_its_branch(self):
-        self.m.run_start("build", "TICKET-001")
-        out = self.m.run_end("build/TICKET-001", "ok", {"verdict": "x"})
-        self.assertEqual(out["released"], ["pilot-claim/build/TICKET-001"])
-        self.assertNotIn("pilot-claim/build/TICKET-001", self.p.refs())
-        self.assertIn("pilot-run/build/TICKET-001", self.p.refs())
-        self.assertEqual(self.m.run_show("build/TICKET-001")["state"], "done")
-        self.assertEqual(self.m.run_start("build", "TICKET-001")["ok"], True)  # a finished run may start again
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        out = self.m.run_end("ticket/CHG-001/TCK-01", "ok", {"verdict": "x"})
+        self.assertEqual(out["released"], ["pilot-claim/ticket/CHG-001/TCK-01"])
+        self.assertNotIn("pilot-claim/ticket/CHG-001/TCK-01", self.p.refs())
+        self.assertIn("pilot-run/ticket/CHG-001/TCK-01", self.p.refs())
+        self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["state"], "done")
+        self.assertEqual(self.m.run_start("ticket", "CHG-001/TCK-01")["ok"], True)  # a finished run may start again
 
     def test_without_a_remote_the_claims_stay_local(self):
         sh("remote", "remove", "origin", cwd=self.p.root)
-        self.m.run_start("build", "TICKET-001")
-        self.assertEqual([c["target"] for c in self.m.claims()], ["TICKET-001"])
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.assertEqual([c["target"] for c in self.m.claims()], ["CHG-001/TCK-01"])
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("build", "TICKET-001")
+            self.m.run_start("ticket", "CHG-001/TCK-01")
         self.assertEqual(caught.exception.payload["reason"], "run-in-progress")
 
 
@@ -810,8 +907,8 @@ class RunSaveAndResumeTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self)
         self.m = pilot.Machine(None)
-        self.m.run_start("build", "TICKET-001")
-        self.run = "build/TICKET-001"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.run = "ticket/CHG-001/TCK-01"
 
     def test_a_note_saves_the_working_tree_on_the_run_branch(self):
         write("web/a.js", "code\n")
@@ -897,8 +994,8 @@ class RunEngineTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self, remote=False)
         self.m = pilot.Machine(None)
-        self.run = "build/TICKET-001"
-        self.m.run_start("build", "TICKET-001")
+        self.run = "ticket/CHG-001/TCK-01"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
         self.m.run_advance(self.run, "ok")  # past `wait-deps`: at `claim`
 
     def advance(self, result="ok", **kw):
@@ -921,40 +1018,39 @@ class RunEngineTests(unittest.TestCase):
 
     def test_ok_after_a_recorded_failing_check_is_refused_unless_overridden(self):
         self.advance(); self.advance()
-        self.m.run_outcome(self.run, "build.check", False, ["tests-failing"])
+        self.m.run_outcome(self.run, "ticket.check", False, ["tests-failing"])
         with self.assertRaises(pilot.Refused) as caught:
             self.advance()
         self.assertEqual(caught.exception.payload["reason"], "check-failed")
         out = self.advance(override="the CI job could not start")
-        self.assertEqual(out["step"]["id"], "judge")
+        self.assertEqual(out["step"]["id"], "validate")  # the judge applies only to an unexplained entry point
         self.assertEqual(self.m.run_show(self.run)["overrides"][0]["codes"], ["tests-failing"])
 
     def test_a_run_whose_dependency_is_open_waits_then_goes_on_when_it_is_merged(self):
         p = Project(self, remote=False)
         m = pilot.Machine(None)
-        self.assertEqual(m.resolve("build", "TICKET-002")["waits_on"], ["TICKET-001"])  # started and held, not refused
-        m.run_start("build", "TICKET-002")
-        out = m.run_advance("build/TICKET-002", "ok")
-        self.assertEqual((out["state"], out["waiting"]["condition"], out["waiting"]["reason"]), ("waiting", "ticket-deps-merged", "depends-on-open"))
-        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
-        self.assertEqual(m.run_resume("build/TICKET-002")["step"], "claim")
+        self.assertEqual(m.resolve("ticket", "CHG-001/TCK-02")["waits_on"], ["TCK-01"])  # started and held, not refused
+        m.run_start("ticket", "CHG-001/TCK-02")
+        out = m.run_advance("ticket/CHG-001/TCK-02", "ok")
+        self.assertEqual((out["state"], out["waiting"]["condition"], out["waiting"]["reason"]), ("waiting", "ticket.deps-merged", "depends-on-open"))
+        p.merge_ticket("TCK-01")
+        self.assertEqual(m.run_resume("ticket/CHG-001/TCK-02")["step"], "claim")
 
     def test_wake_lists_the_parked_runs_whose_condition_holds_on_the_default_branch(self):
         p = Project(self, remote=False)
         m = pilot.Machine(None)
-        m.run_start("build", "TICKET-002", session_url="https://claude.ai/code/session_ABC")
-        m.run_advance("build/TICKET-002", "ok")  # parked on TICKET-001
-        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "build/TICKET-002", "reason": "depends-on-open"}]})
-        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
-        self.assertEqual(m.run_wake()["wake"], [])  # merged in the working tree only, not on the default branch
-        sh("commit", "-qam", "merge", cwd=p.root)
+        m.run_start("ticket", "CHG-001/TCK-02", session_url="https://claude.ai/code/session_ABC")
+        m.run_advance("ticket/CHG-001/TCK-02", "ok")  # parked on TCK-01
+        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "ticket/CHG-001/TCK-02", "reason": "depends-on-open"}]})
+        p.merge_ticket("TCK-01")
         out = m.run_wake()
-        self.assertEqual(out["wake"], [{"run": "build/TICKET-002", "workflow": "build", "session_id": "session_ABC", "resume": "/pilot-build --resume TICKET-002"}])
+        self.assertEqual(out["wake"], [{"run": "ticket/CHG-001/TCK-02", "workflow": "ticket", "session_id": "session_ABC", "resume": "/pilot-ticket --resume CHG-001/TCK-02"}])
         self.assertEqual(out["waiting"], [])
         self.assertEqual(pilot.Machine(FakeGh()).pr_merge(1)["wake"], out["wake"])  # a merge answers what it unblocks
-        os.remove(os.path.join(p.root, "architecture/tickets/TICKET-002-x.md"))  # a parked run whose ticket the default branch no longer has
-        sh("commit", "-qam", "purge", cwd=p.root)
-        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "build/TICKET-002", "reason": "condition-unreadable"}]})
+        shutil.rmtree(os.path.join(p.root, "changes/CHG-001"))  # a parked run whose change the default branch no longer has
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-qm", "merged", cwd=p.root)
+        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "ticket/CHG-001/TCK-02", "reason": "condition-unreadable"}]})
         self.assertEqual(pilot.Machine(FakeGh()).pr_merge(1)["wake"], [])
         broken = pilot.Machine(FakeGh())
         broken.run_wake = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
@@ -963,54 +1059,50 @@ class RunEngineTests(unittest.TestCase):
     def test_wake_names_no_session_for_a_local_run_and_drops_a_resumed_one(self):
         p = Project(self, remote=False)
         m = pilot.Machine(None)
-        m.run_start("build", "TICKET-002")
-        m.run_advance("build/TICKET-002", "ok")
-        write(os.path.join(p.root, "architecture/tickets/TICKET-001-x.md"), TICKET.format(id="TICKET-001", status="merged", deps="", files="web/**"))
-        sh("commit", "-qam", "merge", cwd=p.root)
+        m.run_start("ticket", "CHG-001/TCK-02")
+        m.run_advance("ticket/CHG-001/TCK-02", "ok")
+        p.merge_ticket("TCK-01")
         self.assertEqual([w["session_id"] for w in m.run_wake()["wake"]], [None])
-        m.run_resume("build/TICKET-002")
+        m.run_resume("ticket/CHG-001/TCK-02")
         self.assertEqual(m.run_wake()["wake"], [])
 
     def test_a_finished_run_names_what_it_makes_startable(self):
         Project(self, remote=False)
         m = pilot.Machine(None)
-        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("plan")], [("/pilot-build TICKET-001", None), ("/pilot-build TICKET-002", ["TICKET-001"])])
+        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("need")], [("/pilot-build CHG-001", None)])
         self.assertEqual(m._next("accept"), [])
 
-    def test_next_after_need_groups_a_whole_user_flow_and_keeps_the_rest_apart(self):
-        p = Project(self, remote=False, tickets=())
+    def test_next_after_need_lists_the_approved_changes_not_held_by_a_claim(self):
+        Project(self, remote=False)
         m = pilot.Machine(None)
+        self.assertEqual([n["command"] for n in m._next("need")], ["/pilot-build CHG-001"])
+        m.claims = lambda wf=None: [{"workflow": "build", "target": "CHG-001"}] if wf == "build" else []
+        self.assertEqual(m._next("need"), [])
 
-        def feat(n, status, flow):  # FEAT-001 is already planned (the project's RFC targets it)
-            write(os.path.join(p.root, f"wiki/feat/FEAT-00{n}-x.md"), FEAT.format(status=status).replace("FEAT-001", f"FEAT-00{n}").replace("userflow: UF-001", f"userflow: {flow}"))
-        feat(2, "specified", "UF-002"); feat(3, "specified", "UF-002")  # a whole flow: one run
-        feat(4, "specified", "null")  # no flow: its own run
-        feat(5, "specified", "UF-003"); feat(6, "verified", "UF-003")  # a partial flow: the feature alone
-        self.assertEqual(sorted(n["command"] for n in m._next("need")), ["/pilot-plan FEAT-004", "/pilot-plan FEAT-005", "/pilot-plan UF-002"])
-
-    def test_next_skips_targets_a_claim_holds_and_a_build_offers_accept(self):
-        Project(self, remote=False, feat="in_build", tickets=(("TICKET-001", "merged", "", "web/**"),))
+    def test_a_build_offers_accept_for_the_capabilities_with_unverified_requirements(self):
+        Project(self, remote=False)
         m = pilot.Machine(None)
-        self.assertIn("/pilot-accept FEAT-001", [n["command"] for n in m._next("build")])
-        m.claims = lambda wf=None: [{"workflow": "accept", "target": "FEAT-001"}] if wf == "accept" else []
-        self.assertNotIn("/pilot-accept FEAT-001", [n["command"] for n in m._next("build")])
+        self.assertIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
+        m.claims = lambda wf=None: [{"workflow": "accept", "target": "filter"}] if wf == "accept" else []
+        self.assertNotIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
 
     def test_only_a_successful_end_offers_a_next(self):
         Project(self, remote=False)
         m = pilot.Machine(None)
-        m.run_start("plan", "FEAT-001")
-        self.assertEqual(m.run_end("plan/FEAT-001", result="rejected")["next"], [])
+        m.run_start("need", "CHG-001")
+        self.assertEqual(m.run_end("need/CHG-001", result="rejected")["next"], [])
         for result in (None, "ok"):
-            m.run_start("plan", "FEAT-001")
-            self.assertEqual([n["command"] for n in m.run_end("plan/FEAT-001", result=result)["next"]], ["/pilot-build TICKET-001", "/pilot-build TICKET-002"])
-        m.run_start("plan", "FEAT-001")
-        self.assertEqual(m.run_end("plan/FEAT-001", result="failed")["next"], [])
+            m.run_start("need", "CHG-001")
+            self.assertEqual([n["command"] for n in m.run_end("need/CHG-001", result=result)["next"]], ["/pilot-build CHG-001"])
+        m.run_start("need", "CHG-001")
+        self.assertEqual(m.run_end("need/CHG-001", result="failed")["next"], [])
 
     def test_a_failed_dependency_is_not_waited_for(self):
-        Project(self, remote=False, tickets=(("TICKET-001", "failed", "", "web/**"), ("TICKET-002", "ready", "TICKET-001", "api/**")))
+        Project(self, remote=False)
         m = pilot.Machine(None)
-        m.run_start("build", "TICKET-002")
-        self.assertEqual(m.run_advance("build/TICKET-002", "ok")["step"]["id"], "claim")
+        m.run_start("ticket", "CHG-001/TCK-02")
+        out = m.run_advance("ticket/CHG-001/TCK-02", "ok")
+        self.assertEqual((out["state"], out["waiting"]["reason"]), ("waiting", "depends-on-open"))  # TCK-01 neither merged nor failed: the ticket waits
 
     def test_an_override_without_a_failure_is_refused(self):
         with self.assertRaises(pilot.Refused) as caught:
@@ -1031,6 +1123,31 @@ class RunEngineTests(unittest.TestCase):
         back = self.m.run_answer(self.run, "web")
         self.assertEqual((back["state"], back["step"]["id"]), ("answered", "implement"))
         self.assertEqual(back["step"]["answers"][0]["answer"], "web")
+
+    def test_a_childs_question_is_relayed_to_its_parent_with_what_the_change_knows(self):
+        self.m.run_start("build", "CHG-001")
+        self.advance()  # at `implement`
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_relay(self.run)
+        self.assertEqual(caught.exception.payload["reason"], "no-question")
+        self.advance("blocked", question=CARD_CHOICE)
+        cid, record = self.m._run_comment(self.run)
+        record["parent"] = "build/CHG-001"
+        self.m._run_write(self.run, cid, record)
+        out = self.m.run_relay(self.run)
+        self.assertEqual(out["parent"], "build/CHG-001")
+        self.assertEqual(out["question"]["card"]["kind"], "choice")
+        self.assertIn("plan D1", [k["source"] for k in out["known"]])  # what the plan already decides
+        self.m.run_answer(self.run, "web")  # the first answer wins, from either session
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_answer(self.run, "api")
+        self.assertEqual(caught.exception.payload["reason"], "no-question")
+
+    def test_a_run_with_no_parent_has_nothing_to_relay_to(self):
+        self.advance()
+        self.advance("blocked", question=CARD_CHOICE)
+        out = self.m.run_relay(self.run)
+        self.assertEqual((out["parent"], out["session"], out["known"]), (None, None, []))
 
     def test_the_question_is_kept_as_a_card_and_a_malformed_one_is_refused(self):
         self.advance()
@@ -1108,24 +1225,24 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "skip-not-allowed")
 
     def test_a_step_whose_only_if_does_not_hold_is_skipped_by_the_engine(self):
-        steps = [s["id"] for s in pilot.load_workflows()["build"]["steps"]]
-        self.assertIn("e2e", steps)
-        self.assertEqual(pilot.load_workflows()["build"]["steps"][steps.index("e2e")]["only_if"], "build.e2e-required")
+        steps = [s["id"] for s in pilot.load_workflows()["ticket"]["steps"]]
+        self.assertIn("write-e2e", steps)
+        self.assertEqual(pilot.load_workflows()["ticket"]["steps"][steps.index("write-e2e")]["only_if"], "ticket.e2e-applies")
         write("x", "x")
         record = self.m._load(self.run)
-        record["step"] = "decision"
+        record["step"] = "implement"
         record["history"] = []
-        target, problems = self.m._pass_waits(self.run, record, pilot.load_workflows()["build"]["steps"], steps.index("e2e"))
+        target, problems = self.m._pass_waits(self.run, record, pilot.load_workflows()["ticket"]["steps"], steps.index("write-e2e"))
         self.assertEqual(problems, [])
-        self.assertGreater(target, steps.index("e2e"))
+        self.assertGreater(target, steps.index("write-e2e"))
         self.assertEqual(record["history"][0]["result"], "skip")
 
     def test_a_step_with_a_reject_label_the_human_chose_goes_where_the_data_says(self):
-        wf = pilot.load_workflows()["build"]
-        gate = next(s for s in wf["steps"] if s["id"] == "final-gate")
+        wf = pilot.load_workflows()["ticket"]
+        gate = next(s for s in wf["steps"] if s["id"] == "ticket-gate")
         label = gate["on_reject"][0]["label"]
         record = self.m._load(self.run)
-        record["step"] = "final-gate"
+        record["step"] = "ticket-gate"
         self.m._write_file(self.run, record)
         with self.assertRaises(pilot.Refused) as caught:
             self.advance("reject:nope")
@@ -1134,7 +1251,7 @@ class RunEngineTests(unittest.TestCase):
 
     def test_the_last_step_ends_the_run(self):
         record = self.m._load(self.run)
-        record["step"] = "merge"
+        record["step"] = "end"
         self.m._write_file(self.run, record)
         self.assertEqual(self.advance()["state"], "done")
 
@@ -1148,15 +1265,15 @@ class RunEngineTests(unittest.TestCase):
 
     def test_the_run_list_and_the_snapshot_show_the_run_without_its_token(self):
         rows = self.m.run_list()["runs"]
-        self.assertEqual([(r["run"], r["workflow"], r["step"]) for r in rows], [("build/TICKET-001", "build", "claim")])
+        self.assertEqual([(r["run"], r["workflow"], r["step"]) for r in rows], [("ticket/CHG-001/TCK-01", "ticket", "claim")])
         self.assertNotIn("token", json.dumps(rows))
         doc = self.m.snapshot()
-        self.assertEqual((doc["total"], [t["id"] for t in doc["tickets"]]), (2, ["TICKET-001", "TICKET-002"]))
-        self.assertEqual([c["target"] for c in doc["claims"]], ["TICKET-001"])
+        self.assertEqual((doc["total"], [c["id"] for c in doc["changes"]], [t["id"] for t in doc["changes"][0]["tickets"]]), (1, ["CHG-001"], ["TCK-01", "TCK-02"]))
+        self.assertEqual([c["target"] for c in doc["claims"]], ["CHG-001/TCK-01"])
         self.assertEqual(doc["workflows"], sorted(pilot.load_workflows()))
-        self.assertEqual(doc["gate"], {"build": "always"})  # the cockpit shows the project's mode
-        pilot.config_set("gate.build", "features")
-        self.assertEqual(self.m.snapshot()["gate"], {"build": "features"})
+        self.assertEqual(doc["gate"], {"mode": "always", "critical_paths": []})  # the cockpit shows the project's mode
+        pilot.config_set("gate", "smart")
+        self.assertEqual(self.m.snapshot()["gate"], {"mode": "smart", "critical_paths": []})
 
 
 class WaitConditionTests(unittest.TestCase):
@@ -1246,14 +1363,14 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "ci-not-green")
         self.assertEqual(red.merged_calls, [])
 
-    def test_a_build_pr_stays_within_the_allowed_files_of_its_ticket(self):
-        ok = FakeGh(files=["web/a.js", "architecture/tickets/TICKET-001-x.md", "architecture/rfc/RFC-001-filter.md", "wiki/feat/FEAT-001-filter.md"])
-        self.assertTrue(pilot.Machine(ok).pr_merge(1, run="build/TICKET-001")["merged"])
-        out = FakeGh(files=["web/a.js", "api/b.py", "wiki/feat/FEAT-009-z.md"])
+    def test_a_build_pr_stays_within_the_allowed_paths_of_its_plan(self):
+        ok = FakeGh(files=["web/a.js", "api/b.py", "changes/CHG-001/plan.md", "wiki/filter.md", "wiki/index.md"])
+        self.assertTrue(pilot.Machine(ok).pr_merge(1, run="build/CHG-001")["merged"])
+        out = FakeGh(files=["web/a.js", "docs/z.md", "other/c.js"])
         with self.assertRaises(pilot.Refused) as caught:
-            pilot.Machine(out).pr_merge(1, run="build/TICKET-001")
+            pilot.Machine(out).pr_merge(1, run="build/CHG-001")
         self.assertEqual(caught.exception.payload["reason"], "outside-allowed-files")
-        self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["api/b.py", "wiki/feat/FEAT-009-z.md"])
+        self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["docs/z.md", "other/c.js"])
         self.assertEqual(out.merged_calls, [])
 
     def test_quoted_allowed_files_are_read_without_their_quotes(self):
@@ -1262,20 +1379,116 @@ class PullRequestTests(unittest.TestCase):
     def test_a_check_without_its_results_argument_reports_problems_instead_of_crashing(self):
         self.assertEqual(pilot_checks._results_problems(pilot_checks.Ctx({}, ".", {}, None), (("tests_ok", "tests-failing"),))[0]["code"], "tests-failing")
 
-    def test_accept_eligibility_without_deployed_is_a_problem(self):
-        self.assertTrue(os.path.isdir("wiki/feat") and any(f.startswith("FEAT-001") for f in os.listdir("wiki/feat")), "needs the fixture's FEAT-001")
-        codes = [p["code"] for p in pilot_checks.accept_eligibility(pilot_checks.Ctx({"target": "FEAT-001"}, ".", {}, None))]
-        self.assertIn("deployed-missing", codes)
-        self.assertNotIn("target-not-found", codes)
-        self.assertEqual(pilot_checks.accept_eligibility(pilot_checks.Ctx({"target": "RFC-999"}, ".", {}, None))[0]["code"], "target-not-found")
-
     def test_a_docs_pr_is_merged_without_a_scope(self):
-        gh = FakeGh(files=["wiki/feat/FEAT-002-x.md"])
+        gh = FakeGh(files=["wiki/other.md"])
         self.assertTrue(pilot.Machine(gh).pr_merge(1)["merged"])
 
     def test_the_merge_scope_helper_alone(self):
-        self.assertEqual(pilot_checks.merge_scope_problems(".", "TICKET-001", ["web/x/y.js"]), [])
-        self.assertEqual(pilot_checks.merge_scope_problems(".", "TICKET-404", ["x"])[0]["code"], "ticket-not-found")
+        self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-001", ["web/x/y.js"]), [])
+        self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-404", ["x"])[0]["code"], "change-not-found")
+
+
+class AcceptTests(unittest.TestCase):
+    """The v14 recette: cases from the scenarios, the record writing `verified.json`, a failed case creating a fix change."""
+    DEPLOYED = {"contains": [], "healthy": True}
+
+    def setUp(self):
+        self.p = Project(self, remote=False)
+        self.ctx = lambda **a: pilot_checks.Ctx({"target": "filter", **a}, ".", {}, None)
+
+    def codes(self, name, **a):
+        return [p["code"] for p in pilot_checks.CHECKS[name](self.ctx(**a)) if not p.get("info")]
+
+    def test_eligibility_needs_a_deployed_version_with_the_last_commit_and_a_known_persona(self):
+        self.assertEqual(self.codes("accept.eligibility"), ["deployed-missing"])
+        last = sh("log", "-1", "--format=%H", "--", "wiki/filter.md", cwd=self.p.root).stdout.strip()
+        ok = json.dumps({"contains": [last], "healthy": True})
+        self.assertEqual(self.codes("accept.eligibility", deployed=ok), [])
+        self.assertEqual(self.codes("accept.eligibility", deployed=json.dumps({"contains": [], "healthy": False})), ["not-deployed", "environment-unhealthy"])
+        self.assertEqual(self.codes("accept.eligibility", deployed=ok, persona="P9"), ["unknown-persona"])
+        self.assertEqual(self.codes("accept.eligibility", deployed=ok, persona="P1"), [])
+        self.assertEqual(self.codes("accept.eligibility", target="nowhere", deployed=ok), ["target-not-found"])
+        self.assertEqual(self.codes("accept.eligibility", target="filter#R9", deployed=ok), ["target-not-found"])
+        write("wiki/filter.md", CAP.replace("- **BY** test", "- **BY** human"))
+        self.assertEqual(self.codes("accept.eligibility", deployed=json.dumps({"contains": ["x"], "healthy": True}), executant="ai"), ["not-deployed", "human-required"])
+
+    def test_the_cases_are_generated_from_the_scenarios_and_the_check_ties_each_to_its_source(self):
+        self.assertEqual(self.codes("accept.check"), ["cases-missing"])
+        self.assertEqual(self.codes("accept.cases"), [])
+        plan = read_json(".pilot/accept/cases.json")
+        self.assertEqual([(c["id"], c["source"], c["then"]) for c in plan["cases"]], [("K1_1", "filter#R1.1", ["only 3 journeys remain"])])
+        self.assertEqual(self.codes("accept.check"), ["empty"])  # `how` is to be filled by the QA
+        plan["cases"][0]["how"] = "as the wheelchair user"
+        write(".pilot/accept/cases.json", json.dumps(plan))
+        self.assertEqual(self.codes("accept.check"), [])
+        plan["cases"][0]["then"] = ["something else"]
+        write(".pilot/accept/cases.json", json.dumps(plan))
+        self.assertEqual(self.codes("accept.check"), ["case-altered"])
+        plan["cases"][0]["then"] = ["only 3 journeys remain"]
+        plan["cases"].append({"id": "K9", "source": "filter#R1.9", "how": "x"})
+        write(".pilot/accept/cases.json", json.dumps(plan))
+        self.assertEqual(self.codes("accept.check"), ["case-without-source"])
+
+    def _record(self, result, comment="x"):
+        self.codes("accept.cases")
+        plan = read_json(".pilot/accept/cases.json")
+        return json.dumps({"target": "filter", "version": "1.0", "executant": "human", "ref_hash": "h", "results": [{"case": plan["cases"][0]["id"], "result": result, "proof": "p", "comment": comment}]})
+
+    def test_the_dossier_needs_a_result_and_a_proof_per_case(self):
+        self.codes("accept.cases")
+        self.assertEqual(self.codes("accept.dossier", record=json.dumps({"target": "filter", "version": "1", "executant": "ai", "ref_hash": "h", "results": [{"case": "K9", "result": "ok", "proof": "p"}]})), ["case-without-result"])
+        self.assertEqual(self.codes("accept.dossier", record=self._record("ok")), [])
+
+    def test_a_passed_case_marks_its_requirement_verified_and_a_later_modification_invalidates_it(self):
+        self.assertEqual(self.codes("accept.record", record=self._record("ok"), version="1.0", by="jo"), [])
+        self.assertEqual(sorted(read_json("wiki/verified.json")["verified"]), ["filter#R1"])
+        self.assertEqual(pilot_checks.unverified_requirements(".", "filter"), [])
+        write("wiki/filter.md", CAP.replace("only 3 journeys remain", "only 2 journeys remain"))
+        self.assertEqual(pilot_checks.unverified_requirements(".", "filter"), ["filter#R1"])
+
+    def test_a_failed_case_creates_a_fix_change_validated_before_it_is_written(self):
+        write("web/a.js", "x")
+        sh("add", "-A", cwd=self.p.root)
+        sh("commit", "-qm", "delivery", cwd=self.p.root)
+        write("wiki/filter.md", CAP + "\n")  # the commit that last touched the capability also carries the code
+        write("web/b.js", "y")
+        sh("add", "-A", cwd=self.p.root)
+        sh("commit", "-qm", "merge", cwd=self.p.root)
+        out = pilot_checks.CHECKS["accept.record"](self.ctx(record=self._record("ko", "the filter hides everything")))
+        self.assertEqual([p["code"] for p in out], ["fix-change-created"])
+        plan = pilot_checks.read_spec("changes/CHG-002/plan.md")
+        self.assertEqual((plan["front"]["kind"], plan["front"]["from"]), ("fix", "accept"))
+        self.assertEqual([t["covers"] for t in pilot_checks.plan_tickets(plan)], [["filter#R1.1"]])
+        self.assertFalse(os.path.exists("wiki/verified.json"))  # nothing verified
+
+    def test_the_accept_gate_follows_the_mode_and_a_human_executor_has_none(self):
+        gate = pilot_checks.CONDITIONS["accept.gate-required"]
+        ask = lambda mode=None, **a: [p["code"] for p in gate(pilot_checks.Ctx({"target": "filter", **a}, ".", {"gate": mode} if mode else {}, None, {}))]
+        self.assertEqual(ask(), [])
+        self.assertEqual(ask(executant="human"), ["gate-not-required"])
+        self.assertEqual(ask("never"), ["gate-not-required"])
+        self.assertEqual(ask("smart"), ["gate-not-required"])
+        self.assertEqual(ask("smart", record=self._record("ko")), [])
+
+
+class BuildBranchTests(unittest.TestCase):
+    def test_the_change_branch_is_created_from_main_with_the_plan_and_kept_on_a_resume(self):
+        p = Project(self)
+        run = lambda: [(x["code"]) for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))]
+        self.assertEqual(run(), ["branch-created"])
+        self.assertIn("change/CHG-001", p.refs())
+        self.assertIn("changes/CHG-001/plan.md", sh("ls-tree", "-r", "--name-only", "change/CHG-001", cwd=p.root).stdout)
+        self.assertEqual(run(), ["branch-exists"])
+        os.remove("changes/CHG-001/plan.md")
+        self.assertEqual(run(), ["branch-exists"])  # the branch is there; a missing plan is only a problem before it
+        shutil.rmtree("changes")
+        self.assertEqual(run(), ["branch-exists"])
+
+    def test_without_a_remote_and_without_a_plan(self):
+        Project(self, remote=False)
+        self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))], ["branch-created"])
+        os.remove("changes/CHG-001/plan.md")
+        self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-009"}, ".", {}, None))], ["plan-missing"])
 
 
 class ChecksTests(unittest.TestCase):
@@ -1288,56 +1501,112 @@ class ChecksTests(unittest.TestCase):
     def codes(self, check_id, **args):
         return [p["code"] for p in self.run_check(check_id, **args)]
 
-    def test_a_value_of_a_criterion_the_need_does_not_state_is_flagged_and_a_stated_one_is_not(self):
-        args = dict(entries="wiki/feat/FEAT-001-filter.md,wiki/uf/UF-001-search.md")
-        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("only 3 journeys", "only 8 journeys"))  # a value the committed entry did not state
+    def test_a_value_of_a_scenario_the_need_does_not_state_is_flagged_and_a_stated_one_is_not(self):
+        args = dict(change="CHG-001")
+        write("changes/CHG-001/specs/filter.md", DELTA.replace("the shortest comes first", "the 8 shortest come first"))
         self.assertNotIn("value-not-in-need", self.codes("need.check", **args))  # no `need`: not checked
-        flagged = [p for p in self.run_check("need.check", need="filter the journeys, keep a few", **args) if p["code"] == "value-not-in-need"]
+        flagged = [p for p in self.run_check("need.check", need="sort the journeys, keep a few", **args) if p["code"] == "value-not-in-need"]
         self.assertEqual({p["value"] for p in flagged}, {"8"})
-        self.assertNotIn("value-not-in-need", self.codes("need.check", need="only 8 journeys remain; filter", **args))
+        self.assertNotIn("value-not-in-need", self.codes("need.check", need="the 8 shortest first; sort", **args))
 
-    def test_the_value_comparison_forgives_typography_dates_step_markers_and_an_entrys_own_past(self):
+    def test_the_value_comparison_forgives_typography_dates_step_markers_and_what_the_wiki_states(self):
         self.assertEqual(pilot_checks.unstated_values('"l\'appli" and « Prête »', "l’appli est \"prête\""), [])
         self.assertEqual(pilot_checks.unstated_values("affiche 2026-12-10 (12) step 3: ok", "le 2026-12-10"), [])
         self.assertEqual(pilot_checks.unstated_values("garde 15 minutes", "garde 15 minutes"), [])
-        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("only 3 journeys", "only 3 journeys, then 9 more"))
-        sh("add", "-A", cwd=self.p.root); sh("commit", "-qm", "nine", cwd=self.p.root)
-        write("wiki/feat/FEAT-001-filter.md", open("wiki/feat/FEAT-001-filter.md").read().replace("I tick the filter", "I tick the filter twice"))  # a rewrite of an entry that already stated 3 and 9
-        out = self.run_check("need.check", need="filter", entries="wiki/feat/FEAT-001-filter.md", base="HEAD")
+        write("changes/CHG-001/specs/filter.md", DELTA.replace("the shortest comes first", "only 3 journeys remain"))  # `3` is stated by the wiki's R1.1
+        out = self.run_check("need.check", need="sort", change="CHG-001")
         self.assertEqual([p["value"] for p in out if p["code"] == "value-not-in-need"], [])
 
-    def test_a_value_of_an_adr_decision_the_intent_does_not_state_is_flagged(self):
-        write("architecture/adr/ADR-001-x.md", "---\nid: ADR-001\ntitle: \"X\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [\"web/**\"]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: retry 7 times, message \"Try again later\" | why: w\n")
-        args = dict(entries="architecture/adr/ADR-001-x.md")
+    GUIDELINE = """---
+id: retries
+title: Retries
+description: how calls are retried
+kind: guideline
+applies_to: ["web/**"]
+---
+## Decisions
+### Decision: D1 Retry {n} times
+- why: flaky network
+## Rules
+### Rule: R1 Show "{msg}" after the last retry
+- by: {by}
+"""
+
+    def frame(self, n=7, msg="Try again later", by="rule"):
+        write("architecture/guidelines/retries.md", self.GUIDELINE.format(n=n, msg=msg, by=by))
+        return dict(entries="architecture/guidelines/retries.md")
+
+    def test_a_value_of_a_guideline_decision_the_intent_does_not_state_is_flagged(self):
+        args = self.frame()
         out = [p for p in self.run_check("technical-frame.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
         self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
-        self.assertNotIn("value-not-in-intent", self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args))
+        self.assertEqual(self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args), [])
 
-    def test_the_build_claim_needs_a_ready_ticket_with_merged_dependencies(self):
-        self.assertEqual(self.codes("build.claim", ticket="TICKET-001"), [])
-        self.assertTrue(self.codes("build.claim", ticket="TICKET-002"))  # depends on TICKET-001, which is not merged
-        pilot.Architecture().set("TICKET-001", status="in_review")
-        self.assertTrue(self.codes("build.claim", ticket="TICKET-001"))
+    def test_the_frame_rules_are_implemented_one_for_one_and_the_gates_follow_the_mode(self):
+        args = self.frame()
+        self.assertEqual(self.codes("technical-frame.rules-required", **args), [])
+        self.assertEqual(self.codes("technical-frame.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
+        args = self.frame()
+        res = lambda rules, ok=True: json.dumps({"rules": rules, "examples": [{"id": "e", "of": "retries#R1", "ok": True}], "violation_detected": ok})
+        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
+        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
+        gate = pilot_checks.CONDITIONS["technical-frame.gate-required"]
+        gate2 = pilot_checks.CONDITIONS["technical-frame.gate-2-required"]
+        ctx = lambda mode: pilot_checks.Ctx(dict(args), ".", {"gate": mode}, {})
+        self.assertEqual(gate(ctx("always")), [])
+        self.assertEqual(gate(ctx("smart")), [])  # a rule `by: rule` will block every following PR
+        self.assertEqual([p["code"] for p in gate(ctx("never"))], ["gate-not-required"])
+        self.assertEqual(gate2(ctx("always")), [])
+        self.assertEqual([p["code"] for p in gate2(ctx("never"))], ["gate-not-required"])
+        self.frame(by="judgment")
+        self.assertEqual([p["code"] for p in gate(ctx("smart"))], ["gate-not-required"])
+        self.assertEqual([p["code"] for p in gate2(ctx("always"))], ["no-rule-to-implement"])
 
-    def test_the_build_check_fails_on_a_file_outside_the_ticket_and_a_criterion_without_test(self):
+    def test_the_design_gates_follow_the_mode_and_smart_opens_gate_1_only_on_a_changed_element(self):
+        entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
+        write("architecture/design-system.md", entry)
+        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "always"}, {})), [])
+        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-2-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "never"}, {}))[0]["code"], "gate-not-required")
+        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None)), [])
+        os.remove("architecture/design-system.md")
+        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None))[0]["code"], "design-system-missing")
+
+    def test_wiki_init_writes_capabilities_only_and_never_a_verified_entry(self):
+        self.assertEqual(self.codes("wiki-init.check", entries="wiki/filter.md"), [])
+        self.assertEqual(self.codes("wiki-init.check", entries="wiki/verified.json"), ["verified-written"])
+        self.assertEqual(self.codes("wiki-init.check", entries="changes/CHG-001/change.md"), ["not-a-capability"])
+
+    def test_the_ticket_claim_needs_its_dependencies_merged_and_refuses_a_done_ticket(self):
+        self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-01"), [])
+        self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-02"), ["depends-on-open"])  # TCK-01 is not merged
+        self.p.merge_ticket("TCK-01")
+        self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-02"), [])
+        self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-01"), ["already-done"])
+
+    def test_the_build_claim_needs_an_approved_change(self):
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), [])
+        write("changes/CHG-001/change.md", CHANGE.format(status="draft"))
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), ["not-approved"])
+
+    def test_the_ticket_check_fails_on_a_file_outside_the_ticket_and_a_scenario_without_test(self):
         write("api/b.py", "x")
         results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {}})
-        codes = self.codes("build.check", ticket="TICKET-001", results=results, base="HEAD")
-        self.assertIn("outside-allowed-files", codes)
-        self.assertIn("criterion-without-test", codes)
+        codes = self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD")
+        self.assertIn("outside-allowed-paths", codes)
+        self.assertIn("scenario-without-test", codes)
         os.remove("api/b.py")
-        write("web/a.test.js", "test('FEAT-001#AC1 filters', () => {})\n")
-        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js::FEAT-001#AC1"]}})
-        self.assertEqual(self.codes("build.check", ticket="TICKET-001", results=results, base="HEAD"), [])
+        write("web/a.test.js", "test('filter#R2 sorts', () => {})\n")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"filter#R2.1": ["web/a.test.js::filter#R2"]}})
+        self.assertEqual(self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD"), [])
 
-    def test_the_build_check_flags_an_unexplained_literal_in_source_only_and_a_declared_one_passes(self):
-        write("web/a.test.js", "test('FEAT-001#AC1 filters', () => {})\nconst slow = 60000;\n")  # a test file: not scanned
+    def test_the_ticket_check_flags_an_unexplained_literal_in_source_only_and_a_declared_one_passes(self):
+        write("web/a.test.js", "test('filter#R2 sorts', () => {})\nconst slow = 60000;\n")  # a test file: not scanned
         write("web/a.js", "export function applyFilter(x) {\n  return x.slice(0, 7777);\n}\n")
-        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js::FEAT-001#AC1"]}})
-        out = self.run_check("build.check", ticket="TICKET-001", results=results, base="HEAD")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"filter#R2.1": ["web/a.test.js::filter#R2"]}})
+        out = self.run_check("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD")
         self.assertEqual([(p["code"], p["value"]) for p in out if p["code"] == "literal-unexplained"], [("literal-unexplained", "7777")])
-        ctx = pilot_checks.Ctx({"ticket": "TICKET-001", "results": results, "base": "HEAD"}, ".", {}, None, {"assumptions": ["the page size is 7777"]})
-        self.assertNotIn("literal-unexplained", [p["code"] for p in pilot_checks.CHECKS["build.check"](ctx)])
+        ctx = pilot_checks.Ctx({"ticket": "CHG-001/TCK-01", "results": results, "base": "HEAD"}, ".", {}, None, {"assumptions": ["the page size is 7777"]})
+        self.assertNotIn("literal-unexplained", [p["code"] for p in pilot_checks.CHECKS["ticket.check"](ctx)])
 
     def test_a_docstring_or_block_comment_edit_is_not_code_and_an_unreadable_base_is_said(self):
         write("web/a.py", '"""Doc.\n\nRetries up to 5 times.\n"""\nx = 1\n/* c */\n')
@@ -1347,7 +1616,7 @@ class ChecksTests(unittest.TestCase):
         write("web/b.js", "/*\n waits 45 s\n*/\nconst t = 9;\n")
         self.assertEqual(pilot_checks.added_source_lines(".", "HEAD"), {"web/b.js": ["const t = 9;"]})
         results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {}})
-        self.assertIn("source-scan-skipped", self.codes("build.check", ticket="TICKET-001", results=results, base="no-such-ref"))
+        self.assertIn("source-scan-skipped", self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="no-such-ref"))
 
     def test_the_scan_reads_the_work_against_the_branch_point_and_non_ascii_names(self):
         write("web/m.py", "TIMEOUT = 45\n")
@@ -1362,15 +1631,15 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(found, {"web/café.ts": ["const t = 8888;"]})
 
     def test_the_judge_applies_only_when_the_diff_adds_an_entry_point_no_spec_names(self):
-        ctx = lambda: pilot_checks.Ctx({"ticket": "TICKET-001", "base": "HEAD"}, ".", {}, None)
-        cond = pilot_checks.CONDITIONS["build.entry-points-unexplained"]
-        self.assertEqual([p["code"] for p in cond(ctx())], ["no-entry-point-unexplained"])  # nothing added: no judge
+        ctx = lambda: pilot_checks.Ctx({"ticket": "CHG-001/TCK-01", "base": "HEAD"}, ".", {}, None)
+        cond = pilot_checks.CONDITIONS["ticket.entry-points-unexplained"]
+        self.assertEqual([p["code"] for p in cond(ctx())], ["no-entry-point-to-judge"])  # nothing added: no judge
         write("web/a.js", "export function zzQuuxHandler() {}\n")
         self.assertEqual(cond(ctx()), [])
 
-    def test_the_build_check_names_a_missing_ticket(self):
+    def test_the_ticket_check_names_a_missing_ticket(self):
         with self.assertRaises(pilot_checks.BadArg):
-            self.run_check("build.check", ticket="TICKET-404", results="{}")
+            self.run_check("ticket.check", ticket="CHG-001/TCK-99", results="{}")
 
     def test_the_decision_lists_blocking_defects_only(self):
         reviews = json.dumps([{"persona": "pm", "verdict": "ok", "defects": [{"class": "x", "blocking": False, "text": "a"}, {"class": "y", "blocking": True, "text": "b"}]}])
@@ -1388,14 +1657,9 @@ class ChecksTests(unittest.TestCase):
     def test_the_project_tests_are_run_when_configured_and_replace_the_supplied_boolean(self):
         state = {"modules": {}, "commands": {"test": "exit 1"}}
         write(".pilot/state.json", json.dumps(state))
-        write("web/a.test.js", "FEAT-001#AC1")
-        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js"]}})
-        self.assertIn("tests-failing", self.codes("build.check", ticket="TICKET-001", results=results, base="HEAD"))
-
-    def test_the_wiki_and_architecture_formats_validate_their_entries(self):
-        write("wiki/feat/FEAT-002-bad.md", "---\nid: FEAT-002\ntitle: \"B\"\ndescription: \"d\"\nstatus: bogus\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: x\n")
-        codes = [p["code"] for p in pilot.Wiki().lint()["problems"]]
-        self.assertTrue(codes, codes)
+        write("web/a.test.js", "filter#R2.1")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"filter#R2.1": ["web/a.test.js"]}})
+        self.assertIn("tests-failing", self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD"))
 
     def test_every_check_a_workflow_step_names_exists(self):
         for wid, wf in pilot.load_workflows().items():
@@ -1407,11 +1671,11 @@ class ChecksTests(unittest.TestCase):
 
     def test_the_judge_and_check_commands_record_their_outcome_on_the_run(self):
         m = pilot.Machine(None)
-        m.run_start("build", "TICKET-001")
-        m.run_advance("build/TICKET-001", "ok")  # past `wait-deps`
-        code, out = cli("check", "build.claim", "--arg", "ticket=TICKET-001", "--run", "build/TICKET-001")
+        m.run_start("ticket", "CHG-001/TCK-01")
+        m.run_advance("ticket/CHG-001/TCK-01", "ok")  # past `wait-deps`
+        code, out = cli("check", "ticket.claim", "--arg", "ticket=CHG-001/TCK-01", "--run", "ticket/CHG-001/TCK-01")
         self.assertEqual((code, out["ok"]), (0, True))
-        self.assertTrue(m._load("build/TICKET-001")["outcome"]["ok"])
+        self.assertTrue(m._load("ticket/CHG-001/TCK-01")["outcome"]["ok"])
 
 
 class ProtoPackTests(unittest.TestCase):
@@ -1463,29 +1727,22 @@ class ConfigAndModuleTests(unittest.TestCase):
         self.assertTrue(pilot.read_modules()["dashboard"])
 
 
-OVERVIEW = "---\nid: OVERVIEW\ntitle: \"O\"\ndescription: \"d\"\n---\n\n## Apps\n- web | purpose: the site. | stack: JS. | path: web\n- api | purpose: the server. | stack: Python. | path: api/\n"
+OVERVIEW = "---\nid: OVERVIEW\ntitle: \"O\"\ndescription: \"d\"\n---\n\n## Apps\n### App: web\n- purpose: the site\n- stack: JS\n- path: web\n### App: api\n- purpose: the server\n- stack: Python\n- path: api/\n"
 
 
 class AppsTests(unittest.TestCase):
-    """A repository with several apps: commands per app, ADR and RFC folders per app, the apps of an entry."""
+    """A repository with several apps: commands per app, the apps of the overview."""
 
     def setUp(self):
         self.p = Project(self, remote=False)
         write("architecture/OVERVIEW.md", OVERVIEW)
-
-    def codes(self, check_id, **args):
-        return [p["code"] for p in pilot_checks.CHECKS[check_id](pilot_checks.Ctx({k: str(v) for k, v in args.items()}, ".", {}, None))]
-
-    def rfc(self, apps, where):
-        ident = re.search(r"RFC-\d+", where).group(0)
-        text = RFC.format(status="specified").replace("id: RFC-001", "id: " + ident, 1).replace("status: specified\n", "status: specified\napps: [%s]\n" % apps, 1)
-        write(where, text)
 
     def test_config_takes_a_command_per_app_of_the_overview(self):
         self.assertEqual(cli("config", "set", "appCommands.web.test", "npm test")[0], 0)
         self.assertEqual(cli("config", "get", "appCommands.web.test")[1]["value"], "npm test")
         self.assertEqual(cli("config", "set", "appCommands.web.bogus", "x")[0], 1)
         self.assertEqual(cli("config", "set", "commands.web.test", "x")[0], 1)  # per-app commands have their own key
+
 
     def test_doctor_notes_folders_that_look_like_apps_the_overview_does_not_list(self):
         os.makedirs("packages/web"); os.makedirs("packages/api"); os.makedirs("packages/node_modules")
@@ -1496,6 +1753,7 @@ class AppsTests(unittest.TestCase):
         self.assertEqual(pilot_checks.undeclared_apps("."), {})
         self.assertNotIn("apps-undeclared", names())
 
+
     def test_the_workspaces_of_package_json_name_the_candidates(self):
         write("package.json", json.dumps({"workspaces": ["libs/*"]}))
         os.makedirs("libs/a"); os.makedirs("libs/b"); os.makedirs("packages/zzz")
@@ -1505,48 +1763,16 @@ class AppsTests(unittest.TestCase):
         os.makedirs("packages/one")
         self.assertEqual(sorted(pilot_checks.undeclared_apps(".")), ["packages/one", "packages/zzz"])
 
-    def test_the_command_of_the_apps_the_ticket_touches_runs_and_a_failure_names_its_app(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "commands": {"test": "exit 0"}, "appCommands": {"api": {"test": "exit 1"}}}))
-        write("web/a.test.js", "FEAT-001#AC1")
-        write("api/a.test.py", "FEAT-001#AC1")
-        results = lambda ref: json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": [ref]}})
-        self.assertNotIn("tests-failing", self.codes("build.check", ticket="TICKET-001", results=results("web/a.test.js"), base="HEAD"))  # web: the project's `test`
-        out = pilot_checks.CHECKS["build.check"](pilot_checks.Ctx({"ticket": "TICKET-002", "results": results("api/a.test.py"), "base": "HEAD"}, ".", {}, None))
-        failing = [p for p in out if p["code"] == "tests-failing"]
-        self.assertEqual([p.get("app") for p in failing], ["api"])
 
     def test_only_the_commands_a_build_runs_can_be_set_per_app_and_an_app_may_be_named_like_a_command(self):
         self.assertEqual(cli("config", "set", "appCommands.web.build", "x")[0], 1)
         self.assertEqual(cli("config", "set", "appCommands.web.e2e", "x")[0], 0)
         self.assertEqual(cli("config", "set", "appCommands.e2e.test", "y")[0], 0)  # an app named `e2e` (as in a real monorepo) does not clash with `commands.e2e`
-        write("architecture/OVERVIEW.md", OVERVIEW + "- e2e | purpose: x. | stack: y. | path: e2e\n")
+        os.makedirs("e2e"); os.makedirs("api"); os.makedirs("web")
+        write("architecture/OVERVIEW.md", OVERVIEW + "### App: e2e\n- purpose: x\n- stack: y\n- path: e2e\n")
         self.assertEqual(pilot.Architecture().lint()["problems"], [])
         self.assertEqual(pilot_checks.project_command(".", "test", "e2e"), "y")
 
-    def test_an_app_touched_with_a_loose_file_needs_the_projects_rules_command_too(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"web": {"rules": "exit 0"}}}))
-        self.assertFalse(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**]", "sections": {}}))
-        self.assertTrue(pilot_checks.rule_unconfigured(pilot_checks.Ctx({}, ".", {}, None), {"front": "allowed_files: [web/**, docs/**]", "sections": {}}))  # docs/** is in no app
-
-    def test_a_target_without_a_command_is_refused_when_another_has_one(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"web": {"test": "exit 0"}}}))
-        write("web/a.test.js", "FEAT-001#AC1")
-        write("architecture/tickets/TICKET-001-x.md", open("architecture/tickets/TICKET-001-x.md").read().replace("web/**", "web/**, docs/**"))
-        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"FEAT-001#AC1": ["web/a.test.js"]}})
-        out = pilot_checks.CHECKS["build.check"](pilot_checks.Ctx({"ticket": "TICKET-001", "results": results, "base": "HEAD"}, ".", {}, None))
-        self.assertIn("command-unconfigured", [p["code"] for p in out])  # docs/** is in no app and the project has no `test`
-
-    def test_the_e2e_command_of_the_apps_a_ticket_touches_runs_and_names_the_failing_app(self):
-        write(".pilot/state.json", json.dumps({"modules": {}, "appCommands": {"api": {"e2e": "exit 1"}}}))
-        out = pilot_checks.CHECKS["build.check-2"](pilot_checks.Ctx({"ticket": "TICKET-002", "results": json.dumps({"e2e_ok": True})}, ".", {}, None))
-        self.assertEqual([p.get("app") for p in out if p["code"] == "e2e-failing"], ["api"])
-
-    def test_a_ticket_in_no_app_is_refused_when_its_rfc_names_apps(self):
-        self.rfc("web", "architecture/apps/web/rfc/RFC-001-filter.md")
-        os.remove("architecture/rfc/RFC-001-filter.md")
-        write("architecture/tickets/TICKET-001-x.md", open("architecture/tickets/TICKET-001-x.md").read().replace("web/**", "web/**, docs/**"))
-        codes = self.codes("plan.check-2", tickets="architecture/tickets/TICKET-001-x.md", rfcs="architecture/apps/web/rfc/RFC-001-filter.md")
-        self.assertIn("ticket-file-in-no-app", codes)
 
     def test_an_app_without_its_own_rules_command_uses_the_projects_and_none_is_unconfigured(self):
         self.assertTrue(pilot_checks.has_command(".", "rules") is False)
@@ -1555,41 +1781,10 @@ class AppsTests(unittest.TestCase):
         self.assertEqual(pilot_checks.project_command(".", "rules", "web"), "exit 0")
         self.assertIsNone(pilot_checks.project_command(".", "rules", "api"))
 
-    def test_an_rfc_for_one_app_lives_in_its_folder_and_the_others_at_the_top(self):
-        self.rfc("web", "architecture/rfc/RFC-002-web.md")
-        self.assertIn("wrong-folder", [p["code"] for p in pilot.Architecture().lint()["problems"]])
-        os.makedirs("architecture/apps/web/rfc")
-        os.rename("architecture/rfc/RFC-002-web.md", "architecture/apps/web/rfc/RFC-002-web.md")
-        entries = pilot.Architecture().index()["entries"]
-        self.assertIn("RFC-002", [e["id"] for e in entries])  # found in the app's folder
-        self.assertEqual(pilot.Architecture().lint()["problems"], [])
-        self.rfc("web, api", "architecture/rfc/RFC-003-both.md")
-        self.assertEqual(pilot.Architecture().lint()["problems"], [])  # two apps: transverse
 
-    def test_an_rfc_names_only_apps_of_the_overview_and_an_adr_stays_in_their_paths(self):
-        self.rfc("mobile", "architecture/apps/mobile/rfc/RFC-002-m.md")
-        self.assertIn("unknown-app", [p["code"] for p in pilot.Architecture().lint()["problems"]])
-        os.remove("architecture/apps/mobile/rfc/RFC-002-m.md")
-        adr = "---\nid: ADR-001\ntitle: \"A\"\ndescription: \"d\"\nstatus: accepted\napps: [web]\napplies_to: [api/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: d | why: w\n"
-        write("architecture/apps/web/adr/ADR-001-x.md", adr)
-        self.assertIn("applies-to-outside-apps", [p["code"] for p in pilot.Architecture().lint()["problems"]])
-
-    def test_a_ticket_outside_its_rfcs_apps_is_refused_by_the_plan_check(self):
-        self.rfc("web", "architecture/apps/web/rfc/RFC-001-filter.md")
-        os.remove("architecture/rfc/RFC-001-filter.md")
-        codes = self.codes("plan.check-2", tickets="architecture/tickets/TICKET-002-x.md", rfcs="architecture/apps/web/rfc/RFC-001-filter.md")
-        self.assertIn("ticket-outside-rfc-apps", codes)  # TICKET-002 edits api/**
-
-    def test_next_id_counts_the_apps_folders_and_the_snapshot_names_the_apps(self):
-        self.rfc("api", "architecture/apps/api/rfc/RFC-007-api.md")
-        self.assertEqual(pilot.Architecture().next_id("RFC")["next"], "RFC-008")
-        snap = pilot.Architecture().snapshot()
-        by_id = {e["id"]: e for e in snap["entries"]}
-        self.assertEqual(snap["apps"], {"web": "web", "api": "api"})
-        self.assertEqual(by_id["RFC-007"]["apps"], ["api"])
-        self.assertEqual(by_id["TICKET-001"]["apps"], ["web"])
-        self.assertEqual(by_id["TICKET-002"]["apps"], ["api"])
-        self.assertNotIn("apps", by_id["RFC-001"])
+    def test_the_apps_of_the_overview_are_read_in_the_v14_blocks(self):
+        self.assertEqual(pilot_checks.overview_apps("."), {"web": "web", "api": "api"})
+        self.assertEqual(pilot_checks.files_apps(pilot_checks.overview_apps("."), ["web/**", "docs/**"]), (["web"], True))
 
 
 class DoctorTests(unittest.TestCase):
@@ -1612,13 +1807,13 @@ class DoctorTests(unittest.TestCase):
         self.addCleanup(os.chdir, previous)
         self.assertFalse(pilot.Machine(None).doctor()["ok"])
 
-    def test_doctor_reports_obsolete_state_keys_and_a_v12_layout(self):
+    def test_doctor_reports_obsolete_state_keys_and_a_v13_layout(self):
         Project(self, remote=False)
         write(".pilot/state.json", json.dumps({"modules": {"wiki": True}, "oldKey": 1}))
-        write("wiki/some-domain/old.md", "---\ntype: Behavior\n---\n")
+        write("wiki/feat/FEAT-001-old.md", "---\nid: FEAT-001\n---\n")
         out = pilot.Machine(None).doctor()
         self.assertEqual([f["name"] for f in out["failed"]], ["state-keys"])
-        self.assertIn("v12-layout", [n["name"] for n in out["notes"]])
+        self.assertIn("v13-layout", [n["name"] for n in out["notes"]])
 
     def test_a_record_that_could_be_committed_is_noted(self):
         Project(self, remote=False)
@@ -1630,23 +1825,22 @@ class DoctorTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def test_the_cli_drives_a_run_and_prints_one_json_object_per_call(self):
         Project(self)
-        self.assertEqual(cli("pool", "build")[1]["pick"], {"target": "TICKET-001"})
-        code, out = cli("run", "start", "build", "--target", "TICKET-001")
-        self.assertEqual((code, out["run"]), (0, "build/TICKET-001"))
-        self.assertEqual(cli("run", "advance", "build/TICKET-001", "--result", "ok")[1]["step"]["id"], "claim")
-        self.assertEqual(cli("run", "advance", "build/TICKET-001", "--result", "ok")[1]["step"]["id"], "implement")
+        self.assertEqual(cli("pool", "build")[1]["pick"], {"target": "CHG-001"})
+        code, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        self.assertEqual((code, out["run"]), (0, "ticket/CHG-001/TCK-01"))
+        self.assertEqual(cli("run", "advance", "ticket/CHG-001/TCK-01", "--result", "ok")[1]["step"]["id"], "claim")
+        self.assertEqual(cli("run", "advance", "ticket/CHG-001/TCK-01", "--result", "ok")[1]["step"]["id"], "implement")
         self.assertEqual(cli("run", "list")[1]["runs"][0]["step"], "implement")
-        self.assertEqual(cli("run", "end", "build/TICKET-001", "--result", "ok")[0], 0)
-        self.assertEqual(cli("run", "show", "build/TICKET-404")[1]["reason"], "no-run")
+        self.assertEqual(cli("run", "end", "ticket/CHG-001/TCK-01", "--result", "ok")[0], 0)
+        self.assertEqual(cli("run", "show", "ticket/CHG-404/TCK-01")[1]["reason"], "no-run")
 
     def test_the_wiki_and_architecture_commands(self):
         Project(self, remote=False)
-        self.assertEqual(cli("wiki", "next-id", "feat")[1]["next"], "FEAT-002")
-        self.assertEqual(cli("wiki", "set", "FEAT-001", "--status", "in_build")[1]["status"], "in_build")
-        self.assertEqual(cli("arch", "index", "--type", "rfc")[1]["total"], 1)
-        self.assertTrue(cli("arch", "lint")[1]["ok"])
-        self.assertEqual(cli("ticket", "bug", "TICKET-001", "--criterion", "FEAT-001#AC1", "--comment", "fix it")[1]["id"], "BUG-001")
-        self.assertEqual(cli("arch", "snapshot")[1]["total"], 4)  # the RFC, two tickets and the BUG
+        self.assertEqual(cli("wiki", "index", "--type", "capability")[1]["total"], 1)
+        self.assertTrue(cli("wiki", "lint")[1]["ok"])
+        self.assertEqual(cli("wiki", "show", "filter")[1]["requirements"][0]["id"], "R1")
+        self.assertEqual(cli("arch", "index", "--type", "overview")[1]["total"], 1)
+        self.assertEqual(cli("arch", "snapshot")[1]["total"], 1)
         with tempfile.TemporaryDirectory() as out:
             answer = cli("--repo", "o/r", "wiki", "snapshot", "--out", os.path.join(out, "w.json"))[1]
             self.assertEqual((answer["file"], answer["files"][0], answer["documents"][0]["id_suffix"]), (os.path.join(out, "w.json"),) * 2 + ("",))
@@ -1670,66 +1864,41 @@ class DocsMatchTheEngineTests(unittest.TestCase):
             self.assertIsNone(stale.search(path.read_text()), str(path))
 
 
-OLD_BEHAVIOR = """---
-type: Behavior
-title: Filter by access
-description: d
-pilot:
-  status: implemented
-  scope: [search]
-  tickets: []
----
-
-## Need
-- S1 | text: The user filters results by access.
-
-## Criteria
-- C1 | when: I tick the filter | then: I see only step-free places | by: e2e | source: S1
-- C2 | when: I untick it | then: I see every place | by: test | source: S1
-
-## Outside
-- O1 | text: sorting
-"""
-OLD_FLOW = """---
-type: UserFlow
-title: Find a route
-pilot:
-  status: specified
-  scope: [search]
-  personas: [marie]
----
-
-## Steps
-- P1 | step: open the search | result: the form shows | source: to-create
-- P2 | step: tick the filter | result: only step-free places remain | source: filter#C1
-"""
-OLD_PERSONA = "---\ntype: Persona\ntitle: Marie\n---\n\n## Usage\n- U1 | text: uses a wheelchair\n- U2 | text: reads on a phone\n- U3 | text: hates detours\n- U4 | text: travels at rush hour\n"
+V13 = {
+    "wiki/VISION.md": "---\nid: VISION\ntitle: \"Vision\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: Finding accessible places is slow.\n- value | text: Every traveller finds a step-free place fast.\n- non-goal | text: Not a map.\n\n## Principles\n- G1 | text: Plain words first.\n",
+    "wiki/persona/PERSONA-001-marie.md": "---\nid: PERSONA-001\ntitle: \"Marie\"\ndescription: \"d\"\nstatus: active\n---\n\n## Profile\n- role | text: uses a wheelchair\n- constraints | text: no stairs\n- frictions | text: hates detours\n",
+    "wiki/uf/UF-001-find-a-route.md": "---\nid: UF-001\ntitle: \"Find a route\"\ndescription: \"d\"\nstatus: verified\npersonas: [PERSONA-001]\n---\n\n## Frame\n- entry | text: the home screen\n- success | text: only step-free places remain\n\n## Steps\n- P1 | step: Open the list | result: places are listed\n- P2 | step: Tick step-free | result: only step-free places remain\n",
+    "wiki/feat/FEAT-001-filter-by-access.md": "---\nid: FEAT-001\ntitle: \"Filter by access\"\ndescription: \"d\"\nstatus: verified\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: Travellers filter places by access.\n\n## Out of scope\n- N1 | text: Routes.\n\n## Criteria\n- AC1 | when: I tick step-free | then: only step-free places remain | by: e2e\n- AC2 | when: I untick it | then: I see every place | by: test\n\n## Rules\n- R1 | text: An unknown access level is never hidden\n",
+    "wiki/feat/FEAT-002-sort-results.md": "---\nid: FEAT-002\ntitle: \"Sort results\"\ndescription: \"Results are sorted.\"\nstatus: in_build\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: Results are sorted by distance.\n\n## Criteria\n- AC1 | when: I sort | then: the nearest place comes first | by: test\n",
+    "wiki/feat/FEAT-003-export.md": "---\nid: FEAT-003\ntitle: \"Export\"\ndescription: \"d\"\nstatus: specified\nuserflow: null\n---\n\n## Goal\n- G1 | text: A traveller exports a place list.\n\n## Criteria\n- AC1 | when: I export | then: a file is downloaded | by: human\n",
+    "wiki/feat/FEAT-004-dark.md": "---\nid: FEAT-004\ntitle: \"Dark\"\ndescription: \"d\"\nstatus: deprecated\nuserflow: null\n---\n\n## Goal\n- G1 | text: A dark theme.\n\n## Criteria\n- AC1 | when: I switch | then: it is dark | by: human\n",
+    "architecture/OVERVIEW.md": "---\nid: OVERVIEW\ntitle: \"Overview\"\ndescription: \"d\"\n---\n\n## Apps\n- api | purpose: serves places | stack: Python | path: .\n",
+    "architecture/adr/ADR-001-cache.md": "---\nid: ADR-001\ntitle: \"Cache\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: Reads dominate.\n\n## Decision\n- D1 | text: Cache in memory | why: speed\n\n## Rejected\n- A1 | option: redis | why: one more service\n\n## Rules\n- R1 | text: No cache without an expiry | by: rule\n",
+    "architecture/adr/ADR-002-old.md": "---\nid: ADR-002\ntitle: \"Old\"\ndescription: \"d\"\nstatus: superseded\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: a | why: b\n",
+    "architecture/rfc/RFC-001-sort.md": "---\nid: RFC-001\ntitle: \"Sort\"\ndescription: \"Sort the results.\"\nstatus: in_build\ntargets: [FEAT-002]\n---\n\n## Decision\n- D1 | text: Sort on the server | why: one place for the rule\n\n## Rejected\n- A1 | option: sort on the client | why: slow on phones\n\n## Components\n- C1 | text: the sort module\n",
+    "architecture/tickets/TICKET-001-model.md": "---\nid: TICKET-001\ntitle: \"Sort model\"\ndescription: \"d\"\nstatus: merged\nrfc: RFC-001\ndepends_on: []\nallowed_files: [src/model/**]\n---\n\n## Action\n- T1 | text: Write the model\n\n## Covers\n- V1 | ref: FEAT-002#AC1\n\n## Exit\n- X1 | text: tests pass\n",
+    "architecture/tickets/TICKET-002-api.md": "---\nid: TICKET-002\ntitle: \"Sort endpoint\"\ndescription: \"d\"\nstatus: ready\nrfc: RFC-001\ndepends_on: [TICKET-001]\nallowed_files: [src/api/**]\nshared_locks: [db]\n---\n\n## Action\n- T1 | text: Add the endpoint\n\n## Covers\n- V1 | ref: FEAT-002#AC1\n\n## Exit\n- X1 | text: the endpoint sorts\n",
+    "architecture/runbooks/RUNBOOK-001-deploy.md": "---\nid: RUNBOOK-001\ntitle: \"Deploy\"\ndescription: \"d\"\n---\n\n## Steps\n- S1 | do: Tag the release | expect: the tag exists\n\n## Rollback\n- B1 | do: Revert the tag\n",
+}
 
 
 class BootstrapTests(unittest.TestCase):
-    def project(self):
+    def project(self, version="13.18.0"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = tmp.name
-        write(os.path.join(root, ".pilot/state.json"), json.dumps({"pilotInitialized": True, "pilotVersion": "12.4.0", "modules": {"wiki": True, "architecture": True}, "scopes": ["a"]}))
-        write(os.path.join(root, "wiki/search/filter.md"), OLD_BEHAVIOR)
-        write(os.path.join(root, "wiki/user-flow/route.md"), OLD_FLOW)
-        write(os.path.join(root, "wiki/persona/marie.md"), OLD_PERSONA)
-        write(os.path.join(root, "wiki/search/untyped.md"), "---\ntitle: Sort results\n---\n\n## Need\n- S1 | text: Results are sorted.\n\n## Criteria\n- C1 | when: I sort | then: the order changes | by: e2e | source: S1\n")
-        write(os.path.join(root, "wiki/search/zz-naming.md"), "---\ntype: Frame\ntitle: Naming rules\npilot:\n  status: specified\n---\n\n## Source\n- S1 | text: One word per concept.\n\n## Statements\n- E1 | says: a place is always called a stop | source: S1 | by: rule\n- E2 | says: labels stay short | source: S1 | by: judgment\n")
-        write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
-        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
-        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
-        write(os.path.join(root, "architecture/guidelines/g.md"), "---\ntitle: Layering\npilot:\n  scope: [api, web]\n---\n\n## Source\n- S1 | text: the team agreed\n\n## Statements\n- E1 | says: no db call in a view | by: rule\n- E2 | says: name things well\n")
-        write(os.path.join(root, "architecture/adr/0002-cache.md"), "---\ntitle: Cache\npilot:\n  status: accepted\n  scope: [api]\n---\n\n## Decisions\n- D1 | decision: cache in memory | covers: api#C1 | reason: speed\n")
-        write(os.path.join(root, "architecture/adr/0003-wip.md"), "---\npilot:\n  status: provisional\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
-        write(os.path.join(root, "architecture/runbooks/deploy.md"), "## How\nrun it\n")
-        write(os.path.join(root, "architecture/scopes.md"), "## Terms\n- api | meaning: the api\n")
+        write(os.path.join(root, ".pilot/state.json"), json.dumps({"pilotInitialized": True, "pilotVersion": version, "modules": {"wiki": True, "architecture": True},
+                                                                   "gate": {"build": "features"}, "commands": {"test": "pytest"}}))
+        for rel, text in V13.items():
+            write(os.path.join(root, rel), text)
         return root
 
     def boot(self, root, **kw):
         import pilot_bootstrap
         return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+
+    def read(self, root, rel):
+        return pathlib.Path(root, rel).read_text(encoding="utf-8")
 
     def test_the_cockpit_workflow_is_installed_replaced_and_never_deleted(self):
         root = self.project()
@@ -1759,169 +1928,116 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("ref:'refs/heads/pilot-cockpit'", page)
         self.assertIn("path:'snapshot.json'", page)
 
-    def test_doctor_does_not_flag_the_legacy_folders_after_the_migration(self):
-        root = self.project()
-        self.boot(root)
-        cwd = os.getcwd()
-        os.chdir(root)
-        self.addCleanup(os.chdir, cwd)
-        out = pilot.Machine().doctor()
-        self.assertNotIn("v12-layout", [n["name"] for n in out.get("notes", [])])
-
-    def test_a_guideline_of_one_app_becomes_an_adr_in_that_apps_folder(self):
-        root = self.project()
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## api\nPurpose: the server.\nStack: Python.\n")
-        write(os.path.join(root, "architecture/apps/api/guidelines/rules.md"), "---\ntitle: Api rules\n---\n\n## Source\n- S1 | text: agreed\n\n## Statements\n- E1 | says: no raw sql | by: rule\n")
-        out = self.boot(root)
-        self.assertTrue(out["ok"], out)
-        (name,) = os.listdir(os.path.join(root, "architecture/apps/api/adr"))
-        self.assertTrue(name.endswith("-api-rules.md"), name)
-        adr = pathlib.Path(root, "architecture/apps/api/adr", name).read_text()
-        self.assertIn("applies_to: [apps/api/**]", adr)
-        self.assertIn("apps: [api]", adr)
-        cwd = os.getcwd()
-        os.chdir(root)
-        self.addCleanup(os.chdir, cwd)
-        self.assertEqual([p for p in pilot.Architecture().lint()["problems"] if "wrong-folder" in str(p) or "unknown-app" in str(p)], [])
-        self.assertTrue([n for n in os.listdir(os.path.join(root, "architecture/adr")) if n.endswith("-layering.md")])  # a scope naming two apps stays transverse
+    def test_a_project_older_than_13_is_sent_through_the_last_13(self):
+        import pilot_bootstrap
+        root = self.project("12.4.0")
+        with self.assertRaises(pilot_bootstrap.Refusal) as caught:
+            self.boot(root)
+        self.assertEqual(caught.exception.payload["reason"], "older-than-13")
+        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/feat/FEAT-001-filter-by-access.md")))
 
     def test_a_dry_run_plans_and_writes_nothing(self):
         root = self.project()
         out = self.boot(root, dry_run=True)
-        self.assertEqual(len(out["steps"]["wiki"]["converted"]), 5)
-        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/search/filter.md")))
-        self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))
-
-    def test_version_12_entries_become_version_13_ones_and_the_rest_goes_to_legacy(self):
-        root = self.project()
-        out = self.boot(root)
         self.assertTrue(out["ok"])
-        files = sorted(os.path.relpath(os.path.join(b, f), root).replace(os.sep, "/") for b, _d, fs in os.walk(os.path.join(root, "wiki")) for f in fs)
-        self.assertEqual(files, ["wiki/VISION.md", "wiki/feat/FEAT-001-filter-by-access.md", "wiki/feat/FEAT-002-sort-results.md", "wiki/feat/FEAT-003-naming-rules.md",
-                                 "wiki/legacy/persona/marie.md", "wiki/legacy/search/filter.md", "wiki/legacy/search/untyped.md", "wiki/legacy/search/zz-naming.md",
-                                 "wiki/legacy/user-flow/route.md", "wiki/legacy/vocabulary.md", "wiki/persona/PERSONA-001-marie.md", "wiki/uf/UF-001-find-a-route.md"])
-        naming = pathlib.Path(root, "wiki/feat/FEAT-003-naming-rules.md").read_text()  # a frame entry: its statements are the criteria
-        self.assertIn("- AC1 | when: the rule applies | then: a place is always called a stop | by: test", naming)
-        self.assertIn("- AC2 | when: the rule applies | then: labels stay short | by: judgment", naming)
-        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
-        self.assertIn("status: verified", feat)
-        self.assertIn("userflow: UF-001", feat)  # the flow whose step cites `filter#C1`
-        self.assertIn("- AC2 | when: I untick it | then: I see every place | by: test", feat)
-        self.assertIn("## Out of scope", feat)
-        uf = pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text()
-        self.assertIn("personas: [PERSONA-001]", uf)
-        self.assertIn("- success | text: only step-free places remain", uf)
-        persona = pathlib.Path(root, "wiki/persona/PERSONA-001-marie.md").read_text()
-        self.assertIn("- role | text: uses a wheelchair", persona)
-        self.assertIn("- frictions | text: hates detours; travels at rush hour", persona)
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines", "runbooks", "scopes.md"])
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/adr"))), ["ADR-001-cache.md", "ADR-002-layering.md"])
-        rfc = pathlib.Path(root, "architecture/rfc/RFC-001-0001-x.md").read_text()
-        self.assertIn("status: verified", rfc)  # its target is a verified feature
-        self.assertIn("targets: [FEAT-001]", rfc)
-        self.assertIn("- D1 | text: a | why: b", rfc)
-        layering = pathlib.Path(root, "architecture/adr/ADR-002-layering.md").read_text()
-        self.assertIn("applies_to: [api, web]", layering)
-        self.assertIn("- R1 | text: no db call in a view | by: rule", layering)
-        self.assertIn("- R2 | text: name things well | by: judgment", layering)
-        self.assertIn("applies_to: [api]", pathlib.Path(root, "architecture/adr/ADR-001-cache.md").read_text())  # covers no converted entry: an ADR
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/adr/0003-wip.md")))  # provisional: not a decision in force
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        self.assertTrue(out["steps"]["arch_lint"]["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/feat/FEAT-001-filter-by-access.md")))
+        self.assertFalse(os.path.exists(os.path.join(root, "changes")))
 
-    def test_entries_written_as_prose_are_converted_too(self):
-        root = self.project()
-        shutil_rm = __import__("shutil").rmtree
-        for sub in ("wiki/search", "wiki/user-flow", "wiki/persona", "architecture/adr", "architecture/guidelines", "wiki/vocabulary.md", "wiki/VISION.md"):
-            path = os.path.join(root, sub)
-            shutil_rm(path) if os.path.isdir(path) else os.remove(path)
-        write(os.path.join(root, "wiki/search/by-name.md"), "---\ntype: Behavior\ntitle: Search by name\ndescription: A traveler searches by name.\npilot:\n  status: implemented\n---\n\nThe match ignores case. Only names are searched.\n")
-        write(os.path.join(root, "wiki/persona/marie.md"), "---\ntype: Persona\ntitle: Marie\n---\n\nMarie uses a screen reader. She types short commands. She needs plain words. She hates detours.\n")
-        write(os.path.join(root, "wiki/user-flow/find.md"), "---\ntype: UserFlow\ntitle: Find\ndescription: d\npilot:\n  status: implemented\n---\n\nGoal: find the nearest place. Personas: marie. Starts: the command line. 1. Run a search -> places are listed. 2. Read the first line -> it names the place.\n")
-        write(os.path.join(root, "wiki/product/vision.md"), "---\ntype: Vision\ntitle: Vision\ndescription: It finds accessible places.\n---\n\nbody\n")
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## app\n\nPurpose: search places.\n\nStack: Python.\n")
-        write(os.path.join(root, "architecture/guidelines/stdlib.md"), "---\ntype: Guideline\ntitle: Stdlib only\ndescription: No dependency.\n---\n\nAdd no third-party dependency.\n")
-        write(os.path.join(root, "architecture/guidelines/index.md"), "- [stdlib](stdlib.md)\n")
-        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\ntype: ADR\ntitle: Std\ndescription: why\npilot:\n  status: proposed\n---\n\n## Context\n\nIt must run offline.\n\n## Decision\n\nUse the standard library.\n\n## Alternatives rejected\n\n- **click**: needs an install.\n\n## Consequences\n\n- Forbidden: any third-party runtime dependency.\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        read = lambda rel: pathlib.Path(root, rel).read_text()
-        self.assertIn("- AC2 | when: the feature is used | then: Only names are searched. | by: judgment", read("wiki/feat/FEAT-001-search-by-name.md"))
-        self.assertIn("- frictions | text: She needs plain words; She hates detours", read("wiki/persona/PERSONA-001-marie.md"))
-        flow = read("wiki/uf/UF-001-find.md")
-        self.assertIn("personas: [PERSONA-001]", flow)
-        self.assertIn("- P2 | step: Read the first line | result: it names the place", flow)
-        self.assertIn("- success | text: find the nearest place", flow)
-        self.assertIn("- value | text: It finds accessible places.", read("wiki/VISION.md"))
-        self.assertIn("- app | purpose: search places. | stack: Python. | path: .", read("architecture/OVERVIEW.md"))
-        self.assertIn("- R1 | text: Add no third-party dependency. | by: judgment", read("architecture/adr/ADR-002-stdlib-only.md"))
-        adr = read("architecture/adr/ADR-001-std.md")  # a prose ADR, `proposed` on main: in force
-        self.assertIn("- A1 | option: click | why: needs an install.", adr)
-        self.assertIn("- R1 | text: Forbidden: any third-party runtime dependency. | by: judgment", adr)
-        write(os.path.join(root, "architecture/runbooks/ship.md"), "---\ntitle: Ship\n---\n\nHow to ship.\n\n## Steps\n\n1. Tag the release -> the tag exists\n2. Run the publish job\n\n## Rollback\n\n- Revert the tag\n")
-        write(os.path.join(root, "architecture/runbooks/notes.md"), "---\ntitle: Notes\n---\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        runbook = read("architecture/runbooks/RUNBOOK-002-ship.md")
-        self.assertIn("- S1 | do: Tag the release | expect: the tag exists", runbook)
-        self.assertIn("- S2 | do: Run the publish job | expect: the step completes without error", runbook)
-        self.assertIn("- B1 | do: Revert the tag", runbook)
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/runbooks/notes.md")))  # no step in it: kept, not converted
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/guidelines/index.md")))  # a generated index is moved, never converted
-
-    def test_the_shapes_of_a_real_project_are_converted(self):
-        root = self.project()
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Platform\n---\n\n## The apps\n\n| App | Stack | Role | Overview |\n|---|---|---|---|\n| `api` | Node | Gateway | none |\n| web | React | The client | none |\n")
-        write(os.path.join(root, "architecture/adr/0009-heading-suffix.md"), "---\ntype: ADR\ntitle: Suffix\ndescription: d\npilot:\n  status: accepted\n---\n\n## Context\n\nWhy.\n\n## Decision (#12)\n\n- Keep `filter` as is.\n- Rates: | Route | Limit |\n|---|---|\n| a | 5 |\n")
-        write(os.path.join(root, "architecture/adr/0010-free-headings.md"), "---\ntype: ADR\ntitle: Free\ndescription: d\npilot:\n  status: accepted\n---\n\n## Naming\n\nUse slugs.\n\n## Deletion\n\nLeave a tombstone.\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        read = lambda rel: pathlib.Path(root, rel).read_text()
-        overview = read("architecture/OVERVIEW.md")
-        self.assertIn("- api | purpose: Gateway | stack: Node | path: .", overview)
-        self.assertIn("- web | purpose: The client | stack: React | path: .", overview)
-        rfc = next(pathlib.Path(root, "architecture/rfc").glob("RFC-*-suffix.md")).read_text()  # the id in backticks cites a converted feature
-        self.assertIn("targets: [FEAT-001]", rfc)
-        self.assertIn("- D1 | text: Keep `filter` as is.", rfc)
-        self.assertNotIn("|---|", rfc)
-        free = next(pathlib.Path(root, "architecture/adr").glob("ADR-*-free.md")).read_text()  # no Decision heading: each section's paragraphs are decisions
-        self.assertIn("- D1 | text: Use slugs. | why: Naming", free)
-        self.assertIn("- D2 | text: Leave a tombstone. | why: Deletion", free)
-
-    def test_every_converted_entry_says_what_it_holds_in_its_frontmatter(self):
+    def test_the_verified_entries_become_capabilities_recorded_as_legacy_verified(self):
         root = self.project()
         out = self.boot(root)
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
-        self.assertIn("description: \"d\"", feat)  # the version 12 description is kept
-        self.assertIn("description: \"only step-free places remain\"", pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text())  # else the goal
-        index = {e["id"]: e["description"] for e in json.loads(json.dumps(pilot.Wiki(os.path.join(root, "wiki")).index()))["entries"]}
-        self.assertTrue(all(index.values()), index)
+        self.assertTrue(out["ok"], out)
+        cap = self.read(root, "wiki/filter-by-access.md")
+        self.assertIn("kind: capability", cap)
+        self.assertIn("### Requirement: R1 Filter by access", cap)
+        self.assertIn("The system SHALL satisfy this feature: Travellers filter places by access.", cap)
+        self.assertIn("#### Scenario: R1.1 I tick step-free\n- **WHEN** I tick step-free\n- **THEN** only step-free places remain\n- **BY** e2e", cap)
+        self.assertIn("- **WHEN** the rule applies", cap)  # a rule is a judgment scenario
+        flow = self.read(root, "wiki/find-a-route.md")
+        self.assertIn("kind: flow", flow)
+        self.assertIn("capabilities: [filter-by-access]", flow)  # only the verified feature is in the wiki
+        self.assertIn("personas: [P1]", flow)
+        verified = json.loads(self.read(root, "wiki/verified.json"))["verified"]
+        self.assertEqual(sorted(verified), ["filter-by-access#R1", "find-a-route#R1"])
+        self.assertEqual((verified["filter-by-access#R1"]["executor"], verified["filter-by-access#R1"]["by"]), ("legacy", "migration"))
+        self.assertIn("### Persona: P1 Marie", self.read(root, "wiki/personas.md"))
+        self.assertIn("## Problem\nFinding accessible places is slow.", self.read(root, "wiki/VISION.md"))
+        self.assertIn("### Principle: G1 Plain words first", self.read(root, "wiki/VISION.md"))
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))  # the version 13 files are gone: git keeps them
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/filter-by-access-deprecated.md")))
 
-    def test_the_state_and_the_gitignore_follow_the_new_version(self):
+    def test_a_pending_feature_with_an_rfc_becomes_a_change_with_its_converted_plan(self):
+        root = self.project()
+        out = self.boot(root)
+        by_from = {c["from"]: c for c in out["steps"]["content"]["changes"]}
+        self.assertEqual(sorted(by_from), ["FEAT-003", "RFC-001"])
+        cid = by_from["RFC-001"]["id"]
+        self.assertEqual(by_from["RFC-001"]["targets"], ["sort-results"])
+        change = pilot_checks.read_spec(os.path.join(root, "changes", cid, "change.md"))
+        self.assertEqual((change["front"]["status"], change["front"]["targets"]), ("approved", "[sort-results]"))
+        self.assertIn("## ADDED Requirements", self.read(root, f"changes/{cid}/specs/sort-results.md"))
+        plan = self.read(root, f"changes/{cid}/plan.md")
+        self.assertIn("### D1 Sort on the server", plan)
+        self.assertIn("- rejected: sort on the client: slow on phones", plan)
+        self.assertIn("Design elements (migrated from RFC-001)", plan)
+        tickets = {t["id"]: t for t in pilot_checks.plan_tickets(pilot_checks.parse_spec(plan))}
+        self.assertEqual(sorted(tickets), ["TCK-01", "TCK-02"])
+        self.assertEqual(tickets["TCK-01"]["done"], "legacy")  # merged before the migration
+        self.assertEqual(tickets["TCK-02"]["depends_on"], ["TCK-01"])
+        self.assertEqual((tickets["TCK-02"]["paths"], tickets["TCK-02"]["locks"], tickets["TCK-02"]["check"]), (["src/api/**"], ["db"], "pytest"))
+        self.assertEqual(tickets["TCK-02"]["covers"], ["sort-results#R1.1"])
+        self.assertEqual(tickets["TCK-02"]["do"], ["Add the endpoint"])
+        self.assertEqual(tickets["TCK-02"]["decisions"], ["D1", "D2"])
+        lone = by_from["FEAT-003"]
+        self.assertEqual((lone["tickets"], lone["targets"]), (0, ["export"]))
+        self.assertFalse(os.path.exists(os.path.join(root, "changes", lone["id"], "plan.md")))  # `/pilot-build` plans it
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/sort-results.md")))  # a pending feature is not the delivered reality
+
+    def test_the_architecture_entries_become_guidelines_runbooks_and_an_overview(self):
         root = self.project()
         self.boot(root)
-        state = json.loads(pathlib.Path(root, ".pilot/state.json").read_text())
-        self.assertNotIn("scopes", state)
-        self.assertEqual(state["pilotVersion"], (ROOT / "VERSION").read_text().strip())
-        self.assertIn(".pilot/runs/", pathlib.Path(root, ".gitignore").read_text().split())
+        g = self.read(root, "architecture/guidelines/cache.md")
+        self.assertIn("kind: guideline\napplies_to: src/**", g)
+        self.assertIn("### Decision: D1 Cache in memory", g)
+        self.assertIn("- why: speed", g)
+        self.assertIn("### Rule: R1 No cache without an expiry", g)
+        self.assertIn("- by: rule", g)
+        self.assertIn("### Rejected: A1 redis\n- why: one more service", g)
+        self.assertFalse(os.path.exists(os.path.join(root, "architecture/guidelines/old.md")))  # superseded: deleted
+        rb = self.read(root, "architecture/guidelines/deploy.md")
+        self.assertIn("kind: runbook", rb)
+        self.assertIn("- do: Tag the release\n- expect: the tag exists", rb)
+        self.assertIn("### Rollback: B1 Revert the tag", rb)
+        ov = self.read(root, "architecture/OVERVIEW.md")
+        self.assertIn("### App: api\n- purpose: serves places\n- stack: Python\n- path: .", ov)
 
-    def test_it_is_idempotent_and_never_reuses_an_id(self):
+    def test_the_converted_wiki_and_architecture_lint_clean(self):
         root = self.project()
-        self.boot(root)
-        again = self.boot(root)
-        self.assertEqual(again["steps"]["wiki"], {"converted": [], "moved": []})
-        self.assertEqual(again["steps"]["architecture"], {"converted": [], "moved": []})
-        write(os.path.join(root, "wiki/search/other.md"), OLD_BEHAVIOR.replace("Filter by access", "Other"))
         out = self.boot(root)
-        self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-004"])
+        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [], out["steps"]["wiki_lint"])
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [], out["steps"]["arch_lint"])
+        self.assertTrue(out["steps"]["wiki_lint"]["ok"] and out["steps"]["arch_lint"]["ok"])
 
     def test_the_todo_says_what_is_left_to_the_human(self):
         todo = " ".join(self.boot(self.project())["todo"])
-        for needle in ("wiki/legacy/", "architecture/legacy/", "/pilot-technical-frame", "gh label delete"):
-            self.assertIn(needle, todo)
+        for needle in ("/pilot-build CHG", "polish", "open version 13 PRs"):
+            self.assertIn(needle.replace("/pilot-build CHG", "/pilot-build <CHG-nnn>"), todo)
+
+    def test_the_state_follows_the_new_version(self):
+        root = self.project()
+        self.boot(root)
+        state = json.loads(self.read(root, ".pilot/state.json"))
+        self.assertEqual((state["pilotVersion"], state["gate"], state["critical_paths"]), ((ROOT / "VERSION").read_text().strip(), "always", []))
+        self.assertIn(".pilot/runs/", self.read(root, ".gitignore").split())
+
+    def test_it_is_idempotent_and_never_reuses_a_change_id(self):
+        root = self.project()
+        first = self.boot(root)
+        again = self.boot(root)
+        self.assertEqual(again["steps"]["content"]["changes"], [])
+        self.assertEqual(again["steps"]["content"]["written"], [])
+        ids = [c["id"] for c in first["steps"]["content"]["changes"]]
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "changes"))), sorted(ids))
 
     def test_a_project_that_never_ran_pilot_is_refused(self):
         import pilot_bootstrap
@@ -1945,9 +2061,9 @@ class SeededDefectsTests(unittest.TestCase):
     def test_the_code_checks_catch_what_they_claim_and_the_rest_is_left_to_agents(self):
         import seeded_defects
         rows = {name: codes for name, _cid, codes in seeded_defects.measure()}
-        self.assertEqual(rows["a criterion with no test"], ["criterion-without-test"])
-        self.assertIn("outside-allowed-files", rows["a file changed outside the ticket's allowed files"])
-        self.assertEqual(rows["a ticket claimed while its dependency is open"], ["depends-on-open"])
+        self.assertEqual(rows["a scenario with no test"], ["scenario-without-test"])
+        self.assertIn("outside-allowed-paths", rows["a file changed outside the ticket's allowed paths"])
+        self.assertEqual(rows["a ticket whose dependency is open"], ["depends-on-open"])
         self.assertEqual(rows["a test that passes whatever the code does"], [])  # only a judge or a reviewer sees it
         self.assertGreaterEqual(sum(1 for codes in rows.values() if codes), 9)
 
@@ -1962,8 +2078,8 @@ class ReplyTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self, remote=False)
         self.m = pilot.Machine(None)
-        self.run = "build/TICKET-001"
-        self.m.run_start("build", "TICKET-001")
+        self.run = "ticket/CHG-001/TCK-01"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
         self.m.run_advance(self.run, "ok")
         self.m.run_advance(self.run, "ok")  # at `implement`
 
@@ -2012,7 +2128,7 @@ class ReplyTests(unittest.TestCase):
 
     def test_a_reply_written_for_another_step_is_stale(self):
         step = self.ask(CARD_CHOICE)
-        payload = self.refused("final-gate", "web")
+        payload = self.refused("ticket-gate", "web")
         self.assertEqual((payload["reason"], payload["awaiting"]["step"]), ("stale-reply", step))
         self.reply(step, "web")  # the run moved on: the same reply is now refused
         self.assertEqual(self.refused(step, "web")["reason"], "not-waiting")
@@ -2039,27 +2155,27 @@ class ReplyTests(unittest.TestCase):
     def test_an_old_reply_cannot_decide_a_later_wait_at_the_same_step(self):
         self._at_final_gate()
         old = self.wait_id()
-        self.reply("final-gate", "reject:modification", "fix it")  # back to `implement`
+        self.reply("ticket-gate", "reject:modification", "fix it")  # back to `implement`
         self._at_final_gate()  # the run reaches the final gate again, with another dossier
-        payload = self.refused("final-gate", "ok", wait_id=old)
+        payload = self.refused("ticket-gate", "ok", wait_id=old)
         self.assertEqual(payload["reason"], "stale-reply")
-        self.assertEqual(self.reply("final-gate", "ok")["step"]["id"], "merge")  # the new wait's own wait_id works
+        self.assertEqual(self.reply("ticket-gate", "ok")["step"]["id"], "merge")  # the new wait's own wait_id works
 
     def _at_final_gate(self):
         cid, record = self.m._run_comment(self.run)
-        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
         self.m._run_write(self.run, cid, record)
 
     def test_a_gate_is_decided_through_the_cards_choices(self):
         self._at_final_gate()
-        self.assertEqual(self.refused("final-gate", "approve")["reason"], "bad-choice")
-        self.assertEqual(self.refused("final-gate", "reject:modification")["reason"], "note-required")
-        out = self.reply("final-gate", "reject:modification", "the limit must apply after the sort")
+        self.assertEqual(self.refused("ticket-gate", "approve")["reason"], "bad-choice")
+        self.assertEqual(self.refused("ticket-gate", "reject:modification")["reason"], "note-required")
+        out = self.reply("ticket-gate", "reject:modification", "the limit must apply after the sort")
         self.assertEqual(out["step"]["id"], "implement")
 
     def test_approving_a_gate_goes_on_to_the_merge(self):
         self._at_final_gate()
-        self.assertEqual(self.reply("final-gate", "ok")["step"]["id"], "merge")
+        self.assertEqual(self.reply("ticket-gate", "ok")["step"]["id"], "merge")
 
     def test_an_escalation_is_not_decided_by_a_reply(self):
         run = lambda r="ok", **kw: self.m.run_advance(self.run, r, **kw)
@@ -2077,9 +2193,9 @@ class GateCardTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self, remote=False)
         self.m = pilot.Machine(None)
-        self.run = "build/TICKET-001"
-        self.m.run_start("build", "TICKET-001")
-        self.steps = self.m._wf("build")["steps"]
+        self.run = "ticket/CHG-001/TCK-01"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.steps = self.m._wf("ticket")["steps"]
 
     def test_every_gate_choice_label_has_a_cockpit_text(self):
         """A button of a human gate is translated by the cockpit: its label is a key of GATE_CHOICE, else it would show raw."""
@@ -2105,7 +2221,7 @@ class GateCardTests(unittest.TestCase):
         write(os.path.join(self.p.root, "wiki/feat/FEAT-009-new.md"), '---\nid: FEAT-009\ntitle: "A new feature"\ndescription: "d"\nstatus: specified\n---\n')
         write(os.path.join(self.p.root, "src/app.py"), "print(1)\n")
         cid, record = self.m._run_comment(self.run)
-        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
         self.m._run_write(self.run, cid, record)
         _cid, record = self.m._run_comment(self.run)
         changes = pilot.Machine.gate_card(record, self.steps)["changes"]
@@ -2119,7 +2235,7 @@ class GateCardTests(unittest.TestCase):
         for n in range(pilot.CARD_FILES + 3):
             write(os.path.join(self.p.root, f"src/f{n}.py"), "x\n")
         cid, record = self.m._run_comment(self.run)
-        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
         self.m._run_write(self.run, cid, record)
         _cid, record = self.m._run_comment(self.run)
         changes = pilot.Machine.gate_card(record, self.steps)["changes"]
@@ -2154,10 +2270,10 @@ class GateCardTests(unittest.TestCase):
     def test_a_gate_card_is_assembled_from_the_run(self):
         self.m.run_note(self.run, assumption="the limit applies after the sort", data={"pr": 12, "dossier": DOSSIER})
         record = self.m.run_show(self.run)
-        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
         card = pilot.Machine.gate_card(record, self.steps)
-        self.assertEqual((card["kind"], card["step"], card["pr"]), ("gate", "final-gate", 12))
-        self.assertEqual([c["result"] for c in card["choices"]], ["ok", "reject:modification", "reject:review"])
+        self.assertEqual((card["kind"], card["step"], card["pr"]), ("gate", "ticket-gate", 12))
+        self.assertEqual([c["result"] for c in card["choices"]], ["ok", "reject:modification"])
         self.assertTrue(card["choices"][1]["note"])
         self.assertEqual(card["assumptions"], ["the limit applies after the sort"])
         self.assertEqual(card["dossier"]["PR"], "#12")
@@ -2167,7 +2283,7 @@ class GateCardTests(unittest.TestCase):
         """Put the run, persisted, on build's final gate with its dossier."""
         self.m.run_note(self.run, assumption="the limit applies after the sort", data={"pr": 12})
         cid, record = self.m._run_comment(self.run)
-        record.update({"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}})
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
         record["data"]["dossier"] = DOSSIER
         self.m._run_write(self.run, cid, record)
 
@@ -2181,7 +2297,7 @@ class GateCardTests(unittest.TestCase):
         self.assertEqual(row["card"], shown)
 
     def test_a_gate_reached_after_an_escalation_keeps_what_failed(self):
-        record = {"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"},
+        record = {"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"},
                   "data": {"escalated": {"from": "judge", "failures": 3, "problems": ["criterion-uncovered: " + "x" * 300]}}}
         card = pilot.Machine.gate_card(record, self.steps)
         self.assertEqual((card["kind"], card["escalated"]["from"], card["escalated"]["failures"]), ("gate", "judge", 3))
@@ -2203,7 +2319,7 @@ class GateCardTests(unittest.TestCase):
         self.assertTrue(out["ok"])
 
     def test_a_dossier_kept_unchecked_is_marked_so_on_the_card(self):
-        record = {"state": "waiting-human", "step": "final-gate", "awaiting": {"kind": "gate", "step": "final-gate"}, "data": {"dossier": "just prose"}}
+        record = {"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}, "data": {"dossier": "just prose"}}
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["dossier"], {"unchecked": "just prose"})
 
     def test_an_escalation_card_names_the_step_and_its_problems(self):
@@ -2222,9 +2338,9 @@ class GateCardTests(unittest.TestCase):
     def test_the_event_of_a_run_on_a_removed_workflow_is_still_built(self):
         self._at_final_gate()
         _cid, record = self.m._run_comment(self.run)
-        self.m.wfs.pop("build")
+        self.m.wfs.pop("ticket")
         event = self.m._run_event(self.run, record, "park")
-        self.assertEqual(event["step"], "final-gate")
+        self.assertEqual(event["step"], "ticket-gate")
         self.assertNotIn("card", event)
 
     def test_a_run_not_waiting_at_a_gate_has_no_card(self):

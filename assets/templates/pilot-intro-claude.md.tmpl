@@ -1,18 +1,20 @@
 Work (functional or purely technical) goes through **PILOT**, a lightweight agent process: each piece of
 work is a **workflow**, a data-defined sequence of steps (`python3 .pilot/pilot.py workflow list`, then
 `workflow show <id>`), run by a skill in isolated, low-token agent contexts instead of one accumulating one.
-The run skills are `/pilot-need` (a request becomes wiki entries), `/pilot-plan` (specified features
-become RFCs and buildable ticket files), `/pilot-build` (a ticket becomes a merged PR; an RFC, a feature or a flow: one session per ready ticket), `/pilot-accept` (the Recette
-on the deployed main). Each is driven on its own; no single command runs them all.
+The run skills are `/pilot-need` (a request becomes a change: the requirements and scenarios it adds, modifies
+or removes), `/pilot-build` (the change is planned into tickets, one child session builds each, one PR merges the
+change and its tests), `/pilot-accept` (the Recette on the deployed main). Each is driven on its own; no single
+command runs them all.
 Its skills (`.claude/skills/pilot-*`) and agent personas (`.claude/agents/pilot-*.md`) are copied into this
 repo from the `pilot` distribution repo (github.com/Jonas-Eve/pilot), not written here. `.pilot/pilot-process.md`
 and `.pilot/pilot-link-runner.md` are verbatim copies of its canonical spec (objects, statuses, how a workflow
 runs), kept in sync by `/pilot-update`, never hand-edited here. Read them before creating or moving a ticket.
 
 When the project's `wiki` module is enabled (`.pilot/state.json`), `wiki/` is the source of truth for what the
-product does and what is promised: read it (`/pilot-wiki <question>`, or `python3 .pilot/pilot.py wiki index` then `wiki search`)
-before answering about the product, and never contradict it from the code alone.
+product does and what is promised: read it (`python3 .pilot/pilot.py wiki index`, then `wiki search` and `wiki show <id>`;
+never open every file), cite the path of what you rely on, say "not covered" where it is silent instead of
+filling the gap from the code, and never contradict it from the code alone.
 
 When the project's `architecture` module is enabled, `architecture/` says how the product is built and why: read
-its guidelines (`/pilot-architecture <question>`, or `python3 .pilot/pilot.py arch index` then `arch search`) before changing code, and
-never break one without a decision record.
+its guidelines (`python3 .pilot/pilot.py arch index`, then `arch search` and `arch show <id>`) before changing code, and
+never break one without changing it through `/pilot-technical-frame`.

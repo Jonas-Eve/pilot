@@ -64,7 +64,7 @@ class LintTests(unittest.TestCase):
         self.edit("assets/workflows/technical-frame.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
             "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
         self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
-        for name in ("need", "technical-frame", "design-system", "proto"):
+        for name in ("need", "build", "technical-frame", "design-system", "proto", "wiki-init"):
             self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
         self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 
@@ -197,7 +197,7 @@ class LintTests(unittest.TestCase):
         self.assertEqual({tuple(r[:3]): r[4] for r in rows}, data)
 
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
-        self.edit("CLAUDE.md", lambda t: t.replace("answer, reply, park, restore, resume", "resume", 1))
+        self.edit("CLAUDE.md", lambda t: t.replace("answer, relay, reply, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))
 
     def test_every_command_of_the_parser_is_listed_in_the_docstring_and_claude_md(self):

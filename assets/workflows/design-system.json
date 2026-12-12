@@ -342,7 +342,7 @@
    "out": [
     [
      "VALIDATION",
-     "Merge: the entry moves to status accepted and the rule becomes active"
+     "Merge: the entry is in force and the rule becomes active"
     ],
     [
      "CODE",
@@ -366,7 +366,8 @@
      "label": "execution",
      "to": "implement"
     }
-   ]
+   ],
+   "only_if": "design-system.gate-2-required"
   },
   {
    "id": "end",
@@ -381,7 +382,7 @@
    "out": [
     [
      "DESIGN",
-     "Entry accepted in the design system, with its `applies_to`"
+     "Entry in force in the design system, with its `applies_to`"
     ],
     [
      "CODE",
@@ -398,15 +399,15 @@
   "contract": [
    [
     "Triggered by",
-    "A design need: brand to set, missing component, usage rule, or \"to integrate\" elements coming from a prototype accepted at its gate."
+    "A design need: brand to set, missing component, usage rule, or \"to integrate\" elements coming from a prototype validated at its gate."
    ],
    [
     "Produces",
-    "An accepted design-system entry, its implementation (theme and components) and a rule active in CI."
+    "A design-system entry in force (`architecture/design-system.md`), its implementation (theme and components) and a rule active in CI."
    ],
    [
     "Human",
-    "Human F, at both gates. A technical choice (component library, token format) remains a Technical frame decision."
+    "Human F, at both gates, ruled by the mode `gate`. A technical choice (component library, token format) remains a Technical frame decision."
    ]
   ],
   "notes": [
@@ -432,17 +433,22 @@
    ],
    [
     "Sole producer of the design system",
-    "No other workflow writes it. The Prototype reads its tokens and sends back the elements outside the design system, which human F decides to integrate or keep as a local exception."
+    "No other workflow writes it. The prototype reads its tokens and sends back the elements outside the design system, which human F decides to integrate or keep as a local exception."
    ],
    [
     "The \"tokens only\" rule",
-    "It requires an \"to integrate\" element to go through here before the Build of the need: the CI would otherwise refuse a hard-coded value. This is why the Prototype waits, paused, for this workflow to end."
+    "It requires an \"to integrate\" element to go through here before the build of the change: the CI would otherwise refuse a hard-coded value. A ticket that cites a missing element in `design` parks its run until this workflow ends."
    ]
   ],
-  "lede": "The design system is how the product looks and behaves in shared parts: brand, colors, typography, components, usage rules. A human F decides what the design is. This becomes an accepted design-system entry, translated into a theme and components in the code, with a rule that forbids hard-coded values.",
+  "lede": "The design system is how the product looks and behaves in shared parts: brand, colors, typography, components, usage rules. A human F decides what the design is. This becomes a design-system entry in force, translated into a theme and components in the code, with a rule that forbids hard-coded values.",
   "eyebrow": "Admin · design system"
  },
  "drop": [
   "judge"
- ]
+ ],
+ "patch": {
+  "gate": {
+   "only_if": "design-system.gate-required"
+  }
+ }
 }

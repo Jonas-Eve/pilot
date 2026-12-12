@@ -6,9 +6,7 @@
   "consumes": [],
   "claims": null,
   "produces": [
-   "specified",
-   "active",
-   "deprecated"
+   "approved"
   ]
  },
  "pattern": "document",
@@ -25,13 +23,13 @@
    ],
    [
     "QUESTION",
-    "If reframing: the question card, with its costed options, and the entries to reframe"
+    "If reframing: the question card, with its costed options, and the change to rework"
    ]
   ],
   "start_out": [
    [
     "TEXT",
-    "The request text as the human wrote it, or, for a prototype or a sent-back entry, its source text, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'` (a later session or the gate reads it from the run)"
+    "The request text as the human wrote it, recorded verbatim with `pilot.py run note <run> --data '{\"request\": TEXT}'`"
    ],
    [
     "TEXT",
@@ -50,17 +48,17 @@
    ],
    [
     "WIKI",
-    "The user flows, features and personas the need may touch: the index first, then the entries it names. Selected by script"
+    "The capabilities, flows and personas the need may touch: the index first, then the files it names; the open changes on the same capabilities (`pilot.py change list`). Selected by script"
    ]
   ],
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, contradiction, impact on an existing feature or user flow, gap with the vision, hole. Empty if nothing to report"
+    "Delta: duplicate, contradiction, impact on an existing requirement or flow, gap with the vision, hole. Empty if nothing to report"
    ],
    [
     "REPORT",
-    "Proposal: each entry to create (FEAT, UF, PERSONA) or to modify (with its id), and the change to the vision if any"
+    "Proposal: each capability to create or modify, each requirement to add, modify or remove (with its id), the personas and the vision's change if any"
    ]
   ],
   "challenge_out": [
@@ -100,11 +98,11 @@
   "write_out": [
    [
     "WIKI",
-    "Every entry of the proposal, written in its format: features (`FEAT`), user flow (`UF`), persona (`PERSONA`), and the vision's change, at status `specified` (`active` for a persona; the vision has none)"
+    "`changes/<ID>/change.md` at `draft` and one `specs/<capability>.md` per target, in the grammar (`## ADDED|MODIFIED|REMOVED Requirements`); ids from `pilot.py change next-req`"
    ],
    [
     "TEXT",
-    "Assumptions made: each point where it chose a default value, with the question it would have asked and its default. It continues with that value"
+    "Assumptions made: each point where it chose a default, with the question it would have asked. It continues with that value"
    ],
    [
     "QUESTION",
@@ -119,33 +117,33 @@
    ],
    [
     "WIKI",
-    "Proposed entries"
+    "The change and its deltas"
    ]
   ],
   "check_in": [
    [
     "WIKI",
-    "Proposed entries"
+    "The change and its deltas"
    ]
   ],
   "check_out": [
    [
     "REPORT",
-    "Format of each entry, ids unique and in the file name, status `specified` (`active` for a persona, none for the vision), ambiguous words, a feature's user flow and a flow's personas exist, the vision keeps its problem and value, each parcours of the accepted prototype named in a user flow's step or a criterion's `when`"
+    "Grammar of every block, ADDED ids absent and MODIFIED or REMOVED ids present in the wiki, one spec file per target, status `draft`, ambiguous words, each parcours of the accepted prototype named in a scenario, no number or quote the need does not state"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is there a criterion whose `when` or `then` asserts something (a condition, a value, a result) that neither the need nor the request states?",
+    "q": "Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states?",
     "fail_on": "yes"
    },
    {
-    "q": "Is there a criterion whose `then` contains no phrase naming a text, an element, a state or a count shown to the user?",
+    "q": "Is there a scenario whose THEN contains no phrase naming a text, an element, a state or a count shown to the user?",
     "fail_on": "yes"
    },
    {
-    "q": "Is there a pair of criteria, in the proposed entries or between one and an existing entry, that cannot both hold?",
+    "q": "Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold?",
     "fail_on": "yes"
    }
   ],
@@ -156,28 +154,28 @@
    ],
    [
     "WIKI",
-    "Proposed entries"
+    "The change and its deltas"
    ],
    [
     "WIKI",
-    "Existing features whose goal overlaps a proposed one. Selected by script, index first"
+    "Existing requirements that overlap a proposed one. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a criterion saying more than the need? a criterion whose `then` names nothing shown to the user? two criteria that cannot both hold?"
+    "Yes or no, with a quote: a scenario saying more than the need? a scenario whose THEN names nothing shown to the user? two scenarios that cannot both hold?"
    ]
   ],
-  "gate_title": "Gate · Entries",
+  "gate_title": "Gate · Change",
   "gate_in": [
    [
     "WIKI",
-    "Proposed entries, each marked new or modified, with the diff of a modified one"
+    "The change and its deltas, each requirement marked added, modified or removed, with the diff of a modified one"
    ],
    [
     "TEXT",
-    "The request text, `data.request` of the run (`run show`), shown beside the entries"
+    "The request text, `data.request` of the run, shown beside the change"
    ],
    [
     "TEXT",
@@ -191,11 +189,11 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Entries validated: one docs PR merges them at `specified`"
+    "Approved: the change is set `approved` and merged to main by one docs PR"
    ],
    [
     "TEXT",
-    "Or back to the writer if a wording or an assumption must be corrected, or to the request if the substance of the need"
+    "Or feedback, back to the writer"
    ]
   ],
   "reject": [
@@ -232,66 +230,88 @@
    "after": "write"
   },
   {
+   "id": "stamp",
+   "kind": "check",
+   "title": "Base fingerprints",
+   "actor": "Script",
+   "check": "need.stamp",
+   "action": true,
+   "in": [
+    [
+     "WIKI",
+     "The change's MODIFIED and REMOVED blocks"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Each carries the `base` fingerprint of the wiki block it was written against: the merge guard"
+    ]
+   ],
+   "after": "check"
+  },
+  {
    "id": "end",
    "kind": "end",
-   "title": "Entries specified",
+   "title": "Change approved",
    "in": [
     [
      "VALIDATION",
-     "Gate passed"
+     "Gate passed, or not required by the mode"
     ]
    ],
    "out": [
     [
      "WIKI",
-     "Vision, user flows, features and personas created or changed, at status `specified`, merged by one docs PR"
+     "`changes/<ID>/` at `approved`, merged to main by one docs PR"
     ]
    ],
    "after": "gate"
   }
  ],
  "doc": {
+  "eyebrow": "Run · functional need",
+  "lede": "A request becomes a change: the requirements it adds, modifies or removes (a delta per capability), the personas and the vision it touches, validated at one gate by human F and merged to main by one docs PR.",
   "contract": [
    [
     "Triggered by",
-    "A raw request (with an accepted proto if any) or an entry to reframe sent back by Plan, Build or the Recette."
+    "A raw request (with an accepted proto if any), or a change sent back for rework by build or the Recette."
    ],
    [
     "Produces",
-    "The wiki entries the request creates or changes (features, user flow, persona, vision) at status `specified`, merged by one docs PR after one validation."
+    "`changes/<ID>/`: `change.md` at `approved` and one `specs/<capability>.md` delta per capability (plus `specs/personas.md` and `VISION.md` when touched), merged by one docs PR. A change that adds, modifies or removes no requirement has nothing to build: this PR applies it to the wiki at once."
    ],
    [
     "Human",
-    "Human F, at one gate. No human T."
+    "Human F, at one gate, ruled by the mode `gate`. No human T."
    ]
   ],
   "notes": [
    [
     "When the challenge opens",
-    "A script opens it only if the auditor's delta is not empty. Otherwise writing follows directly. The discussion is a loop between the human and the auditor, with no maximum number of rounds: at each round, the auditor receives the delta and the messages exchanged since its last round."
+    "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor with no maximum number of rounds."
    ],
    [
     "What blocks the writer",
-    "A point is blocking when a choice is covered by no decision or guideline, and its options differ in effect or cost. The writer then asks a question, with the options and its recommendation. Everything else becomes a hypothesis made, visible at the gate."
+    "A point is blocking when a choice is covered by nothing and its options differ in effect or cost: the writer asks a question. Everything else becomes a declared assumption, visible at the gate."
    ],
    [
-    "The writer proceeds, the human decides at the gate",
-    "Without a block, the writer continues and the checks chain. The human is asked before the gate only if a point blocks the writer. At the gate, they can send everything back to the writer. No maximum number of rounds."
+    "Ids and bases are written by code",
+    "`pilot.py change next-req` proposes the requirement ids; `pilot.py change stamp` writes the `base` fingerprint of each MODIFIED or REMOVED block. The agent writes neither."
    ],
    [
-    "Create or modify",
-    "The audit proposes which entries to create and which to modify; the human confirms at the gate. A feature is never removed: it evolves through a regular need, or becomes `deprecated`."
+    "One change, one gate",
+    "The writer produces every capability delta at once. The checks verify the grammar and the existence rules; the gate validates the set."
    ],
    [
-    "One gate, one set",
-    "The writer produces every entry of the proposal at once. There is no grouping phase: the audit sees what exists, the checks verify the links between the entries, the gate validates the set."
-   ],
-   [
-    "Criteria are the tests",
-    "Human F validates observable sentences. The Build workflow turns them into tests that fail before any code."
+    "Scenarios are the tests",
+    "Human F validates observable sentences. Build turns each scenario into a test that fails before any code."
    ]
-  ],
-  "lede": "A request becomes the wiki entries it creates or changes (features, user flows, personas, the vision), validated at one gate by human F.",
-  "eyebrow": "Run · functional need"
+  ]
+ },
+ "patch": {
+  "gate": {
+   "only_if": "need.gate-required"
+  }
  }
 }
