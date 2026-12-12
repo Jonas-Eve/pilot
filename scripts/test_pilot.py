@@ -1839,66 +1839,41 @@ class DocsMatchTheEngineTests(unittest.TestCase):
             self.assertIsNone(stale.search(path.read_text()), str(path))
 
 
-OLD_BEHAVIOR = """---
-type: Behavior
-title: Filter by access
-description: d
-pilot:
-  status: implemented
-  scope: [search]
-  tickets: []
----
-
-## Need
-- S1 | text: The user filters results by access.
-
-## Criteria
-- C1 | when: I tick the filter | then: I see only step-free places | by: e2e | source: S1
-- C2 | when: I untick it | then: I see every place | by: test | source: S1
-
-## Outside
-- O1 | text: sorting
-"""
-OLD_FLOW = """---
-type: UserFlow
-title: Find a route
-pilot:
-  status: specified
-  scope: [search]
-  personas: [marie]
----
-
-## Steps
-- P1 | step: open the search | result: the form shows | source: to-create
-- P2 | step: tick the filter | result: only step-free places remain | source: filter#C1
-"""
-OLD_PERSONA = "---\ntype: Persona\ntitle: Marie\n---\n\n## Usage\n- U1 | text: uses a wheelchair\n- U2 | text: reads on a phone\n- U3 | text: hates detours\n- U4 | text: travels at rush hour\n"
+V13 = {
+    "wiki/VISION.md": "---\nid: VISION\ntitle: \"Vision\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: Finding accessible places is slow.\n- value | text: Every traveller finds a step-free place fast.\n- non-goal | text: Not a map.\n\n## Principles\n- G1 | text: Plain words first.\n",
+    "wiki/persona/PERSONA-001-marie.md": "---\nid: PERSONA-001\ntitle: \"Marie\"\ndescription: \"d\"\nstatus: active\n---\n\n## Profile\n- role | text: uses a wheelchair\n- constraints | text: no stairs\n- frictions | text: hates detours\n",
+    "wiki/uf/UF-001-find-a-route.md": "---\nid: UF-001\ntitle: \"Find a route\"\ndescription: \"d\"\nstatus: verified\npersonas: [PERSONA-001]\n---\n\n## Frame\n- entry | text: the home screen\n- success | text: only step-free places remain\n\n## Steps\n- P1 | step: Open the list | result: places are listed\n- P2 | step: Tick step-free | result: only step-free places remain\n",
+    "wiki/feat/FEAT-001-filter-by-access.md": "---\nid: FEAT-001\ntitle: \"Filter by access\"\ndescription: \"d\"\nstatus: verified\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: Travellers filter places by access.\n\n## Out of scope\n- N1 | text: Routes.\n\n## Criteria\n- AC1 | when: I tick step-free | then: only step-free places remain | by: e2e\n- AC2 | when: I untick it | then: I see every place | by: test\n\n## Rules\n- R1 | text: An unknown access level is never hidden\n",
+    "wiki/feat/FEAT-002-sort-results.md": "---\nid: FEAT-002\ntitle: \"Sort results\"\ndescription: \"Results are sorted.\"\nstatus: in_build\nuserflow: UF-001\n---\n\n## Goal\n- G1 | text: Results are sorted by distance.\n\n## Criteria\n- AC1 | when: I sort | then: the nearest place comes first | by: test\n",
+    "wiki/feat/FEAT-003-export.md": "---\nid: FEAT-003\ntitle: \"Export\"\ndescription: \"d\"\nstatus: specified\nuserflow: null\n---\n\n## Goal\n- G1 | text: A traveller exports a place list.\n\n## Criteria\n- AC1 | when: I export | then: a file is downloaded | by: human\n",
+    "wiki/feat/FEAT-004-dark.md": "---\nid: FEAT-004\ntitle: \"Dark\"\ndescription: \"d\"\nstatus: deprecated\nuserflow: null\n---\n\n## Goal\n- G1 | text: A dark theme.\n\n## Criteria\n- AC1 | when: I switch | then: it is dark | by: human\n",
+    "architecture/OVERVIEW.md": "---\nid: OVERVIEW\ntitle: \"Overview\"\ndescription: \"d\"\n---\n\n## Apps\n- api | purpose: serves places | stack: Python | path: .\n",
+    "architecture/adr/ADR-001-cache.md": "---\nid: ADR-001\ntitle: \"Cache\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: Reads dominate.\n\n## Decision\n- D1 | text: Cache in memory | why: speed\n\n## Rejected\n- A1 | option: redis | why: one more service\n\n## Rules\n- R1 | text: No cache without an expiry | by: rule\n",
+    "architecture/adr/ADR-002-old.md": "---\nid: ADR-002\ntitle: \"Old\"\ndescription: \"d\"\nstatus: superseded\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: a | why: b\n",
+    "architecture/rfc/RFC-001-sort.md": "---\nid: RFC-001\ntitle: \"Sort\"\ndescription: \"Sort the results.\"\nstatus: in_build\ntargets: [FEAT-002]\n---\n\n## Decision\n- D1 | text: Sort on the server | why: one place for the rule\n\n## Rejected\n- A1 | option: sort on the client | why: slow on phones\n\n## Components\n- C1 | text: the sort module\n",
+    "architecture/tickets/TICKET-001-model.md": "---\nid: TICKET-001\ntitle: \"Sort model\"\ndescription: \"d\"\nstatus: merged\nrfc: RFC-001\ndepends_on: []\nallowed_files: [src/model/**]\n---\n\n## Action\n- T1 | text: Write the model\n\n## Covers\n- V1 | ref: FEAT-002#AC1\n\n## Exit\n- X1 | text: tests pass\n",
+    "architecture/tickets/TICKET-002-api.md": "---\nid: TICKET-002\ntitle: \"Sort endpoint\"\ndescription: \"d\"\nstatus: ready\nrfc: RFC-001\ndepends_on: [TICKET-001]\nallowed_files: [src/api/**]\nshared_locks: [db]\n---\n\n## Action\n- T1 | text: Add the endpoint\n\n## Covers\n- V1 | ref: FEAT-002#AC1\n\n## Exit\n- X1 | text: the endpoint sorts\n",
+    "architecture/runbooks/RUNBOOK-001-deploy.md": "---\nid: RUNBOOK-001\ntitle: \"Deploy\"\ndescription: \"d\"\n---\n\n## Steps\n- S1 | do: Tag the release | expect: the tag exists\n\n## Rollback\n- B1 | do: Revert the tag\n",
+}
 
 
 class BootstrapTests(unittest.TestCase):
-    def project(self):
+    def project(self, version="13.18.0"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = tmp.name
-        write(os.path.join(root, ".pilot/state.json"), json.dumps({"pilotInitialized": True, "pilotVersion": "12.4.0", "modules": {"wiki": True, "architecture": True}, "scopes": ["a"]}))
-        write(os.path.join(root, "wiki/search/filter.md"), OLD_BEHAVIOR)
-        write(os.path.join(root, "wiki/user-flow/route.md"), OLD_FLOW)
-        write(os.path.join(root, "wiki/persona/marie.md"), OLD_PERSONA)
-        write(os.path.join(root, "wiki/search/untyped.md"), "---\ntitle: Sort results\n---\n\n## Need\n- S1 | text: Results are sorted.\n\n## Criteria\n- C1 | when: I sort | then: the order changes | by: e2e | source: S1\n")
-        write(os.path.join(root, "wiki/search/zz-naming.md"), "---\ntype: Frame\ntitle: Naming rules\npilot:\n  status: specified\n---\n\n## Source\n- S1 | text: One word per concept.\n\n## Statements\n- E1 | says: a place is always called a stop | source: S1 | by: rule\n- E2 | says: labels stay short | source: S1 | by: judgment\n")
-        write(os.path.join(root, "wiki/vocabulary.md"), "## Terms\n- search | meaning: finding\n")
-        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"V\"\ndescription: \"d\"\n---\n\n## Intent\n- problem | text: p\n- value | text: v\n- non-goal | text: n\n")
-        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\npilot:\n  status: accepted\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
-        write(os.path.join(root, "architecture/guidelines/g.md"), "---\ntitle: Layering\npilot:\n  scope: [api, web]\n---\n\n## Source\n- S1 | text: the team agreed\n\n## Statements\n- E1 | says: no db call in a view | by: rule\n- E2 | says: name things well\n")
-        write(os.path.join(root, "architecture/adr/0002-cache.md"), "---\ntitle: Cache\npilot:\n  status: accepted\n  scope: [api]\n---\n\n## Decisions\n- D1 | decision: cache in memory | covers: api#C1 | reason: speed\n")
-        write(os.path.join(root, "architecture/adr/0003-wip.md"), "---\npilot:\n  status: provisional\n---\n\n## Decisions\n- D1 | decision: a | covers: filter#C1 | reason: b\n")
-        write(os.path.join(root, "architecture/runbooks/deploy.md"), "## How\nrun it\n")
-        write(os.path.join(root, "architecture/scopes.md"), "## Terms\n- api | meaning: the api\n")
+        write(os.path.join(root, ".pilot/state.json"), json.dumps({"pilotInitialized": True, "pilotVersion": version, "modules": {"wiki": True, "architecture": True},
+                                                                   "gate": {"build": "features"}, "commands": {"test": "pytest"}}))
+        for rel, text in V13.items():
+            write(os.path.join(root, rel), text)
         return root
 
     def boot(self, root, **kw):
         import pilot_bootstrap
         return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
+
+    def read(self, root, rel):
+        return pathlib.Path(root, rel).read_text(encoding="utf-8")
 
     def test_the_cockpit_workflow_is_installed_replaced_and_never_deleted(self):
         root = self.project()
@@ -1928,173 +1903,116 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("ref:'refs/heads/pilot-cockpit'", page)
         self.assertIn("path:'snapshot.json'", page)
 
-    def test_doctor_does_not_flag_the_legacy_folders_after_the_migration(self):
-        root = self.project()
-        self.boot(root)
-        cwd = os.getcwd()
-        os.chdir(root)
-        self.addCleanup(os.chdir, cwd)
-        out = pilot.Machine().doctor()
-        self.assertNotIn("v12-layout", [n["name"] for n in out.get("notes", [])])
-
-    def test_a_guideline_of_one_app_becomes_an_adr_in_that_apps_folder(self):
-        root = self.project()
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## api\nPurpose: the server.\nStack: Python.\n")
-        write(os.path.join(root, "architecture/apps/api/guidelines/rules.md"), "---\ntitle: Api rules\n---\n\n## Source\n- S1 | text: agreed\n\n## Statements\n- E1 | says: no raw sql | by: rule\n")
-        out = self.boot(root)
-        self.assertTrue(out["ok"], out)
-        (name,) = os.listdir(os.path.join(root, "architecture/apps/api/adr"))
-        self.assertTrue(name.endswith("-api-rules.md"), name)
-        adr = pathlib.Path(root, "architecture/apps/api/adr", name).read_text()
-        self.assertIn("applies_to: [apps/api/**]", adr)
-        self.assertIn("apps: [api]", adr)
-        cwd = os.getcwd()
-        os.chdir(root)
-        self.addCleanup(os.chdir, cwd)
-        self.assertEqual([p for p in pilot.Architecture().lint()["problems"] if "wrong-folder" in str(p) or "unknown-app" in str(p)], [])
-        self.assertTrue([n for n in os.listdir(os.path.join(root, "architecture/adr")) if n.endswith("-layering.md")])  # a scope naming two apps stays transverse
+    def test_a_project_older_than_13_is_sent_through_the_last_13(self):
+        import pilot_bootstrap
+        root = self.project("12.4.0")
+        with self.assertRaises(pilot_bootstrap.Refusal) as caught:
+            self.boot(root)
+        self.assertEqual(caught.exception.payload["reason"], "older-than-13")
+        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/feat/FEAT-001-filter-by-access.md")))
 
     def test_a_dry_run_plans_and_writes_nothing(self):
         root = self.project()
         out = self.boot(root, dry_run=True)
-        self.assertEqual(len(out["steps"]["wiki"]["converted"]), 5)
-        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/search/filter.md")))
-        self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))
-
-    @unittest.skip("the bootstrap is rewritten for v14 in step 5: its v13 output no longer lints")
-    def test_version_12_entries_become_version_13_ones_and_the_rest_goes_to_legacy(self):
-        root = self.project()
-        out = self.boot(root)
         self.assertTrue(out["ok"])
-        files = sorted(os.path.relpath(os.path.join(b, f), root).replace(os.sep, "/") for b, _d, fs in os.walk(os.path.join(root, "wiki")) for f in fs)
-        self.assertEqual(files, ["wiki/VISION.md", "wiki/feat/FEAT-001-filter-by-access.md", "wiki/feat/FEAT-002-sort-results.md", "wiki/feat/FEAT-003-naming-rules.md",
-                                 "wiki/legacy/persona/marie.md", "wiki/legacy/search/filter.md", "wiki/legacy/search/untyped.md", "wiki/legacy/search/zz-naming.md",
-                                 "wiki/legacy/user-flow/route.md", "wiki/legacy/vocabulary.md", "wiki/persona/PERSONA-001-marie.md", "wiki/uf/UF-001-find-a-route.md"])
-        naming = pathlib.Path(root, "wiki/feat/FEAT-003-naming-rules.md").read_text()  # a frame entry: its statements are the criteria
-        self.assertIn("- AC1 | when: the rule applies | then: a place is always called a stop | by: test", naming)
-        self.assertIn("- AC2 | when: the rule applies | then: labels stay short | by: judgment", naming)
-        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
-        self.assertIn("status: verified", feat)
-        self.assertIn("userflow: UF-001", feat)  # the flow whose step cites `filter#C1`
-        self.assertIn("- AC2 | when: I untick it | then: I see every place | by: test", feat)
-        self.assertIn("## Out of scope", feat)
-        uf = pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text()
-        self.assertIn("personas: [PERSONA-001]", uf)
-        self.assertIn("- success | text: only step-free places remain", uf)
-        persona = pathlib.Path(root, "wiki/persona/PERSONA-001-marie.md").read_text()
-        self.assertIn("- role | text: uses a wheelchair", persona)
-        self.assertIn("- frictions | text: hates detours; travels at rush hour", persona)
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/legacy"))), ["adr", "guidelines", "runbooks", "scopes.md"])
-        self.assertEqual(sorted(os.listdir(os.path.join(root, "architecture/adr"))), ["ADR-001-cache.md", "ADR-002-layering.md"])
-        rfc = pathlib.Path(root, "architecture/rfc/RFC-001-0001-x.md").read_text()
-        self.assertIn("status: verified", rfc)  # its target is a verified feature
-        self.assertIn("targets: [FEAT-001]", rfc)
-        self.assertIn("- D1 | text: a | why: b", rfc)
-        layering = pathlib.Path(root, "architecture/adr/ADR-002-layering.md").read_text()
-        self.assertIn("applies_to: [api, web]", layering)
-        self.assertIn("- R1 | text: no db call in a view | by: rule", layering)
-        self.assertIn("- R2 | text: name things well | by: judgment", layering)
-        self.assertIn("applies_to: [api]", pathlib.Path(root, "architecture/adr/ADR-001-cache.md").read_text())  # covers no converted entry: an ADR
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/adr/0003-wip.md")))  # provisional: not a decision in force
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        self.assertTrue(out["steps"]["arch_lint"]["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(root, "wiki/feat/FEAT-001-filter-by-access.md")))
+        self.assertFalse(os.path.exists(os.path.join(root, "changes")))
 
-    @unittest.skip("the bootstrap is rewritten for v14 in step 5: its v13 output no longer lints")
-    def test_entries_written_as_prose_are_converted_too(self):
-        root = self.project()
-        shutil_rm = __import__("shutil").rmtree
-        for sub in ("wiki/search", "wiki/user-flow", "wiki/persona", "architecture/adr", "architecture/guidelines", "wiki/vocabulary.md", "wiki/VISION.md"):
-            path = os.path.join(root, sub)
-            shutil_rm(path) if os.path.isdir(path) else os.remove(path)
-        write(os.path.join(root, "wiki/search/by-name.md"), "---\ntype: Behavior\ntitle: Search by name\ndescription: A traveler searches by name.\npilot:\n  status: implemented\n---\n\nThe match ignores case. Only names are searched.\n")
-        write(os.path.join(root, "wiki/persona/marie.md"), "---\ntype: Persona\ntitle: Marie\n---\n\nMarie uses a screen reader. She types short commands. She needs plain words. She hates detours.\n")
-        write(os.path.join(root, "wiki/user-flow/find.md"), "---\ntype: UserFlow\ntitle: Find\ndescription: d\npilot:\n  status: implemented\n---\n\nGoal: find the nearest place. Personas: marie. Starts: the command line. 1. Run a search -> places are listed. 2. Read the first line -> it names the place.\n")
-        write(os.path.join(root, "wiki/product/vision.md"), "---\ntype: Vision\ntitle: Vision\ndescription: It finds accessible places.\n---\n\nbody\n")
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Overview\n---\n\n## app\n\nPurpose: search places.\n\nStack: Python.\n")
-        write(os.path.join(root, "architecture/guidelines/stdlib.md"), "---\ntype: Guideline\ntitle: Stdlib only\ndescription: No dependency.\n---\n\nAdd no third-party dependency.\n")
-        write(os.path.join(root, "architecture/guidelines/index.md"), "- [stdlib](stdlib.md)\n")
-        write(os.path.join(root, "architecture/adr/0001-x.md"), "---\ntype: ADR\ntitle: Std\ndescription: why\npilot:\n  status: proposed\n---\n\n## Context\n\nIt must run offline.\n\n## Decision\n\nUse the standard library.\n\n## Alternatives rejected\n\n- **click**: needs an install.\n\n## Consequences\n\n- Forbidden: any third-party runtime dependency.\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        read = lambda rel: pathlib.Path(root, rel).read_text()
-        self.assertIn("- AC2 | when: the feature is used | then: Only names are searched. | by: judgment", read("wiki/feat/FEAT-001-search-by-name.md"))
-        self.assertIn("- frictions | text: She needs plain words; She hates detours", read("wiki/persona/PERSONA-001-marie.md"))
-        flow = read("wiki/uf/UF-001-find.md")
-        self.assertIn("personas: [PERSONA-001]", flow)
-        self.assertIn("- P2 | step: Read the first line | result: it names the place", flow)
-        self.assertIn("- success | text: find the nearest place", flow)
-        self.assertIn("- value | text: It finds accessible places.", read("wiki/VISION.md"))
-        self.assertIn("- app | purpose: search places. | stack: Python. | path: .", read("architecture/OVERVIEW.md"))
-        self.assertIn("- R1 | text: Add no third-party dependency. | by: judgment", read("architecture/adr/ADR-002-stdlib-only.md"))
-        adr = read("architecture/adr/ADR-001-std.md")  # a prose ADR, `proposed` on main: in force
-        self.assertIn("- A1 | option: click | why: needs an install.", adr)
-        self.assertIn("- R1 | text: Forbidden: any third-party runtime dependency. | by: judgment", adr)
-        write(os.path.join(root, "architecture/runbooks/ship.md"), "---\ntitle: Ship\n---\n\nHow to ship.\n\n## Steps\n\n1. Tag the release -> the tag exists\n2. Run the publish job\n\n## Rollback\n\n- Revert the tag\n")
-        write(os.path.join(root, "architecture/runbooks/notes.md"), "---\ntitle: Notes\n---\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        runbook = read("architecture/runbooks/RUNBOOK-002-ship.md")
-        self.assertIn("- S1 | do: Tag the release | expect: the tag exists", runbook)
-        self.assertIn("- S2 | do: Run the publish job | expect: the step completes without error", runbook)
-        self.assertIn("- B1 | do: Revert the tag", runbook)
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/runbooks/notes.md")))  # no step in it: kept, not converted
-        self.assertTrue(os.path.isfile(os.path.join(root, "architecture/legacy/guidelines/index.md")))  # a generated index is moved, never converted
-
-    @unittest.skip("the bootstrap is rewritten for v14 in step 5: its v13 output no longer lints")
-    def test_the_shapes_of_a_real_project_are_converted(self):
-        root = self.project()
-        write(os.path.join(root, "architecture/overview.md"), "---\ntitle: Platform\n---\n\n## The apps\n\n| App | Stack | Role | Overview |\n|---|---|---|---|\n| `api` | Node | Gateway | none |\n| web | React | The client | none |\n")
-        write(os.path.join(root, "architecture/adr/0009-heading-suffix.md"), "---\ntype: ADR\ntitle: Suffix\ndescription: d\npilot:\n  status: accepted\n---\n\n## Context\n\nWhy.\n\n## Decision (#12)\n\n- Keep `filter` as is.\n- Rates: | Route | Limit |\n|---|---|\n| a | 5 |\n")
-        write(os.path.join(root, "architecture/adr/0010-free-headings.md"), "---\ntype: ADR\ntitle: Free\ndescription: d\npilot:\n  status: accepted\n---\n\n## Naming\n\nUse slugs.\n\n## Deletion\n\nLeave a tombstone.\n")
-        out = self.boot(root)
-        self.assertEqual(out["steps"]["arch_lint"]["problems"], [])
-        read = lambda rel: pathlib.Path(root, rel).read_text()
-        overview = read("architecture/OVERVIEW.md")
-        self.assertIn("- api | purpose: Gateway | stack: Node | path: .", overview)
-        self.assertIn("- web | purpose: The client | stack: React | path: .", overview)
-        rfc = next(pathlib.Path(root, "architecture/rfc").glob("RFC-*-suffix.md")).read_text()  # the id in backticks cites a converted feature
-        self.assertIn("targets: [FEAT-001]", rfc)
-        self.assertIn("- D1 | text: Keep `filter` as is.", rfc)
-        self.assertNotIn("|---|", rfc)
-        free = next(pathlib.Path(root, "architecture/adr").glob("ADR-*-free.md")).read_text()  # no Decision heading: each section's paragraphs are decisions
-        self.assertIn("- D1 | text: Use slugs. | why: Naming", free)
-        self.assertIn("- D2 | text: Leave a tombstone. | why: Deletion", free)
-
-    @unittest.skip("the bootstrap is rewritten for v14 in step 5: its v13 output no longer lints")
-    def test_every_converted_entry_says_what_it_holds_in_its_frontmatter(self):
+    def test_the_verified_entries_become_capabilities_recorded_as_legacy_verified(self):
         root = self.project()
         out = self.boot(root)
-        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [])
-        feat = pathlib.Path(root, "wiki/feat/FEAT-001-filter-by-access.md").read_text()
-        self.assertIn("description: \"d\"", feat)  # the version 12 description is kept
-        self.assertIn("description: \"only step-free places remain\"", pathlib.Path(root, "wiki/uf/UF-001-find-a-route.md").read_text())  # else the goal
-        index = {e["id"]: e["description"] for e in json.loads(json.dumps(pilot.Wiki(os.path.join(root, "wiki")).index()))["entries"]}
-        self.assertTrue(all(index.values()), index)
+        self.assertTrue(out["ok"], out)
+        cap = self.read(root, "wiki/filter-by-access.md")
+        self.assertIn("kind: capability", cap)
+        self.assertIn("### Requirement: R1 Filter by access", cap)
+        self.assertIn("The system SHALL satisfy this feature: Travellers filter places by access.", cap)
+        self.assertIn("#### Scenario: R1.1 I tick step-free\n- **WHEN** I tick step-free\n- **THEN** only step-free places remain\n- **BY** e2e", cap)
+        self.assertIn("- **WHEN** the rule applies", cap)  # a rule is a judgment scenario
+        flow = self.read(root, "wiki/find-a-route.md")
+        self.assertIn("kind: flow", flow)
+        self.assertIn("capabilities: [filter-by-access]", flow)  # only the verified feature is in the wiki
+        self.assertIn("personas: [P1]", flow)
+        verified = json.loads(self.read(root, "wiki/verified.json"))["verified"]
+        self.assertEqual(sorted(verified), ["filter-by-access#R1", "find-a-route#R1"])
+        self.assertEqual((verified["filter-by-access#R1"]["executor"], verified["filter-by-access#R1"]["by"]), ("legacy", "migration"))
+        self.assertIn("### Persona: P1 Marie", self.read(root, "wiki/personas.md"))
+        self.assertIn("## Problem\nFinding accessible places is slow.", self.read(root, "wiki/VISION.md"))
+        self.assertIn("### Principle: G1 Plain words first", self.read(root, "wiki/VISION.md"))
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/feat")))  # the version 13 files are gone: git keeps them
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/filter-by-access-deprecated.md")))
 
-    def test_the_state_and_the_gitignore_follow_the_new_version(self):
+    def test_a_pending_feature_with_an_rfc_becomes_a_change_with_its_converted_plan(self):
+        root = self.project()
+        out = self.boot(root)
+        by_from = {c["from"]: c for c in out["steps"]["content"]["changes"]}
+        self.assertEqual(sorted(by_from), ["FEAT-003", "RFC-001"])
+        cid = by_from["RFC-001"]["id"]
+        self.assertEqual(by_from["RFC-001"]["targets"], ["sort-results"])
+        change = pilot_checks.read_spec(os.path.join(root, "changes", cid, "change.md"))
+        self.assertEqual((change["front"]["status"], change["front"]["targets"]), ("approved", "[sort-results]"))
+        self.assertIn("## ADDED Requirements", self.read(root, f"changes/{cid}/specs/sort-results.md"))
+        plan = self.read(root, f"changes/{cid}/plan.md")
+        self.assertIn("### D1 Sort on the server", plan)
+        self.assertIn("- rejected: sort on the client: slow on phones", plan)
+        self.assertIn("Design elements (migrated from RFC-001)", plan)
+        tickets = {t["id"]: t for t in pilot_checks.plan_tickets(pilot_checks.parse_spec(plan))}
+        self.assertEqual(sorted(tickets), ["TCK-01", "TCK-02"])
+        self.assertEqual(tickets["TCK-01"]["done"], "legacy")  # merged before the migration
+        self.assertEqual(tickets["TCK-02"]["depends_on"], ["TCK-01"])
+        self.assertEqual((tickets["TCK-02"]["paths"], tickets["TCK-02"]["locks"], tickets["TCK-02"]["check"]), (["src/api/**"], ["db"], "pytest"))
+        self.assertEqual(tickets["TCK-02"]["covers"], ["sort-results#R1.1"])
+        self.assertEqual(tickets["TCK-02"]["do"], ["Add the endpoint"])
+        self.assertEqual(tickets["TCK-02"]["decisions"], ["D1", "D2"])
+        lone = by_from["FEAT-003"]
+        self.assertEqual((lone["tickets"], lone["targets"]), (0, ["export"]))
+        self.assertFalse(os.path.exists(os.path.join(root, "changes", lone["id"], "plan.md")))  # `/pilot-build` plans it
+        self.assertFalse(os.path.exists(os.path.join(root, "wiki/sort-results.md")))  # a pending feature is not the delivered reality
+
+    def test_the_architecture_entries_become_guidelines_runbooks_and_an_overview(self):
         root = self.project()
         self.boot(root)
-        state = json.loads(pathlib.Path(root, ".pilot/state.json").read_text())
-        self.assertNotIn("scopes", state)
-        self.assertEqual(state["pilotVersion"], (ROOT / "VERSION").read_text().strip())
-        self.assertIn(".pilot/runs/", pathlib.Path(root, ".gitignore").read_text().split())
+        g = self.read(root, "architecture/guidelines/cache.md")
+        self.assertIn("kind: guideline\napplies_to: src/**", g)
+        self.assertIn("### Decision: D1 Cache in memory", g)
+        self.assertIn("- why: speed", g)
+        self.assertIn("### Rule: R1 No cache without an expiry", g)
+        self.assertIn("- by: rule", g)
+        self.assertIn("### Rejected: A1 redis\n- why: one more service", g)
+        self.assertFalse(os.path.exists(os.path.join(root, "architecture/guidelines/old.md")))  # superseded: deleted
+        rb = self.read(root, "architecture/guidelines/deploy.md")
+        self.assertIn("kind: runbook", rb)
+        self.assertIn("- do: Tag the release\n- expect: the tag exists", rb)
+        self.assertIn("### Rollback: B1 Revert the tag", rb)
+        ov = self.read(root, "architecture/OVERVIEW.md")
+        self.assertIn("### App: api\n- purpose: serves places\n- stack: Python\n- path: .", ov)
 
-    def test_it_is_idempotent_and_never_reuses_an_id(self):
+    def test_the_converted_wiki_and_architecture_lint_clean(self):
         root = self.project()
-        self.boot(root)
-        again = self.boot(root)
-        self.assertEqual(again["steps"]["wiki"], {"converted": [], "moved": []})
-        self.assertEqual(again["steps"]["architecture"], {"converted": [], "moved": []})
-        write(os.path.join(root, "wiki/search/other.md"), OLD_BEHAVIOR.replace("Filter by access", "Other"))
         out = self.boot(root)
-        self.assertEqual([c["id"] for c in out["steps"]["wiki"]["converted"]], ["FEAT-004"])
+        self.assertEqual(out["steps"]["wiki_lint"]["problems"], [], out["steps"]["wiki_lint"])
+        self.assertEqual(out["steps"]["arch_lint"]["problems"], [], out["steps"]["arch_lint"])
+        self.assertTrue(out["steps"]["wiki_lint"]["ok"] and out["steps"]["arch_lint"]["ok"])
 
     def test_the_todo_says_what_is_left_to_the_human(self):
         todo = " ".join(self.boot(self.project())["todo"])
-        for needle in ("wiki/legacy/", "architecture/legacy/", "/pilot-technical-frame", "gh label delete"):
-            self.assertIn(needle, todo)
+        for needle in ("/pilot-build CHG", "polish", "open version 13 PRs"):
+            self.assertIn(needle.replace("/pilot-build CHG", "/pilot-build <CHG-nnn>"), todo)
+
+    def test_the_state_follows_the_new_version(self):
+        root = self.project()
+        self.boot(root)
+        state = json.loads(self.read(root, ".pilot/state.json"))
+        self.assertEqual((state["pilotVersion"], state["gate"], state["critical_paths"]), ((ROOT / "VERSION").read_text().strip(), "always", []))
+        self.assertIn(".pilot/runs/", self.read(root, ".gitignore").split())
+
+    def test_it_is_idempotent_and_never_reuses_a_change_id(self):
+        root = self.project()
+        first = self.boot(root)
+        again = self.boot(root)
+        self.assertEqual(again["steps"]["content"]["changes"], [])
+        self.assertEqual(again["steps"]["content"]["written"], [])
+        ids = [c["id"] for c in first["steps"]["content"]["changes"]]
+        self.assertEqual(sorted(os.listdir(os.path.join(root, "changes"))), sorted(ids))
 
     def test_a_project_that_never_ran_pilot_is_refused(self):
         import pilot_bootstrap
