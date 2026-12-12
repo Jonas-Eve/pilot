@@ -110,7 +110,7 @@
    }
   },
   "recipe-plan": {
-   "where": "the accept workflow's test plan, one JSON file",
+   "where": "the accept workflow's case file `.pilot/accept/cases.json`, generated from the scenarios; the QA fills `how`",
    "json": {
     "type": "object",
     "required": [
@@ -132,18 +132,30 @@
        "required": [
         "id",
         "source",
-        "expected"
+        "how"
        ],
        "properties": {
         "id": {
          "type": "string",
-         "pattern": "K\\d+"
+         "pattern": "K\\d+(_\\d+)*"
         },
         "source": {
          "type": "string",
-         "pattern": "[A-Z]+-\\d+#[A-Z]+\\d+"
+         "pattern": "[a-z][a-z0-9-]*#R\\d+\\.\\d+"
         },
-        "expected": {
+        "scenario": {
+         "type": "string"
+        },
+        "given": {
+         "type": "array"
+        },
+        "when": {
+         "type": "array"
+        },
+        "then": {
+         "type": "array"
+        },
+        "by": {
          "type": "string"
         },
         "how": {

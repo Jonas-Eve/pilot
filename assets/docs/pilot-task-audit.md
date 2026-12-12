@@ -6,9 +6,9 @@ You read what already exists and tell the human exactly where the intention meet
 
 ## Reading
 
-1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index`, the design system's list); read the full text only of the entries the intention meets.
+1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index`, the design system's list, the open changes: `pilot.py change list`); read the full text only of the entries the intention meets.
 2. Search before reading a file whole; stop when every point of the intention is covered. Read code only where the step lists it.
-3. Every claim cites its source (entry id, `entry#ID`, ADR number, ticket, path). What you did not read is said: `not checked: <what>`.
+3. Every claim cites its source (capability and requirement `recherche#R4`, guideline `api-errors#D1`, ticket `TCK-01`, path). What you did not read is said: `not checked: <what>`.
 
 ## The delta, in this form and no other
 
@@ -21,11 +21,11 @@ One line per finding, under these four headings, in this order:
 
 A heading with no finding says `nothing`. An empty delta is the single line `Delta: nothing`.
 
-Also a line for each of these when the step lists the source: an option already rejected in an RFC or an ADR (cite its `Rejected` line), a discrepancy with the vision or the overview. A discrepancy with the wiki is signalled in the delta, never blocking, never a reason to stop.
+Also a line for each of these when the step lists the source: an option already rejected in a guideline or a plan (cite its `Rejected` line), a discrepancy with the vision or the overview. A discrepancy with the wiki is signalled in the delta, never blocking, never a reason to stop.
 
 ## Need workflow only
 
-No scope line. End with the proposal, one line per entry: `create FEAT | UF | PERSONA: <title>` or `modify <entry id>: <what changes>`, plus `vision: <the principle or intent to add>` when the need teaches the vision something. Say why each fits, in one clause. A feature that belongs to a user flow names it (existing or to create); a persona is proposed only when it changes how the feature is written or tested.
+No scope line. End with the proposal, one line per capability: `add <capability>: <requirement>`, `modify <capability>#R<n>: <what changes>` or `remove <capability>#R<n>: <why>` (a new capability: `create <capability>: <title>`), plus `persona: <who>` when a persona changes how a requirement is written or tested and `vision: <the principle or intent to add>` when the need teaches the vision something. Say why each fits, in one clause. A need too big for one change is proposed as two.
 
 ## Challenge
 

@@ -1309,20 +1309,16 @@ def test_ref_problem(root, ref):
     return None
 
 
-def merge_scope_problems(root, ticket_id, files):
-    """The `outside-allowed-files` problems of a build PR: its `files` (paths) must stay within the ticket's `allowed_files`, the ticket file, its RFC and
-    the entries that RFC targets (their status lines), and the generated indexes."""
+def merge_scope_problems(root, change_id, files):
+    """The `outside-allowed-files` problems of a build PR: its `files` (paths) must stay within the union of the `allowed_paths` of the plan's tickets, the change's own
+    folder, the wiki (the merged delta), the architecture (its guidelines) and the generated indexes."""
     from fnmatch import fnmatch
-    arch, wiki = arch_docs(root), wiki_docs(root)
-    if ticket_id not in arch:
-        return [problem("ticket-not-found", id=ticket_id)]
-    rel, doc = arch[ticket_id]
-    allowed, ok = ticket_files(doc), {rel}
-    rfc = front_value(doc["front"], "rfc")
-    if rfc in arch:
-        ok.add(arch[rfc][0])
-        ok |= {wiki[t][0] for t in front_list(arch[rfc][1], "targets") if t in wiki}
-    return [problem("outside-allowed-files", path=p) for p in files if p not in ok and not is_generated_index(p) and not any(fnmatch(p, g) for g in allowed)]
+    plan_path = os.path.join(root, "changes", change_id, "plan.md")
+    if not os.path.isfile(plan_path):
+        return [problem("change-not-found", id=change_id)]
+    allowed = [g for t in plan_tickets(read_spec(plan_path)) for g in t["paths"]]
+    ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or is_generated_index(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
+    return [problem("outside-allowed-files", path=p) for p in files if not ok(p)]
 
 
 # ---- the source diff against the spec: what build may add that no criterion, RFC element or declared assumption states ------------------
@@ -1575,75 +1571,106 @@ CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
 NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
 
 
-def accept_target(ctx):
-    """(target id, features, tickets, sources): the target (`--arg target=<FEAT|UF|RFC id>`), the features it stands for, the tickets of its work (`{id: doc}`: those covering a feature, or of the RFC),
-    and the ids a case may cite (`FEAT-001#AC1`, `UF-001#P2`, `TICKET-001#X1`) with their fields."""
-    target, wiki = ctx.need("target"), wiki_docs(ctx.root)
-    allt = {i: d for i, (_p, d) in arch_docs(ctx.root, "TICKET").items()}
-    if target.startswith("RFC-"):
-        tickets = {i: d for i, d in allt.items() if front_value(d["front"], "rfc") == target}
-        return target, [], tickets, {f"{i}#{x['id']}": x["fields"] for i, d in tickets.items() for x in d["sections"].get("Exit", [])}
-    if target not in wiki:
-        raise BadArg("target", f"no entry {target}")
-    feats = feature_ids(wiki, [target])
-    tickets = {i: d for i, d in allt.items() if any(l["fields"].get("ref", "").startswith(f"{f}#") for l in d["sections"].get("Covers", []) for f in feats)}
-    sources = {f"{target}#{x['id']}": x["fields"] for x in wiki[target][1]["sections"].get("Steps", [])} if target.startswith("UF-") else {}
-    for f in feats if target.startswith("FEAT-") else []:
-        sources.update({f"{f}#{x['id']}": x["fields"] for x in wiki[f][1]["sections"].get("Criteria", [])})
-    return target, feats, tickets, sources
+CASES_PATH = os.path.join(".pilot", "accept", "cases.json")
+SCENARIO_KEY = re.compile(r"[a-z][a-z0-9-]*#R\d+\.\d+")
+
+
+def accept_scope(ctx):
+    """(capability, [requirement ids], {`cap#R4.1`: scenario block with its requirement}) of `--arg target=<capability | capability#R4>`: the requirements not yet verified for their current block."""
+    target = ctx.need("target")
+    cap, _, rid = target.partition("#")
+    path = os.path.join(ctx.root, "wiki", cap + ".md")
+    if not os.path.isfile(path):
+        raise BadArg("target", f"no capability {cap}")
+    reqs = wiki_requirements(read_spec(path))
+    if rid and rid not in reqs:
+        raise BadArg("target", f"no requirement {target}")
+    pending = {k.split("#")[1] for k in unverified_requirements(ctx.root, cap)}
+    ids = [r for r in reqs if (r == rid if rid else r in pending)]
+    scenarios = {f"{cap}#{c['id']}": {"requirement": r, "block": c} for r in ids for c in reqs[r]["children"] if c["type"] == "Scenario"}
+    return cap, ids, scenarios
+
+
+def scenario_case(key, info):
+    block = info["block"]
+    return {"id": "K" + key.split("#")[1][1:].replace(".", "_"), "source": key, "scenario": block["name"], "given": steps_of(block, "GIVEN"), "when": steps_of(block, "WHEN"),
+            "then": steps_of(block, "THEN") + steps_of(block, "AND"), "by": (steps_of(block, "BY") or ["test"])[0], "how": ""}
+
+
+def steps_of(block, keyword):
+    """The texts of the `**KEYWORD**` lines of a scenario block, in order."""
+    out = []
+    for line in block["text"].splitlines():
+        m = re.match(r"\s*[-*]\s+\*\*" + keyword + r"\*\*\s*(.*)$", line)
+        if m:
+            out.append(m.group(1).strip())
+    return out
 
 
 @check("accept.eligibility")
 def accept_eligibility(ctx):
-    """--arg target=<FEAT|UF|RFC id> --arg deployed=<json: version, contains [commits], healthy> --arg merges=<json list of commits> [--arg persona=id] --arg executant=human|ai
-    The target is `in_build` (a user flow: all its features are at least `in_build`), none of its tickets is open (`ticket-open`: anything but `merged`), the merges are deployed, the persona exists,
-    an AI executant is refused (`human-required`) when a criterion of the target is `by: human` or `by: judgment`. An unknown RFC target is `target-not-found`; no `deployed` argument is `deployed-missing`."""
-    target, feats, tickets, sources = accept_target(ctx)
-    wiki, problems = wiki_docs(ctx.root), []
-    own = arch_docs(ctx.root, "RFC").get(target) if target.startswith("RFC-") else wiki.get(target)
-    if own is None:
-        return [problem("target-not-found", id=target)]
-    if front_value(own[1]["front"], "status") != "in_build":
-        problems.append(problem("not-in-build", status=front_value(own[1]["front"], "status")))
-    problems += [problem("feature-not-built", id=f, status=front_value(wiki[f][1]["front"], "status")) for f in feats
-                 if f in wiki and front_value(wiki[f][1]["front"], "status") not in ("in_build", "verified")]
-    problems += [problem("ticket-open", ticket=i, status=front_value(d["front"], "status")) for i, d in sorted(tickets.items()) if front_value(d["front"], "status") != "merged"]
+    """--arg target=<capability | capability#R4> --arg deployed=<json: version, contains [commits], healthy> [--arg persona=P3] --arg executant=human|ai
+    The target exists on the wiki and has requirements to verify (`already-verified` otherwise), the deployed version contains the last commit that touched the capability (`not-deployed`),
+    the environment is healthy, the persona exists, an AI executant is refused (`human-required`) when a scenario is `BY human`."""
+    try:
+        cap, ids, scenarios = accept_scope(ctx)
+    except BadArg as err:
+        return [problem("target-not-found", detail=str(err))]
+    problems = []
+    if not ids:
+        problems.append(problem("already-verified", capability=cap))
     dep = jsonarg(ctx, "deployed")
     if dep is None:
         return problems + [problem("deployed-missing")]
-    contained = set(dep.get("contains", []))
-    problems += [problem("merge-not-deployed", commit=c) for c in jsonarg(ctx, "merges", []) if c not in contained]
+    last = _git(ctx.root, "log", "-1", "--format=%H", "--", f"wiki/{cap}.md").strip()
+    if last and last not in set(dep.get("contains", [])):
+        problems.append(problem("not-deployed", commit=last))
     if not dep.get("healthy", True):
         problems.append(problem("environment-unhealthy"))
     persona = ctx.args.get("persona")
-    if persona and persona != "none" and persona not in {i for i, (_p, d) in wiki.items() if i.startswith("PERSONA-")}:
+    if persona and persona != "none" and persona not in persona_ids(ctx.root):
         problems.append(problem("unknown-persona", persona=persona))
-    by = {(f.get("by") or "test").strip() for f in sources.values()}
-    if ctx.args.get("executant") == "ai" and {"human", "judgment"} & by:
+    if ctx.args.get("executant") == "ai" and any(case["by"] == "human" for case in (scenario_case(k, v) for k, v in scenarios.items())):
         problems.append(problem("human-required"))
     return problems
 
 
+@check("accept.cases")
+def accept_cases(ctx):
+    """--arg target=<capability | capability#R4>: an action. Writes `.pilot/accept/cases.json`, one case per scenario of the requirements to verify, GIVEN / WHEN / THEN copied verbatim; the QA only adds `how`."""
+    cap, ids, scenarios = accept_scope(ctx)
+    cases = [scenario_case(k, v) for k, v in scenarios.items()]
+    write_text(os.path.join(ctx.root, CASES_PATH), json.dumps({"target": ctx.need("target"), "cases": cases}, ensure_ascii=False, indent=1) + "\n")
+    return [problem("cases-written", info=True, cases=len(cases), requirements=ids)]
+
+
 @check("accept.check")
 def accept_plan_check(ctx):
-    """--arg target=<FEAT|UF|RFC id> --arg plan=<json or path to a JSON file>: every case cites a source of the target, every source has a case"""
-    plan = jsonarg(ctx, "plan")
+    """--arg target=<capability | capability#R4>: the case file (`.pilot/accept/cases.json`) ties each case to a scenario (`case-without-source`), has one per scenario (`scenario-without-case`) and leaves
+    GIVEN / WHEN / THEN as written (`case-altered`)."""
+    path = os.path.join(ctx.root, CASES_PATH)
+    if not os.path.isfile(path):
+        return [problem("cases-missing")]
+    plan = json.loads(read_text(path))
     problems = validate_json(plan, formats()["formats"]["recipe-plan"]["json"])
     if problems:
         return problems
-    wanted = set(accept_target(ctx)[3])
-    sources = {c["source"] for c in plan["cases"]}
-    return [problem("case-without-source", source=s) for s in sorted(sources - wanted)] + \
-           [problem("criterion-without-case", id=c) for c in sorted(wanted - sources)]
+    _cap, _ids, scenarios = accept_scope(ctx)
+    wanted = {k: scenario_case(k, v) for k, v in scenarios.items()}
+    got = {c["source"]: c for c in plan["cases"]}
+    out = [problem("case-without-source", source=s) for s in sorted(set(got) - set(wanted))] + [problem("scenario-without-case", source=s) for s in sorted(set(wanted) - set(got))]
+    out += [problem("case-altered", source=s) for s in sorted(set(got) & set(wanted)) if any(got[s].get(f) != wanted[s][f] for f in ("given", "when", "then", "by"))]
+    return out
 
 
 @check("accept.dossier")
 def accept_dossier(ctx):
-    """--arg record=<json or path to a JSON file> --arg plan=<json or path to a JSON file>"""
-    rec, plan = jsonarg(ctx, "record"), jsonarg(ctx, "plan")
+    """--arg record=<json or path to a JSON file>: every case of `.pilot/accept/cases.json` has a result, with its proof or a comment."""
+    rec = jsonarg(ctx, "record")
     problems = validate_json(rec, formats()["formats"]["recipe-record"]["json"])
     if problems:
         return problems
+    plan = json.loads(read_text(os.path.join(ctx.root, CASES_PATH)))
     done = {r["case"]: r for r in rec["results"]}
     for case in plan["cases"]:
         r = done.get(case["id"])
@@ -1652,6 +1679,69 @@ def accept_dossier(ctx):
         elif not (r.get("proof") or r.get("comment")):
             problems.append(problem("result-without-proof", case=case["id"]))
     return problems
+
+
+@condition("accept.gate-required")
+@check("accept.gate-required")
+def accept_gate_required(ctx):
+    """--arg target --arg record=<json>: with an AI executor only (a human's verdict is the validation). `always` opens it; `smart` opens on a failed case, an assumption to settle or a rework."""
+    if ctx.args.get("executant") == "human":
+        return [problem("gate-not-required", gate="accept", reason="a human executor decides")]
+    rec = jsonarg(ctx, "record", {}) or {}
+    failed = any(r.get("result") == "ko" for r in rec.get("results", []))
+    return gate_verdict(ctx, "accept", lambda: (["failed-case"] if failed else []) + record_reasons(ctx))
+
+
+def run_name(ctx):
+    """`<workflow>/<target>` of the run a check belongs to, from its record (`accept` when the check runs outside one)."""
+    rec = ctx.record or {}
+    return f"{rec['workflow']}/{(rec.get('target') or [''])[0]}" if rec.get("workflow") else "accept"
+
+
+def fix_plan_text(cid, run, title, failures):
+    """The `plan.md` of the `kind: fix` change a recette creates: one ticket per failed scenario."""
+    lines = ["---", f"id: {cid}", "kind: fix", f"title: {title}", f"description: corrections of the recette {run}", f"from: {run}", "---", "## Intent", f"Fix the scenarios that failed the recette {run}.", "## Technical Decisions", "## Tickets"]
+    for n, f in enumerate(failures, 1):
+        lines += [f"### TCK-{n:02d} Fix {f['source']}", "- layer: code", "- kind: code", f"- covers: {f['source']}", "- depends_on:", f"- allowed_paths: {', '.join(f['paths'])}",
+                  f"- check: {f['check']}", "- do:", f"  - make the scenario pass: {f['comment']}", "- exit:", f"  - the scenario {f['source']} passes"]
+    return "\n".join(lines) + "\n"
+
+
+@check("accept.record")
+def accept_record(ctx):
+    """--arg target --arg record=<json> --arg version=<app version> [--arg by=<login>]: an action. The scenarios whose cases passed mark their requirement `verified` (every scenario of a requirement ok) in `wiki/verified.json`;
+    the failed ones create a `kind: fix` change (one ticket per failed scenario, `allowed_paths` the files the delivering commit touched), checked by the plan checks before it is written."""
+    rec = jsonarg(ctx, "record")
+    cap, ids, scenarios = accept_scope(ctx)
+    plan = json.loads(read_text(os.path.join(ctx.root, CASES_PATH)))
+    results = {r["case"]: r for r in rec["results"]}
+    failed = [c for c in plan["cases"] if results.get(c["id"], {}).get("result") != "ok"]
+    failed_reqs = {c["source"].split("#")[1].split(".")[0] for c in failed}
+    ok_keys = [f"{cap}#{r}" for r in ids if r not in failed_reqs]
+    out = []
+    if ok_keys:
+        meta = {"app_version": ctx.args.get("version", ""), "by": ctx.args.get("by", rec.get("validated_by", "")), "executor": rec["executant"], "persona": rec.get("persona"), "run": run_name(ctx)}
+        res = verified_update(ctx.root, ok_keys, meta)
+        if not res["ok"]:
+            return [problem("verified-not-written", **{k: v for k, v in res.items() if k != "ok"})]
+        out.append(problem("verified", info=True, requirements=ok_keys))
+    if failed:
+        last = _git(ctx.root, "log", "-1", "--format=%H", "--", f"wiki/{cap}.md").strip()
+        files = [f for f in _git(ctx.root, "show", "--name-only", "--format=", last).split() if not f.startswith(("wiki/", "changes/", "architecture/"))] if last else []
+        if not files:
+            return out + [problem("no-allowed-paths", capability=cap, hint="no file of the delivering commit is code: the human names the paths")]
+        paths = sorted({os.path.dirname(f) + "/**" if os.path.dirname(f) else f for f in files})
+        check_cmd = project_command(ctx.root, "test") or "true"
+        cid = change_next_id(ctx.root)
+        rows = [{"source": c["source"], "paths": paths, "check": check_cmd, "comment": results.get(c["id"], {}).get("comment") or "see the recette record"} for c in failed]
+        text = fix_plan_text(cid, run_name(ctx), f"Fix {cap}", rows)
+        doc = parse_spec(text)
+        found = plan_problems(doc, cid, None, wiki_specs(ctx.root), {}, None, None, {})
+        if found:
+            return out + [problem("fix-plan-invalid", problems=[p["code"] for p in found])]
+        write_text(os.path.join(ctx.root, "changes", cid, "plan.md"), text)
+        out.append(problem("fix-change-created", info=True, change=cid, tickets=len(rows)))
+    return out
 
 
 def component_duplicates(doc, previous):
@@ -2955,3 +3045,483 @@ def unverified_requirements(root, capability):
     path = os.path.join(root, "wiki", "verified.json")
     entries = json.loads(read_text(path))["verified"] if os.path.isfile(path) else {}
     return [f"{capability}#{rid}" for rid, b in wiki_requirements(specs[capability]).items() if not is_verified(entries.get(f"{capability}#{rid}"), b)] if capability in specs else []
+
+
+# -- v14 cycle: gates by mode, and the checks of need, build and ticket ------------------------------------------
+SMART_DEFAULTS = {"requirements": 3, "tickets": 4}
+
+
+def read_state(root="."):
+    try:
+        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def smart_limit(state, key):
+    value = (state.get("smart") or {}).get(key)
+    return value if isinstance(value, int) and value > 0 else SMART_DEFAULTS[key]
+
+
+def gate_verdict(ctx, name, smart_reasons, always=True):
+    """[] when the gate `name` opens, else a `gate-not-required` problem saying why. The mode is the run's `gate` (set at start) else the project's `gate`: `always` opens the gate by its base rule (`always`:
+    whether that rule holds), `smart` when `smart_reasons()` is not empty, `never` never."""
+    state = read_state(ctx.root)
+    mode = (ctx.run or {}).get("gate") if (ctx.run or {}).get("gate") in GATE_MODES else gate_mode(state)
+    if mode == "never":
+        return [problem("gate-not-required", gate=name, reason="the gate mode is never")]
+    if mode == "always":
+        return [] if always else [problem("gate-not-required", gate=name, reason="no rule of the mode always opens this gate")]
+    why = smart_reasons()
+    return [] if why else [problem("gate-not-required", gate=name, reason="the gate mode is smart and nothing asks for a human", reasons=[])]
+
+
+def record_reasons(ctx):
+    """The signals of a run record that open a smart gate: an escalation, an assumption, a rework by a judge or the validator, a challenge."""
+    rec, why = ctx.record or {}, []
+    if (ctx.run or {}).get("escalated") or any(h.get("escalated") for h in rec.get("history") or []):
+        why.append("escalated")
+    if rec.get("assumptions"):
+        why.append("assumption")
+    if any((rec.get("loops") or {}).get(step) for step in ("judge", "validate")):
+        why.append("rework")
+    if any(h.get("step") == "challenge" for h in rec.get("history") or []):
+        why.append("challenge")
+    return why
+
+
+def change_docs(ctx, cid=None):
+    """(cid, plan, change, deltas) of `--arg change=<ID>` read from the working tree: plan and change are parsed docs or None, deltas {capability: parsed}."""
+    cid = cid or ctx.need("change")
+    folder = os.path.join(ctx.root, "changes", cid)
+    if not os.path.isdir(folder):
+        raise BadArg("change", f"no change folder changes/{cid}")
+    one = lambda name: read_spec(os.path.join(folder, name)) if os.path.isfile(os.path.join(folder, name)) else None  # noqa: E731
+    deltas = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md")))}
+    return cid, one("plan.md"), one("change.md"), deltas
+
+
+def delta_summary(deltas):
+    """(added, modified, removed) counts of requirement blocks over the capability deltas (personas left out)."""
+    counts = {"ADDED": 0, "MODIFIED": 0, "REMOVED": 0}
+    for cap, d in deltas.items():
+        if cap != "personas":
+            for op, blocks in delta_operations(d).items():
+                counts[op] += len(blocks)
+    return counts["ADDED"], counts["MODIFIED"], counts["REMOVED"]
+
+
+@check("need.check")
+def need_check(ctx):
+    """--arg change=<CHG id> [--arg need=<the request and the need, text>] [--arg parcours=a,b]: the change is a valid draft (`spec.change`), its VISION.md valid, no number or quoted text in a scenario that neither the
+    need nor the wiki states (`value-not-in-need`), each parcours of the accepted prototype named in a scenario."""
+    cid, folder = changes_dir(ctx)
+    doc = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
+    if doc is None:
+        return [problem("change-not-found", id=cid)]
+    problems = spec_change(ctx)
+    if doc["front"].get("status") != "draft":
+        problems.append(problem("status-not-draft", status=doc["front"].get("status")))
+    vision = os.path.join(folder, "VISION.md")
+    if os.path.isfile(vision):
+        problems += [dict(p, entry="VISION.md") for p in vision_problems(read_spec(vision))]
+    _cid, _plan, _change, deltas = change_docs(ctx, cid)
+    texts = [(cap, b["id"], " ".join(v for _k, v in scenario_lines(c)) + " " + b["prose"]) for cap, d in deltas.items() if cap != "personas"
+             for op in ("ADDED", "MODIFIED") for b in delta_operations(d)[op] for c in b["children"] if c["type"] == "Scenario"]
+    if ctx.args.get("need"):
+        existing = "\n".join(read_text(p) for p in glob.glob(os.path.join(ctx.root, "wiki", "*.md")))
+        source = str(ctx.args["need"]) + "\n" + existing
+        for cap, rid, text in texts:
+            problems += [problem("value-not-in-need", capability=cap, requirement=rid, value=v, hint="state it in the need, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
+    everything = " ".join(t for _c, _r, t in texts).lower()
+    problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p.lower() not in everything]
+    return problems
+
+
+@check("need.stamp")
+def need_stamp(ctx):
+    """--arg change=<CHG id>: writes the `base` fingerprints of the change's MODIFIED / REMOVED blocks from the current wiki (an action: the only writer of them)."""
+    change_stamp(ctx.root, ctx.need("change"))
+    return []
+
+
+@condition("need.gate-required")
+@check("need.gate-required")
+def need_gate_required(ctx):
+    """--arg change=<CHG id>: gate F. Under `always` it opens; under `smart` when the audit had a delta (a challenge), an assumption, a rework, a MODIFIED or REMOVED block, or more requirements than `smart.requirements`."""
+    def why():
+        out = record_reasons(ctx)
+        _cid, _plan, _change, deltas = change_docs(ctx)
+        added, modified, removed = delta_summary(deltas)
+        if modified or removed:
+            out.append("modified-or-removed")
+        if added + modified + removed > smart_limit(read_state(ctx.root), "requirements"):
+            out.append("many-requirements")
+        return out
+    return gate_verdict(ctx, "need", why)
+
+
+def change_claim_problems(root, cid):
+    """The eligibility of a change for `build`: its folder, its status when functional, a `depends_on` change still open (`depends-on-open`, which the run waits for)."""
+    folder = os.path.join(root, "changes", cid)
+    if not os.path.isdir(folder):
+        return [problem("change-not-found", id=cid)]
+    out = []
+    plan = read_spec(os.path.join(folder, "plan.md")) if os.path.isfile(os.path.join(folder, "plan.md")) else None
+    change = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
+    if change is not None and change["front"].get("status") != "approved":
+        out.append(problem("not-approved", status=change["front"].get("status")))
+    if change is None and plan is None:
+        out.append(problem("change-without-change-or-plan", id=cid))
+    if change is None and plan is not None and plan["front"].get("kind") == "functional":
+        out.append(problem("functional-without-change", id=cid))
+    dep = (change or plan or {"front": {}})["front"].get("depends_on") or (plan or {"front": {}})["front"].get("depends_on")
+    if dep and os.path.isdir(os.path.join(root, "changes", dep)):
+        out.append(problem("depends-on-open", change=dep))
+    return out
+
+
+@check("build.claim")
+def build_claim(ctx):
+    """--arg change=<CHG id>: the change is eligible for build: a functional change is `approved`, a stacked change's `depends_on` is merged (else `depends-on-open`: the run waits)."""
+    return change_claim_problems(ctx.root, ctx.need("change"))
+
+
+@condition("build.plan-missing")
+@check("build.plan-missing")
+def plan_missing(ctx):
+    """--arg change=<CHG id>: the plan phase applies (ok) when the change has no valid plan; a valid one (`spec.plan` passes) skips it: `plan-exists`."""
+    cid = ctx.need("change")
+    if not os.path.isfile(os.path.join(ctx.root, "changes", cid, "plan.md")):
+        return []
+    return [problem("plan-exists", reason="a valid plan already exists")] if not spec_plan(ctx) else []
+
+
+@check("build.plan-check")
+def plan_check_v14(ctx):
+    """--arg change=<CHG id>: the plan against the change, the wiki, the overview, the design system and the other open changes (`spec.plan`), a `critical` ticket list as info."""
+    out = spec_plan(ctx)
+    cid, plan, _change, _deltas = change_docs(ctx)
+    if plan is not None:
+        crit = critical_tickets(plan_tickets(plan), critical_paths_of(read_state(ctx.root)))
+        if crit:
+            out.append(problem("critical-tickets", info=True, tickets=crit))
+    return out
+
+
+@condition("build.plan-gate-required")
+@check("build.plan-gate-required")
+def plan_gate_required(ctx):
+    """--arg change=<CHG id>: gate T on the plan. `always` opens; `smart` on an assumption, a rework, more tickets than `smart.tickets`, several layers, or a ticket in `critical_paths`."""
+    def why():
+        out = record_reasons(ctx)
+        _cid, plan, _change, _deltas = change_docs(ctx)
+        tickets = plan_tickets(plan) if plan else []
+        if len(tickets) > smart_limit(read_state(ctx.root), "tickets"):
+            out.append("many-tickets")
+        if len({t["layer"] or t["scope"] for t in tickets}) > 1:
+            out.append("several-layers")
+        if critical_tickets(tickets, critical_paths_of(read_state(ctx.root))):
+            out.append("critical-path")
+        return out
+    return gate_verdict(ctx, "plan", why)
+
+
+@condition("build.tickets-done")
+@check("build.tickets-done")
+def tickets_done(ctx):
+    """--arg change=<CHG id> [--arg failed=<csv>]: every ticket of the plan is merged on the change branch (ok), else `tickets-open` lists those not done, `tickets-failed` those the run records say failed."""
+    _cid, plan, _change, _deltas = change_docs(ctx)
+    tickets = plan_tickets(plan) if plan else []
+    done, claimed = git_ticket_states(ctx.root, ctx.need("change"), tickets)
+    sched = ticket_schedule(tickets, done, csv(ctx, "failed"), claimed)
+    if sched["complete"]:
+        return []
+    out = [problem("tickets-open", tickets=[t["id"] for t in tickets if t["id"] not in sched["done"]], launch=sched["launch"], running=sched["running"])]
+    if sched["failed"] or sched["blocked"]:
+        out.append(problem("tickets-failed", failed=sched["failed"], blocked=sorted(sched["blocked"])))
+    return out
+
+
+@check("build.merge-delta")
+def build_merge_delta(ctx):
+    """--arg change=<CHG id>: an action. Merges the change's deltas into the wiki and removes `changes/<ID>/` (all or nothing: a `base` that moved is `base-changed`, the run goes back to the need)."""
+    out = change_merge(ctx.root, ctx.need("change"))
+    return [] if out.get("ok") else out.get("problems") or [problem(out.get("reason", "merge-refused"))]
+
+
+@condition("build.final-gate-required")
+@check("build.final-gate-required")
+def final_gate_required(ctx):
+    """--arg change=<CHG id>: the final gate T. `always` opens; `smart` on an escalation, an assumption, a rework, or a scenario the change verifies `BY judgment`."""
+    def why():
+        out = record_reasons(ctx)
+        _cid, _plan, _change, deltas = change_docs(ctx)
+        for d in deltas.values():
+            for blocks in delta_operations(d).values():
+                if any("judgment" in [v for k, v in scenario_lines(c) if k == "BY"] for b in blocks for c in b["children"] if c["type"] == "Scenario"):
+                    out.append("judgment")
+                    return out
+        return out
+    return gate_verdict(ctx, "final", why)
+
+
+# -- the ticket workflow (a child run) --------------------------------------------------------------------------
+def ticket_context(ctx):
+    """(change id, ticket id, ticket view, plan, wiki, deltas) of `--arg ticket=<CHG-nnn/TCK-nn>`."""
+    key = ctx.need("ticket")
+    cid, _, tid = key.partition("/")
+    cid, plan, change, deltas = change_docs(ctx, cid)
+    if plan is None:
+        raise BadArg("ticket", f"no plan in changes/{cid}")
+    ticket = next((t for t in plan_tickets(plan) if t["id"] == tid), None)
+    if ticket is None:
+        raise BadArg("ticket", f"no ticket {tid} in the plan of {cid}")
+    return cid, tid, ticket, plan, wiki_specs(ctx.root), deltas
+
+
+def ticket_scenarios(ticket, wiki, deltas):
+    """{`capability#R4.1`: {"by": [..], "block": scenario}} of the scenarios a ticket covers (the delta's version of a requirement wins over the wiki's)."""
+    blocks = {cap: wiki_requirements(d) for cap, d in wiki.items()}
+    for cap, d in deltas.items():
+        for op in ("ADDED", "MODIFIED"):
+            for b in delta_operations(d)[op]:
+                blocks.setdefault(cap, {})[b["id"]] = b
+    out = {}
+    for ref in ticket["covers"]:
+        for sid in covers_scenarios(ref, blocks) or []:
+            cap, _, scn = sid.partition("#")
+            block = next((c for c in blocks[cap][scn.split(".")[0]]["children"] if c["id"] == scn), None)
+            out[sid] = {"by": [v for k, v in scenario_lines(block) if k == "BY"] if block else [], "block": block}
+    return out
+
+
+@check("ticket.claim")
+def ticket_claim(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: the ticket is in the plan, not done, its dependencies are merged on the change branch (`depends-on-open`: the run waits), and no ticket another child claimed overlaps its
+    `allowed_paths` without a dependency or a shared lock (`claim-overlap`)."""
+    cid, tid, ticket, plan, _wiki, _deltas = ticket_context(ctx)
+    tickets = plan_tickets(plan)
+    done, claimed = git_ticket_states(ctx.root, cid, tickets)
+    out = []
+    if ticket["done"] == "legacy" or tid in done:
+        out.append(problem("already-done", ticket=tid))
+    out += [problem("depends-on-open", ticket=d) for d in ticket["depends_on"] if d not in done and not next((t for t in tickets if t["id"] == d and t["done"] == "legacy"), None)]
+    closure = depends_closure(tickets)
+    for other in tickets:
+        if other["id"] in claimed and other["id"] != tid and other["id"] not in closure.get(tid, ()) and tid not in closure.get(other["id"], ()) and not set(other["locks"]) & set(ticket["locks"]):
+            if any(globs_overlap(a, b) for a in ticket["paths"] for b in other["paths"]):
+                out.append(problem("claim-overlap", ticket=other["id"]))
+    return out
+
+
+@condition("ticket.implement-applies")
+def ticket_implement_applies(ctx):
+    """A code ticket with no `from` branch starts at `implement`; one whose branch already carries work (a `from` branch, a replay) starts at `check`."""
+    ticket = ticket_context(ctx)[2]
+    return [] if ticket["kind"] == "code" and not ticket["from"] else [problem("implement-skipped", reason="e2e ticket" if ticket["kind"] != "code" else "the branch already carries work")]
+
+
+@condition("ticket.e2e-applies")
+def ticket_e2e_applies(ctx):
+    return [] if ticket_context(ctx)[2]["kind"] == "e2e" else [problem("not-an-e2e-ticket")]
+
+
+@condition("ticket.deps-merged")
+def ticket_deps_merged_v14(ctx):
+    """Every dependency of the ticket is merged on `change/<ID>` (a `done: legacy` one is)."""
+    cid, tid, ticket, plan, _wiki, _deltas = ticket_context(ctx)
+    tickets = plan_tickets(plan)
+    done, _claimed = git_ticket_states(ctx.root, cid, tickets)
+    legacy = {t["id"] for t in tickets if t["done"] == "legacy"}
+    return [problem("depends-on-open", ticket=d) for d in ticket["depends_on"] if d not in done and d not in legacy]
+
+
+@condition("build.deps-merged")
+def build_deps_merged(ctx):
+    """The change this one stacks on (`depends_on`) is merged: its folder is gone from the tree and its branch from origin."""
+    cid = ctx.need("change")
+    _cid, plan, change, _deltas = change_docs(ctx, cid)
+    dep = ((change or plan or {"front": {}})["front"].get("depends_on")) or ""
+    if not dep:
+        return []
+    ref = subprocess.run(["git", "for-each-ref", f"refs/remotes/origin/change/{dep}"], cwd=ctx.root, capture_output=True, text=True).stdout.strip()
+    return [problem("depends-on-open", change=dep)] if os.path.isdir(os.path.join(ctx.root, "changes", dep)) or ref else []
+
+
+@condition("build.direction-asked")
+def build_direction_asked(ctx):
+    """The plan's direction is asked (ok) only under the mode `always` when none was given at launch (`direction` in the run's data); a given one is used as is, `never` asks nothing, `smart` leaves it to the audit."""
+    if (ctx.run or {}).get("direction"):
+        return [problem("direction-given")]
+    state = read_state(ctx.root)
+    mode = (ctx.run or {}).get("gate") if (ctx.run or {}).get("gate") in GATE_MODES else gate_mode(state)
+    return [] if mode == "always" else [problem("direction-not-asked", mode=mode)]
+
+
+@check("build.branch")
+def build_branch(ctx):
+    """--arg change=<CHG id>: an action, after the plan gate. Creates `change/<ID>` from the default branch when it does not exist (resume: it is kept) with `changes/<ID>/plan.md` committed on it, and pushes it
+    (the tickets' children start from it)."""
+    cid = ctx.need("change")
+    root, remote = ctx.root, _remote(ctx.root)
+    plan = os.path.join(root, "changes", cid, "plan.md")
+    if remote:
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=root, capture_output=True)
+    have = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/change/{cid}" if remote else f"refs/heads/change/{cid}"], cwd=root, capture_output=True).returncode == 0
+    if have:
+        return [problem("branch-exists", info=True, branch=f"change/{cid}")]
+    if not os.path.isfile(plan):
+        return [problem("plan-missing", change=cid)]
+    base = next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
+    if base is None:
+        return [problem("no-default-branch")]
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, "tree")
+        made = subprocess.run(["git", "worktree", "add", "-q", "-B", f"change/{cid}", tree, base], cwd=root, capture_output=True, text=True)
+        if made.returncode:
+            return [problem("git-failed", detail=made.stderr.strip()[-200:])]
+        try:
+            os.makedirs(os.path.join(tree, "changes", cid), exist_ok=True)
+            shutil.copy(plan, os.path.join(tree, "changes", cid, "plan.md"))
+            env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
+            subprocess.run(["git", "add", "-A", "--", f"changes/{cid}/plan.md"], cwd=tree, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", f"chore(pilot): the plan of {cid}"], cwd=tree, capture_output=True, env=env)
+            if remote:
+                pushed = subprocess.run(["git", "push", "-q", "origin", f"change/{cid}"], cwd=tree, capture_output=True, text=True)
+                if pushed.returncode:
+                    return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
+    return [problem("branch-created", info=True, branch=f"change/{cid}")]
+
+
+@check("build.rebase")
+def build_rebase(ctx):
+    """An action: rebases `change/<ID>` onto origin/main (a conflict is `rebase-conflict`: the run parks for the human)."""
+    root = ctx.root
+    if _remote(root) and subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=root, capture_output=True).returncode != 0:
+        return [problem("fetch-failed", branch="main")]
+    base = "origin/main" if _remote(root) else "main"
+    if subprocess.run(["git", "rebase", base], cwd=root, capture_output=True, text=True).returncode != 0:
+        subprocess.run(["git", "rebase", "--abort"], cwd=root, capture_output=True)
+        return [problem("rebase-conflict", base=base)]
+    return []
+
+
+def applicable_guidelines(root, paths):
+    """{id: parsed} of the guidelines (`architecture/guidelines/*.md` and an app's) whose `applies_to` globs overlap `paths`."""
+    found = {}
+    for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md")) + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md"))):
+        doc = read_spec(path)
+        if doc["front"].get("kind") == "guideline" and any(globs_overlap(g, p) for g in as_list(doc["front"].get("applies_to")) for p in paths):
+            found[doc["front"].get("id", os.path.basename(path)[:-3])] = doc
+    return found
+
+
+@check("ticket.check")
+def ticket_check(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn> --arg results=<json: test_refs {`cap#R1.1`: [path::name]}, e2e_refs, assumptions_declared> [--arg base=origin/change/<ID>]
+    The project's `test`, `rules`, `mutation`, `coverage` commands (and the ticket's own `check` command) run here; the diff stays within the ticket's `allowed_paths`; each covered scenario `BY test` has a test
+    reference naming an existing file (and its name), each `BY e2e` one an e2e reference carrying the scenario id; a rule `by: rule` of an applicable guideline with no `commands.rules` is `rule-unconfigured`;
+    a literal or entry point no scenario, decision or declared assumption states is `literal-unexplained` (the judge reads the entry points)."""
+    from fnmatch import fnmatch
+    cid, tid, ticket, plan, wiki, deltas = ticket_context(ctx)
+    res = jsonarg(ctx, "results", {}) or {}
+    specs = (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered"))
+    if ticket["kind"] == "e2e":
+        specs = (("e2e", "e2e-failing"),)
+    problems, ran = command_problems(ctx, specs, ticket["paths"])
+    if ticket["check"].strip():
+        ok, status, tail = run_project_command(ctx.root, ticket["check"])
+        if not ok:
+            problems.append(problem("ticket-check-failing", detail=f"exit {status}: {tail}" if tail else f"exit {status}"))
+    rules = {gid: rule_refs(doc) for gid, doc in applicable_guidelines(ctx.root, ticket["paths"]).items()}
+    if any(rules.values()) and not any(project_command(ctx.root, "rules", a) for a in command_targets(ctx.root, ticket["paths"])):
+        problems.append(problem("rule-unconfigured", rules=sorted(r for v in rules.values() for r in v)))
+    judged = [f"{gid}#{b['id']}" for gid, doc in applicable_guidelines(ctx.root, ticket["paths"]).items() for b in spec_blocks(doc, "Rules", "Rule") if bullet_value(b, "by") == "judgment"]
+    if judged:
+        problems.append(problem("rules-to-judge", info=True, rules=judged))
+    base = ctx.args.get("base", f"origin/change/{cid}")
+    diff = git_diff_paths(ctx.root, base)
+    if diff is None:
+        diff = res.get("diff_paths", [])
+        problems.append(problem("diff-from-supplied-paths", info=True))
+    diff = [p for p in diff if not p.startswith(".pilot/") and not is_generated_index(p)]
+    problems += [problem("outside-allowed-paths", path=p) for p in diff if not any(fnmatch(p, g) or (g.endswith("/**") and p.startswith(g[:-2])) for g in ticket["paths"])]
+    scenarios = ticket_scenarios(ticket, wiki, deltas)
+    refs, e2e_refs = res.get("test_refs", {}), res.get("e2e_refs", {})
+    for sid, info in scenarios.items():
+        by = (info["by"] or ["test"])[0]
+        if by == "test" and ticket["kind"] == "code":
+            if not refs.get(sid):
+                problems.append(problem("scenario-without-test", id=sid))
+            problems += [problem(code, id=sid, ref=ref) for ref in refs.get(sid) or [] for code in [test_ref_problem(ctx.root, ref)] if code]
+        if by == "e2e" and ticket["kind"] == "e2e":
+            if not e2e_refs.get(sid):
+                problems.append(problem("scenario-without-e2e", id=sid))
+            problems += [problem("e2e-test-without-scenario-id", id=sid, ref=ref) for ref in e2e_refs.get(sid) or []
+                         if "::" not in str(ref) or sid not in str(ref).split("::", 1)[1]]
+    if not res.get("assumptions_declared", True):
+        problems.append(problem("assumptions-undeclared"))
+    added = added_source_lines(ctx.root, base) if ticket["kind"] == "code" else []
+    if added is None:
+        problems.append(problem("source-scan-skipped", info=True, reason="git cannot diff against the base"))
+    elif added:
+        text = [d["name"] + " " + d["prose"] for d in spec_blocks(plan, "Technical Decisions")] + [" ".join(t["do"] + t["exit"]) for t in plan_tickets(plan)]
+        for info in scenarios.values():
+            text += [v for _k, v in scenario_lines(info["block"])] if info["block"] else []
+        spec = "\n".join(text + [str(a) for a in (ctx.record.get("assumptions") or [])]).lower()
+        problems += [problem("literal-unexplained", path=p, line=ln, value=v, hint="state it in a scenario or a decision, or declare it: `run note --assumption`") for p, ln, v in unexplained_literals(added, spec)]
+        problems += [problem("entry-point-unexplained", info=True, path=p, name=n) for p, n in unexplained_entry_points(added, spec)]
+    return problems
+
+
+@condition("ticket.entry-points-unexplained")
+def ticket_entry_points(ctx):
+    """The ticket judge applies when the source scan found entry points no scenario or decision states."""
+    return [] if any(p["code"] == "entry-point-unexplained" for p in ticket_check(ctx)) else [problem("no-entry-point-to-judge")]
+
+
+@condition("ticket.gate-required")
+@check("ticket.gate-required")
+def ticket_gate_required(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: the ticket gate (only a sensitive ticket: `gate: human` or a path in `critical_paths`, imposed by code). `always` opens for a sensitive ticket; `smart` also for an assumption or a rework."""
+    _cid, _tid, ticket, _plan, _wiki, _deltas = ticket_context(ctx)
+    sensitive = ticket["gate"] == "human" or bool(critical_tickets([ticket], critical_paths_of(read_state(ctx.root))))
+    return gate_verdict(ctx, "ticket", lambda: (["sensitive"] if sensitive else []) + record_reasons(ctx), always=sensitive)
+
+
+def _remote(root):
+    return subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).returncode == 0
+
+
+@check("ticket.merge")
+def ticket_merge(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: an action, serialized by the push. Rebases the ticket branch onto `change/<ID>` (a conflict is `rebase-conflict`: a plan defect, never resolved automatically), runs the ticket's
+    `check` command again (the base moved under the code), then fast-forwards `change/<ID>` to it (`push-rejected` when another ticket merged first: run again)."""
+    cid, tid, ticket, _plan, _wiki, _deltas = ticket_context(ctx)
+    root, remote = ctx.root, _remote(ctx.root)
+    base = f"origin/change/{cid}" if remote else f"change/{cid}"
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", f"change/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        return [problem("fetch-failed", branch=f"change/{cid}")]
+    if subprocess.run(["git", "rebase", base], cwd=root, capture_output=True, text=True).returncode != 0:
+        subprocess.run(["git", "rebase", "--abort"], cwd=root, capture_output=True)
+        return [problem("rebase-conflict", base=base)]
+    if ticket["check"].strip():
+        ok, status, tail = run_project_command(root, ticket["check"])
+        if not ok:
+            return [problem("ticket-check-failing", after="rebase", detail=f"exit {status}: {tail}" if tail else f"exit {status}")]
+    if remote:
+        pushed = subprocess.run(["git", "push", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=root, capture_output=True, text=True)
+        if pushed.returncode != 0:
+            return [problem("push-rejected", detail=pushed.stderr.strip()[-200:])]
+        subprocess.run(["git", "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/ticket/{cid}/{tid}"], cwd=root, capture_output=True)
+    else:
+        if subprocess.run(["git", "merge-base", "--is-ancestor", f"change/{cid}", "HEAD"], cwd=root).returncode != 0:
+            return [problem("push-rejected", detail="not a fast-forward")]
+        subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", "HEAD"], cwd=root, check=True)
+    return []

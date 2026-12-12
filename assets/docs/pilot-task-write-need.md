@@ -1,23 +1,24 @@
-# PILOT task — Write the entries of a need
+# PILOT task — Write the change of a need
 
 Injected by the `write` step of the need workflow into the `pilot-pm` persona's `Agent` call (the lead, after the audit).
 
-You receive the need, the audit's delta and proposal, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write every entry of the proposal, each in its format (`.pilot/formats.json`: `feat`, `uf`, `persona`, `vision`), at status `specified` (`active` for a persona; the vision has no status): it becomes true when the docs PR merges after the gate.
+You receive the need, the audit's delta and proposal, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write the change `changes/<ID>/` (`<ID>` is given: `pilot.py change next-id`) in the grammar of `.pilot/formats.json` (`spec`): it becomes true when the docs PR merges after the gate.
 
 Do:
-- **Files.** `wiki/feat/FEAT-<nnn>-<keywords>.md`, `wiki/uf/UF-<nnn>-<keywords>.md`, `wiki/persona/PERSONA-<nnn>-<keywords>.md`, `wiki/VISION.md`. A new `nnn` is the next free number of its type (`pilot.py wiki next-id <TYPE>`); the `id` in the frontmatter equals the file name's prefix and never changes; `description` is one sentence.
-- **Feature.** Goal G1…: the result the user gets, in their words, one idea each; no solution, no screen, no technology. Out of scope N…, only to remove an ambiguity. Criteria AC1…: `when` is an action the user takes, `then` what the user sees or obtains: a number, a visible text, a state; no word from the format's `ambiguous` list. `by` (`e2e`, `test`, `human`, `judgment`) only when a criterion needs more than a test; without it, the build tests it. Rules R… and edge cases L… belong to this feature only; what several features share goes in the vision's Principles.
-- **User flow.** `entry` and `success`, the steps P1… each with its result, the flow's edge cases L…. `personas` only when a persona changes how the flow is played. `userflow` of a feature is the flow's id, or `null`; a flow never lists its features.
-- **Persona.** Profile (`role`, `constraints`, `frictions`) and, when useful, the test angle Q….
-- **Vision.** Change it only where the proposal says, with the human's words: `problem`, `value`, `non-goal`, a principle G…. Never rewrite a line the proposal does not name.
-- **A modified entry.** Same file, same id, same ids of lines. A criterion that no longer holds is replaced by a new id, never renumbered; the PR's diff is the history.
-- Start from the delta: the entry it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
-- With a prototype: criteria describe what the human accepted in it; anything it does not show is not a criterion.
-- A criterion you cannot make verifiable without a choice of the human's goes to a `QUESTION` (the card of the contract); a choice of wording, grain or order goes to `ASSUMPTION:`.
-- On a later turn, apply the human's answer or the gate's return to the same entries and change nothing else.
+- **`change.md`.** Frontmatter `id`, `status: draft`, `targets` (the capabilities, `personas`, `VISION` it touches), optional `depends_on`; `## Intent` in a few sentences, the human's words.
+- **`specs/<capability>.md`**, one per target, grouped by operation: `## ADDED Requirements`, `## MODIFIED Requirements` (the whole block, as it should read), `## REMOVED Requirements` (the block's heading and a `- **REASON**` line). A new requirement id is the one `pilot.py change next-req <capability>` returns; never invent or renumber one. Never write the `base` fingerprint line: the script stamps it.
+- **Requirement.** `### Requirement: R4 <name>`: one sentence with SHALL or MUST, the result the user gets, in their words; no solution, no screen, no technology. One idea each.
+- **Scenario.** `#### Scenario: R4.1 <name>` under its requirement, bold keywords `**GIVEN**`, `**WHEN**`, `**THEN**`, `**AND**` (continues the previous line), then `**BY**` (`e2e`, `test`, `human`, `judgment`): `WHEN` is an action the user takes, `THEN` what the user sees or obtains (a number, a visible text, a state), no word from the format's `ambiguous` list. `BY test` unless the scenario needs more. Edge cases are scenarios. A flow (`kind: flow`) chains the steps as scenarios.
+- **Persona.** `specs/personas.md` with `### Persona: P3 <name>` and `**ROLE**`, `**CONSTRAINTS**`, `**FRICTIONS**` (optionally `**TEST**`), only when a persona changes how a requirement is written or tested.
+- **Vision.** `VISION.md` in the change folder replaces `wiki/VISION.md` whole: write it only where the proposal says, with the human's words; never rewrite a line the proposal does not name.
+- **A modified requirement.** Same id, whole block. A scenario that no longer holds is replaced by a new id, never renumbered; the PR's diff is the history.
+- Start from the delta: the requirement it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
+- With a prototype: scenarios describe what the human accepted in it; anything it does not show is not a scenario.
+- A scenario you cannot make verifiable without a choice of the human's goes to a `QUESTION` (the card of the contract); a choice of wording, grain or order goes to `ASSUMPTION:`.
+- On a later turn, apply the human's answer or the gate's return to the same files and change nothing else.
 
 Never:
 - Write a technical decision, a ticket, a split or an estimate: that is not this duty.
-- Invent a fact about the existing product: cite the entry id you rely on, or say you did not check.
+- Invent a fact about the existing product: cite the capability and requirement you rely on, or say you did not check.
 - Reopen what the human already answered.
-- Set another status: `in_build` and `verified` are moved by the script.
+- Write `status: approved`, a `base` line or `wiki/verified.json`: the script moves them.

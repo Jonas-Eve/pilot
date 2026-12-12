@@ -4,46 +4,272 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "ready"
+   "approved",
+   "planned"
   ],
-  "claims": "in_progress",
+  "claims": "in_build",
   "produces": [
-   "in_review",
    "merged",
-   "in_build",
-   "blocked",
    "failed"
   ],
   "resumable": [
-   "in_progress",
-   "in_review"
+   "in_build"
   ],
   "gate": true
+ },
+ "pattern": "document",
+ "params": {
+  "human": "Human T",
+  "start_title": "Direction",
+  "start_in": [
+   [
+    "TEXT",
+    "The change's intent (`change.md`, or `plan.md` of a technical or fix change) and an optional direction given at launch"
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "The direction, or the human's statement that none is needed. Recorded with `pilot.py run note <run> --data '{\"direction\": TEXT}'`"
+   ]
+  ],
+  "lead": "techlead",
+  "audit_in": [
+   [
+    "WIKI",
+    "The change: `change.md` and its deltas"
+   ],
+   [
+    "ADR",
+    "The guidelines whose `applies_to` meets the likely paths, and the overview. Selected by script, index first"
+   ],
+   [
+    "TEXT",
+    "The direction"
+   ],
+   [
+    "CODE",
+    "The current code"
+   ]
+  ],
+  "audit_out": [
+   [
+    "REPORT",
+    "Delta: constraint no guideline covers, conflict with a guideline, hole in the change, overlap with an open change. Empty if nothing to report"
+   ],
+   [
+    "REPORT",
+    "Impact on the frame: a line naming the workflow to run first (`need`, `technical-frame` or `design-system`), if any"
+   ]
+  ],
+  "challenge_out": [
+   [
+    "VALIDATION",
+    "Keeps or modifies the direction"
+   ],
+   [
+    "TEXT",
+    "Revised direction, back to the audit"
+   ],
+   [
+    "REPORT",
+    "The auditor's answer, read-only"
+   ]
+  ],
+  "write_task": "write-plan",
+  "ask": "ask",
+  "write_in": [
+   [
+    "WIKI",
+    "The change"
+   ],
+   [
+    "REPORT",
+    "Delta"
+   ],
+   [
+    "TEXT",
+    "The direction"
+   ],
+   [
+    "ADR",
+    "The applicable guidelines"
+   ],
+   [
+    "TEXT",
+    "In later rounds: the human's answer or the gate's feedback"
+   ]
+  ],
+  "write_out": [
+   [
+    "PLAN",
+    "`changes/<ID>/plan.md`: technical decisions (each with its why) and tickets (layer or scope, covers, decisions, depends_on, allowed_paths, check, do, exit), the e2e ticket last"
+   ],
+   [
+    "TEXT",
+    "Assumptions made, declared"
+   ],
+   [
+    "QUESTION",
+    "Only if a point blocks it"
+   ]
+  ],
+  "validator": "architect",
+  "validate_in": [
+   [
+    "WIKI",
+    "The change"
+   ],
+   [
+    "PLAN",
+    "The plan"
+   ]
+  ],
+  "check_in": [
+   [
+    "PLAN",
+    "The plan"
+   ],
+   [
+    "WIKI",
+    "The change, the overview, the design system and the open changes"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "Decisions with a why and implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, no overlap with an open change, design elements present"
+   ]
+  ],
+  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_questions": [
+   {
+    "q": "Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision that contradicts an applicable guideline?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a ticket that implements something no scenario or decision asks for?",
+    "fail_on": "yes"
+   }
+  ],
+  "judge_in": [
+   [
+    "PLAN",
+    "The plan"
+   ],
+   [
+    "ADR",
+    "The applicable guidelines"
+   ],
+   [
+    "WIKI",
+    "The change"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no, with a quote"
+   ]
+  ],
+  "gate_title": "Gate · Plan",
+  "gate_in": [
+   [
+    "PLAN",
+    "The decisions and the split"
+   ],
+   [
+    "TEXT",
+    "Assumptions with their default"
+   ],
+   [
+    "REPORT",
+    "Code checks, judge and validator"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Approved: the plan is frozen (its fingerprint recorded)"
+   ],
+   [
+    "TEXT",
+    "Or feedback, back to the writer"
+   ]
+  ],
+  "reject": [
+   {
+    "label": "substance",
+    "to": "start"
+   },
+   {
+    "label": "split",
+    "to": "write"
+   }
+  ]
+ },
+ "patch": {
+  "start": {
+   "only_if": "build.direction-asked"
+  },
+  "audit": {
+   "only_if": "build.plan-missing",
+   "agents": [
+    {
+     "persona": "architect"
+    },
+    {
+     "persona": "techlead"
+    }
+   ]
+  },
+  "challenge": {
+   "only_if": "build.plan-missing"
+  },
+  "write": {
+   "only_if": "build.plan-missing"
+  },
+  "check": {
+   "only_if": "build.plan-missing",
+   "check": "build.plan-check"
+  },
+  "judge": {
+   "only_if": "build.plan-missing"
+  },
+  "validate": {
+   "only_if": "build.plan-missing"
+  },
+  "gate": {
+   "only_if": "build.plan-gate-required"
+  }
  },
  "steps": [
   {
    "id": "wait-deps",
    "kind": "wait",
-   "condition": "ticket-deps-merged",
-   "title": "Waiting for the dependencies",
+   "condition": "build.deps-merged",
+   "title": "Waiting for the stacked change",
    "actor": "The runner evaluates the condition at entry and at each resume request",
    "in": [
     [
-     "TICKET",
-     "The ticket file: `depends_on`"
+     "WIKI",
+     "`depends_on` of the change or the plan"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Every `depends_on` ticket `merged`: the run goes on without a pause. Otherwise the run is paused on the open tickets, and the session subscribes to their PRs and resumes at the merge"
+     "The change it stacks on is merged: the run goes on. Otherwise it is paused on it"
     ]
    ],
-   "n": "1"
+   "before": "start"
   },
   {
    "id": "claim",
-   "n": "2",
    "kind": "check",
    "title": "Claim",
    "actor": "Script",
@@ -51,307 +277,157 @@
    "action": true,
    "in": [
     [
-     "TICKET",
-     "The ticket file: `allowed_files`, `depends_on`, `Covers`, `Exit`"
-    ],
-    [
-     "RFC",
-     "Its RFC"
-    ],
-    [
      "WIKI",
-     "The criteria it covers"
+     "The change"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Ticket `ready`, every `depends_on` ticket `merged`, its RFC not deprecated, every covered criterion at `specified` or `in_build`, no other open claim on an overlapping `allowed_files` (without a shared lock)"
-    ],
-    [
-     "TEXT",
-     "Claim: branch `pilot-claim/build/<TICKET>` pushed atomically with the run branch; the push that loses the race ends the run"
-    ]
-   ]
-  },
-  {
-   "id": "implement",
-   "n": "3",
-   "kind": "agent",
-   "title": "Implementation",
-   "actor": "AI: the dev",
-   "agents": [
-    {
-     "persona": "dev"
-    }
-   ],
-   "task": "implement",
-   "ask": "ask",
-   "in": [
-    [
-     "TICKET",
-     "The ticket"
-    ],
-    [
-     "RFC",
-     "Its RFC: decisions, components, contracts, states, edge cases"
-    ],
-    [
-     "ADR",
-     "ADRs whose `applies_to` meets `allowed_files`: decisions and rules. Selected by script"
-    ],
-    [
-     "WIKI",
-     "The criteria it covers"
-    ],
-    [
-     "CODE",
-     "The project's test conventions, and current code"
+     "A functional change `approved` on main, a technical or fix change with its plan. Claim: branch `pilot-claim/build/<ID>` pushed atomically with the run branch; the push that loses the race ends the run"
     ]
    ],
-   "out": [
-    [
-     "TEST",
-     "Its tests, written first from the criteria"
-    ],
-    [
-     "CODE",
-     "Change within `allowed_files`, after its tests"
-    ],
-    [
-     "TEXT",
-     "Assumptions made, declared"
-    ],
-    [
-     "QUESTION",
-     "Only if a choice is covered by nothing: see the next step"
-    ]
-   ]
+   "after": "wait-deps"
   },
   {
    "id": "ask",
-   "n": "4",
    "kind": "human-optional",
-   "title": "Question",
-   "actor": "Human T",
-   "open_if": "blocked",
-   "loop_to": "implement",
+   "title": "Writer's question",
+   "actor": "Human T, only if the writer is blocked",
    "in": [
     [
      "QUESTION",
-     "Card: options, effect, cost, recommendation"
+     "Card: the blocking point, the options, the recommendation"
     ]
    ],
    "out": [
     [
      "TEXT",
-     "Answer, recorded in the RFC (a decision of this feature) or an ADR (a transverse one). Implementation resumes"
-    ],
-    [
-     "TEXT",
-     "Or impossible criterion or contradicted decision: the ticket is set `blocked` and returns to `/pilot-need` or `/pilot-plan`"
+     "Answer, back to the writer"
     ]
-   ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write",
+   "after": "write"
   },
   {
-   "id": "check",
-   "n": "5",
+   "id": "branch",
    "kind": "check",
-   "title": "Code checks",
+   "title": "Change branch",
    "actor": "Script",
-   "check": "build.check",
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   },
+   "check": "build.branch",
+   "action": true,
+   "after": "gate",
    "in": [
+    [
+     "PLAN",
+     "The validated plan"
+    ]
+   ],
+   "out": [
     [
      "CODE",
-     "Change"
-    ],
-    [
-     "TEST",
-     "The ticket's tests"
-    ],
-    [
-     "ADR",
-     "Rules of the ADRs that apply"
-    ],
-    [
-     "WIKI",
-     "Criteria covered"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Run by the script from the project's commands (`commands.test|rules|mutation|coverage`; supplied booleans only for a command not configured): tests, rules, mutation and changed-line coverage green; a rule `by: rule` with no `commands.rules` fails (`rule-unconfigured`); diff within the ticket's `allowed_files`, computed from git against `--arg base=origin/main`; assumptions declared; each covered criterion whose `by` is `test` referenced by a test, each cited test an existing file (`path` or `path::name`, the name found in it); no number or message in the source diff (tests, fixtures, comments left out) that no ticket, RFC, covered feature, ADR or declared assumption states (`literal-unexplained`); the added entry points no spec text names are listed (`entry-point-unexplained`, info) for the judge"
-    ],
-    [
-     "TEXT",
-     "Ticket status written on the run branch: `in_review`"
+     "Branch `change/<ID>` from main with `plan.md` committed and pushed: the tickets' sessions start from it"
     ]
    ]
   },
   {
-   "id": "judge",
-   "n": "6",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "Judge",
-   "task": "judge",
-   "judge": "build.judge",
-   "only_if": "build.entry-points-unexplained",
-   "questions": [
-    {
-     "q": "Is there an entry point of the list (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names, even in other words?",
-     "fail_on": "yes"
-    }
-   ],
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   },
-   "in": [
-    [
-     "WIKI",
-     "Criteria"
-    ],
-    [
-     "RFC",
-     "Its RFC"
-    ],
-    [
-     "TEXT",
-     "The entry points the code check could not match (`entry-point-unexplained` of `build.check`)"
-    ],
-    [
-     "TEXT",
-     "Declared assumptions"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no, with a quote: the entry point and the closest criterion or RFC element"
-    ]
-   ]
-  },
-  {
-   "id": "validate",
-   "n": "7",
-   "kind": "validator",
-   "title": "Validation",
-   "actor": "AI: the tech lead",
+   "id": "corrections",
+   "kind": "agent",
+   "title": "Correction tickets",
+   "actor": "AI: the tech lead. Reached only by a failed decision, CI or final gate",
    "agents": [
     {
      "persona": "techlead"
     }
    ],
-   "task": "validate",
-   "on_fail": {
-    "to": "implement",
-    "max": 2,
-    "then": "wait"
-   },
+   "task": "write-corrections",
+   "jump_only": true,
    "in": [
     [
-     "CODE",
-     "Diff"
+     "REPORT",
+     "The blocking defects, by class, scenario concerned, or the modification asked at the final gate"
     ],
     [
-     "TICKET",
-     "Its `Action` and `Exit`"
-    ],
+     "PLAN",
+     "The plan"
+    ]
+   ],
+   "out": [
     [
-     "RFC",
-     "Its RFC"
-    ],
+     "PLAN",
+     "Correction tickets appended to `## Corrections` by script (`source: review|ci|gate`); the frozen part of the plan is untouched. At most two rounds, then an escalation to the human"
+    ]
+   ],
+   "after": "branch"
+  },
+  {
+   "id": "join",
+   "kind": "wait",
+   "condition": "build.tickets-done",
+   "title": "Tickets",
+   "actor": "The parent session: opens one child session per ready ticket (`pilot.py change schedule`), then waits for the merges",
+   "in": [
     [
-     "ADR",
-     "ADRs that apply"
-    ],
-    [
-     "TEXT",
-     "Declared assumptions"
+     "PLAN",
+     "The tickets"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "List of defects, free critique: gap with the RFC or an ADR, an `Exit` condition unmet, readability, duplication, uncovered edge case"
+     "Every ticket merged on `change/<ID>`. A failed ticket parks the run for the human: retry, edit the plan, give up"
     ]
-   ]
+   ],
+   "after": "corrections"
   },
   {
    "id": "review",
-   "n": "8",
    "kind": "validator",
-   "title": "Review",
-   "actor": "AI: the reviewers",
+   "title": "Global review",
+   "actor": "AI: the PM, the architect and the designer (where interface files are touched) on the whole diff `change/<ID>` against main",
    "agents": [
     {
-     "persona": "pm",
-     "when": "the ticket covers a feature criterion"
+     "persona": "pm"
     },
     {
-     "persona": "architect",
-     "when": "an ADR applies, or the files touch structure, performance or security"
+     "persona": "architect"
     },
     {
-     "persona": "designer",
-     "when": "the files are interface"
+     "persona": "designer"
     }
    ],
    "task": "review-diff",
    "in": [
     [
      "CODE",
-     "Local diff, before any PR"
+     "The whole diff"
     ],
     [
      "WIKI",
-     "Criteria"
+     "The change"
     ],
     [
-     "RFC",
-     "Its RFC"
-    ],
-    [
-     "ADR",
-     "ADRs that apply"
-    ],
-    [
-     "RULES TO JUDGE",
-     "The rules `by: judgment` of those ADRs (`pilot.py check build.rules --arg ticket=<id>`): the architect answers \"is rule R<n> respected?\" for exactly these. Those `by: rule` are not asked"
-    ],
-    [
-     "TEXT",
-     "Declared assumptions"
-    ],
-    [
-     "TICKET",
-     "`allowed_files` and `Covers`, from which a script derives the reviewers"
+     "PLAN",
+     "The plan"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "One opinion per reviewer on the diff: approves, or requests changes with its blocking defects, each classed `code`, `test` or `criterion`. Non-blocking defects are plain comments, recorded in the PR"
+     "Each opinion approves or requests changes, each defect classed `code`, `test` or `scenario`"
     ]
-   ]
+   ],
+   "after": "join"
   },
   {
    "id": "decision",
-   "n": "9",
    "kind": "check",
    "title": "Decision",
    "actor": "Script",
    "check": "build.decision",
    "on_fail": {
-    "to": "implement",
+    "to": "corrections",
     "max": 2,
     "then": "wait"
    },
@@ -364,144 +440,96 @@
    "out": [
     [
      "VALIDATION",
-     "All opinions approve: the diff is approved"
+     "All opinions approve"
     ],
     [
      "TEXT",
-     "At least one opinion requests changes: routed by defect class. Code or test: back to the implementer, and the whole chain replays. Criterion impossible or ambiguous: the ticket is set `blocked`, the run waits for `/pilot-need`"
+     "A blocking defect: correction tickets, at most two rounds. An impossible scenario or a contradicted decision is a question for the human"
     ]
-   ]
+   ],
+   "after": "review"
   },
   {
-   "id": "e2e",
-   "n": "10",
-   "kind": "agent",
-   "title": "e2e tests",
-   "actor": "AI: the e2e tester",
-   "only_if": "build.e2e-required",
-   "agents": [
-    {
-     "persona": "e2e"
-    }
-   ],
-   "task": "write-e2e",
-   "on_reject": [
-    {
-     "label": "code",
-     "to": "implement"
-    }
-   ],
+   "id": "rebase",
+   "kind": "check",
+   "title": "Rebase",
+   "actor": "Script",
+   "check": "build.rebase",
+   "action": true,
    "in": [
     [
-     "WIKI",
-     "Criteria whose `by` is e2e"
-    ],
-    [
      "CODE",
-     "Diff approved by the review, run locally by the script, never in CI"
-    ],
-    [
-     "CODE",
-     "The project's test conventions"
+     "`change/<ID>`"
     ]
    ],
    "out": [
     [
-     "TEST",
-     "One e2e test per criterion `by: e2e`, added to the diff"
-    ],
-    [
-     "TEXT",
-     "A red test is classed by the agent: code defect (back to the implementer, and the whole chain replays) or test defect (it fixes it)"
+     "CODE",
+     "Rebased on origin/main; a conflict parks the run for the human"
     ]
-   ]
+   ],
+   "after": "decision"
   },
   {
-   "id": "check-2",
-   "n": "11",
+   "id": "merge-delta",
    "kind": "check",
-   "title": "e2e check",
+   "title": "Wiki update",
    "actor": "Script",
-   "only_if": "build.e2e-required",
-   "check": "build.check-2",
+   "check": "build.merge-delta",
+   "action": true,
    "on_fail": {
-    "to": "e2e",
-    "max": 2,
+    "to": "rebase",
+    "max": 1,
     "then": "wait"
    },
    "in": [
     [
-     "TEST",
-     "e2e tests"
-    ],
-    [
      "WIKI",
-     "Criteria"
+     "The change's deltas"
     ]
    ],
    "out": [
     [
-     "REPORT",
-     "Each criterion `by: e2e` has an e2e test attached, all green, run locally by the script"
+     "WIKI",
+     "The deltas applied to the wiki and `changes/<ID>/` removed, in one commit; a `base` that moved is refused: the run goes back to the need"
     ]
-   ]
+   ],
+   "after": "rebase"
   },
   {
    "id": "pr-ci",
-   "n": "12",
    "kind": "check",
    "title": "PR and CI",
    "actor": "Script",
    "check": "build.pr-ci",
    "action": true,
    "on_fail": {
-    "to": "implement",
+    "to": "corrections",
     "max": 2,
     "then": "wait"
    },
    "in": [
     [
      "CODE",
-     "Diff approved by the review, e2e green"
-    ],
-    [
-     "REPORT",
-     "Code checks and judge, all green"
+     "PR `change/<ID>` to main"
     ]
    ],
    "out": [
     [
-     "CODE",
-     "One pull request from the run branch: the diff, the ticket file at `merged`, and, where still `specified`, its RFC and the features and user flows it targets at `in_build`; the reports in the description. It only serves to get the CI to run, without the e2e"
-    ],
-    [
      "REPORT",
-     "CI green on the PR: the script waits for the result"
+     "CI green"
     ]
-   ]
+   ],
+   "after": "merge-delta"
   },
   {
    "id": "extra-review",
-   "n": "13",
    "kind": "agent",
    "title": "Extra review",
-   "actor": "AI: the persona the human asked for",
+   "actor": "AI: a persona the human asks for",
    "agents": [
     {
-     "persona": "pm",
-     "when": "asked by the human at the final gate"
-    },
-    {
-     "persona": "architect",
-     "when": "asked by the human at the final gate"
-    },
-    {
-     "persona": "designer",
-     "when": "asked by the human at the final gate"
-    },
-    {
-     "persona": "qa",
-     "when": "asked by the human at the final gate"
+     "persona": "pm"
     }
    ],
    "task": "review-diff",
@@ -509,43 +537,27 @@
    "in": [
     [
      "CODE",
-     "The PR's diff"
+     "The diff"
     ],
     [
-     "REPORT",
-     "The dossier"
-    ],
-    [
-     "WIKI",
-     "Criteria"
-    ],
-    [
-     "RFC",
-     "Its RFC"
-    ],
-    [
-     "ADR",
-     "ADRs that apply"
-    ],
-    [
-     "TICKET",
-     "`allowed_files` and `Covers`"
+     "TEXT",
+     "The question to ask, the human's required remark"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "The persona's opinion on the question, in the review format. It blocks nothing, so it is advanced `ok` whatever its verdict: the dossier is rewritten with it and the human decides at the gate"
+     "The opinion; blocks nothing"
     ]
-   ]
+   ],
+   "after": "pr-ci"
   },
   {
    "id": "report",
-   "n": "14",
    "kind": "agent",
    "title": "Dossier",
    "actor": "AI: the tech lead",
-   "only_if": "build.gate-required",
+   "only_if": "build.final-gate-required",
    "agents": [
     {
      "persona": "techlead"
@@ -554,44 +566,40 @@
    "task": "write-dossier",
    "in": [
     [
-     "TICKET",
-     "The ticket and the PR's link"
-    ],
-    [
      "WIKI",
-     "Criteria"
+     "The change"
     ],
     [
-     "CODE",
-     "Diff"
+     "PLAN",
+     "The plan"
     ],
     [
      "REPORT",
-     "Code checks, judge, reviewers' opinions (an extra review's included) and the CI's verdict"
+     "Checks, judge, reviews, CI, the assumptions of every child, the skipped gates"
     ],
     [
-     "TEXT",
-     "Declared assumptions"
+     "CODE",
+     "The PR"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "The dossier: what changed, criteria covered, checks and judge results, assumptions, risks, the PR's link. Recorded in the run (`run note <run> --data '{\"dossier\": TEXT}'`), shown at the gate"
+     "What changed, scenarios covered, checks and judge, assumptions, the wiki diff, the skipped gates, the PR link. Recorded with `run note <run> --data '{\"dossier\": TEXT}'`"
     ]
-   ]
+   ],
+   "after": "extra-review"
   },
   {
    "id": "final-gate",
-   "n": "15",
    "kind": "human-gate",
    "title": "Final gate",
    "actor": "Human T",
-   "only_if": "build.gate-required",
+   "only_if": "build.final-gate-required",
    "on_reject": [
     {
      "label": "modification",
-     "to": "implement",
+     "to": "corrections",
      "note": true
     },
     {
@@ -604,10 +612,6 @@
     [
      "REPORT",
      "The dossier"
-    ],
-    [
-     "TICKET",
-     "The ticket and the PR's link"
     ]
    ],
    "out": [
@@ -617,103 +621,68 @@
     ],
     [
      "TEXT",
-     "Or a modification request: back to the implementer with the human's remark (required), and the whole chain replays"
-    ],
-    [
-     "TEXT",
-     "Or an extra review by another persona, the question to ask it being the required remark: the dossier is rewritten with its opinion and the gate comes back"
+     "Or a modification request: a correction ticket. Or an extra review by another persona"
     ]
-   ]
+   ],
+   "after": "report"
   },
   {
    "id": "merge",
-   "n": "16",
    "kind": "end",
    "title": "Merge",
    "actor": "Script",
    "in": [
     [
      "REPORT",
-     "CI green on the PR"
-    ],
-    [
-     "VALIDATION",
-     "The final gate's approval, when it applies"
+     "CI green; the final gate's approval when it applies"
     ]
    ],
    "out": [
     [
      "CODE",
-     "PR rebased on `main` if behind, then merged by the script (`pr merge <n>`: refused unless the PR changes the ticket to `merged` and nothing outside `allowed_files`, the ticket and the status lines of its RFC and targets). One merge at a time, in claim order"
-    ],
-    [
-     "TICKET",
-     "`merged` on `main` by that merge; the claim branch is deleted"
-    ],
-    [
-     "TEXT",
-     "Declared assumptions, kept in the PR body for the Recette"
+     "`pr merge <n>` (squash): refused unless the diff stays within the union of the plan's `allowed_paths`, the updated wiki and the change folder; the change and child branches are deleted; stacked changes are woken"
     ]
-   ]
+   ],
+   "after": "final-gate"
   }
  ],
  "doc": {
-  "eyebrow": "Run · build of a ticket",
-  "lede": "A ticket file becomes code merged on main, verified by the tests the dev writes first (TDD), then by e2e tests just before the merge, and, unless the project or the run waives it, approved by a human on a dossier. Behavior is validated afterwards, by the accept workflow.",
+  "eyebrow": "Run · build of a change",
+  "lede": "A change becomes code merged on main: the plan (technical decisions and tickets), one child session per ticket, a global review, the wiki updated from the delta, one PR.",
   "contract": [
    [
     "Triggered by",
-    "A ticket file at `ready` in `architecture/tickets/`, created by Plan, or a `BUG-` ticket created by accept. Its dependencies are `merged`."
+    "An `approved` change on main (from need), or a technical or fix change with a plan on its `change/<ID>` branch (from the Recette)."
    ],
    [
     "Produces",
-    "Code merged on main by one PR, which also writes the ticket `merged` and, for the first ticket of an RFC, the RFC and the features and flows it targets `in_build`. The record is the PR body and the run branch's history."
+    "One PR `change/<ID>` to main: the code, the wiki updated by the delta, the change folder removed. The record is the PR body and the run branch."
    ],
    [
     "Human",
-    "Human T validates the merge at the final gate, unless the project sets `gate.build` to `never` (or to `features`: only a ticket that covers a feature criterion; or to `smart`: only when the run escalated, recorded an assumption, was sent back by a judge or the validator, or covers a criterion verified by judgment) or the run's `--gate` says so (it replaces `gate.build` for that run). Otherwise a human only answers a question."
+    "Human T at the plan gate and at the final gate, and at a ticket gate for a sensitive ticket, all ruled by the mode `gate`. A question is never a gate."
    ]
   ],
   "notes": [
    [
-    "Claim, not label",
-    "Taking a ticket is pushing `pilot-claim/build/<TICKET>` together with the run branch, atomically: one push wins, the other stops. Nothing is written on `main` while the ticket is worked; `in_progress` and `in_review` are derived from the branches and the open PR."
+    "Plan phase",
+    "Skipped when a valid plan already exists (a fix, a migrated change, a resumed run). Otherwise: direction, audit, write, checks, judge, validator, plan gate."
    ],
    [
-    "One PR carries the statuses",
-    "The ticket's `merged` and the first `in_build` are in the PR itself, so `main` never shows a status the code does not back."
+    "Children",
+    "Each ready ticket runs as its own session (workflow `ticket`), all at once; a waiting ticket is launched when its dependencies merge. The parent never opens a session itself: `pilot.py change schedule` computes the list, its skill opens them."
    ],
    [
-    "The scope is the ticket's",
-    "`allowed_files` is the only place the diff may touch, computed from git. Two tickets on overlapping files are ordered by `depends_on` or share a lock, so a claim on an overlap is refused."
+    "Corrections",
+    "Anything found at closing that needs no human decision becomes a correction ticket in `## Corrections`, run by the same `ticket` workflow, at most two rounds."
    ],
    [
-    "Rules come from the ADRs",
-    "A rule `by: rule` is run by `commands.rules`; a rule `by: judgment` is asked to the architect. The ADRs are selected by `applies_to` against `allowed_files`."
+    "Merge guard",
+    "`merge-delta` refuses a MODIFIED or REMOVED block whose base moved on main: the run goes back to the need."
    ],
    [
-    "Blocked and failed",
-    "A criterion that cannot be met, or a decision the code contradicts, sets the ticket `blocked` (written by a PR) and the run waits for need or plan. A ticket abandoned is `failed`. Accept purges merged and failed tickets."
-   ],
-   [
-    "Merge order",
-    "One merge at a time, in claim order; a PR behind `main` is rebased, and a conflict inside `allowed_files` sets the ticket `blocked`."
-   ],
-   [
-    "The PR comes last",
-    "The review covers the local diff, before any PR. The PR only serves to run the CI; the e2e tests run locally by script, never in CI."
-   ],
-   [
-    "Where a change request goes",
-    "As close to the cause as possible: code or test defects go back to the implementer; an impossible or ambiguous criterion blocks the ticket. The reviewer sets the class, a script routes."
-   ],
-   [
-    "After two failures",
-    "The run waits for the human concerned, who resumes it once the cause is settled."
-   ],
-   [
-    "Assumptions",
-    "A choice no RFC, ADR or criterion covers is a question when options differ in effect or cost, otherwise a declared assumption, seen at the final gate and at the Recette."
+    "Stacking",
+    "A change may depend on another open change (`depends_on`); it waits for its merge."
    ]
   ]
  }

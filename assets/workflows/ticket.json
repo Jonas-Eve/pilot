@@ -1,0 +1,406 @@
+{
+ "id": "ticket",
+ "title": "Ticket",
+ "category": "run",
+ "contract": {
+  "consumes": [
+   "in_build"
+  ],
+  "claims": null,
+  "produces": [],
+  "resumable": [
+   "in_build"
+  ],
+  "gate": true
+ },
+ "steps": [
+  {
+   "id": "wait-deps",
+   "kind": "wait",
+   "condition": "ticket.deps-merged",
+   "title": "Waiting for the dependencies",
+   "actor": "The runner evaluates the condition at entry and at each resume request",
+   "in": [
+    [
+     "PLAN",
+     "The ticket: `depends_on`"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Every dependency is merged on `change/<ID>`: the run goes on. Otherwise it is paused on them"
+    ]
+   ]
+  },
+  {
+   "id": "claim",
+   "kind": "check",
+   "title": "Claim",
+   "actor": "Script",
+   "check": "ticket.claim",
+   "action": true,
+   "in": [
+    [
+     "PLAN",
+     "The ticket and the other claimed tickets"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Not done, dependencies merged, no overlap with a claimed ticket's `allowed_paths` without a dependency or a lock. Claim: branch `pilot-claim/ticket/<ID>/<TCK>` pushed atomically with the run branch; the push that loses the race ends the run"
+    ]
+   ]
+  },
+  {
+   "id": "implement",
+   "kind": "agent",
+   "title": "Implementation",
+   "actor": "AI: the dev",
+   "only_if": "ticket.implement-applies",
+   "agents": [
+    {
+     "persona": "dev"
+    }
+   ],
+   "task": "implement",
+   "ask": "ask",
+   "in": [
+    [
+     "PLAN",
+     "The ticket, and the decisions it implements"
+    ],
+    [
+     "WIKI",
+     "The scenarios it covers, from the delta or the wiki"
+    ],
+    [
+     "ADR",
+     "The guidelines whose `applies_to` meets its `allowed_paths`, and its `context` files. Selected by script"
+    ],
+    [
+     "CODE",
+     "The project's test conventions, and current code"
+    ]
+   ],
+   "out": [
+    [
+     "TEST",
+     "Its tests, written first from the scenarios"
+    ],
+    [
+     "CODE",
+     "Change within `allowed_paths`, after its tests"
+    ],
+    [
+     "TEXT",
+     "Assumptions made, declared"
+    ],
+    [
+     "QUESTION",
+     "Only if a choice is covered by nothing"
+    ]
+   ]
+  },
+  {
+   "id": "ask",
+   "kind": "human-optional",
+   "title": "Question",
+   "actor": "Human T",
+   "open_if": "blocked",
+   "loop_to": "implement",
+   "in": [
+    [
+     "QUESTION",
+     "Card: options, effect, cost, recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, kept in the child's run and carried by the parent's dossier"
+    ],
+    [
+     "TEXT",
+     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the parent parks for the human"
+    ]
+   ]
+  },
+  {
+   "id": "write-e2e",
+   "kind": "agent",
+   "title": "e2e tests",
+   "actor": "AI: the e2e tester",
+   "only_if": "ticket.e2e-applies",
+   "agents": [
+    {
+     "persona": "e2e"
+    }
+   ],
+   "task": "write-e2e",
+   "ask": "ask-2",
+   "in": [
+    [
+     "WIKI",
+     "The scenarios verified `BY e2e`"
+    ],
+    [
+     "CODE",
+     "The merged code of the change"
+    ],
+    [
+     "CODE",
+     "The project's test conventions"
+    ]
+   ],
+   "out": [
+    [
+     "TEST",
+     "One e2e test per scenario, its title citing the scenario id (`recherche#R4.1`)"
+    ],
+    [
+     "TEXT",
+     "A red test is classed by the agent: a test defect it fixes, a code defect blocks the ticket and the parent replays the owner of the scenario"
+    ]
+   ]
+  },
+  {
+   "id": "ask-2",
+   "kind": "human-optional",
+   "title": "Question (e2e tests)",
+   "actor": "Human T",
+   "open_if": "blocked",
+   "loop_to": "write-e2e",
+   "in": [
+    [
+     "QUESTION",
+     "Card: options, effect, cost, recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, kept in the child's run and carried by the parent's dossier"
+    ],
+    [
+     "TEXT",
+     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the parent parks for the human"
+    ]
+   ]
+  },
+  {
+   "id": "check",
+   "kind": "check",
+   "title": "Code checks",
+   "actor": "Script",
+   "check": "ticket.check",
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
+   "in": [
+    [
+     "CODE",
+     "Diff, tests, results"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Project commands and the ticket's `check` green, diff inside `allowed_paths`, a test per scenario `BY test`, rules, no unexplained literal"
+    ]
+   ]
+  },
+  {
+   "id": "judge",
+   "kind": "judge",
+   "title": "Judge",
+   "actor": "AI, fixed questions, citation required",
+   "only_if": "ticket.entry-points-unexplained",
+   "task": "judge",
+   "judge": "ticket.judge",
+   "questions": [
+    {
+     "q": "Does the diff add an entry point (route, command, handler, exported API) that no scenario or decision of the ticket states?",
+     "fail_on": "yes"
+    }
+   ],
+   "in": [
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "WIKI",
+     "The scenarios"
+    ],
+    [
+     "REPORT",
+     "The entry points the scan found"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Yes or no, with a quote"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   }
+  },
+  {
+   "id": "validate",
+   "kind": "validator",
+   "title": "Validation",
+   "actor": "AI: the tech lead, who receives the diff alone",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
+   "in": [
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "PLAN",
+     "The ticket"
+    ],
+    [
+     "WIKI",
+     "The scenarios"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique"
+    ]
+   ]
+  },
+  {
+   "id": "ticket-gate",
+   "kind": "human-gate",
+   "title": "Ticket gate",
+   "actor": "Human T, only for a sensitive ticket",
+   "only_if": "ticket.gate-required",
+   "on_reject": [
+    {
+     "label": "modification",
+     "to": "implement",
+     "note": true
+    }
+   ],
+   "in": [
+    [
+     "CODE",
+     "Diff"
+    ],
+    [
+     "REPORT",
+     "Checks, judge, validator, assumptions"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Approved: the ticket merges"
+    ],
+    [
+     "TEXT",
+     "Or a modification request, back to the implementer"
+    ]
+   ]
+  },
+  {
+   "id": "merge",
+   "kind": "check",
+   "title": "Merge",
+   "actor": "Script",
+   "check": "ticket.merge",
+   "action": true,
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "wait"
+   },
+   "in": [
+    [
+     "CODE",
+     "The ticket branch"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "Rebased on `change/<ID>`, the ticket's `check` run again, fast-forwarded; the parent is woken. No PR"
+    ]
+   ]
+  },
+  {
+   "id": "end",
+   "kind": "end",
+   "title": "Ticket merged",
+   "in": [
+    [
+     "CODE",
+     "Merged on `change/<ID>`"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Declared assumptions, carried by the parent's dossier"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "eyebrow": "Run · one ticket of a change",
+  "lede": "A ticket of a plan becomes code merged on its change branch: tests first, code checks, a judge and a validator, an optional human gate, then a serialized rebase and fast-forward. Launched by the parent build, one session per ticket.",
+  "contract": [
+   [
+    "Triggered by",
+    "A ticket of `changes/<ID>/plan.md`, launched by its build (or by hand: `/pilot-ticket CHG-012/TCK-01`)."
+   ],
+   [
+    "Produces",
+    "Code on `change/<ID>`, no PR. The run branch carries the record."
+   ],
+   [
+    "Human",
+    "A human gate only for a sensitive ticket (a `critical_paths` path or `gate: human`), ruled by the mode `gate`. A question is never a gate."
+   ]
+  ],
+  "notes": [
+   [
+    "Claim",
+    "Taking a ticket is pushing `pilot-claim/ticket/<ID>/<TCK>` with the run branch, atomically: one push wins."
+   ],
+   [
+    "Starting at check",
+    "A ticket whose branch already carries work (a `from` branch, a replay) skips `implement`: the code is checked, and the normal failure path sends it back to implement."
+   ],
+   [
+    "A rebase conflict is a plan defect",
+    "The ticket is blocked and the parent parks for the human; there is no automatic resolution."
+   ],
+   [
+    "The e2e ticket",
+    "The last ticket of a plan writes the e2e tests (`kind: e2e`); the workflow picks its step by kind."
+   ]
+  ]
+ }
+}

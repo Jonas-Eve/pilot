@@ -5,10 +5,7 @@
  "contract": {
   "consumes": [],
   "claims": null,
-  "produces": [
-   "accepted",
-   "superseded"
-  ]
+  "produces": []
  },
  "pattern": "document",
  "params": {

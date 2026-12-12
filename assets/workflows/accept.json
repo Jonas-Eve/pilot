@@ -4,13 +4,12 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "in_build",
    "merged"
   ],
   "claims": null,
   "produces": [
    "verified",
-   "ready"
+   "planned"
   ]
  },
  "steps": [
@@ -24,27 +23,19 @@
    "in": [
     [
      "TEXT",
-     "The target: a feature, a user flow (all its features) or an RFC"
+     "The target: a capability or one requirement (`recherche#R4`); without argument, the unverified requirements of a capability"
     ],
     [
      "WIKI",
-     "The criteria of the feature, or the expected steps of the user flow"
-    ],
-    [
-     "TICKET",
-     "Its tickets: Covers and Exit"
-    ],
-    [
-     "REPORT",
-     "If the Recette comes from a report: its steps and the version where the defect was seen"
-    ],
-    [
-     "WIKI",
-     "Persona, if any"
+     "The requirements and scenarios of the capability, and `verified.json`"
     ],
     [
      "CODE",
      "Environment deployed from main, and its version"
+    ],
+    [
+     "WIKI",
+     "Persona, if any"
     ],
     [
      "TEXT",
@@ -54,7 +45,7 @@
    "out": [
     [
      "REPORT",
-     "The target exists and is `in_build`, every ticket of its RFC is `merged`, the deployed version contains those merges, the environment is healthy, the persona exists, the executor is allowed: human required if a criterion is `by: human` or `by: judgment`"
+     "The target exists on main with requirements still to verify, the deployed version contains the last commit that touched it, the environment is healthy, the persona exists, the executor is allowed: human required if a scenario is `BY human`"
     ],
     [
      "TEXT",
@@ -63,10 +54,31 @@
    ]
   },
   {
+   "id": "cases",
+   "n": "1bis",
+   "kind": "check",
+   "title": "Case list",
+   "actor": "Script",
+   "check": "accept.cases",
+   "action": true,
+   "in": [
+    [
+     "WIKI",
+     "The scenarios of the requirements to verify"
+    ]
+   ],
+   "out": [
+    [
+     "TEST",
+     "`.pilot/accept/cases.json`: one case per scenario, GIVEN / WHEN / THEN copied verbatim"
+    ]
+   ]
+  },
+  {
    "id": "plan-cases",
    "n": "2",
    "kind": "agent",
-   "title": "Plan preparer",
+   "title": "Case preparer",
    "actor": "AI",
    "agents": [
     {
@@ -76,8 +88,8 @@
    "task": "recipe-plan",
    "in": [
     [
-     "CRITERIA",
-     "The feature's criteria, the user flow's expected steps, or the `Exit` conditions of the RFC's tickets"
+     "TEST",
+     "The generated case list"
     ],
     [
      "WIKI",
@@ -87,7 +99,7 @@
    "out": [
     [
      "TEST",
-     "Test plan: one case per criterion or step, with the observable expectation and the persona's own way of playing it"
+     "The case list with `how` filled: the persona's own way of playing each case; no other field changes"
     ]
    ]
   },
@@ -101,53 +113,17 @@
    "in": [
     [
      "TEST",
-     "Test plan"
+     "Case list"
     ],
     [
-     "CRITERIA",
-     "Criteria, steps or `Exit` conditions"
+     "WIKI",
+     "The scenarios"
     ]
    ],
    "out": [
     [
      "REPORT",
-     "Each case tied to its source (`FEAT-001#AC1`, `UF-001#P2`, `TICKET-001#X1`), observable expectation, no case without a source, no source without a case"
-    ]
-   ],
-   "on_fail": {
-    "to": "plan-cases",
-    "max": 2,
-    "then": "wait"
-   }
-  },
-  {
-   "id": "judge",
-   "n": "4",
-   "kind": "judge",
-   "title": "Judge",
-   "actor": "AI, fixed question, citation required",
-   "task": "judge",
-   "judge": "accept.judge",
-   "questions": [
-    {
-     "q": "Is there a case whose `expected` states a result that no `then` (or step `result`) of its `source` criterion states?",
-     "fail_on": "yes"
-    }
-   ],
-   "in": [
-    [
-     "CRITERIA",
-     "Criteria or steps"
-    ],
-    [
-     "TEST",
-     "Test plan"
-    ]
-   ],
-   "out": [
-    [
-     "REPORT",
-     "Yes or no, with a quote: is there a case whose expected result is stated by no `then` (or step `result`) of its source criterion?"
+     "Each case tied to its scenario (`recherche#R4.1`), none without a source, none missing, GIVEN / WHEN / THEN unaltered"
     ]
    ],
    "on_fail": {
@@ -298,18 +274,18 @@
    "judge": "accept.judge-2",
    "questions": [
     {
-     "q": "Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its source criterion states?",
+     "q": "Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its scenario states?",
      "fail_on": "yes"
     }
    ],
    "in": [
     [
-     "CRITERIA",
-     "Criteria or steps"
+     "SCENARIO",
+     "The scenarios of the cases"
     ],
     [
      "TEST",
-     "Test plan: each case with its source criterion"
+     "Case file: each case with its source scenario"
     ],
     [
      "REPORT",
@@ -323,7 +299,7 @@
    "out": [
     [
      "REPORT",
-     "Yes or no, with a quote: is there a case whose proof names no result its criterion states?"
+     "Yes or no, with a quote: is there a case whose proof names no result its scenario states?"
     ]
    ],
    "on_fail": {
@@ -337,7 +313,7 @@
    "n": "9",
    "kind": "human-gate",
    "title": "Gate · Validation",
-   "actor": "AI executor only. Human F (functional ticket, user flow) or human T (technical ticket)",
+   "actor": "AI executor only, ruled by the mode `gate`. Human F",
    "in": [
     [
      "REPORT",
@@ -349,17 +325,13 @@
     ],
     [
      "TEXT",
-     "Assumptions declared by the Build, read from the tickets' PRs"
+     "Assumptions declared by the build"
     ]
    ],
    "out": [
     [
      "VALIDATION",
      "Validated case file. Each assumption is accepted or rejected"
-    ],
-    [
-     "TEXT",
-     "For a user flow: each gap is qualified, bug or wrong expectation"
     ],
     [
      "TEXT",
@@ -371,100 +343,106 @@
      "label": "execution",
      "to": "run-ai"
     }
-   ]
+   ],
+   "only_if": "accept.gate-required"
   },
   {
    "id": "record",
    "n": "10",
-   "kind": "end",
+   "kind": "check",
    "title": "Record",
+   "actor": "Script",
+   "check": "accept.record",
+   "action": true,
    "in": [
     [
      "VALIDATION",
      "The human's verdict: the executor's, or the gate's"
+    ],
+    [
+     "REPORT",
+     "Results"
+    ]
+   ],
+   "out": [
+    [
+     "WIKI",
+     "Each requirement whose scenarios all passed is `verified` in `wiki/verified.json` (computed from its block's fingerprint, so a later MODIFIED invalidates it)"
+    ],
+    [
+     "CHANGE",
+     "If a case failed: a `kind: fix` change with one ticket per failed scenario, checked by the plan checks before it is written"
+    ]
+   ]
+  },
+  {
+   "id": "end",
+   "n": "11",
+   "kind": "end",
+   "title": "End",
+   "in": [
+    [
+     "RECORD",
+     "The record: the PR body, and the run branch's history. Target, version, date, persona, executor, validated_by, result per case"
     ]
    ],
    "out": [
     [
      "RECORD",
-     "The record: the PR body, and the run branch's history. Target, version, date, persona (or none), executor, validated_by, result per case, hashes. Never modified"
+     "One PR carries `verified.json` and the record; a failure's fix change is built by `/pilot-build`"
     ],
     [
-     "TICKET",
-     "If ko or an assumption rejected: one `BUG-` ticket per failed criterion, created by script at `ready`, with the original ticket's RFC and `allowed_files`, covering the failed criterion"
-    ],
-    [
-     "WIKI",
-     "If ok: the feature `verified`; a user flow `verified` when all its features are; an RFC `verified` when all its targets are. Written by that same PR"
-    ],
-    [
-     "TICKET",
-     "The target's `merged` and `failed` tickets are deleted by that PR: the history keeps them"
-    ],
-    [
-     "WIKI",
-     "Gap qualified as wrong expectation, or a user flow bug with no matching criterion: back to `/pilot-need`"
+     "TEXT",
+     "A gap qualified as a wrong expectation goes back to `/pilot-need`"
     ]
    ]
   }
  ],
  "doc": {
   "eyebrow": "Run · Recette (QA)",
-  "lede": "A Recette verifies on main, by a human or an AI, that a built feature, user flow or RFC behaves as described. It leaves a record, one PR that marks what passed `verified`, purges the target's tickets and creates a correction ticket for what failed.",
+  "lede": "A Recette verifies on the deployed main, by a human or an AI, that the requirements of a capability behave as their scenarios state. It leaves a record: one PR carrying `wiki/verified.json` and the record, and a fix change for what failed.",
   "contract": [
    [
     "Triggered by",
-    "A feature, a user flow or an RFC at `in_build` whose tickets are all merged, or a report qualified \"gap\": launched by hand."
+    "A capability or one requirement (`recherche#R4`), by hand; without argument, the capability's unverified requirements. `--pr <n>` takes the requirements the PR's merge changed."
    ],
    [
     "Target",
-    "An environment deployed from main, at a version containing every merge of the target. No per-PR preview."
+    "An environment deployed from main, at a version containing the last commit that touched the capability. No per-PR preview."
    ],
    [
     "Choice at entry",
-    "The target, an optional persona, and the executor: human or AI. The person who launches the Recette chooses, with a project-level default."
+    "The target, an optional persona, and the executor: human or AI, with a project-level default."
    ],
    [
     "Produces",
-    "One PR: the target `verified` (when ok), its merged and failed tickets purged, and the record in its body. If ko, `BUG-` tickets at `ready`."
+    "`wiki/verified.json` entries for the requirements whose scenarios all passed, the record in the PR body, and, if a case failed, a `kind: fix` change `CHG-nnn`."
    ],
    [
     "Human",
-    "Human F for a feature or a user flow, human T for an RFC."
+    "Human F decides with an AI executor, when the mode `gate` opens the gate; a human executor's verdict is the validation."
    ]
   ],
   "notes": [
    [
     "We test main",
-    "The environment is deployed from main. A Recette is therefore always after the merge: a failure finds the code already on main, and the fix goes forward through a `BUG-` ticket."
+    "The environment is deployed from main. A Recette is therefore always after the merge: a failure finds the code already on main, and the fix goes forward through a fix change."
    ],
    [
-    "Status is in the files",
-    "`verified` is written by the Recette's PR and nowhere else. A user flow is `verified` when all its features are, an RFC when all its targets are."
+    "Verified is computed",
+    "A requirement is verified when a record exists for the fingerprint of its current block; a later MODIFIED invalidates it. `verified.json` is written by this workflow only."
    ],
    [
-    "Human or AI",
-    "With an AI executor, the human gate validates the case file. With a human executor, there is no gate: their verdict is the validation. A criterion `by: judgment` or `by: human` requires human execution."
+    "Cases come from the scenarios",
+    "The case list is generated by script, one case per scenario, GIVEN / WHEN / THEN verbatim; the QA only adds the persona's way of playing it. A scenario `BY human` requires a human executor."
    ],
    [
     "The persona steers, it does not change the verdict",
-    "A persona decides how to play the criteria. For a user flow, the flow's personas are played."
+    "A persona decides how to play the cases."
    ],
    [
-    "Record",
-    "The record is the PR body, kept by git with the run branch's history: version, executor, proof. A hash of the criteria and of the persona makes a later change visible."
-   ],
-   [
-    "Sole source of correction tickets",
-    "Every `BUG-` ticket is created by a Recette, including for a reported defect, so a record always stands behind it."
-   ],
-   [
-    "Attributing a failure",
-    "If several tickets are merged before the Recette, the record notes the tested version and the `BUG-` ticket names the tickets concerned."
-   ],
-   [
-    "Purge",
-    "Merged and failed tickets of the target are deleted once the Recette ends; nothing else is lost, git keeps them."
+    "A failed case is a bug",
+    "The script creates the `kind: fix` change, validated by the plan checks before it is written; it is built by `/pilot-build`, launched by hand or proposed as a child session."
    ]
   ]
  }

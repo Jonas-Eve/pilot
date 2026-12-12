@@ -4,29 +4,26 @@ Human-only document: no agent reads it.
 
 **Rule.** A judge question must be closed (yes or no) and its answer provable by a quote from the documents given to the judge. A question that no quote can settle is subjective and is rewritten or removed; a question a code check can answer is moved to that check. A kept question fails on `yes`: the judge must quote the case that makes it fail, so an absence ("no criterion states...") is asked as the existence of a case ("is there a case whose..."). Every document a question quotes is in the `in` of its step (`JudgeTests.JUDGE_INPUTS` fixes them); a document too large to be served whole is selected by script, index first.
 
-Audit of the workflows as they now stand: 15 questions, all closed with `fail_on: yes`.
+Audit of the workflows as they now stand: 12 questions, all closed with `fail_on: yes`.
 
-**Not moved to code, on purpose.** A contradiction (need 2, plan 1 and 2, technical-frame 1 and 2), a ticket with one goal, an `Exit` anyone can decide, an `expected` that restates its `then`, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
+**Not moved to code, on purpose.** A contradiction (need 2, build 1, technical-frame 1 and 2), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
 
 **Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (need 1) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
 
 | Workflow | Step | # | Question | fail_on | Class | What the quote shows |
 |---|---|---|---|---|---|---|
-| accept | judge | 0 | Is there a case whose `expected` states a result that no `then` (or step `result`) of its `source` criterion states? | yes | closed | the case's `expected` and the `then` (or step `result`) of its source criterion |
-| accept | judge-2 | 0 | Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its source criterion states? | yes | closed | the case's proof or comment and the `then` of its criterion (the test plan gives the case's source). A capture's content is not text: only the human reads it, at the gate |
-| build | judge | 0 | Is there an entry point added by the diff outside the test files and their fixtures (a route, a command, an exported function, a screen control; quote it) that no criterion and no RFC component names? | yes | closed | the passage the question names, quoted |
-| need | judge | 0 | Is there a criterion whose `when` or `then` asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
-| need | judge | 1 | Is there a criterion whose `then` contains no phrase naming a text, an element, a state or a count shown to the user? | yes | closed | the criterion's `then` |
-| need | judge | 2 | Is there a pair of criteria, in the proposed entries or between one and an existing entry, that cannot both hold? | yes | closed | the passage the question names, quoted |
-| plan | judge | 0 | Does a decision, contract, state or edge case of an RFC change what a user sees or obtains (a text, an element, a state, a count) that no targeted feature's criterion states? | yes | closed | the passage the question names, quoted |
-| plan | judge | 1 | Does an RFC decision state the opposite of a criterion's `then` of a feature it targets? | yes | closed | the passage the question names, quoted |
-| plan | judge | 2 | Does an RFC decision contradict a rule of an ADR whose `applies_to` meets its components? | yes | closed | the passage the question names, quoted |
-| plan | judge-2 | 0 | Is there a ticket whose `Action` pursues more than one goal, so that it could not be merged alone without leaving the product broken? | yes | closed | the passage the question names, quoted |
-| plan | judge-2 | 1 | Is there a ticket whose `Exit` conditions do not let anyone decide it is done? | yes | closed | the passage the question names, quoted |
+| accept | judge-2 | 0 | Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its scenario states? | yes | closed | the case's proof or comment and the `then` of its scenario (the case file gives the pairing) |
+| build | judge | 0 | Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide? | yes | closed | the ticket's `do` and `exit`, quoted |
+| build | judge | 1 | Is there a decision that contradicts an applicable guideline? | yes | closed | the decision and the guideline rule it contradicts, quoted |
+| build | judge | 2 | Is there a ticket that implements something no scenario or decision asks for? | yes | closed | the ticket's `do` and the absence of any scenario or decision it serves, quoted |
+| need | judge | 0 | Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
+| need | judge | 1 | Is there a scenario whose THEN contains no phrase naming a text, an element, a state or a count shown to the user? | yes | closed | the scenario's THEN |
+| need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
 | proto | judge | 0 | Is there a parcours named in the intent that is absent from the list of parcours? | yes | closed | the parcours in the intent and the list of parcours |
 | technical-frame | judge | 0 | Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state? | yes | closed | the passage the question names, quoted |
 | technical-frame | judge | 1 | Does a decision or a rule assert the opposite of a decision or a rule of an accepted ADR listed in the inputs? | yes | closed | the passage the question names, quoted |
 | technical-frame | judge | 2 | Is there a pair of rules of these entries that cannot both hold? | yes | closed | the passage the question names, quoted |
+| ticket | judge | 0 | Does the diff add an entry point (route, command, handler, exported API) that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
 
 ## Moved to code checks
 

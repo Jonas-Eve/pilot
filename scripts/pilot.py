@@ -73,10 +73,9 @@ if missing_companions() and __name__ == "__main__":
 import pilot_checks  # noqa: E402  (the code checks and the formats, shipped next to this file)
 
 # The model (assets/docs/pilot-process.md §2): one status vocabulary, written in the files and read by the contracts.
-STATUSES = ("specified", "in_build", "verified", "deprecated", "active", "accepted", "superseded",
-            "ready", "in_progress", "blocked", "in_review", "merged", "failed")
+STATUSES = ("approved", "planned", "in_build", "merged", "verified", "failed")  # the lifecycle of a change, derived (nothing stores it but `change.md`'s draft / approved)
 EXTERNAL = ()  # transitions no workflow makes: none, every status change is a workflow's
-SINKS = ("verified", "deprecated", "active", "accepted", "superseded", "blocked", "failed")  # statuses nothing consumes
+SINKS = ("verified", "failed")  # statuses nothing consumes
 PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md
 STEP_KINDS = ("human-start", "human-gate", "human-optional", "agent", "validator", "judge", "check", "wait", "end")
 OPEN_IF = ("delta-not-empty", "delta-not-empty-or-overcost", "blocked")  # when an optional human step opens
@@ -174,6 +173,15 @@ def expand(raw, wid, patterns=None):
         else:
             steps, anchor = pattern_steps(definition, wid, params, patch, problems, drop), None
             for step in own:
+                if step.get("before"):  # inserted ahead of a pattern step (a claim comes before the first step)
+                    target = step.pop("before")
+                    at = next((i for i, s in enumerate(steps) if s["id"] == target), None)
+                    if at is None:
+                        problems.append({"code": "unknown-anchor", "anchor": target, "step": step["id"]})
+                        at = 0
+                    steps.insert(at, step)
+                    anchor = step["id"]
+                    continue
                 anchor = step.pop("after", anchor if anchor is not None else steps[-1]["id"])
                 at = next((i for i, s in enumerate(steps) if s["id"] == anchor), None)
                 if at is None:
@@ -833,53 +841,49 @@ class Machine:
                 out.append({"workflow": parts[1], "target": parts[2], "branch": ref})
         return out
 
+    def _plan_of(self, cid):
+        """The parsed plan of a change (working tree), or None."""
+        path = os.path.join("changes", cid, "plan.md")
+        return pilot_checks.read_spec(path) if os.path.isfile(path) else None
+
     def _eligible(self, workflow, target):
         """(ok, reason): whether `target` may be worked by `workflow` now, from the files. A claim is not looked at here."""
-        wiki = pilot_checks.wiki_docs(".")
-        arch = pilot_checks.arch_docs(".")
-        fv = pilot_checks.front_value
-        if workflow == "plan":
-            if target not in wiki or not target.startswith(("FEAT-", "UF-")):
-                return False, "not-found"
-            feats = pilot_checks.feature_ids(wiki, [target])
-            if not feats:
-                return False, "flow-has-no-feature"
-            if any(fv(wiki[f][1]["front"], "status") != "specified" for f in feats if f in wiki):
-                return False, "not-specified"
-            return True, ""
         if workflow == "build":
-            doc = arch.get(target)
-            if doc is None or not target.startswith(("TICKET-", "BUG-")):
+            if not pilot_checks.CHG_ID.fullmatch(target) or not os.path.isdir(os.path.join("changes", target)):
                 return False, "not-found"
-            if fv(doc[1]["front"], "status") != "ready":
-                return False, "not-ready"
-            deps = [d for d in pilot_checks.front_list(doc[1], "depends_on") if d in arch and fv(arch[d][1]["front"], "status") != "merged"]
-            return (False, "depends-on-open") if deps else (True, "")
+            problems = [p["code"] for p in pilot_checks.change_claim_problems(".", target)]
+            return (False, problems[0]) if problems else (True, "")
+        if workflow == "ticket":
+            cid, _, tid = target.partition("/")
+            plan = self._plan_of(cid) if pilot_checks.CHG_ID.fullmatch(cid) else None
+            ticket = next((t for t in pilot_checks.plan_tickets(plan) if t["id"] == tid), None) if plan else None
+            if ticket is None:
+                return False, "not-found"
+            tickets = pilot_checks.plan_tickets(plan)
+            done, _claimed = pilot_checks.git_ticket_states(".", cid, tickets)
+            if ticket["done"] == "legacy" or tid in done:
+                return False, "done"
+            open_deps = [d for d in ticket["depends_on"] if d not in done and not next((t for t in tickets if t["id"] == d and t["done"] == "legacy"), None)]
+            return (False, "depends-on-open") if open_deps else (True, "")
         if workflow == "accept":
-            own = arch.get(target) if target.startswith("RFC-") else wiki.get(target)
-            if own is None:
+            cap, _, rid = target.partition("#")
+            path = os.path.join("wiki", cap + ".md")
+            if not os.path.isfile(path):
                 return False, "not-found"
-            if fv(own[1]["front"], "status") != "in_build":
-                return False, "not-in-build"
-            tickets = [i for i, (_p, d) in arch.items() if i.startswith(("TICKET-", "BUG-")) and (
-                fv(d["front"], "rfc") == target or any(l["fields"].get("ref", "").startswith(f"{f}#") for l in d["sections"].get("Covers", [])
-                                                         for f in pilot_checks.feature_ids(wiki, [target]) if not target.startswith("RFC-")))]
-            if not tickets:
-                return False, "no-ticket"
-            if any(fv(arch[i][1]["front"], "status") != "merged" for i in tickets):
-                return False, "ticket-open"
+            reqs = pilot_checks.wiki_requirements(pilot_checks.read_spec(path))
+            if rid and rid not in reqs:
+                return False, "not-found"
+            if not pilot_checks.unverified_requirements(".", cap) or (rid and f"{cap}#{rid}" not in pilot_checks.unverified_requirements(".", cap)):
+                return False, "already-verified"
             return True, ""
         return False, "unknown-workflow"
 
     def _candidates(self, workflow):
-        wiki, arch = pilot_checks.wiki_docs("."), pilot_checks.arch_docs(".")
-        if workflow == "plan":
-            planned = {t for _i, (_p, d) in arch.items() if _i.startswith("RFC-") for t in pilot_checks.front_list(d, "targets")}
-            return sorted(i for i in wiki if i.startswith("FEAT-") and pilot_checks.front_value(wiki[i][1]["front"], "status") == "specified" and i not in planned)
-        if workflow == "build":
-            return sorted(i for i in arch if i.startswith(("TICKET-", "BUG-")) and pilot_checks.front_value(arch[i][1]["front"], "status") == "ready")
-        return sorted([i for i in wiki if i.startswith(("FEAT-", "UF-")) and pilot_checks.front_value(wiki[i][1]["front"], "status") == "in_build"]
-                      + [i for i in arch if i.startswith("RFC-") and pilot_checks.front_value(arch[i][1]["front"], "status") == "in_build"])
+        if workflow == "build":  # a functional change `approved` on main, a technical or fix change that carries its plan
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" or (r["status"] is None and r["has_plan"]))
+        if workflow == "accept":
+            return sorted(c for c in pilot_checks.wiki_specs(".") if pilot_checks.unverified_requirements(".", c))
+        return []
 
     def pool(self, workflow, limit):
         """The targets `workflow` may take, in id order (the oldest first): not claimed, eligible from the files."""
@@ -892,36 +896,18 @@ class Machine:
         return {"pick": candidates[0] if candidates else None, "candidates": candidates[:limit], "candidate_count": len(candidates), "excluded": excluded}
 
     def build_scope(self, of):
-        """The tickets `build` can launch for an RFC, a feature or a user flow: `launch` (ready, not claimed; `waits_on` its open dependencies, the run starts and waits), `skipped` with the reason, the RFCs that have no ticket."""
+        """The tickets a build of change `of` launches: `launch` (every dependency merged, not claimed), `waiting` ({ticket: open dependencies}: launched when they merge), `running`, `skipped` with the reason
+        (done, blocked by a failed dependency, failed), from the plan and git."""
         self._cfg("build")
-        wiki, arch = pilot_checks.wiki_docs("."), pilot_checks.arch_docs(".")
-        fv, fl = pilot_checks.front_value, pilot_checks.front_list
-        if of.startswith("RFC-") and of in arch:
-            rfcs = [of]
-        elif of.startswith(("FEAT-", "UF-")) and of in wiki:
-            ids = {of, *pilot_checks.feature_ids(wiki, [of])} if of.startswith("UF-") else {of}
-            rfcs = sorted(i for i, (_p, d) in arch.items() if i.startswith("RFC-") and ids & set(fl(d, "targets")))
-        else:
+        plan = self._plan_of(of) if pilot_checks.CHG_ID.fullmatch(of) else None
+        if plan is None:
             raise Refused({"ok": False, "reason": "not-found", "target": of})
-        held = {c["target"] for c in self.claims("build")}
-        launch, skipped, bare = [], [], []
-        for rfc in rfcs:
-            mine = sorted(i for i, (_p, d) in arch.items() if i.startswith(("TICKET-", "BUG-")) and fv(d["front"], "rfc") == rfc)
-            if not mine:
-                bare.append(rfc)
-            for t in mine:
-                doc, status = arch[t][1], fv(arch[t][1]["front"], "status")
-                if t in held:
-                    skipped.append({"target": t, "rfc": rfc, "reason": "claimed"})
-                elif status != "ready":
-                    skipped.append({"target": t, "rfc": rfc, "reason": status or "no-status"})
-                else:
-                    deps = {d: fv(arch[d][1]["front"], "status") for d in fl(doc, "depends_on") if d in arch}
-                    if "failed" in deps.values():
-                        skipped.append({"target": t, "rfc": rfc, "reason": "dep-failed"})
-                    else:
-                        launch.append({"target": t, "rfc": rfc, "waits_on": [d for d, st in deps.items() if st != "merged"]})
-        return {"phase": "build", "of": of, "rfcs": rfcs, "launch": launch, "skipped": skipped, "rfcs_without_tickets": bare}
+        tickets = pilot_checks.plan_tickets(plan)
+        done, claimed = pilot_checks.git_ticket_states(".", of, tickets)
+        sched = pilot_checks.ticket_schedule(tickets, done, (), claimed)
+        skipped = [{"target": f"{of}/{t}", "reason": "done"} for t in sched["done"]] + [{"target": f"{of}/{t}", "reason": "dep-failed"} for t in sorted(sched["blocked"])]
+        return {"phase": "build", "of": of, "launch": [{"target": f"{of}/{t}", "waits_on": []} for t in sched["launch"]],
+                "waiting": {f"{of}/{t}": deps for t, deps in sched["waiting"].items()}, "running": [f"{of}/{t}" for t in sched["running"]], "skipped": skipped, "complete": sched["complete"]}
 
     def resolve(self, workflow, target, resume=False):
         """What to do with a target: `start` (free and eligible), `ask-resume` (claimed: possibly still running), `resume-orphaned` (`--resume` of a claimed one), or `stop` and why."""
@@ -937,9 +923,15 @@ class Machine:
             return {"action": "stop", "reason": "resume-mismatch", **base}
         ok, reason = self._eligible(workflow, target)
         if reason == "depends-on-open":  # a transient block: the run starts and waits (the `wait-deps` step), it is not refused
-            arch = pilot_checks.arch_docs(".")
-            open_deps = [d for d in pilot_checks.front_list(arch[target][1], "depends_on") if d in arch and pilot_checks.front_value(arch[d][1]["front"], "status") not in ("merged", "failed")]
-            return {"action": "start", "waits_on": open_deps, **base}
+            if workflow == "ticket":
+                cid, _, tid = target.partition("/")
+                plan = self._plan_of(cid)
+                tickets = pilot_checks.plan_tickets(plan)
+                done, _c = pilot_checks.git_ticket_states(".", cid, tickets)
+                waits = [d for d in next(t for t in tickets if t["id"] == tid)["depends_on"] if d not in done]
+            else:
+                waits = [(pilot_checks.change_summary(".", target).get("depends_on") or "")]
+            return {"action": "start", "waits_on": waits, **base}
         return {"action": "start", **base} if ok else {"action": "stop", "reason": reason, **base}
 
     # ---- the run record: one file, saved on the run's branch ------------------------------------------------
@@ -1054,7 +1046,8 @@ class Machine:
             try:
                 for item in parked:
                     record, wait = item["record"], item["record"]["wait"]
-                    ctx = pilot_checks.Ctx({"ticket": (record.get("target") or [""])[0]}, tree, record.get("data"), self, record)
+                    target = (record.get("target") or [""])[0]
+                    ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0]}, tree, record.get("data"), self, record)
                     fn = pilot_checks.CONDITIONS.get(wait["condition"])
                     try:
                         problems = [p for p in fn(ctx) if not p.get("info")] if fn else []
@@ -1140,30 +1133,31 @@ class Machine:
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}
 
     def snapshot(self):
-        """The cockpit's document: the tickets, the runs in progress, the claims, the wiki and architecture entries counted, and what the project runs."""
-        tickets = []
-        try:
-            arch = Architecture()
-            tickets = [{"id": e["id"], "t": e["title"], "status": e["status"], "rfc": (e["links"].get("rfc") or [None])[0], "depends_on": e["links"].get("depends_on", [])}
-                       | arch._row_extra(e) for e in arch.parse() if e["type"] == "TICKET"]
-        except Refused:
-            pass
+        """The cockpit's document: the open changes (each with its tickets and their git state), the runs in progress, the claims, and what the project runs."""
+        changes = []
+        for row in pilot_checks.open_changes("."):
+            plan_path = os.path.join("changes", row["id"], "plan.md")
+            tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan_path)) if row["has_plan"] else []
+            done, claimed = pilot_checks.git_ticket_states(".", row["id"], tickets)
+            row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
+            changes.append(row)
         runs = self.run_list()["runs"]
-        doc = {"repo": getattr(self.gh, "repo", None), "at": now_iso(), "source": "pilot.py", "total": len(tickets), "truncated": False,
-               "tickets": tickets, "runs": runs, "claims": self.claims()}
+        state = read_state()
+        doc = {"repo": getattr(self.gh, "repo", None), "at": now_iso(), "source": "pilot.py", "total": len(changes), "truncated": False,
+               "changes": changes, "runs": runs, "claims": self.claims()}
         modules = state_modules()
         if modules is not None:
             doc["modules"] = modules
         doc["language"] = read_language()
-        doc["gate"] = {"build": pilot_checks.read_gate_build()}
+        doc["gate"] = {"mode": pilot_checks.gate_mode(state), "critical_paths": pilot_checks.critical_paths_of(state)}
         doc["workflows"] = sorted(self.wfs)
         doc["workflowSteps"] = workflow_steps(self.wfs)
         doc["workflowPatterns"] = workflow_patterns(self.wfs)
-        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and (tickets or runs):
-            del tickets[len(tickets) * 9 // 10:]
+        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and (changes or runs):
+            del changes[len(changes) * 9 // 10:]
             del runs[len(runs) * 9 // 10:]
             doc["truncated"] = True
-        doc["total"] = len(tickets)
+        doc["total"] = len(changes)
         return doc
 
     def run_start(self, workflow, target=None, data=None, session_id=None, session_url=None, who=None):
@@ -1172,13 +1166,13 @@ class Machine:
         wf = self._wf(workflow)
         if data is not None and not isinstance(data, dict):
             raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
-        if (data or {}).get("gate") is not None and (workflow != "build" or data["gate"] not in pilot_checks.GATE_BUILD):
-            raise Refused({"ok": False, "reason": "bad-gate", "allowed": list(pilot_checks.GATE_BUILD), "build_only": True})
+        if (data or {}).get("gate") is not None and data["gate"] not in pilot_checks.GATE_MODES:
+            raise Refused({"ok": False, "reason": "bad-gate", "allowed": list(pilot_checks.GATE_MODES)})
         targets = split_csv(target) if target else []
         if wf_cfg(self.wfs, workflow)["consumes"] and not targets:
             raise Refused({"ok": False, "reason": "target-required", "workflow": workflow, "hint": "`pilot.py pool` lists what is free"})
         name = targets[0] if len(targets) == 1 else secrets.token_hex(4)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+        if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?", name):
             raise Refused({"ok": False, "reason": "bad-name", "name": name})
         run = f"{workflow}/{name}"
         old = self._load(run, quiet=True)
@@ -1278,32 +1272,20 @@ class Machine:
         return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]) if result in (None, "ok") else [],
                 "event": self._run_event(number, record, "end")}
 
-    NEXT = {"need": ("plan",), "plan": ("build",), "build": ("build", "accept")}  # workflow -> the workflows its products feed
+    NEXT = {"need": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed
 
     def _next(self, workflow):
-        """What a finished `workflow` run makes startable, from the files: `[{workflow, target, command, waits_on?}]`, free targets only. Plan: a user flow whose
-        features are all `specified` is one entry (one RFC for its coherent set), any other feature its own; build: one per ready ticket (a ticket whose
-        dependencies are open waits); accept: the built targets."""
+        """What a finished `workflow` run makes startable, from the files: `[{workflow, target, command, waits_on?}]`, free targets only (need: the approved
+        changes to build; build: the capabilities to accept)."""
         out = []
         for nxt in self.NEXT.get(workflow, ()):
             held = {c["target"] for c in self.claims(nxt)}
-            if nxt == "plan":
-                wiki = pilot_checks.wiki_docs(".")
-                feats = [t for t in self._candidates("plan") if t not in held]
-                flows = {}
-                for f in feats:
-                    flows.setdefault(pilot_checks.front_value(wiki[f][1]["front"], "userflow"), []).append(f)
-                for flow, members in flows.items():
-                    whole = flow and flow != "null" and members == pilot_checks.feature_ids(wiki, [flow])
-                    out += [{"workflow": "plan", "target": flow, "command": f"/pilot-plan {flow}"}] if whole else \
-                           [{"workflow": "plan", "target": f, "command": f"/pilot-plan {f}"} for f in members]
-            else:
-                for target in self._candidates(nxt):
-                    if target in held:
-                        continue
-                    step = self.resolve(nxt, target)
-                    if step["action"] == "start":
-                        out.append({"workflow": nxt, "target": target, "command": f"/pilot-{nxt} {target}", **({"waits_on": step["waits_on"]} if step.get("waits_on") else {})})
+            for target in self._candidates(nxt):
+                if target in held:
+                    continue
+                step = self.resolve(nxt, target)
+                if step["action"] == "start":
+                    out.append({"workflow": nxt, "target": target, "command": f"/pilot-{nxt} {target}", **({"waits_on": step["waits_on"]} if step.get("waits_on") else {})})
         return out
 
     def pr_merge(self, number, method="squash", run=None):
@@ -1412,7 +1394,8 @@ class Machine:
         fn = pilot_checks.CONDITIONS.get(condition)
         if fn is None:
             return []
-        ctx = pilot_checks.Ctx({"ticket": (record.get("target") or [""])[0]}, ".", record.get("data"), self, record)
+        target = (record.get("target") or [""])[0]
+        ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0]}, ".", record.get("data"), self, record)
         return [p for p in fn(ctx) if not p.get("info")]
 
     def _wait_condition(self, step, number, record):
