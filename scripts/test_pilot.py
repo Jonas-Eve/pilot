@@ -1124,6 +1124,31 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual((back["state"], back["step"]["id"]), ("answered", "implement"))
         self.assertEqual(back["step"]["answers"][0]["answer"], "web")
 
+    def test_a_childs_question_is_relayed_to_its_parent_with_what_the_change_knows(self):
+        self.m.run_start("build", "CHG-001")
+        self.advance()  # at `implement`
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_relay(self.run)
+        self.assertEqual(caught.exception.payload["reason"], "no-question")
+        self.advance("blocked", question=CARD_CHOICE)
+        cid, record = self.m._run_comment(self.run)
+        record["parent"] = "build/CHG-001"
+        self.m._run_write(self.run, cid, record)
+        out = self.m.run_relay(self.run)
+        self.assertEqual(out["parent"], "build/CHG-001")
+        self.assertEqual(out["question"]["card"]["kind"], "choice")
+        self.assertIn("plan D1", [k["source"] for k in out["known"]])  # what the plan already decides
+        self.m.run_answer(self.run, "web")  # the first answer wins, from either session
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_answer(self.run, "api")
+        self.assertEqual(caught.exception.payload["reason"], "no-question")
+
+    def test_a_run_with_no_parent_has_nothing_to_relay_to(self):
+        self.advance()
+        self.advance("blocked", question=CARD_CHOICE)
+        out = self.m.run_relay(self.run)
+        self.assertEqual((out["parent"], out["session"], out["known"]), (None, None, []))
+
     def test_the_question_is_kept_as_a_card_and_a_malformed_one_is_refused(self):
         self.advance()
         with self.assertRaises(pilot.Refused) as caught:
