@@ -5,10 +5,9 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of an RFC, a feature or a user flow
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L]|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
-  pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
   pilot.py change  next-id|list|next-req|stamp|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
@@ -17,8 +16,8 @@
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack                                   # the prototype bundle
-  pilot.py wiki    index|show|next-id|search|lint|snapshot|set  # the wiki (wiki/: VISION, UF, FEAT, PERSONA files)
-  pilot.py arch    index|show|next-id|search|lint|snapshot|set  # architecture/ (OVERVIEW, ADR, RFC, RUNBOOK, TICKET files)
+  pilot.py wiki    index|show|search|lint|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
+  pilot.py arch    index|show|search|lint|snapshot  # architecture/ (OVERVIEW, guidelines, runbooks, design system)
   pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a project on any older version to this one (`/pilot-update` step 1)
 
 Every command prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
@@ -1029,6 +1028,52 @@ class Machine:
                 rows.append(row)
         return {"ok": True, "runs": rows}
 
+    SPAWN_MODES = ("ask", "auto")
+
+    def spawn_command(self, number, waits_on):
+        """The command that launches the child a parked run waits for."""
+        intent = (waits_on.get("intent") or "").replace('"', "'")
+        return f'/pilot-{waits_on["workflow"]} "{intent}" --parent {number}'
+
+    def run_needs(self, number, workflow, intent, spawn="ask"):
+        """Park run `number` at its current step until a child run of `workflow` (started with `--parent <number>`) ends well: a workflow that needs another.
+        Returns the `launch` command; `spawn` `auto` tells the caller to open the child's session without asking. `needs-cycle` when `workflow` is in the run's chain."""
+        _cid, record = self._run_comment(number, fresh=True)
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        if workflow not in self.wfs or workflow == "ticket":
+            raise Refused({"ok": False, "reason": "unknown-workflow", "workflow": workflow, "allowed": sorted(w for w in self.wfs if w != "ticket")})
+        if spawn not in self.SPAWN_MODES:
+            raise Refused({"ok": False, "reason": "bad-spawn", "allowed": list(self.SPAWN_MODES)})
+        if not str(intent or "").strip():
+            raise Refused({"ok": False, "reason": "intent-required"})
+        if self.needs_cycle(workflow, number):
+            raise Refused({"ok": False, "reason": "needs-cycle", "workflow": workflow, "hint": "a workflow cannot need one already in its chain of parents"})
+        record["waits_on"] = {"workflow": workflow, "intent": intent.strip(), "spawn": spawn}
+        record["state"] = "waiting"
+        record["wait"] = {"condition": "child-ended", "reason": "needs", "since": now_iso(), "checked": now_iso(), "run": number}
+        self._touch(record)
+        self._run_write(number, _cid, record)
+        return {"ok": True, "run": number, "waits_on": record["waits_on"], "launch": {"command": self.spawn_command(number, record["waits_on"]), "spawn": spawn},
+                "event": self._run_event(number, record, "park")}
+
+    def run_spawn_list(self):
+        """The parked runs that wait for a child, with the command that launches it (`launch`, none once a child run exists) and the child's state."""
+        runs = self.list_runs()
+        out = []
+        for item in runs:
+            record = item["record"]
+            if record.get("state") != "waiting" or not record.get("waits_on"):
+                continue
+            kids = [k for k in runs if k["record"].get("parent") == item["run"] and k["record"].get("workflow") == record["waits_on"]["workflow"]]
+            kid = kids[-1] if kids else None
+            row = {"run": item["run"], "waits_on": record["waits_on"], "child": kid["run"] if kid else None,
+                   "child_state": (kid["record"].get("result") or kid["record"].get("state")) if kid else None}
+            if not kid:
+                row["launch"] = self.spawn_command(item["run"], record["waits_on"])
+            out.append(row)
+        return {"ok": True, "spawn": out}
+
     def run_wake(self):
         """The parked runs whose coded wait condition now holds on the default branch (their dependency, need or design system is merged): `wake` lists
         each with the `session_id` that holds it (None: a local or unknown session) and the `resume` command that continues it; `waiting` the others."""
@@ -1113,10 +1158,10 @@ class Machine:
         check("runs-ignored", ignored or not os.path.isdir(".git"), "`.pilot/runs/` is ignored" if ignored else
               "`.pilot/runs/` is not in .gitignore (does not fail): a run's record would be committed with the work; add it")
         checks[-1]["ok"] = True
-        legacy = sorted(glob.glob("architecture/guidelines") + glob.glob("architecture/adr/[0-9]*.md") + glob.glob("wiki/*.md") + glob.glob("wiki/*/*.md") if os.path.isdir("wiki") else [])
-        old = [p for p in legacy if "/legacy/" not in p and os.path.basename(p) not in ("VISION.md", "index.md") and not pilot_checks.wiki_kind(p) and not pilot_checks.arch_kind(p)]
+        old = sorted(p for pattern in ("wiki/feat/*.md", "wiki/uf/*.md", "wiki/persona/*.md", "architecture/adr/*.md", "architecture/rfc/*.md", "architecture/tickets/*.md", "architecture/runbooks/*.md")
+                     for p in glob.glob(pattern))
         if old:
-            check("v12-layout", True, f"{len(old)} files in the layout of version 12 (does not fail): `python3 .pilot/pilot.py bootstrap` migrates them")
+            check("v13-layout", True, f"{len(old)} files in the layout of version 13 (does not fail): `python3 .pilot/pilot.py bootstrap` migrates them")
             checks[-1]["paths"] = old[:10]
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
@@ -1160,7 +1205,27 @@ class Machine:
         doc["total"] = len(changes)
         return doc
 
-    def run_start(self, workflow, target=None, data=None, session_id=None, session_url=None, who=None):
+    def parent_chain(self, run):
+        """The runs above `run`, nearest first: [(run, record)] following `parent` (a cycle or a missing record stops it)."""
+        chain, seen = [], {run}
+        while run:
+            record = self._load(run, quiet=True)
+            if not record or run in [c for c, _r in chain] or not record.get("parent") or record["parent"] in seen:
+                break
+            run = record["parent"]
+            seen.add(run)
+            parent = self._load(run, quiet=True)
+            if not parent:
+                break
+            chain.append((run, parent))
+        return chain
+
+    def needs_cycle(self, workflow, run):
+        """`needs-cycle` when `workflow` is the workflow of `run` or of a run above it: a workflow cannot need one already in its chain."""
+        mine = (self._load(run, quiet=True) or {}).get("workflow")
+        return workflow == mine or workflow in [r.get("workflow") for _c, r in self.parent_chain(run)]
+
+    def run_start(self, workflow, target=None, data=None, session_id=None, session_url=None, who=None, parent=None):
         """Start a run: a target (ids, comma separated) is claimed with the run's branch, pushed together (`lost-race` when another run holds one); a run with no
         target is named by a short random id. The run is `<workflow>/<name>`."""
         wf = self._wf(workflow)
@@ -1178,8 +1243,15 @@ class Machine:
         old = self._load(run, quiet=True)
         if old and old["state"] != "done":
             raise Refused({"ok": False, "reason": "run-in-progress", "run": run, "step": old["step"], "hint": "`pilot.py run resume`"})
+        if parent:
+            above = self._load(parent, quiet=True)
+            if not above:
+                raise Refused({"ok": False, "reason": "parent-not-found", "run": parent})
+            if self.needs_cycle(workflow, parent):
+                raise Refused({"ok": False, "reason": "needs-cycle", "run": parent, "hint": f"{workflow} is already in the chain of runs above this one"})
         record = {"v": 2, "workflow": workflow, "target": targets, "state": "running", "step": wf["steps"][0]["id"], "history": [], "loops": {},
-                  "assumptions": [], "data": data or {}, "started": now_iso(), "session": self._new_session(session_id, session_url, who)}
+                  "assumptions": [], "data": data or {}, "started": now_iso(), "session": self._new_session(session_id, session_url, who),
+                  **({"parent": parent} if parent else {})}
         waiting = self._enter(record, wf["steps"][0])
         self._touch(record)
         self._run_write(run, None, record, wf["steps"][0]["id"], claim=targets)
@@ -1425,7 +1497,8 @@ class Machine:
         reason = problems[0]["code"]
         since = (record.get("wait") or {}).get("since") if (record.get("wait") or {}).get("condition") == step["condition"] else None
         record["state"] = "waiting"
-        record["wait"] = {"condition": step["condition"], "reason": reason, "since": since or now_iso(), "checked": now_iso()}
+        keep = {"run": record["wait"]["run"]} if (record.get("wait") or {}).get("run") else {}  # a needs park keeps the run it belongs to
+        record["wait"] = {"condition": step["condition"], "reason": reason, "since": since or now_iso(), "checked": now_iso(), **keep}
         return {"kind": "condition", "step": step["id"], "condition": step["condition"], "reason": reason}
 
     @staticmethod
@@ -1552,6 +1625,10 @@ class Machine:
             row["loops"] = record["loops"]
         if record.get("wait"):
             row["reason"] = cut(record["wait"].get("reason"))
+        if record.get("parent"):
+            row["parent"] = record["parent"]
+        if record.get("waits_on"):
+            row["waits_on"] = {k: cut(v) for k, v in record["waits_on"].items()}
         return row
 
     def run_show(self, number):
@@ -1906,9 +1983,15 @@ class Machine:
         steps = self._wf(record["workflow"])["steps"]
         index = self._step_index(record, steps)
         waiting = None
-        if was is None:
+        needs = (record.get("wait") or {}).get("condition") == "child-ended"
+        if was is None and needs and (held := self._condition_problems("child-ended", number, record)):
+            waiting = self._hold(record, {"id": record["step"], "condition": "child-ended"}, held)  # the child has not ended well: stays parked
+        elif was is None:
             record["state"] = "running"
             record.pop("awaiting", None)
+            if needs:
+                record["history"].append({"step": record["step"], "at": now_iso(), "result": "ok", "auto": "child-ended"})
+                record.pop("waits_on", None)
             target, problems = self._pass_waits(number, record, steps, index)  # a wait step: re-evaluated now
             if problems:
                 waiting = self._hold(record, steps[target], problems)
@@ -2018,49 +2101,34 @@ class Machine:
         return {"ok": True, "pr": number, **pilot_checks.ci_verdict(pull, self.gh.check_runs(pull["head"]["sha"]))}
 
 
-class Flat:
-    """A bundle of flat markdown files, one folder per type, the file name starting with the entry's id (formats of `formats.json`). The frontmatter
-    is flat (`id`, `title`, `status`, + the links of the type); this class is the only writer of `status` and `title`. What a link has as
-    reverse (a flow's features, an RFC's tickets) is derived from the links entries carry, never stored."""
+class Bundle:
+    """A bundle of markdown files in the v14 grammar (`wiki/` or `architecture/`): one entry per file, its id the frontmatter `id`. Read-only: a change of an entry
+    goes through a workflow. Subclasses list their files (`_files`) and say what a type's lint is (`_problems`)."""
 
-    KINDS = ()   # (type prefix, file or folder under the root)
-    KIND_OF = staticmethod(lambda rel: None)  # file name -> (type prefix, format id) or None
     ABSENT = "bundle-absent"
-    LINKS = {}   # type -> frontmatter keys that hold links (shown by the index)
-    APP_FOLDERS = False  # whether an ADR or an RFC may sit in `apps/<app>/<folder>/`
+    SECTION_BLOCKS, SECTION_TEXT = 40, 400  # what a snapshot gets of an entry: at most so many blocks per section, so many characters per field
 
     def __init__(self, root):
         self.root = root
 
-    def _statuses(self, kind):
-        fm = pilot_checks.formats()["formats"][kind.lower()]["frontmatter"]
-        return fm["status"][5:].split(",") if "status" in fm else []
+    def _files(self):
+        """[(type, path)] of the entries, sorted."""
+        return []
 
     def parse(self):
-        """Every entry: {id, type, path (under the root), abs, title, status, links, text, doc}."""
+        """Every entry: {id, type, kind, path (under the root), abs, title, description, text, doc}."""
         if not os.path.isdir(self.root):
             raise Refused({"ok": False, "reason": self.ABSENT, "dir": self.root, "hint": "run /pilot-init"})
         entries = []
-        for prefix, where in self.KINDS:
-            full = os.path.join(self.root, where)
-            paths = [full] if where.endswith(".md") else [p for d in self._dirs(prefix, where) for p in sorted(glob.glob(os.path.join(d, "*.md")))]
-            for path in paths:
-                if not os.path.isfile(path):
-                    continue
-                rel = os.path.relpath(path, self.root).replace(os.sep, "/")
-                kind = self.KIND_OF(rel)
-                with open(path, encoding="utf-8") as handle:
-                    text = handle.read()
-                doc = pilot_checks.parse_document(text)
-                fv = lambda key: pilot_checks.front_value(doc["front"], key)
-                links = {k: [x for x in re.findall(r"[A-Z]+-\d+", fv(k) or "")] for k in self.LINKS.get(kind[0] if kind else "", ())}
-                entries.append({"id": fv("id") or "", "type": kind[0] if kind else "", "path": rel, "abs": path, "title": fv("title") or "", "description": fv("description") or "",
-                                "status": fv("status") or "", "links": links, "text": text, "doc": doc, "fmt": kind[1] if kind else None})
+        for typ, path in self._files():
+            with open(path, encoding="utf-8") as handle:
+                text = handle.read()
+            doc = pilot_checks.parse_spec(text)
+            front = doc["front"]
+            rel = os.path.relpath(path, self.root).replace(os.sep, "/")
+            entries.append({"id": front.get("id") or os.path.basename(path)[:-3], "type": typ, "kind": front.get("kind") or "", "path": rel, "abs": path,
+                            "title": front.get("title") or "", "description": front.get("description") or "", "text": text, "doc": doc})
         return entries
-
-    def _dirs(self, prefix, where):
-        """The folders holding one type (an architecture bundle adds the folders of the apps)."""
-        return [os.path.join(self.root, where)]
 
     def _find(self, ident):
         found = [e for e in self.parse() if e["id"] == ident]
@@ -2072,36 +2140,18 @@ class Flat:
 
     @staticmethod
     def _view(e):
-        return {k: e[k] for k in ("id", "type", "title", "description", "status", "path")} | {k: v for k, v in e["links"].items() if v}
+        return {k: e[k] for k in ("id", "type", "title", "description", "path")} | ({"kind": e["kind"]} if e["kind"] else {})
 
     def index(self, type=None):
-        """Every entry in one line: id, type, title, description, status and its links."""
+        """Every entry in one line: id, type, title, description, path."""
         rows = [self._view(e) for e in self.parse() if not type or e["type"] == type.upper()]
         return {"ok": True, "total": len(rows), "entries": rows}
 
-    def next_id(self, kind):
-        kind = kind.upper()
-        folders = {prefix: where for prefix, where in self.KINDS if not where.endswith(".md")}
-        if kind == "BUG" and "TICKET" in folders:
-            folders["BUG"] = folders["TICKET"]
-        if kind not in folders:
-            raise Refused({"ok": False, "reason": "unknown-type", "expected": sorted(folders)})
-        used = [int(m.group(1)) for e in self.parse() for m in [re.fullmatch(rf"{kind}-(\d+)", e["id"])] if m]
-        # a number is never reused: the highest of the files and of the ids git ever had under the folder
-        paths = [f"{self.root}/{folders[kind]}"]
-        if self.APP_FOLDERS and kind in pilot_checks.APP_KINDS:
-            paths.append(f"{self.root}/apps/*/{folders[kind]}")
-        log = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", *paths], capture_output=True, text=True)
-        used += [int(n) for n in re.findall(rf"{kind}-(\d+)", log.stdout)] if log.returncode == 0 else []
-        return {"ok": True, "type": kind, "next": f"{kind}-{max(used, default=0) + 1:03d}"}
-
     def show(self, ident, gh=None):
         e = self._find(ident)
-        out = {"ok": True, **self._view(e), "text": e["text"]}
-        out.update(self._derived(e, self.parse()))
-        return out
+        return {"ok": True, **self._view(e), "text": e["text"], **self._derived(e)}
 
-    def _derived(self, e, entries):
+    def _derived(self, e):
         return {}
 
     def search(self, query, limit=8):
@@ -2115,62 +2165,33 @@ class Flat:
         scored.sort(key=lambda x: (-x[0], x[1]["id"]))
         return {"ok": True, "query": query, "results": [self._view(e) | {"score": sc} for sc, e in scored[:limit]]}
 
-    def set(self, ident, status=None, title=None):
-        """Rewrite `status` and/or `title` in an entry's frontmatter: the only writer of them."""
-        e = self._find(ident)
-        allowed = self._statuses(e["fmt"]) if e["fmt"] else []
-        if status is not None and not allowed:
-            raise Refused({"ok": False, "reason": "no-status", "id": ident, "hint": "this entry has no status"})
-        if status is not None and status not in allowed:
-            raise Refused({"ok": False, "reason": "bad-status", "id": ident, "expected": allowed})
-        block, rest = pilot_checks.split_front(e["text"])
-        for key, value in (("status", status), ("title", title)):
-            if value is None:
-                continue
-            line = f'{key}: "{value}"' if key == "title" else f"{key}: {value}"
-            block, n = re.subn(rf"(?m)^{key}\s*:.*$", lambda _m: line, block, count=1)
-            if not n:
-                raise Refused({"ok": False, "reason": "no-frontmatter-key", "id": ident, "key": key})
-        with open(e["abs"], "w", encoding="utf-8") as handle:
-            handle.write(f"---\n{block}\n---\n{rest}")
-        return {"ok": True, **self._view(self._find(ident))}
+    def _problems(self, e, entries):
+        return []
 
     def lint(self, gh=None):
-        """The mechanical checks, no judgment: each entry against its format, id in the file name, ids unique, links that resolve."""
+        """The mechanical checks, no judgment: each entry against its format (the same functions as the workflows' checks), ids unique."""
         entries, problems, ids = self.parse(), [], {}
         for e in entries:
-            if not e["fmt"]:
-                problems.append({"code": "not-an-entry", "entry": e["path"]})
-                continue
-            problems += [dict(p, entry=e["path"]) for p in pilot_checks.validate_markdown(e["fmt"], e["doc"], pilot_checks.Ctx())]
-            name = posixpath.basename(e["path"])
-            if e["type"] not in ("VISION", "OVERVIEW") and not (name.startswith(f"{e['id']}-") or name == f"{e['id']}.md"):
-                problems.append({"code": "id-not-in-file-name", "entry": e["path"], "id": e["id"]})
+            problems += [dict(p, entry=e["path"]) for p in self._problems(e, entries)]
             if e["id"] in ids:
                 problems.append({"code": "duplicate-entry-id", "entry": e["path"], "id": e["id"], "other": ids[e["id"]]})
             ids[e["id"]] = e["path"]
-        problems += self._link_problems(entries, ids)
         return {"ok": not problems, "total": len(entries), "problems": problems}
-
-    def _link_problems(self, entries, ids):
-        return []
-
-    SECTION_LINES, SECTION_TEXT = 40, 400  # what the dashboard's detail view gets of an entry: at most so many lines per section, so many characters per field
 
     @classmethod
     def _sections(cls, e):
-        """The entry's sections as `{name: [[id, {field: text}], …]}`, cut short: the detail view of the dashboard shows them, never the whole file."""
+        """The entry's blocks as `{section: [{type, id, name, fields: {key: text}, children: [ids]}]}`, cut short: a snapshot carries them, never the whole file."""
+        cut = lambda v: str(v)[:cls.SECTION_TEXT]
         out = {}
-        for name, lines in (e["doc"].get("sections") or {}).items():
-            rows = [[l.get("id", ""), {k: str(v)[:cls.SECTION_TEXT] for k, v in (l.get("fields") or {}).items()}] for l in lines[:cls.SECTION_LINES]]
-            if rows:
-                out[name] = rows
+        for s in e["doc"]["sections"]:
+            rows = [{"type": b["type"], "id": b["id"], "name": cut(b["name"]), "fields": {x["key"]: cut(x["value"]) for x in b["bullets"] if x["value"]},
+                     "children": [c["id"] for c in b["children"]]} | ({"prose": cut(b["prose"].strip())} if b["prose"].strip() else {}) for b in s["blocks"][:cls.SECTION_BLOCKS]]
+            if rows or s["prose"].strip():
+                out[s["name"]] = rows
         return out
 
     def snapshot(self, gh=None):
-        rows = [self._view(e) | self._row_extra(e) | ({"sections": self._sections(e)} if e["doc"].get("sections") else {})
-                | ({"allowed_files": pilot_checks.ticket_files(e["doc"])} if e["type"] == "TICKET" else {})
-                for e in self.parse()]
+        rows = [self._view(e) | self._row_extra(e) | {"sections": self._sections(e)} for e in self.parse()]
         return {"kind": self.__class__.__name__.lower(), "repo": getattr(gh, "repo", None), "at": now_iso(), "total": len(rows), "truncated": False,
                 "entries": rows} | self._snapshot_extra()
 
@@ -2180,115 +2201,98 @@ class Flat:
     def _snapshot_extra(self):
         return {}
 
-    def legacy(self):
-        return []
 
-
-class Wiki(Flat):
-    """The functional wiki: the vision, user flows, features and personas. A flow's features and a persona's flows are derived."""
-    KINDS = (("VISION", "VISION.md"), ("FEAT", "feat"), ("UF", "uf"), ("PERSONA", "persona"))
-    KIND_OF = staticmethod(pilot_checks.wiki_kind)
+class Wiki(Bundle):
+    """The wiki: `VISION.md`, `personas.md` and one file per capability (or flow); the verified record is read, never listed."""
     ABSENT = "wiki-absent"
-    LINKS = {"FEAT": ("userflow",), "UF": ("personas",)}
 
     def __init__(self, root=None):
         super().__init__(root or WIKI_DIR)
 
-    def _derived(self, e, entries):
-        if e["type"] == "UF":
-            return {"features": [x["id"] for x in entries if x["type"] == "FEAT" and e["id"] in x["links"]["userflow"]]}
-        if e["type"] == "PERSONA":
-            return {"flows": [x["id"] for x in entries if x["type"] == "UF" and e["id"] in x["links"]["personas"]]}
+    def _files(self):
+        out = []
+        for path in sorted(glob.glob(os.path.join(self.root, "*.md"))):
+            name = os.path.basename(path)
+            if name == pilot_checks.INDEX_NAME:
+                continue
+            out.append(({"VISION.md": "VISION", "personas.md": "PERSONAS"}.get(name, "CAPABILITY"), path))
+        return out
+
+    def _verified(self):
+        try:
+            with open(os.path.join(self.root, "verified.json"), encoding="utf-8") as handle:
+                return json.load(handle).get("verified") or {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _derived(self, e):
+        if e["type"] == "CAPABILITY":
+            blocks = pilot_checks.wiki_requirements(e["doc"])
+            verified = self._verified()
+            return {"requirements": [{"id": rid, "name": b["name"], "scenarios": [c["id"] for c in b["children"] if c["type"] == "Scenario"],
+                                      "verified": f"{e['id']}#{rid}" in verified} for rid, b in blocks.items()]}
+        if e["type"] == "PERSONAS":
+            return {"personas": [{"id": pid, "name": b["name"]} for pid, b in pilot_checks.wiki_requirements(e["doc"], "Persona").items()]}
         return {}
 
-    def _link_problems(self, entries, ids):
-        problems = []
-        for e in entries:
-            problems += [{"code": "userflow-not-found", "entry": e["path"], "userflow": u} for u in e["links"].get("userflow", []) if u not in ids]
-            problems += [{"code": "persona-not-found", "entry": e["path"], "persona": p} for p in e["links"].get("personas", []) if p not in ids]
-        return problems
+    def _row_extra(self, e):
+        return {"verified": sorted(k.split("#", 1)[1] for k in self._verified() if k.split("#", 1)[0] == e["id"])} if e["type"] == "CAPABILITY" else {}
+
+    def _problems(self, e, entries):
+        stem = os.path.basename(e["path"])[:-3]
+        if e["type"] == "VISION":
+            return pilot_checks.vision_problems(e["doc"])
+        if e["type"] == "PERSONAS":
+            return pilot_checks.persona_problems(e["doc"])
+        personas = {pid for x in entries if x["type"] == "PERSONAS" for pid in pilot_checks.wiki_requirements(x["doc"], "Persona")}
+        return pilot_checks.capability_problems(e["doc"], stem, personas, {os.path.basename(x["path"])[:-3] for x in entries if x["type"] == "CAPABILITY"})
 
 
-class Architecture(Flat):
-    """The technical bundle: the overview, ADRs, RFCs, tickets (and `BUG-` corrections) and runbooks. An RFC's tickets are derived."""
-    KINDS = (("OVERVIEW", "OVERVIEW.md"), ("RFC", "rfc"), ("ADR", "adr"), ("TICKET", "tickets"), ("RUNBOOK", "runbooks"))
-    KIND_OF = staticmethod(pilot_checks.arch_kind)
+class Architecture(Bundle):
+    """The architecture: `OVERVIEW.md`, `design-system.md` and the guidelines and runbooks (`guidelines/`, and `apps/<app>/guidelines/` for one app)."""
     ABSENT = "architecture-absent"
-    LINKS = {"RFC": ("targets",), "TICKET": ("rfc", "depends_on"), "ADR": ("replaces",)}
 
     def __init__(self, root=None):
         super().__init__(root or ARCH_DIR)
 
-    APP_FOLDERS = True
-
-    def _dirs(self, prefix, where):
-        return pilot_checks.arch_dirs(self.root, where, prefix)
+    def _files(self):
+        out = [("OVERVIEW", os.path.join(self.root, "OVERVIEW.md")), ("DESIGN", os.path.join(self.root, "design-system.md"))]
+        out = [(t, p) for t, p in out if os.path.isfile(p)]
+        paths = sorted(glob.glob(os.path.join(self.root, "guidelines", "*.md")) + glob.glob(os.path.join(self.root, "apps", "*", "guidelines", "*.md")))
+        for path in paths:
+            with open(path, encoding="utf-8") as handle:
+                kind = pilot_checks.front_dict(pilot_checks.split_front(handle.read())[0]).get("kind")
+            out.append(("RUNBOOK" if kind == "runbook" else "GUIDELINE", path))
+        return out
 
     def _apps(self):
-        return pilot_checks.overview_apps_at(os.path.join(self.root, "OVERVIEW.md"))
+        path = os.path.join(self.root, "OVERVIEW.md")
+        if not os.path.isfile(path):
+            return {}
+        return {b["id"]: pilot_checks.bullet_value(b, "path") or "" for b in pilot_checks.spec_blocks(pilot_checks.read_spec(path), "Apps", "App")}
 
     def _row_extra(self, e):
-        """The apps an entry concerns: an RFC's or an ADR's `apps`, a ticket's from its `allowed_files` and the overview's paths."""
-        if e["type"] in pilot_checks.APP_KINDS:
-            names = pilot_checks.front_apps(e["doc"])
-        elif e["type"] == "TICKET":
-            names = pilot_checks.files_apps(self._apps(), pilot_checks.ticket_files(e["doc"]))[0]
-        else:
-            return {}
-        return {"apps": names} if names else {}
+        m = re.match(r"apps/([^/]+)/guidelines/", e["path"])
+        return {"apps": [m.group(1)]} if m else {}
 
     def _snapshot_extra(self):
         return {"apps": self._apps()}
 
-    def _derived(self, e, entries):
-        if e["type"] == "RFC":
-            return {"tickets": [x["id"] for x in entries if x["type"] == "TICKET" and e["id"] in x["links"]["rfc"]]}
-        if e["type"] == "ADR":
-            return {"replaced_by": [x["id"] for x in entries if x["type"] == "ADR" and e["id"] in x["links"]["replaces"]]}
+    def _derived(self, e):
+        if e["type"] == "GUIDELINE":
+            return {"rules": [{"id": b["id"], "by": pilot_checks.bullet_value(b, "by")} for b in pilot_checks.spec_blocks(e["doc"], "Rules", "Rule")]}
         return {}
 
-    def _link_problems(self, entries, ids):
-        problems = []
-        for e in entries:
-            problems += pilot_checks.folder_problems(self._apps(), e["path"], e["doc"], e["type"])
-            for key in ("rfc", "depends_on", "replaces"):
-                # a purged ticket is no longer there: a missing `depends_on` is fine, a missing RFC or replaced ADR is not
-                if key == "depends_on":
-                    continue
-                problems += [{"code": f"{key}-not-found", "entry": e["path"], "id": x} for x in e["links"].get(key, []) if x not in ids]
-        return problems
-
-    def ticket_bug(self, ticket, criterion, comment, rfc=None, files=None):
-        """Write a `BUG-` ticket at `ready` for a failed criterion (`FEAT-001#AC1`): the original ticket's RFC and `allowed_files` (given when that ticket was purged),
-        no dependency, one `Covers` line, the fix as its `Action`, the criterion as its `Exit`."""
-        entries = self.parse()
-        original = next((e for e in entries if e["id"] == ticket), None)
-        rfc = rfc or (original["links"]["rfc"][0] if original and original["links"]["rfc"] else None)
-        files = files or (pilot_checks.ticket_files(original["doc"]) if original else [])
-        if not rfc or not files or not re.fullmatch(r"[A-Z]+-\d+#[A-Z]+\d+", criterion):
-            raise Refused({"ok": False, "reason": "bug-needs-rfc-files-criterion", "hint": "the ticket is gone: pass --rfc and --files; the criterion is `FEAT-001#AC1`"})
-        ident = self.next_id("BUG")["next"]
-        slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", comment.lower()).encode("ascii", "ignore").decode()).strip("-")[:40] or "fix"
-        rel = f"tickets/{ident}-{slug}.md"
-        brief = " ".join(comment.split())[:160].replace('"', "'")
-        text = (f"---\nid: {ident}\ntitle: \"Fix {criterion}\"\ndescription: \"{brief}\"\nstatus: ready\nrfc: {rfc}\ndepends_on: []\nallowed_files: [{', '.join(files)}]\n---\n"
-                f"## Action\n- T1 | text: {comment.strip()}\n\n## Covers\n- V1 | ref: {criterion}\n\n## Exit\n- X1 | text: {criterion} holds on the deployed main\n")
-        path = os.path.join(self.root, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        return {"ok": True, "id": ident, "path": f"{self.root}/{rel}", "rfc": rfc, "covers": criterion}
-
-    def purge(self, ids):
-        """Delete the `merged` and `failed` ticket files among `ids` (accept's purge); any other status is refused. Git keeps them."""
-        done = []
-        for ident in ids:
-            e = self._find(ident)
-            if e["type"] != "TICKET" or e["status"] not in ("merged", "failed"):
-                raise Refused({"ok": False, "reason": "not-purgeable", "id": ident, "status": e["status"]})
-            os.remove(e["abs"])
-            done.append(ident)
-        return {"ok": True, "purged": done}
+    def _problems(self, e, entries):
+        root = os.path.dirname(os.path.abspath(self.root))
+        if e["type"] == "OVERVIEW":
+            return pilot_checks.overview_problems(e["doc"], root)
+        if e["type"] == "DESIGN":
+            return pilot_checks.validate_markdown("design-entry", pilot_checks.parse_document(e["text"]), pilot_checks.Ctx())
+        m = re.match(r"apps/([^/]+)/guidelines/", e["path"])
+        apps = self._apps()
+        out = pilot_checks.guideline_problems(e["doc"], os.path.basename(e["path"])[:-3], apps.get(m.group(1)) if m else None)
+        return out + ([{"code": "app-not-declared", "app": m.group(1)}] if m and m.group(1) not in apps else [])
 
 
 def trim_problems(problems, most=5, width=120):
@@ -2483,8 +2487,15 @@ def build_parser():
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     w.add_argument("--who", help="the GitHub login recorded as the session's owner (the one typed in the cockpit), instead of the token's")
+    w.add_argument("--parent", help="the run that waits for this one (`run needs`): recorded as `parent`; refused `needs-cycle` when this workflow is already in the chain above it")
     rs.add_parser("session", help="the session this process would record on a run (kind, id, url), read from the environment")
     rs.add_parser("list", parents=[common], help="the runs in progress")
+    w = rs.add_parser("needs", parents=[common], help="park a run until a child run of another workflow ends well (the link of a workflow that needs another)")
+    w.add_argument("run")
+    w.add_argument("--workflow", required=True)
+    w.add_argument("--intent", required=True, help="the child's prefilled intent")
+    w.add_argument("--spawn", default="ask", choices=["ask", "auto"], help="`ask`: propose the child to the human; `auto`: the caller opens its session at once")
+    rs.add_parser("spawn-list", parents=[common], help="the runs waiting for a child, with the command that launches it")
     rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("run")
@@ -2521,16 +2532,6 @@ def build_parser():
     w.add_argument("run")
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
     w.add_argument("--record", help="a JSON file kept in the run's record (a Recette's record)")
-    p = sub.add_parser("ticket", help="write a correction ticket, or purge the tickets a Recette closes")
-    ts = p.add_subparsers(dest="ticket_cmd", required=True)
-    w = ts.add_parser("bug", parents=[common], help="a `BUG-` ticket at `ready` for a failed criterion")
-    w.add_argument("ticket", help="the ticket whose work failed (its RFC and files are copied)")
-    w.add_argument("--criterion", required=True, help="FEAT-001#AC1")
-    w.add_argument("--comment", required=True, help="what to fix, one sentence")
-    w.add_argument("--rfc", help="when the ticket is purged")
-    w.add_argument("--files", default="", help="csv of allowed_files, when the ticket is purged")
-    w = ts.add_parser("purge", parents=[common], help="delete merged and failed ticket files")
-    w.add_argument("ids", nargs="+")
     p = sub.add_parser("pr", help="open a PR, read its CI verdict, merge it once the CI is green")
     ps = p.add_subparsers(dest="pr_cmd", required=True)
     w = ps.add_parser("open", parents=[common])
@@ -2587,12 +2588,10 @@ def build_parser():
     p = sub.add_parser("wiki")
     p.add_argument("--dir", default=WIKI_DIR, help="the wiki directory (default: wiki)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
-    w = ws.add_parser("index", help="every entry in one line: id, type, title, status, its links")
-    w.add_argument("--type", choices=["vision", "feat", "uf", "persona"])
-    w = ws.add_parser("show", help="one entry's text, with a flow's features or a persona's flows")
+    w = ws.add_parser("index", help="every entry in one line: id, type, title, description, path")
+    w.add_argument("--type", choices=["vision", "personas", "capability"])
+    w = ws.add_parser("show", help="one entry's text, with a capability's requirements (and which are verified) or the personas' ids")
     w.add_argument("id")
-    w = ws.add_parser("next-id", help="the next free id of a type (FEAT, UF, PERSONA), never one git ever had")
-    w.add_argument("type", choices=["feat", "uf", "persona"])
     w = ws.add_parser("search", help="the entries that best match some words")
     w.add_argument("query")
     w.add_argument("--limit", type=int, default=8)
@@ -2600,19 +2599,13 @@ def build_parser():
     w = ws.add_parser("snapshot", help="every entry as the dashboard's wiki document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/wiki-N.json, the files the cockpit page loads from beside itself")
-    w = ws.add_parser("set", help="rewrite an entry's status or title (the only writer of them)")
-    w.add_argument("id")
-    w.add_argument("--status")
-    w.add_argument("--title")
     p = sub.add_parser("arch")
     p.add_argument("--dir", default=ARCH_DIR, help="the architecture directory (default: architecture)")
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
-    w = ws.add_parser("index", help="every entry in one line: id, type, title, status, its links")
-    w.add_argument("--type", choices=["overview", "rfc", "adr", "ticket", "runbook"])
-    w = ws.add_parser("show", help="one entry's text, with an RFC's tickets or an ADR's replacement")
+    w = ws.add_parser("index", help="every entry in one line: id, type, title, description, path")
+    w.add_argument("--type", choices=["overview", "guideline", "runbook", "design"])
+    w = ws.add_parser("show", help="one entry's text, with a guideline's rules")
     w.add_argument("id")
-    w = ws.add_parser("next-id", help="the next free id of a type (ADR, RFC, TICKET, BUG, RUNBOOK), never one git ever had")
-    w.add_argument("type", choices=["adr", "rfc", "ticket", "bug", "runbook"])
     w = ws.add_parser("search", help="the entries that best match some words")
     w.add_argument("query")
     w.add_argument("--limit", type=int, default=8)
@@ -2620,10 +2613,6 @@ def build_parser():
     w = ws.add_parser("snapshot", help="every entry as the dashboard's architecture document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/architecture-N.json, the files the cockpit page loads from beside itself")
-    w = ws.add_parser("set", help="rewrite an entry's status or title (the only writer of them)")
-    w.add_argument("id")
-    w.add_argument("--status")
-    w.add_argument("--title")
     return parser
 
 
@@ -2637,8 +2626,6 @@ def run_bundle(args, gh):
     cmd = args.bundle_cmd
     if cmd == "index":
         return bundle.index(args.type)
-    if cmd == "next-id":
-        return bundle.next_id(args.type)
     if cmd == "show":
         return bundle.show(args.id, gh)
     if cmd == "search":
@@ -2656,7 +2643,7 @@ def run_bundle(args, gh):
         if not args.out:
             return doc
         return write_snapshot(doc, args.out)
-    return bundle.set(args.id, args.status, args.title)
+    raise Refused({"ok": False, "reason": "unknown-command", "command": cmd})
 
 
 def run_runs(args, gh):
@@ -2669,7 +2656,11 @@ def run_runs(args, gh):
     if cmd == "wake":
         return machine.run_wake()
     if cmd == "start":
-        return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url, args.who)
+        return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url, args.who, args.parent)
+    if cmd == "needs":
+        return machine.run_needs(args.run, args.workflow, args.intent, args.spawn)
+    if cmd == "spawn-list":
+        return machine.run_spawn_list()
     if cmd == "show":
         return machine.run_show(args.run)
     if cmd == "note":
@@ -2778,11 +2769,6 @@ def run(args, gh):
         return run_runs(args, gh)
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
-    if args.cmd == "ticket":
-        arch = Architecture()
-        if args.ticket_cmd == "bug":
-            return arch.ticket_bug(args.ticket, args.criterion, args.comment, args.rfc, split_csv(args.files))
-        return arch.purge(args.ids)
     machine = Machine(gh)
     if args.cmd == "pool" and args.of:
         if args.phase != "build":

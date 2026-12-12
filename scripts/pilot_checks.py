@@ -320,15 +320,6 @@ def norm(text):
     return " ".join(re.findall(r"[^\W_]+", text.lower()))
 
 
-def jaccard(a, b):
-    return len(a & b) / len(a | b) if a | b else 0.0
-
-
-def restates(words, base):
-    """Whether the words add nothing to the base: all contained in it, or overlapping it by at least `RESTATE_JACCARD`."""
-    return words <= base or jaccard(words, base) >= RESTATE_JACCARD
-
-
 class _Screens(html.parser.HTMLParser):
     """The `data-screen` elements of a page, each with whether a `data-parcours` marker sits on it or inside it."""
     VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
@@ -727,17 +718,6 @@ def front_list(doc, key):
     return re.findall(r"[A-Z]+-\d+", front_value(doc["front"], key) or "")
 
 
-def feature_ids(wiki, targets):
-    """The feature ids the targets (feature or user-flow ids) stand for: a user flow expands to the features that point to it."""
-    out = []
-    for t in targets:
-        if t.startswith("UF-"):
-            out += sorted(i for i, (_p, d) in wiki.items() if i.startswith("FEAT-") and front_value(d["front"], "userflow") == t)
-        else:
-            out.append(t)
-    return out
-
-
 def glob_prefix(pattern):
     return re.split(r"[*?\[]", pattern, maxsplit=1)[0].rstrip("/")
 
@@ -746,123 +726,6 @@ def globs_overlap(a, b):
     """Whether two path globs may name the same file: one's literal directory prefix contains the other's (conservative)."""
     pa, pb = glob_prefix(a), glob_prefix(b)
     return pa.startswith(pb) or pb.startswith(pa)
-
-
-def arch_validate(ctx, rels, kinds, problems, docs):
-    """Validate each path against its format, the id in the file name and the status; fill `docs` {id: (path, doc)}."""
-    for rel in rels:
-        kind = arch_kind(rel)
-        if not kind or kind[0] not in kinds:
-            problems.append(problem("not-an-expected-entry", entry=rel, expected=sorted(kinds)))
-            continue
-        try:
-            doc = read_doc(os.path.join(ctx.root, rel))
-        except OSError:
-            problems.append(problem("entry-not-found", entry=rel))
-            continue
-        problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], doc, ctx)]
-        problems += folder_problems(overview_apps(ctx.root), rel, doc, kind[0])
-        ident = front_value(doc["front"], "id") or ""
-        name = os.path.basename(rel)
-        if kind[0] != "OVERVIEW" and not (name.startswith(f"{ident}-") or name == f"{ident}.md"):
-            problems.append(problem("id-not-in-file-name", entry=rel, id=ident))
-        if ident in docs:
-            problems.append(problem("duplicate-entry-id", entry=rel, id=ident))
-        docs[ident] = (rel, doc)
-
-
-@check("plan.eligibility")
-def plan_eligibility(ctx):
-    """[--arg targets=<FEAT/UF ids; none = a technical need>] [--arg claimed=<ids another plan run holds>]"""
-    wiki, problems = wiki_docs(ctx.root), []
-    targets = csv(ctx, "targets")
-    for t in targets:
-        if t not in wiki:
-            problems.append(problem("target-not-found", id=t))
-        elif t.startswith("UF-") and not feature_ids(wiki, [t]):
-            problems.append(problem("flow-has-no-feature", id=t))
-    feats = feature_ids(wiki, [t for t in targets if t in wiki])
-    problems += [problem("feature-not-specified", id=f, status=front_value(wiki[f][1]["front"], "status")) for f in feats
-                 if f in wiki and front_value(wiki[f][1]["front"], "status") != "specified"]
-    problems += [problem("already-claimed", id=c) for c in csv(ctx, "claimed") if c in set(feats) | set(targets)]
-    for rid, (rel, doc) in arch_docs(ctx.root, "RFC").items():
-        if front_value(doc["front"], "status") == "in_build" and set(front_list(doc, "targets")) & (set(feats) | set(targets)):
-            problems.append(problem("rfc-in-build", rfc=rid))
-    return problems
-
-
-@check("plan.check")
-def plan_check(ctx):
-    """--arg rfcs=<paths> [--arg adrs=<paths>] [--arg overview=<path>] --arg orientation=<text|none>"""
-    problems, docs = [], {}
-    rfcs, adrs = {}, {}
-    arch_validate(ctx, csv(ctx, "rfcs"), ("RFC",), problems, rfcs)
-    arch_validate(ctx, csv(ctx, "adrs"), ("ADR",), problems, adrs)
-    arch_validate(ctx, csv(ctx, "overview"), ("OVERVIEW",), problems, docs)
-    wiki, known_adrs = wiki_docs(ctx.root), arch_docs(ctx.root, "ADR")
-    for rid, (rel, doc) in rfcs.items():
-        if front_value(doc["front"], "status") != "specified":
-            problems.append(problem("status-not-specified", entry=rel))
-        problems += [problem("ticket-field-in-rfc", entry=rel, field=f) for f in ("allowed_files", "shared_locks", "depends_on") if f in doc["front"]]
-        for t in front_list(doc, "targets"):
-            if t not in wiki:
-                problems.append(problem("target-not-found", entry=rel, id=t))
-            elif any(front_value(wiki[f][1]["front"], "status") != "specified" for f in feature_ids(wiki, [t])):
-                problems.append(problem("target-not-specified", entry=rel, id=t))
-    for aid, (rel, doc) in adrs.items():
-        if front_value(doc["front"], "status") != "accepted":
-            problems.append(problem("status-not-accepted", entry=rel))
-        old = front_value(doc["front"], "replaces")
-        if old not in (None, "", "null") and not ((old in known_adrs and front_value(known_adrs[old][1]["front"], "status") == "accepted") or old in adrs):
-            problems.append(problem("replaces-unknown", entry=rel, id=old))
-    if str(ctx.args.get("orientation", "")).strip() == "":
-        problems.append(problem("orientation-missing"))
-    return problems
-
-
-@check("plan.check-2")
-def plan_check_2(ctx):
-    """--arg tickets=<paths> --arg rfcs=<paths of the plan's RFCs>"""
-    problems, tickets, rfcs = [], {}, {}
-    arch_validate(ctx, csv(ctx, "tickets"), ("TICKET",), problems, tickets)
-    arch_validate(ctx, csv(ctx, "rfcs"), ("RFC",), [], rfcs)
-    wiki, existing = wiki_docs(ctx.root), arch_docs(ctx.root, "TICKET", skip=set(csv(ctx, "tickets")))
-    elements = {}
-    for rid, (_rel, doc) in rfcs.items():
-        for sec in ("Components", "Contracts", "States"):
-            elements.update({f"{rid}#{x['id']}": rid for x in doc["sections"].get(sec, [])})
-        for f in feature_ids(wiki, front_list(doc, "targets")):
-            if f in wiki:
-                elements.update({f"{f}#{x['id']}": rid for x in wiki[f][1]["sections"].get("Criteria", [])})
-    cited, deps, files, locks = set(), {}, {}, {}
-    for tid, (rel, doc) in tickets.items():
-        if front_value(doc["front"], "status") != "ready":
-            problems.append(problem("status-not-ready", entry=rel))
-        if front_value(doc["front"], "rfc") not in rfcs and front_value(doc["front"], "rfc") not in arch_docs(ctx.root, "RFC"):
-            problems.append(problem("rfc-not-found", entry=rel, id=front_value(doc["front"], "rfc")))
-        for v in doc["sections"].get("Covers", []):
-            ref = v["fields"].get("ref", "")
-            cited.add(ref)
-            if ref not in elements:
-                problems.append(problem("unknown-ref", entry=rel, ref=ref))
-        deps[tid] = front_list(doc, "depends_on")
-        files[tid] = ticket_files(doc)
-        rpair = rfcs.get(front_value(doc["front"], "rfc")) or arch_docs(ctx.root, "RFC").get(front_value(doc["front"], "rfc"))
-        if rpair and front_apps(rpair[1]):
-            got, loose = files_apps(overview_apps(ctx.root), files[tid])
-            problems += [problem("ticket-outside-rfc-apps", entry=rel, app=a) for a in got if a not in front_apps(rpair[1])]
-            problems += [problem("ticket-file-in-no-app", entry=rel)] if loose else []
-        locks[tid] = {x.strip() for x in (front_value(doc["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
-        problems += [problem("unknown-dependency", ticket=tid, depends=d) for d in deps[tid] if d not in tickets and d not in existing]
-    problems += [problem("uncovered", ref=e, rfc=r) for e, r in sorted(elements.items()) if e not in cited]
-    if has_cycle({t: [d for d in ds if d in tickets] for t, ds in deps.items()}):
-        problems.append(problem("dependency-cycle"))
-    ids = sorted(tickets)
-    for i, a in enumerate(ids):
-        for b in ids[i + 1:]:
-            if any(globs_overlap(x, y) for x in files[a] for y in files[b]) and b not in deps[a] and a not in deps[b] and not locks[a] & locks[b]:
-                problems.append(problem("overlap-without-dependency", tickets=[a, b]))
-    return problems
 
 
 GATE_BUILD = ("always", "features", "never", "smart")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
@@ -1013,16 +876,6 @@ def parse_question(text):
     return card, []
 
 
-def read_gate_build(root="."):
-    """`gate.build` of the project's `.pilot/state.json`: a known mode, else `always`."""
-    try:
-        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
-            mode = ((json.load(handle) or {}).get("gate") or {}).get("build")
-    except (OSError, ValueError, AttributeError):
-        mode = None
-    return mode if mode in GATE_BUILD else "always"
-
-
 def find_ticket(ctx):
     """(id, parsed doc) of `--arg ticket=<TICKET-nnn | BUG-nnn | path>`."""
     key = ctx.need("ticket")
@@ -1038,8 +891,11 @@ def overview_apps(root):
 
 
 def overview_apps_at(path):
-    """`overview_apps` of the overview file at `path`."""
-    return overview_apps_in(read_doc(path)) if os.path.isfile(path) else {}
+    """`overview_apps` of the (v14) overview file at `path`: its `### App:` blocks."""
+    if not os.path.isfile(path):
+        return {}
+    paths = {b["id"]: (bullet_value(b, "path") or "").strip().strip("`").strip() for b in spec_blocks(read_spec(path), "Apps", "App")}
+    return {name: re.sub(r"^\./|/+$", "", where) for name, where in paths.items() if where and where not in (".", "./")}
 
 
 def overview_apps_in(doc):
@@ -1102,29 +958,6 @@ def files_apps(apps, files):
     return sorted(found), loose
 
 
-def front_apps(doc):
-    """The apps an RFC or an ADR names in its `apps` frontmatter list (empty: it concerns the whole project)."""
-    return [x.strip() for x in (front_value(doc["front"], "apps") or "").strip("[]").split(",") if x.strip()]
-
-
-def folder_problems(apps_map, rel, doc, prefix):
-    """The problems of the placement of an RFC or an ADR (`rel` from the project root or from `architecture/`): its folder is the app's when `apps` names one app,
-    the transverse one otherwise; each app is in the overview; an ADR's `applies_to` stays within its apps' paths."""
-    if prefix not in APP_KINDS:
-        return []
-    names, problems = front_apps(doc), []
-    rel = re.sub(r"^architecture/", "", rel)
-    expected = f"apps/{names[0]}/{prefix.lower()}" if len(names) == 1 else prefix.lower()
-    if posixpath.dirname(rel) != expected:
-        problems.append(problem("wrong-folder", entry=rel, expected=f"architecture/{expected}"))
-    problems += [problem("unknown-app", entry=rel, app=a) for a in names if a not in apps_map]
-    if prefix == "ADR" and names and all(a in apps_map for a in names):
-        globs = (front_value(doc["front"], "applies_to") or "").strip("[]").replace(" ", "").split(",")
-        problems += [problem("applies-to-outside-apps", entry=rel, glob=g) for g in globs if g
-                     and not any(glob_prefix(g) == apps_map[a] or glob_prefix(g).startswith(apps_map[a] + "/") for a in names)]
-    return problems
-
-
 def ticket_files(doc):
     return [x.strip().strip("\"'") for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip().strip("\"'")]
 
@@ -1139,69 +972,6 @@ def ticket_criteria(ctx, doc):
             rows = {x["id"]: x["fields"] for x in (wiki[entry][1]["sections"].get("Criteria", []) if entry in wiki else [])}
             found[ref] = rows.get(cid, {})
     return found
-
-
-def applicable_adrs(ctx, doc):
-    """{id: parsed ADR} of the accepted ADRs whose `applies_to` may meet the ticket's `allowed_files`."""
-    files = ticket_files(doc)
-    return {i: d for i, (_p, d) in arch_docs(ctx.root, "ADR").items() if front_value(d["front"], "status") == "accepted"
-            and any(globs_overlap(a, f) for a in (front_value(d["front"], "applies_to") or "").strip("[]").replace(" ", "").split(",") if a for f in files)}
-
-
-def adr_rules(adrs):
-    """{"rule": [ids], "judgment": [{id, says}]} of the rules of those ADRs (`ADR-001#R1`), by how each is verified."""
-    found = {"rule": [], "judgment": []}
-    for aid, d in sorted(adrs.items()):
-        for r in d["sections"].get("Rules", []):
-            f = r["fields"]
-            if (f.get("by") or "judgment") == "rule":
-                found["rule"].append(f"{aid}#{r['id']}")
-            else:
-                found["judgment"].append({"id": f"{aid}#{r['id']}", "says": f.get("text", "")})
-    return found
-
-
-def smart_gate_reasons(ctx):
-    """Why a human has something to decide at the final gate (`gate.build` smart): the run escalated, the dev recorded an assumption, a judge or the validator sent the work back,
-    or a criterion the ticket covers is verified `by: judgment` (no test checks it). Empty: nothing asks for one."""
-    rec, why = ctx.record or {}, []
-    if (ctx.run or {}).get("escalated") or any(h.get("escalated") for h in rec.get("history") or []):  # a resolved escalation stays in the history only
-        why.append("escalated")
-    if rec.get("assumptions"):
-        why.append("assumption")
-    if any((rec.get("loops") or {}).get(step) for step in ("judge", "validate")):
-        why.append("rework")
-    if any((c.get("by") or "").strip() == "judgment" for c in ticket_criteria(ctx, find_ticket(ctx)[1]).values()):
-        why.append("judgment")
-    return why
-
-
-@condition("build.gate-required")
-@check("build.gate-required")
-def gate_required(ctx):
-    """--arg ticket=<id>: the build's final human gate applies to this ticket (ok), or `gate-not-required` says why not. `gate.build` of `.pilot/state.json` is `always` (default),
-    `features` (only a ticket that covers a feature criterion), `smart` (only when a human has something to decide: see `smart_gate_reasons`) or `never`; the `gate` of the run's data (`run start --data`) overrides it for that run."""
-    mode = read_gate_build(ctx.root)
-    src = "gate.build"
-    if (ctx.run or {}).get("gate") in GATE_BUILD:
-        mode, src = ctx.run["gate"], "the run's gate"
-    if mode == "never":
-        return [problem("gate-not-required", reason=f"{src} is never")]
-    if mode == "features" and not ticket_criteria(ctx, find_ticket(ctx)[1]):
-        return [problem("gate-not-required", reason=f"{src} is features and the ticket covers no feature criterion")]
-    if mode == "smart" and not smart_gate_reasons(ctx):
-        return [problem("gate-not-required", reason=f"{src} is smart and nothing asks for a human: no escalation, no assumption, no rework by a judge or validator, no criterion verified by judgment")]
-    return []
-
-
-@condition("build.e2e-required")
-@check("build.e2e-required")
-def e2e_required(ctx):
-    """--arg ticket=<id>: the build's e2e steps apply (ok) when a criterion the ticket covers is verified `by: e2e`, else `e2e-not-required`."""
-    crit = ticket_criteria(ctx, find_ticket(ctx)[1])
-    if any((c.get("by") or "").strip() == "e2e" for c in crit.values()):
-        return []
-    return [problem("e2e-not-required", reason="no criterion of the ticket is verified by e2e")]
 
 
 def claim_branches(root):
@@ -1253,26 +1023,6 @@ def build_claim(ctx):
         shared = locks & {x.strip() for x in (front_value(tickets[other]["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
         if any(globs_overlap(a, b) for a in mine for b in theirs) and not shared and other not in front_list(doc, "depends_on") and tid not in front_list(tickets[other], "depends_on"):
             problems.append(problem("claim-overlap", ticket=other))
-    return problems
-
-
-def rule_unconfigured(ctx, doc):
-    """Whether an app the ticket touches (the project when none) has no `commands.rules`."""
-    return any(not project_command(ctx.root, "rules", a) for a in command_targets(ctx.root, ticket_files(doc)))
-
-
-@check("build.rules")
-def build_rules(ctx):
-    """--arg ticket=<id>: the rules of the ADRs that apply, by how each is verified: `rules-by-rule` (run by `commands.rules`: no question) and `rules-to-judge` (the exact list the architect
-    reviews), both `info`; `rule-unconfigured` fails when a rule is `by: rule` and `commands.rules` is not configured."""
-    found = adr_rules(applicable_adrs(ctx, find_ticket(ctx)[1]))
-    problems = []
-    if found["rule"]:
-        problems.append(problem("rules-by-rule", info=True, rules=found["rule"]))
-        if rule_unconfigured(ctx, find_ticket(ctx)[1]):
-            problems.append(problem("rule-unconfigured", rules=found["rule"]))
-    if found["judgment"]:
-        problems.append(problem("rules-to-judge", info=True, rules=found["judgment"]))
     return problems
 
 
@@ -1460,23 +1210,6 @@ def added_source_lines(root, base):
     return found
 
 
-def spec_text(ctx, doc):
-    """What the build may rely on, as one lower-cased text: the ticket, its RFC, the features it covers, the applicable ADRs and the assumptions the run declared."""
-    arch, wiki, parts = arch_docs(ctx.root), wiki_docs(ctx.root), []
-    rfc = front_value(doc["front"], "rfc")
-    rels = [arch[rfc][0]] if rfc in arch else []
-    rels += [wiki[line["fields"].get("ref", "").partition("#")[0]][0] for line in doc["sections"].get("Covers", []) if line["fields"].get("ref", "").partition("#")[0] in wiki]
-    rels += [arch[i][0] for i in applicable_adrs(ctx, doc) if i in arch]
-    for rel in rels + [find_ticket(ctx)[0] and arch[find_ticket(ctx)[0]][0]]:
-        try:
-            with open(os.path.join(ctx.root, rel), encoding="utf-8") as handle:
-                parts.append(re.sub(r"\A---\n.*?\n---\n", "", handle.read(), count=1, flags=re.S))  # the front matter (ids, dates) states nothing
-        except OSError:
-            continue
-    parts += [str(a) for a in (ctx.record.get("assumptions") or [])]
-    return "\n".join(parts).lower()
-
-
 def spec_numbers(text):
     """The numbers a spec text states: standalone ones, not the digits of an id (`TICKET-004`, `AC3`) or of a date."""
     return set(re.findall(r"(?<![\w#-])\d+(?:\.\d+)?(?![\w]|-\d{2}\b)", re.sub(r"(?<=\d)[ \u202f\u00a0,_](?=\d{3}\b)", "", text)))
@@ -1527,73 +1260,6 @@ def unexplained_entry_points(lines_by_path, spec):
                 if any(not any(w.startswith(t[:5]) for w in words) for t in tokens):
                     found.append((path, name))
     return sorted(set(found))
-
-
-@condition("build.entry-points-unexplained")
-def entry_points_unexplained(ctx):
-    """The judge applies (ok) when the source diff adds an entry point no spec text names; else `no-entry-point-unexplained`: nothing is left for a judge to read."""
-    lines = added_source_lines(ctx.root, ctx.args.get("base", "origin/main"))
-    if lines is None or unexplained_entry_points(lines, spec_text(ctx, find_ticket(ctx)[1])):
-        return []
-    return [problem("no-entry-point-unexplained")]
-
-
-@check("build.check")
-def build_check(ctx):
-    """--arg ticket=<id> --arg results=<json: tests_ok, rules_ok, assumptions_declared, test_refs {criterion id: ["path" | "path::name"]}, diff_paths (used only when git cannot answer)> [--arg base=origin/main]
-    The diff is computed here from git against `base` and must stay within the ticket's `allowed_files` (`outside-allowed-files`). Each criterion the ticket covers whose `by` is `test` (the default)
-    has a test reference naming an existing file, and the name after `::` appears in it. The project's `commands.test`, `commands.rules`, `commands.mutation` (`mutants-survived`) and `commands.coverage`
-    (`changed-lines-uncovered`), when configured, are run here and replace `tests_ok` / `rules_ok`; a rule `by: rule` of an applicable ADR with no `commands.rules` is `rule-unconfigured`."""
-    res = jsonarg(ctx, "results")
-    _tid, doc = find_ticket(ctx)
-    problems, ran = command_problems(ctx, (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered")), ticket_files(doc))
-    supplied = (("tests_ok", "tests-failing", "test"), ("rules_ok", "rules-failing", "rules"))
-    problems += _results_problems(ctx, tuple((k, c) for k, c, cmd in supplied if cmd not in ran) + (("assumptions_declared", "assumptions-undeclared"),))
-    if adr_rules(applicable_adrs(ctx, doc))["rule"] and rule_unconfigured(ctx, doc):
-        problems.append(problem("rule-unconfigured"))
-    from fnmatch import fnmatch
-    diff = git_diff_paths(ctx.root, ctx.args.get("base", "origin/main"))
-    if diff is None:
-        diff = res.get("diff_paths", [])
-        problems.append(problem("diff-from-supplied-paths", info=True))  # git could not answer: the diff below is the dev's own list
-    root = os.path.realpath(ctx.root)
-    results_arg = str(ctx.args.get("results", ""))
-    own = os.path.relpath(os.path.realpath(os.path.join(root, results_arg)), root) if results_arg and not results_arg.lstrip().startswith(("{", "[")) else None  # the results file this check reads and PILOT's own `.pilot/` files are not the work
-    diff = [p for p in diff if os.path.normpath(p) != own and not p.startswith(".pilot/") and not is_generated_index(p)]
-    files = ticket_files(doc)
-    problems += [problem("outside-allowed-files", path=p) for p in diff if not any(fnmatch(p, g) for g in files)]
-    refs = res.get("test_refs", {})
-    for cid, fields in ticket_criteria(ctx, doc).items():
-        if (fields.get("by") or "test").strip() != "test":
-            continue
-        if not refs.get(cid):
-            problems.append(problem("criterion-without-test", id=cid))
-        for ref in refs.get(cid) or []:
-            code = test_ref_problem(ctx.root, ref)
-            if code:
-                problems.append(problem(code, id=cid, ref=ref))
-    added = added_source_lines(ctx.root, ctx.args.get("base", "origin/main"))
-    if added is None:
-        problems.append(problem("source-scan-skipped", info=True, reason="git cannot diff against the base: literals and entry points are not scanned"))
-    elif added:
-        spec = spec_text(ctx, doc)
-        problems += [problem("literal-unexplained", path=p, line=ln, value=v, hint="state it in a criterion or the RFC, or declare it: `run note --assumption`") for p, ln, v in unexplained_literals(added, spec)]
-        problems += [problem("entry-point-unexplained", info=True, path=p, name=n) for p, n in unexplained_entry_points(added, spec)]  # the judge reads these
-    return problems
-
-
-@check("build.check-2")
-def e2e_check(ctx):
-    """--arg ticket=<id> --arg results=<json: e2e_ok, e2e_refs {criterion id: [tests]}>: each criterion the ticket covers with `by: e2e` has a test reference carrying that id (`FEAT-001#AC1`) in its name (`path::name`: a reference without `::` is a problem)"""
-    res = jsonarg(ctx, "results")
-    res["criteria_e2e"] = [c for c, f in ticket_criteria(ctx, find_ticket(ctx)[1]).items() if (f.get("by") or "").strip() == "e2e"]
-    problems, ran = command_problems(ctx, (("e2e", "e2e-failing"),), ticket_files(find_ticket(ctx)[1]))  # a configured `commands.e2e` is run here, the supplied `e2e_ok` is then ignored
-    if "e2e" not in ran:
-        problems += _results_problems(ctx, (("e2e_ok", "e2e-failing"),))
-    refs = res.get("e2e_refs", {})
-    problems += [problem("criterion-without-e2e", id=c) for c in res.get("criteria_e2e", []) if not refs.get(c)]
-    return problems + [problem("e2e-test-without-criterion-id", id=c, ref=ref) for c in res.get("criteria_e2e", []) for ref in refs.get(c) or []
-                       if "::" not in str(ref) or not re.search(r"(?<![\w-])" + re.escape(c) + r"(?!\d)", str(ref).split("::", 1)[1])]
 
 
 @check("build.decision")
@@ -1942,13 +1608,23 @@ def proto_check(ctx):
 
 
 # ---- wait conditions (evaluated by the engine at entry and at each resume) -------------------------------
-@condition("ticket-deps-merged")
-def ticket_deps_merged(ctx):
-    """Every `depends_on` ticket of the run's ticket is `merged` (a purged one was). A `failed` one is not waited for: `build.claim` refuses it right after."""
-    tid, doc = find_ticket(ctx)
-    tickets = {i: d for i, (_p, d) in arch_docs(ctx.root, "TICKET").items()}
-    return [problem("depends-on-open", ticket=dep, status=front_value(tickets[dep]["front"], "status")) for dep in front_list(doc, "depends_on")
-            if dep in tickets and front_value(tickets[dep]["front"], "status") not in ("merged", "failed")]
+CHILD_OK = ("accepted", "merged", "ok")
+
+
+@condition("child-ended")
+def child_ended(ctx):
+    """The run (its `wait.run`) waits for a child of `waits_on.workflow` (a run whose `parent` it is): ok once the child ended with a result in `CHILD_OK`. A child still running is `child-running`, none yet `child-not-started`, one that ended otherwise `child-not-accepted`: it never resumes its parent."""
+    rec = ctx.record or {}
+    me, want = (rec.get("wait") or {}).get("run"), (rec.get("waits_on") or {}).get("workflow")
+    kids = [i for i in (ctx.machine.list_runs() if ctx.machine else []) if i["record"].get("parent") == me and i["record"].get("workflow") == want]
+    if not kids:
+        return [problem("child-not-started", workflow=want)]
+    if any(k["record"].get("state") == "done" and k["record"].get("result") in CHILD_OK for k in kids):
+        return []
+    last = kids[-1]
+    if last["record"].get("state") != "done":
+        return [problem("child-running", run=last["run"])]
+    return [problem("child-not-accepted", run=last["run"], result=last["record"].get("result"))]
 
 
 @condition("design-system-exists")
@@ -2073,11 +1749,6 @@ def bullet(block, key):
 def bullet_value(block, key):
     b = bullet(block, key)
     return b["value"] if b else None
-
-
-def block_text(block):
-    """What the grammar and the checks read of a block: its heading, prose and bullets, children included."""
-    return block["text"]
 
 
 def fingerprint(block):
