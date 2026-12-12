@@ -15,7 +15,8 @@ The runs cover every row of the cockpit's button table. Type an identity in "Mon
   bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on the design system
   carol  need/a1b2c3d4 her discussion, design-system/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
-accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
+Every workflow has an example of each case beside those: running, a question, a gate, an escalation, a coded wait (build/ticket `wait-deps`, `join`), a finished run;
+wiki-init has its own (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """
@@ -124,11 +125,46 @@ def live_documents():
         run("vocal", "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
         run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+        # one example of each case for every workflow (running, question, gate, escalation, coded wait), beside the ones above
+        run("CHG-004", "need", "write", "running", 0.2, session=session("bob")),
+        run("e5f6a7b8", "need", "ask", "waiting-human", 0.7, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "8"},
+            question="Le profil aidant doit-il voir le trajet du voyageur en temps réel ?",
+            card={"kind": "choice", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "oui", "effect": "rassure l'aidant", "cost": "consentement à recueillir"}, {"label": "non", "effect": "plus simple", "cost": "l'aidant reste dans le doute"}]},
+            session=session("carol")),
+        run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
+        run("CHG-007", "build", "gate", "waiting-human", 2.0, "advance:ok", target=["CHG-007"], awaiting={"kind": "gate", "step": "gate", "wait_id": "10"}, session=session("alice")),
+        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="child-ended", session=session("alice")),
+        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-change", session=session("bob")),
+        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-ticket", session=session("bob")),
+        run("CHG-008/TCK-04", "ticket", "ticket-gate", "waiting-human", 1.1, "advance:ok", target=["CHG-008/TCK-04"], awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "11"}, session=session("carol")),
+        run("CHG-008/TCK-06", "ticket", "implement", "waiting-human", 0.5, "advance:blocked", target=["CHG-008/TCK-06"], awaiting={"kind": "question", "step": "ask", "wait_id": "12"},
+            question="Le cache hors-ligne garde-t-il les itinéraires 24 h ou 7 jours ?", session=session("alice")),
+        run("equipment-tracking-human", "accept", "run-human", "running", 0.3, target=["equipment-tracking"], session=session("carol")),
+        run("profile", "accept", "gate", "waiting-human", 1.6, "advance:ok", target=["profile"], awaiting={"kind": "gate", "step": "gate", "wait_id": "13"}, session=session("bob")),
+        run("help-relay", "accept", "ask", "waiting-human", 0.4, "advance:blocked", target=["help-relay"], awaiting={"kind": "question", "step": "ask", "wait_id": "14"},
+            question="L'ascenseur du quai 4 est hors service : compte-t-il comme un échec du cas R1.2 ?", session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123457")),
+        run("5b6c7d8e", "technical-frame", "implement", "running", 0.35, session=session("alice")),
+        run("9a8b7c6d", "design-system", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
+        run("itineraire-2", "proto", "gate", "waiting-human", 1.3, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "16"}, session=session("alice")),
+        run("f0e1d2c3", "wiki-init", "write", "running", 0.25, session=session("bob")),
+        run("0a1b2c3d", "wiki-init", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
+            question="La zone « paiement » fait-elle partie du périmètre à documenter ?", session=session("carol")),
+        run("4d5e6f70", "wiki-init", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
+        run("81920a3b", "wiki-init", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
+            card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["ambiguous-word: « rapidement »"]}, session=session("bob")),
+        run("c3d4e5f6", "need", "judge", "waiting-human", 1.7, "advance:fail", escalated={"from": "judge", "failures": 3}, card={"kind": "escalation", "from": "judge", "failures": 3, "problems": ["judge: un scénario n'a aucun THEN observable"]}, session=session("alice")),
         # finished runs: no button
         run("relais", "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
         run("senior", "proto", "end", "done", 40, "end", result="accepted"),
         run("carte", "proto", "end", "done", 150, "end", result="accepted"),
         run("vocal-old", "proto", "end", "done", 260, "end", result="rejected"),
+        run("CHG-000", "build", "merge", "done", 70, "end", target=["CHG-000"], result="merged", session=session("alice")),
+        run("CHG-000/TCK-01", "ticket", "end", "done", 72, "end", target=["CHG-000/TCK-01"], result="merged", session=session("bob")),
+        run("a0b1c2d3", "need", "end", "done", 75, "end", result="merged", session=session("carol")),
+        run("profile-old", "accept", "end", "done", 90, "end", target=["profile"], result="verified", session=session("bob")),
+        run("e7f8a9b0", "technical-frame", "end", "done", 100, "end", result="merged", session=session("alice")),
+        run("1c2d3e4f", "design-system", "end", "done", 110, "end", result="merged", session=session("carol")),
+        run("5a6b7c8d", "wiki-init", "end", "done", 120, "end", result="merged", session=session("bob")),
     ]
     return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 
