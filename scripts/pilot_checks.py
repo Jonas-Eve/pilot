@@ -12,6 +12,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import subprocess
 import unicodedata
 import time
@@ -2730,3 +2731,227 @@ def spec_verified(ctx):
     except OSError as err:
         raise BadArg("entry", str(err)[:200])
     return verified_problems(text, wiki_specs(ctx.root))
+
+
+# -- v14 change mechanics: what `pilot.py change …` does, as functions of a project root -------------------------
+GATE_MODES = ("always", "smart", "never")  # `gate` of .pilot/state.json: when the human gates of a run open
+CLAIM_TICKET = "pilot-claim/ticket/%s/%s"
+
+
+def _git(root, *args):
+    out = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    return out.stdout if out.returncode == 0 else ""
+
+
+def change_ids_ever(root):
+    """Every `CHG-nnn` that exists on disk, in a branch name or anywhere in the history of `changes/`: an id is never reused."""
+    found = set()
+    for name in os.listdir(os.path.join(root, "changes")) if os.path.isdir(os.path.join(root, "changes")) else []:
+        found.update(re.findall(r"CHG-\d+", name))
+    found.update(re.findall(r"CHG-\d+", _git(root, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")))
+    found.update(re.findall(r"CHG-\d+", _git(root, "log", "--all", "--name-only", "--format=", "--", "changes")))
+    return found
+
+
+def change_next_id(root):
+    used = [int(i[4:]) for i in change_ids_ever(root)]
+    return "CHG-%03d" % (max(used, default=0) + 1)
+
+
+def change_dirs(root):
+    base = os.path.join(root, "changes")
+    return sorted(d for d in os.listdir(base) if CHG_ID.fullmatch(d) and os.path.isdir(os.path.join(base, d))) if os.path.isdir(base) else []
+
+
+def change_summary(root, cid):
+    """One open change as a row: id, kind, status, title, targets, whether a plan exists, from `changes/<ID>/` on disk."""
+    folder = os.path.join(root, "changes", cid)
+    row = {"id": cid, "kind": "functional", "status": None, "title": "", "targets": [], "has_plan": os.path.isfile(os.path.join(folder, "plan.md")), "touched": []}
+    if os.path.isfile(os.path.join(folder, "change.md")):
+        doc = read_spec(os.path.join(folder, "change.md"))
+        row.update(status=doc["front"].get("status"), targets=as_list(doc["front"].get("targets")), depends_on=doc["front"].get("depends_on") or None)
+        intent = spec_section(doc, "Intent")
+        row["title"] = ((intent or {}).get("prose") or "").strip().splitlines()[0][:120] if intent and intent["prose"].strip() else ""
+        for path in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))):
+            cap = os.path.basename(path)[:-3]
+            ops = delta_operations(read_spec(path))
+            row["touched"] += [f"{cap}#{b['id']}" for op in ops for b in ops[op]]
+    if row["has_plan"]:
+        plan = read_spec(os.path.join(folder, "plan.md"))
+        row["kind"] = plan["front"].get("kind", row["kind"])
+        row["title"] = plan["front"].get("title") or row["title"]
+        row["depends_on"] = plan["front"].get("depends_on") or row.get("depends_on")
+    return row
+
+
+def open_changes(root):
+    return [change_summary(root, cid) for cid in change_dirs(root)]
+
+
+def open_deltas(root, capability, exclude=""):
+    """The parsed deltas of the other open changes on one capability, read from disk."""
+    out = []
+    for cid in change_dirs(root):
+        path = os.path.join(root, "changes", cid, "specs", capability + ".md")
+        if cid != exclude and os.path.isfile(path):
+            out.append(read_spec(path))
+    return out
+
+
+def next_requirement_id(root, capability):
+    path = os.path.join(root, "wiki", capability + ".md")
+    return next_ids(read_spec(path) if os.path.isfile(path) else None, open_deltas(root, capability))
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def write_text(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def change_stamp(root, cid):
+    """Write the `- base:` lines of every spec file of the change from the current wiki: the only writer of them. Returns the files rewritten."""
+    wrote = []
+    for path in sorted(glob.glob(os.path.join(root, "changes", cid, "specs", "*.md"))):
+        cap = os.path.basename(path)[:-3]
+        wiki_path = os.path.join(root, "wiki", cap + ".md")
+        kind = "Persona" if cap == "personas" else "Requirement"
+        wiki = read_spec(wiki_path) if os.path.isfile(wiki_path) else None
+        old = read_text(path)
+        new = stamp_base(old, wiki, kind)
+        if new != old:
+            write_text(path, new)
+            wrote.append(os.path.relpath(path, root))
+    return wrote
+
+
+def change_merge(root, cid, dry_run=False):
+    """Apply the change's deltas to the wiki: each capability file merged (or created), `personas.md`, `VISION.md` replaced, then `changes/<ID>/` removed. Nothing is written when any
+    delta is refused (a `base` that moved, an id that does not resolve): `{"ok": False, "problems": …}`. Returns the paths written and removed."""
+    folder = os.path.join(root, "changes", cid)
+    if not os.path.isdir(folder):
+        return {"ok": False, "reason": "change-not-found", "id": cid}
+    writes, problems = {}, []
+    for path in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))):
+        cap = os.path.basename(path)[:-3]
+        wiki_path = os.path.join(root, "wiki", cap + ".md")
+        kind = "Persona" if cap == "personas" else "Requirement"
+        old = read_text(wiki_path) if os.path.isfile(wiki_path) else None
+        new, found = apply_delta(old, read_text(path), kind)
+        problems += [dict(p, capability=cap) for p in found]
+        if not found:
+            writes[os.path.relpath(wiki_path, root)] = new
+    vision = os.path.join(folder, "VISION.md")
+    if os.path.isfile(vision):
+        found = vision_problems(read_spec(vision))
+        problems += [dict(p, capability="VISION") for p in found]
+        if not found:
+            writes["wiki/VISION.md"] = read_text(vision)
+    if problems:
+        return {"ok": False, "reason": "merge-refused", "problems": problems}
+    if not dry_run:
+        for rel, text in writes.items():
+            write_text(os.path.join(root, rel), text)
+        shutil.rmtree(folder)
+    return {"ok": True, "id": cid, "written": sorted(writes), "removed": f"changes/{cid}", "dry_run": dry_run}
+
+
+def gate_mode(state):
+    """The project's gate mode from the parsed `.pilot/state.json`: `always` (default), `smart` or `never`; the v13 `gate.build` is read too, `features` meaning `always`."""
+    gate = (state or {}).get("gate")
+    if isinstance(gate, dict):
+        gate = gate.get("build")
+    return "always" if gate in (None, "features") else gate if gate in GATE_MODES else "always"
+
+
+def critical_paths_of(state):
+    value = (state or {}).get("critical_paths") or []
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def ticket_schedule(tickets, done=(), failed=(), claimed=()):
+    """What the parent of a build does next, from the plan's tickets and what is known of each: `launch` (every dependency done, not claimed, not done), `done`, `running` (claimed),
+    `waiting` {ticket: the dependencies still open}, `blocked` {ticket: the failed or blocked dependency} (the block propagates; independent branches go on), `failed`.
+    A ticket with `done: legacy` counts as done."""
+    done = set(done) | {t["id"] for t in tickets if t["done"] == "legacy"}
+    failed, claimed = set(failed), set(claimed)
+    by_id = {t["id"]: t for t in tickets}
+    blocked, changed = {}, True
+    while changed:
+        changed = False
+        for t in tickets:
+            if t["id"] in done or t["id"] in blocked or t["id"] in failed:
+                continue
+            bad = next((d for d in t["depends_on"] if d in failed or d in blocked), None)
+            if bad:
+                blocked[t["id"]] = bad
+                changed = True
+    launch, waiting, running = [], {}, []
+    for t in tickets:
+        tid = t["id"]
+        if tid in done or tid in failed or tid in blocked:
+            continue
+        if tid in claimed:
+            running.append(tid)
+            continue
+        open_deps = [d for d in t["depends_on"] if d not in done and d in by_id]
+        if open_deps:
+            waiting[tid] = open_deps
+        else:
+            launch.append(tid)
+    return {"launch": launch, "running": running, "waiting": waiting, "blocked": blocked, "failed": sorted(failed), "done": sorted(done & set(by_id)),
+            "complete": all(t["id"] in done for t in tickets)}
+
+
+def git_ticket_states(root, cid, tickets):
+    """({done ids}, {claimed ids}) read from the git remote: a ticket is done once `origin/ticket/<ID>/<TCK>` is merged into `origin/change/<ID>`, claimed while `pilot-claim/ticket/<ID>/<TCK>` exists."""
+    done, claimed = set(), set()
+    refs = set(_git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split())
+    change_ref = f"refs/remotes/origin/change/{cid}"
+    for t in tickets:
+        branch = f"refs/remotes/origin/ticket/{cid}/{t['id']}"
+        if f"refs/remotes/origin/{CLAIM_TICKET % (cid, t['id'])}" in refs:
+            claimed.add(t["id"])
+        if branch in refs and change_ref in refs and subprocess.run(["git", "merge-base", "--is-ancestor", branch, change_ref], cwd=root).returncode == 0:
+            done.add(t["id"])
+            claimed.discard(t["id"])
+    return done, claimed
+
+
+def verified_update(root, keys, meta, today=None):
+    """Record the requirements (`capability#R<n>`) a recette verified: one entry each, its fingerprint the current block's; entries whose requirement no longer exists are dropped.
+    `meta` has `app_version`, `by`, `executor`, `persona`, `run`. Written canonically to `wiki/verified.json`, the only writer of it."""
+    path = os.path.join(root, "wiki", "verified.json")
+    data = json.loads(read_text(path)) if os.path.isfile(path) else {"version": 1, "verified": {}}
+    specs = wiki_specs(root)
+    entries = {k: e for k, e in data["verified"].items() if k.split("#")[0] in specs and k.split("#")[1] in wiki_requirements(specs[k.split("#")[0]])}
+    missing = []
+    for key in keys:
+        cap, _, rid = key.partition("#")
+        block = wiki_requirements(specs[cap]).get(rid) if cap in specs else None
+        if block is None:
+            missing.append(key)
+            continue
+        entries[key] = {"fingerprint": fingerprint(block), "app_version": meta["app_version"], "date": today or datetime.date.today().isoformat(), "by": meta["by"],
+                        "executor": meta["executor"], "persona": meta.get("persona"), "run": meta["run"]}
+    if missing:
+        return {"ok": False, "reason": "requirement-not-found", "keys": missing}
+    text = verified_dump({"version": 1, "verified": entries})
+    problems = verified_problems(text, specs)
+    if problems:
+        return {"ok": False, "reason": "invalid-entry", "problems": problems}
+    write_text(path, text)
+    return {"ok": True, "file": "wiki/verified.json", "recorded": sorted(keys), "total": len(entries)}
+
+
+def unverified_requirements(root, capability):
+    """The requirements of a capability with no `verified.json` entry for their current fingerprint, in order."""
+    specs = wiki_specs(root)
+    path = os.path.join(root, "wiki", "verified.json")
+    entries = json.loads(read_text(path))["verified"] if os.path.isfile(path) else {}
+    return [f"{capability}#{rid}" for rid, b in wiki_requirements(specs[capability]).items() if not is_verified(entries.get(f"{capability}#{rid}"), b)] if capability in specs else []

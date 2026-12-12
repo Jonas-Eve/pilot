@@ -551,5 +551,169 @@ class ProjectReadingTests(unittest.TestCase):
             self.assertEqual(pc.open_change_paths(root, "CHG-011"), {})
 
 
+class ChangeMechanicsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "config", "user.email", "t@t")
+        git(self.root, "config", "user.name", "t")
+        self.write("wiki/recherche.md", CAP)
+        self.write("wiki/personas.md", PERSONAS)
+        self.write("changes/CHG-012/change.md", CHANGE.replace("targets: [recherche]", "targets: [recherche, personas, VISION]"))
+        self.write("changes/CHG-012/specs/recherche.md", DELTA)
+        self.write("changes/CHG-012/specs/personas.md", "## ADDED Personas\n\n### Persona: P2 Senior\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n")
+        self.write("changes/CHG-012/VISION.md", "---\nid: VISION\ntitle: v\ndescription: d\n---\n## Problem\np\n## Value\nv\n## Non-goals\nn\n")
+        self.write("changes/CHG-012/plan.md", PLAN)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        pathlib.Path(path).write_text(text, encoding="utf-8")
+
+    def test_next_id_is_never_reused(self):
+        self.assertEqual(pc.change_next_id(self.root), "CHG-013")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "x")
+        shutil_rmtree = __import__("shutil").rmtree
+        shutil_rmtree(os.path.join(self.root, "changes"))
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "merged")
+        self.assertEqual(pc.change_next_id(self.root), "CHG-013")  # CHG-012 is in the history
+        git(self.root, "branch", "change/CHG-020")
+        self.assertEqual(pc.change_next_id(self.root), "CHG-021")
+
+    def test_list_and_next_requirement(self):
+        rows = pc.open_changes(self.root)
+        self.assertEqual([r["id"] for r in rows], ["CHG-012"])
+        self.assertEqual(rows[0]["status"], "approved")
+        self.assertIn("recherche#R3", rows[0]["touched"])
+        self.assertEqual(rows[0]["title"], "Price filter")
+        self.assertEqual(pc.next_requirement_id(self.root, "recherche"), "R4")  # R3 is added by the open change
+        self.assertEqual(pc.next_requirement_id(self.root, "favoris"), "R1")
+
+    def test_stamp_then_merge(self):
+        wrote = pc.change_stamp(self.root, "CHG-012")
+        self.assertEqual(wrote, ["changes/CHG-012/specs/recherche.md"])
+        self.assertEqual(pc.change_stamp(self.root, "CHG-012"), [])
+        dry = pc.change_merge(self.root, "CHG-012", dry_run=True)
+        self.assertTrue(dry["ok"])
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "changes", "CHG-012")))
+        out = pc.change_merge(self.root, "CHG-012")
+        self.assertEqual(out["written"], ["wiki/VISION.md", "wiki/personas.md", "wiki/recherche.md"])
+        self.assertFalse(os.path.exists(os.path.join(self.root, "changes", "CHG-012")))
+        text = pathlib.Path(self.root, "wiki/recherche.md").read_text()
+        self.assertIn("R3 Price filter", text)
+        self.assertNotIn("R1 Accessibility", text)
+        self.assertEqual(pc.capability_problems(pc.parse_spec(text), "recherche", personas={"P1", "P2"}), [])
+        self.assertIn("P2 Senior", pathlib.Path(self.root, "wiki/personas.md").read_text())
+
+    def test_merge_is_refused_without_writing_when_the_wiki_moved(self):
+        pc.change_stamp(self.root, "CHG-012")
+        self.write("wiki/recherche.md", CAP.replace("shortest", "longest"))
+        out = pc.change_merge(self.root, "CHG-012")
+        self.assertFalse(out["ok"])
+        self.assertIn("base-changed", codes(out["problems"]))
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "changes", "CHG-012")))
+        self.assertIn("longest", pathlib.Path(self.root, "wiki/recherche.md").read_text())
+        self.assertNotIn("P2 Senior", pathlib.Path(self.root, "wiki/personas.md").read_text())
+
+    def test_merge_refuses_an_unstamped_change(self):
+        self.assertIn("base-missing", codes(pc.change_merge(self.root, "CHG-012")["problems"]))
+
+    def test_schedule(self):
+        tickets = pc.plan_tickets(pc.parse_spec(PLAN))
+        first = pc.ticket_schedule(tickets)
+        self.assertEqual((first["launch"], first["waiting"]), (["TCK-01"], {"TCK-02": ["TCK-01"]}))
+        mid = pc.ticket_schedule(tickets, done=["TCK-01"])
+        self.assertEqual(mid["launch"], ["TCK-02"])
+        self.assertTrue(pc.ticket_schedule(tickets, done=["TCK-01", "TCK-02"])["complete"])
+        failed = pc.ticket_schedule(tickets, failed=["TCK-01"])
+        self.assertEqual((failed["launch"], failed["blocked"]), ([], {"TCK-02": "TCK-01"}))
+        running = pc.ticket_schedule(tickets, claimed=["TCK-01"])
+        self.assertEqual((running["launch"], running["running"]), ([], ["TCK-01"]))
+        legacy = pc.plan_tickets(pc.parse_spec(PLAN.replace("- do:\n  - add the filter\n- exit:\n  - the filter is applied\n", "- done: legacy\n")))
+        self.assertEqual(pc.ticket_schedule(legacy)["launch"], ["TCK-02"])
+
+    def test_schedule_reads_git(self):
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "base")
+        git(self.root, "update-ref", "refs/remotes/origin/change/CHG-012", "HEAD")
+        git(self.root, "update-ref", "refs/remotes/origin/ticket/CHG-012/TCK-01", "HEAD")
+        git(self.root, "update-ref", "refs/remotes/origin/pilot-claim/ticket/CHG-012/TCK-02", "HEAD")
+        done, claimed = pc.git_ticket_states(self.root, "CHG-012", pc.plan_tickets(pc.parse_spec(PLAN)))
+        self.assertEqual((done, claimed), ({"TCK-01"}, {"TCK-02"}))
+
+    def test_verified_record(self):
+        meta = {"by": "me", "executor": "human", "app_version": "1.0.0", "run": "accept/x"}
+        out = pc.verified_update(self.root, ["recherche#R1", "recherche#R2"], meta, today="2026-12-12")
+        self.assertTrue(out["ok"])
+        self.assertEqual(pc.unverified_requirements(self.root, "recherche"), [])
+        self.assertEqual(pc.verified_problems(pathlib.Path(self.root, "wiki/verified.json").read_text(), pc.wiki_specs(self.root)), [])
+        self.write("wiki/recherche.md", CAP.replace("shortest", "longest"))  # R2 changes: no longer verified
+        self.assertEqual(pc.unverified_requirements(self.root, "recherche"), ["recherche#R2"])
+        self.assertFalse(pc.verified_update(self.root, ["recherche#R9"], meta)["ok"])
+        self.write("wiki/recherche.md", CAP.split("### Requirement: R2")[0])  # R2 removed: its entry is dropped by the next record
+        pc.verified_update(self.root, ["recherche#R1"], meta, today="2026-12-12")
+        self.assertEqual(list(json.loads(pathlib.Path(self.root, "wiki/verified.json").read_text())["verified"]), ["recherche#R1"])
+
+    def test_gate_mode_and_critical_paths(self):
+        self.assertEqual(pc.gate_mode({}), "always")
+        self.assertEqual(pc.gate_mode({"gate": "smart"}), "smart")
+        self.assertEqual(pc.gate_mode({"gate": {"build": "never"}}), "never")
+        self.assertEqual(pc.gate_mode({"gate": {"build": "features"}}), "always")
+        self.assertEqual(pc.gate_mode({"gate": "bogus"}), "always")
+        self.assertEqual(pc.critical_paths_of({"critical_paths": ["a/**", 3]}), ["a/**"])
+
+
+class ChangeCommandTests(unittest.TestCase):
+    """`pilot.py change …` end to end, from a project directory."""
+
+    def run_cli(self, root, *argv):
+        import contextlib
+        import io
+        import pilot
+        here = os.getcwd()
+        os.chdir(root)
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = pilot.main(list(argv))
+            return code, json.loads(out.getvalue())
+        finally:
+            os.chdir(here)
+
+    def test_commands(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q", "-b", "main")
+            for rel, text in (("wiki/recherche.md", CAP), ("changes/CHG-001/change.md", CHANGE.replace("CHG-012", "CHG-001")), ("changes/CHG-001/specs/recherche.md", DELTA)):
+                path = os.path.join(root, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                pathlib.Path(path).write_text(text, encoding="utf-8")
+            self.assertEqual(self.run_cli(root, "change", "next-id")[1]["next"], "CHG-002")
+            self.assertEqual(self.run_cli(root, "change", "next-req", "recherche")[1]["next"], "R4")
+            self.assertEqual(self.run_cli(root, "change", "list")[1]["changes"][0]["id"], "CHG-001")
+            self.assertEqual(self.run_cli(root, "change", "merge", "CHG-001")[0], 1)  # not stamped
+            self.assertEqual(self.run_cli(root, "change", "stamp", "CHG-001")[1]["written"], ["changes/CHG-001/specs/recherche.md"])
+            code, out = self.run_cli(root, "change", "merge", "CHG-001")
+            self.assertEqual((code, out["ok"]), (0, True))
+            self.assertEqual(self.run_cli(root, "change", "verified", "--unverified", "recherche")[1]["unverified"], ["recherche#R2", "recherche#R3"])
+            code, out = self.run_cli(root, "change", "verified", "--record", "recherche#R2", "--by", "me", "--executor", "ai", "--app-version", "1", "--run", "r")
+            self.assertEqual(out["recorded"], ["recherche#R2"])
+            self.assertEqual(self.run_cli(root, "change", "verified", "--record", "recherche#R2")[0], 1)  # arguments missing
+
+    def test_config_gate_modes(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(self.run_cli(root, "config", "set", "gate", "smart")[1]["ok"], True)
+            self.assertEqual(self.run_cli(root, "config", "get", "gate")[1]["value"], "smart")
+            self.assertEqual(self.run_cli(root, "config", "set", "gate", "sometimes")[0], 1)
+            self.assertEqual(self.run_cli(root, "config", "set", "critical_paths", "auth/**,billing/**")[1]["value"], ["auth/**", "billing/**"])
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "6")[1]["ok"], True)
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "many")[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

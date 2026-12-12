@@ -10,6 +10,7 @@
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py ticket  bug|purge                            # a correction ticket made by a Recette; delete the tickets a Recette closes
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
+  pilot.py change  next-id|list|next-req|stamp|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
   pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
   pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
@@ -388,7 +389,7 @@ LANG_WORDS = {
 
 STATE_KEYS = ("pilotInitialized", "pilotInitializedAt", "pilotVersion", "modules", "dashboardUrl",
               "repo")  # written by init/update/dashboard, besides CONFIG_KEYS; any other key is reported by `doctor` as obsolete
-CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "appCommands", "executant", "gate")  # what `config` may write
+CONFIG_KEYS = ("projectName", "language", "dashboardUrl", "commands", "appCommands", "executant", "gate", "critical_paths", "smart")  # what `config` may write
 COMMAND_KEYS = pilot_checks.COMMAND_KEYS
 
 
@@ -410,8 +411,12 @@ def config_set(key, value, path=STATE_PATH):
     app, _, name = tail.rpartition(".") if head == "appCommands" else ("", "", tail)
     if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS) or (head == "appCommands" and (name not in pilot_checks.PER_APP_KEYS or not re.fullmatch(pilot_checks.APP_RE, app))):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS), "appCommands": list(pilot_checks.PER_APP_KEYS)})
-    if head == "gate" and (tail != "build" or value not in pilot_checks.GATE_BUILD):
-        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate.build": list(pilot_checks.GATE_BUILD)}})
+    if head == "gate" and ((tail not in ("", "build")) or value not in (pilot_checks.GATE_BUILD if tail else pilot_checks.GATE_MODES)):
+        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate": list(pilot_checks.GATE_MODES), "gate.build": list(pilot_checks.GATE_BUILD)}})
+    if head == "smart" and (tail not in ("requirements", "tickets") or not str(value).isdigit()):
+        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"smart.requirements": "a number", "smart.tickets": "a number"}})
+    if head == "critical_paths":
+        value = split_csv(value) if isinstance(value, str) else value
     if head == "executant" and value not in ("ai", "human"):
         raise Refused({"ok": False, "reason": "bad-value", "key": head, "allowed": ["ai", "human"]})
     try:
@@ -422,7 +427,7 @@ def config_set(key, value, path=STATE_PATH):
     if app:
         data.setdefault(head, {}).setdefault(app, {})[name] = value
     elif tail:
-        data.setdefault(head, {})[tail] = value
+        data.setdefault(head, {})[tail] = int(value) if head == "smart" else value
     else:
         data[head] = value
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -2557,6 +2562,28 @@ def build_parser():
     w.add_argument("number", type=int)
     w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
     w.add_argument("--run", help="the build run the PR belongs to: its files must stay within the ticket's `allowed_files`")
+    p = sub.add_parser("change", help="a change (changes/<ID>/): ids, the open ones, base fingerprints, the merge into the wiki, the tickets to launch, the verified record")
+    cs = p.add_subparsers(dest="change_cmd", required=True)
+    cs.add_parser("next-id", parents=[common], help="the next free CHG id, never one git ever had")
+    cs.add_parser("list", parents=[common], help="the open changes (changes/ on disk): kind, status, targets, requirements touched")
+    w = cs.add_parser("next-req", parents=[common], help="the next free requirement id of a capability, counting the open changes")
+    w.add_argument("capability")
+    w = cs.add_parser("stamp", parents=[common], help="write the `base` fingerprints of a change's MODIFIED / REMOVED blocks (the only writer of them)")
+    w.add_argument("id")
+    w = cs.add_parser("merge", parents=[common], help="apply a change's deltas to the wiki and delete changes/<ID>/ (refused when a base moved)")
+    w.add_argument("id")
+    w.add_argument("--dry-run", action="store_true")
+    w = cs.add_parser("schedule", parents=[common], help="the tickets of a plan to launch, wait for or block, from git (done, claimed) and --failed")
+    w.add_argument("id")
+    w.add_argument("--failed", default="", help="csv of failed ticket ids (from the run records)")
+    w = cs.add_parser("verified", parents=[common], help="record the requirements a recette verified, or list the unverified ones of a capability")
+    w.add_argument("--record", default="", help="csv of capability#R<n> that passed")
+    w.add_argument("--unverified", metavar="CAPABILITY")
+    w.add_argument("--by")
+    w.add_argument("--executor", choices=["ai", "human"])
+    w.add_argument("--app-version")
+    w.add_argument("--persona")
+    w.add_argument("--run")
     p = sub.add_parser("config", help="read or write one key of .pilot/state.json (commands.test, appCommands.<app>.test, language, …)")
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
@@ -2688,6 +2715,44 @@ def needs_github(args):
     return args.cmd == "pr"
 
 
+def read_state():
+    try:
+        with open(STATE_PATH, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def run_change(args):
+    """`pilot.py change …`: the file and git mechanics of a v14 change, in `pilot_checks`."""
+    root = "."
+    if args.change_cmd == "next-id":
+        return {"ok": True, "next": pilot_checks.change_next_id(root)}
+    if args.change_cmd == "list":
+        return {"ok": True, "changes": pilot_checks.open_changes(root)}
+    if args.change_cmd == "next-req":
+        return {"ok": True, "capability": args.capability, "next": pilot_checks.next_requirement_id(root, args.capability)}
+    if args.change_cmd == "stamp":
+        return {"ok": True, "id": args.id, "written": pilot_checks.change_stamp(root, args.id)}
+    if args.change_cmd == "merge":
+        return pilot_checks.change_merge(root, args.id, args.dry_run)
+    if args.change_cmd == "schedule":
+        plan = os.path.join(root, "changes", args.id, "plan.md")
+        if not os.path.isfile(plan):
+            raise Refused({"ok": False, "reason": "plan-not-found", "id": args.id})
+        tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan))
+        done, claimed = pilot_checks.git_ticket_states(root, args.id, tickets)
+        return {"ok": True, "id": args.id, "gate": pilot_checks.gate_mode(read_state()), "critical": pilot_checks.critical_tickets(tickets, pilot_checks.critical_paths_of(read_state())),
+                **pilot_checks.ticket_schedule(tickets, done, split_csv(args.failed), claimed)}
+    if args.unverified:
+        return {"ok": True, "capability": args.unverified, "unverified": pilot_checks.unverified_requirements(root, args.unverified)}
+    missing = [k for k in ("by", "executor", "app_version", "run") if not getattr(args, k)]
+    if not args.record or missing:
+        raise Refused({"ok": False, "reason": "missing-argument", "need": ["--record"] + [f"--{m.replace('_', '-')}" for m in missing]})
+    return pilot_checks.verified_update(root, split_csv(args.record), {"by": args.by, "executor": args.executor, "app_version": args.app_version, "persona": args.persona, "run": args.run})
+
+
 def run(args, gh):
     if args.cmd == "config":
         if args.action == "get":
@@ -2697,6 +2762,8 @@ def run(args, gh):
         return config_set(args.key, args.value)
     if args.cmd == "module":
         return run_module(args)
+    if args.cmd == "change":
+        return run_change(args)
     if args.cmd == "bootstrap":
         try:
             import pilot_bootstrap
@@ -2800,7 +2867,7 @@ def main(argv=None):
         print(json.dumps({"ok": False, "reason": "bad-arg", "detail": str(err)[:200]}))
         return 1
     print(json.dumps({"repo": repo, **result} if repo else result, ensure_ascii=False))
-    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge", "bootstrap") else 0
+    return 1 if result.get("ok") is False and args.cmd in ("doctor", "wiki", "arch", "contract", "workflow", "check", "judge", "bootstrap", "change") else 0
 
 
 if __name__ == "__main__":

@@ -356,8 +356,8 @@ By default `pilot-need` reads the wiki (the delivered reality), but `pilot.py` g
 ## 8. Deterministic mechanics to build
 
 - `pilot_checks.py`: grammar of Requirement / Persona / Scenario, ADDED / MODIFIED / REMOVED consistency against the wiki, overlap check between open changes, plan checks (coverage, parallel disjointness), `check` run per ticket, diff outside `allowed_paths` blocks the next step (`allowed_files` in v13: `pr merge` already refuses an out-of-scope diff, so extend rather than create).
-- `merge_delta.py`: runs only when 100 % of the tickets are `DONE`; creates the capability file if the domain is new; adds the ADDED, replaces the MODIFIED, removes the REMOVED (generic over any block with an id); verifies the `base` fingerprints; leaves the change folder to be deleted by the merge (no `merged` status exists).
-- `pilot.py`: next free id, open changes listing, ready / blocked computation, serialized ticket merge into the change branch.
+- The delta merge (`pilot.py change merge <ID>`, code in `pilot_checks.py`, no separate `merge_delta.py` script to copy): runs only when 100 % of the tickets are `DONE`; creates the capability file if the domain is new; adds the ADDED, replaces the MODIFIED, removes the REMOVED (generic over any block with an id); verifies the `base` fingerprints; leaves the change folder to be deleted by the merge (no `merged` status exists).
+- `pilot.py change`: `next-id` (never reused: disk, branches and the history of `changes/`), `list`, `next-req` (counts the open changes on disk; two needs not yet merged to `main` may propose the same id, the merge then refuses an ADDED id that exists), `stamp` (the only writer of `base`), `merge` (all or nothing), `schedule` (ready / waiting / blocked / running from git and the failed list), `verified` (the only writer of `verified.json`); `config set gate always|smart|never`, `critical_paths` (csv) and `smart.requirements|tickets` (thresholds); the serialized ticket merge into the change branch comes with the `ticket` workflow.
 - Workflows: `need`, `build`, `ticket`, `accept`, the admin ones.
 
 ## 9. Gates
