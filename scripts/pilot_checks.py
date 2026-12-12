@@ -439,23 +439,6 @@ def wiki_kind(rel):
     return (m.group(1), m.group(1).lower()) if m else None
 
 
-def wiki_ids(root, skip=()):
-    """{id: path} of the vision, features, user flows and personas under `root`/wiki, `skip` paths left out."""
-    found = {}
-    for prefix, _fmt, where in WIKI_KINDS:
-        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
-        for path in paths:
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            if os.path.exists(path) and rel not in skip and wiki_kind(rel):
-                found.setdefault(front_value(read_doc(path)["front"], "id") or "", rel)
-    return found
-
-
-def section_texts(doc, sections):
-    """[(section id, line id, text)] of the lines of those sections: every field of the line, joined."""
-    return [(sec, x["id"], " ".join(str(v) for v in x["fields"].values())) for sec in sections for x in doc["sections"].get(sec, [])]
-
-
 def raw_texts(root, rels):
     return "\n".join(open(os.path.join(root, r), encoding="utf-8", errors="replace").read() for r in rels if os.path.isfile(os.path.join(root, r))).lower()
 
@@ -482,58 +465,6 @@ def unstated_values(text, source):
     found = [n for n in re.findall(r"(?<![\w#-])\d+(?:\.\d+)?(?![\w]|-\d{2}\b)", plain) if n not in TRIVIAL_NUMBERS and n not in numbers]
     found += [q for q in (a or b for a, b in re.findall(r'"([^"\n]{2,})"|«\s*([^»\n]{2,}?)\s*»', text)) if fold(q) not in low]
     return found
-
-
-@check("need.check")
-def need_check(ctx):
-    """--arg entries=<csv of wiki paths: the entries the run writes> [--arg parcours=a,b: the accepted prototype's parcours] [--arg need=<the request and the need, text>]
-    With `need`, a number or a quoted text of a criterion, rule, edge case or step that neither the need nor an existing entry states is `value-not-in-need`."""
-    paths, problems, docs = csv(ctx, "entries"), [], {}
-    for rel in paths:
-        kind = wiki_kind(rel)
-        if not kind:
-            problems.append(problem("not-a-wiki-entry", entry=rel))
-            continue
-        try:
-            docs[rel] = read_doc(os.path.join(ctx.root, rel))
-        except OSError:
-            problems.append(problem("entry-not-found", entry=rel))
-            continue
-        problems += [dict(p, entry=rel) for p in validate_markdown(kind[1], docs[rel], ctx)]
-        ident = front_value(docs[rel]["front"], "id") or ""
-        if kind[0] != "VISION" and not os.path.basename(rel).startswith(f"{ident}-") and os.path.basename(rel) != f"{ident}.md":
-            problems.append(problem("id-not-in-file-name", entry=rel, id=ident))
-        want = {"FEAT": "specified", "UF": "specified", "PERSONA": "active"}.get(kind[0])
-        if want and front_value(docs[rel]["front"], "status") != want:
-            problems.append(problem("status-not-" + want, entry=rel))
-        if kind[0] == "VISION":
-            have = {x["id"] for x in docs[rel]["sections"].get("Intent", [])}
-            problems += [problem("vision-lacks", entry=rel, id=i) for i in ("problem", "value") if i not in have]
-    others = wiki_ids(ctx.root, skip=set(paths))
-    ids = {}
-    for rel, doc in docs.items():
-        ident = front_value(doc["front"], "id") or ""
-        if ident in others or ident in ids:
-            problems.append(problem("duplicate-entry-id", entry=rel, id=ident, other=others.get(ident) or ids[ident]))
-        ids[ident] = rel
-    if ctx.args.get("need"):
-        source = str(ctx.args["need"]) + "\n" + raw_texts(ctx.root, [r for r in others.values()]) + "\n".join(committed_text(ctx.root, r) for r in docs)  # a rewrite keeps what its entry already stated
-        for rel, doc in docs.items():
-            for sec, line_id, text in section_texts(doc, ("Criteria", "Rules", "Edge cases", "Steps")):
-                problems += [problem("value-not-in-need", entry=rel, id=line_id, value=v, hint="state it in the need, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
-    known = set(others) | set(ids)
-    texts = [(x["fields"].get("step") or "") + " " + (x["fields"].get("when") or "") for d in docs.values() for sec in ("Steps", "Criteria") for x in d["sections"].get(sec, [])]
-    problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if not any(p.lower() in t.lower() for t in texts)]
-    for rel, doc in docs.items():
-        kind = wiki_kind(rel)
-        if kind and kind[0] == "FEAT":
-            flow = front_value(doc["front"], "userflow")
-            if flow not in (None, "", "null") and flow not in known:
-                problems.append(problem("userflow-not-found", entry=rel, userflow=flow))
-        if kind and kind[0] == "UF":
-            raw = front_value(doc["front"], "personas") or ""
-            problems += [problem("persona-not-found", entry=rel, persona=x) for x in re.findall(r"PERSONA-\d+", raw) if x not in known]
-    return problems
 
 
 def frame_entries(ctx):
@@ -713,11 +644,6 @@ def wiki_docs(root):
     return found
 
 
-def front_list(doc, key):
-    """The ids in a frontmatter list (`[A-1, B-2]`) or a single one."""
-    return re.findall(r"[A-Z]+-\d+", front_value(doc["front"], key) or "")
-
-
 def glob_prefix(pattern):
     return re.split(r"[*?\[]", pattern, maxsplit=1)[0].rstrip("/")
 
@@ -876,15 +802,6 @@ def parse_question(text):
     return card, []
 
 
-def find_ticket(ctx):
-    """(id, parsed doc) of `--arg ticket=<TICKET-nnn | BUG-nnn | path>`."""
-    key = ctx.need("ticket")
-    for tid, (rel, doc) in arch_docs(ctx.root, "TICKET").items():
-        if key in (tid, rel):
-            return tid, doc
-    raise BadArg("ticket", f"no ticket file {key}")
-
-
 def overview_apps(root):
     """{app: path} of the apps `architecture/OVERVIEW.md` lists (its `Apps` lines with a `path`), the path without `./` or a trailing slash."""
     return overview_apps_at(os.path.join(root, "architecture", "OVERVIEW.md"))
@@ -960,70 +877,6 @@ def files_apps(apps, files):
 
 def ticket_files(doc):
     return [x.strip().strip("\"'") for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip().strip("\"'")]
-
-
-def ticket_criteria(ctx, doc):
-    """{"FEAT-001#AC1": fields} of the criteria a ticket covers (its `Covers` lines naming a feature criterion); a missing one has no fields (`{}`)."""
-    wiki, found = wiki_docs(ctx.root), {}
-    for line in doc["sections"].get("Covers", []):
-        ref = line["fields"].get("ref", "")
-        entry, _, cid = ref.partition("#")
-        if entry.startswith("FEAT-"):
-            rows = {x["id"]: x["fields"] for x in (wiki[entry][1]["sections"].get("Criteria", []) if entry in wiki else [])}
-            found[ref] = rows.get(cid, {})
-    return found
-
-
-def claim_branches(root):
-    """The ids of the tickets a run claimed (`pilot-claim/build/<id>`: on origin, and here for a project with no remote), or None when git cannot say."""
-    local = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/pilot-claim/build/"], cwd=root, capture_output=True, text=True)
-    if local.returncode != 0:
-        return None
-    found = {ref.rsplit("/", 1)[-1] for ref in local.stdout.split()}
-    has_remote = subprocess.run(["git", "remote", "get-url", "origin"], cwd=root, capture_output=True, text=True).returncode == 0
-    if has_remote:
-        out = subprocess.run(["git", "ls-remote", "--heads", "origin", "pilot-claim/build/*"], cwd=root, capture_output=True, text=True)
-        if out.returncode != 0:
-            return None
-        found |= {ref.rsplit("/", 1)[-1] for line in out.stdout.splitlines() for ref in line.split()[1:]}
-    return sorted(found)
-
-
-@check("build.claim")
-def build_claim(ctx):
-    """--arg ticket=<id>: the ticket is `ready`, its `depends_on` tickets are merged (a purged one was), its RFC is not deprecated, every criterion it covers exists and is `specified`
-    or `in_build` (`verified` too for a `BUG-` ticket), and no ticket another run claimed has overlapping `allowed_files` without a dependency or a shared lock."""
-    tid, doc = find_ticket(ctx)
-    tickets, problems = {i: d for i, (_p, d) in arch_docs(ctx.root, "TICKET").items()}, []
-    if front_value(doc["front"], "status") != "ready":
-        problems.append(problem("not-ready", status=front_value(doc["front"], "status")))
-    for dep in front_list(doc, "depends_on"):
-        status = front_value(tickets[dep]["front"], "status") if dep in tickets else "merged"
-        if status != "merged":
-            problems.append(problem("depends-on-failed" if status == "failed" else "depends-on-open", ticket=dep, status=status))
-    rfcs = {i: d for i, (_p, d) in arch_docs(ctx.root, "RFC").items()}
-    rfc = front_value(doc["front"], "rfc")
-    if rfc not in rfcs or front_value(rfcs[rfc]["front"], "status") == "deprecated":
-        problems.append(problem("rfc-unusable", rfc=rfc))
-    okay = {"specified", "in_build"} | ({"verified"} if tid.startswith("BUG-") else set())
-    wiki = wiki_docs(ctx.root)
-    for ref in ticket_criteria(ctx, doc):
-        entry = ref.split("#")[0]
-        if entry not in wiki or front_value(wiki[entry][1]["front"], "status") not in okay:
-            problems.append(problem("criteria-not-ready", ref=ref))
-    taken = claim_branches(ctx.root)
-    if taken is None:
-        problems.append(problem("claims-unreadable", info=True))
-    mine = ticket_files(doc)
-    locks = {x.strip() for x in (front_value(doc["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
-    for other in taken or []:
-        if other == tid or other not in tickets:
-            continue
-        theirs = ticket_files(tickets[other])
-        shared = locks & {x.strip() for x in (front_value(tickets[other]["front"], "shared_locks") or "").strip("[]").split(",") if x.strip()}
-        if any(globs_overlap(a, b) for a in mine for b in theirs) and not shared and other not in front_list(doc, "depends_on") and tid not in front_list(tickets[other], "depends_on"):
-            problems.append(problem("claim-overlap", ticket=other))
-    return problems
 
 
 def _results_problems(ctx, rules):

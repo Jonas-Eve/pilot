@@ -23,8 +23,7 @@ If `.claude/skills/pilot-*/` is absent, PILOT is not installed: point at `/pilot
 
 1. Run workflows: `pilot-need`, `pilot-build`, `pilot-ticket`, `pilot-accept`.
 2. Admin workflows (modules): `pilot-technical-frame`, `pilot-design-system`, `pilot-proto`, `pilot-wiki-init`.
-3. Ask the frames (read-only): `pilot-wiki`, `pilot-architecture`.
-4. Bootstrap and maintenance: `pilot-init`, `pilot-update`, `pilot-dashboard`, `pilot-help`.
+3. Bootstrap and maintenance: `pilot-init`, `pilot-update`, `pilot-dashboard`, `pilot-help`.
 
 Then the optional modules: run `python3 .pilot/pilot.py module list` and give each module's name, whether it is on and its `use` command. Close with one line naming the seven personas (`pilot-pm`, `pilot-architect`, `pilot-techlead`, `pilot-dev`, `pilot-e2e`, `pilot-qa`, `pilot-designer`) and `/pilot-help agent <name>`; they are not commands.
 

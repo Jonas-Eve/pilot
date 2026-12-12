@@ -76,7 +76,7 @@
      "The scenarios it covers, from the delta or the wiki"
     ],
     [
-     "ADR",
+     "GUIDELINE",
      "The guidelines whose `applies_to` meets its `allowed_paths`, and its `context` files. Selected by script"
     ],
     [

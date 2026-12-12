@@ -5,13 +5,15 @@
    "Architecture — the apps, their technical guidelines and the decisions behind them: `architecture/` when the `architecture` module is enabled (`.pilot/state.json`); read it as `.pilot/pilot-link-knowledge.md` says. `/pilot-architecture` turns the module on (`--bootstrap` from what the project already has, `--scaffold` for new apps).",
    "_Architecture not yet defined — run `/pilot-init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._",
    "_Architecture not yet defined — run `/pilot:init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._",
-   "_Architecture not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._"
+   "_Architecture not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section (per-app doc references, tech stack, Clean Architecture layering) and scaffold each app's skeleton._",
+   "Architecture: `architecture/` (see the `architecture` module above). `/pilot-technical-frame` turns it on and changes it, `/pilot-architecture` answers a question from it."
   ],
   "readme": [
    "The apps, their technical guidelines and the decisions behind them live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-architecture`; `--bootstrap` documents the apps that already exist, `--scaffold` creates new ones).",
    "_Not yet defined — run `/pilot-init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
    "_Not yet defined — run `/pilot:init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
-   "_Not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._"
+   "_Not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
+   "The apps, their technical guidelines and the decisions behind them live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-technical-frame` changes it, `/pilot-architecture` answers a question from it)."
   ]
  },
  "COMMANDS": {
@@ -21,14 +23,16 @@
    "_Not yet defined — run `/pilot-init-archi` to generate the per-app dev/test/build commands for this section._",
    "_Not yet defined — run `/pilot:init-archi` to generate the per-app dev/test/build commands for this section._",
    "_Not yet defined — run `/init-archi` to generate the per-app dev/test/build commands for this section._",
-   "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, once the module is on. The commands the PILOT code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`). PILOT's commands: `/pilot-help`."
+   "Per-app dev, test and build commands: `architecture/overview.md`, and `architecture/apps/<app>/` for an app's own, once the module is on. The commands the PILOT code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`). PILOT's commands: `/pilot-help`.",
+   "Dev, test and build commands: `architecture/OVERVIEW.md` and the runbooks under `architecture/runbooks/`. The commands the PILOT code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`). PILOT's commands: `/pilot-help`."
   ],
   "readme": [
    "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled.",
    "_Not yet defined — run `/pilot-init-archi` to generate per-app setup/dev/test commands._",
    "_Not yet defined — run `/pilot:init-archi` to generate per-app setup/dev/test commands._",
    "_Not yet defined — run `/init-archi` to generate per-app setup/dev/test commands._",
-   "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled. The commands PILOT's code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`); `/pilot-help` lists PILOT's own commands."
+   "Per-app setup, dev, test and build commands are in [`architecture/`](./architecture/) (`overview.md`, and `apps/<app>/` for one app) once the `architecture` PILOT module is enabled. The commands PILOT's code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`); `/pilot-help` lists PILOT's own commands.",
+   "Setup, dev, test and build commands are in [`architecture/`](./architecture/) (`OVERVIEW.md` and the runbooks) once the `architecture` PILOT module is enabled. The commands PILOT's code checks run are `commands` in `.pilot/state.json` (`python3 .pilot/pilot.py config set commands.<key> \"<command>\"`); `/pilot-help` lists PILOT's commands."
   ]
  }
 }

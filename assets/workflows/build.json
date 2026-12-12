@@ -40,7 +40,7 @@
     "The change: `change.md` and its deltas"
    ],
    [
-    "ADR",
+    "GUIDELINE",
     "The guidelines whose `applies_to` meets the likely paths, and the overview. Selected by script, index first"
    ],
    [
@@ -92,7 +92,7 @@
     "The direction"
    ],
    [
-    "ADR",
+    "GUIDELINE",
     "The applicable guidelines"
    ],
    [
@@ -162,7 +162,7 @@
     "The plan"
    ],
    [
-    "ADR",
+    "GUIDELINE",
     "The applicable guidelines"
    ],
    [

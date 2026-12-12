@@ -7,14 +7,13 @@ one big context carrying the whole history. PILOT's own skills/agents/docs are c
 
 | Workflow | Skill | Produces |
 |---|---|---|
-| Need | `/pilot-need` | Wiki entries (features, user flows, personas) with observable criteria, validated by a human at one gate |
-| Plan | `/pilot-plan` | Local ADRs and tickets ready to build: RFCs and ticket files from the specified features |
-| Build | `/pilot-build` | Tests first, then code (a ticket; an RFC, a feature or a flow: one session per ready ticket), checks, review of the local diff, and one PR merged once its CI passes and, unless waived, a human has approved it on a dossier |
-| Accept | `/pilot-accept` | The Recette on the deployed main, by a human or an AI, and correction tickets for what failed |
+| Need | `/pilot-need` | A change (`changes/CHG-nnn/`): the requirements and scenarios it adds, modifies or removes, validated by a human at one gate, merged by one docs PR |
+| Build | `/pilot-build` | The change planned into tickets (decisions and tickets, one gate), one child session per ticket (tests first, then code), a global review, and one PR that merges the code and the change into the wiki once its CI passes |
+| Accept | `/pilot-accept` | The Recette on the deployed main, by a human or an AI, recorded in `wiki/verified.json`; a fix change for what failed |
 
 `python3 .pilot/pilot.py workflow list` and `workflow show <id>` give each workflow's steps, actors and gates;
 [.pilot/pilot-process.md](.pilot/pilot-process.md) holds the objects, statuses and run mechanics, and
 [.pilot/pilot-link-runner.md](.pilot/pilot-link-runner.md) how a workflow runs. Statuses live in the files' frontmatter and runs are git branches; GitHub only carries pull requests.
 
-Admin workflows sit beside them: `/pilot-technical-frame` (how the code is built), `/pilot-design-system`, `/pilot-proto` (prototype). `/pilot-wiki` and `/pilot-architecture` answer a question from those frames;
+Admin workflows sit beside them: `/pilot-technical-frame` (how the code is built), `/pilot-design-system`, `/pilot-proto` (prototype), `/pilot-wiki-init` (the wiki of an existing area);
 `/pilot-dashboard` is the project's cockpit. `/pilot-help` lists everything and explains any command.

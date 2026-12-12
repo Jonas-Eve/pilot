@@ -1,6 +1,6 @@
 ---
 name: pilot-dashboard
-description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each user flow, feature, RFC and ticket sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and pushes the snapshots. --refresh updates the data without republishing an unchanged page."
+description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each change (with its tickets) sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and pushes the snapshots. --refresh updates the data without republishing an unchanged page."
 argument-hint: "[--refresh]"
 disable-model-invocation: true
 ---
@@ -50,7 +50,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    `interact`), and `mcp` with the server `GitHub` and the tool `get_file_contents` (the page reads, every minute and with the viewer's own connector, the snapshot that `.github/workflows/pilot-cockpit.yml` keeps on the branch `pilot-cockpit`).
 4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
    snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
-   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the tickets (id, title, status, RFC, dependencies), the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
+   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the open changes (with their tickets and their states), the `gate` mode and `critical_paths`, the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
    `modules`, which is what hides the tabs of a module that is off. With the `wiki` or `architecture` module on, sync the entries (the tabs read them): `get` `meta/sync` into `<temp dir>/have.json` (`ArtifactData` `get`, or `db_get` with `as_file`; absent → no `--have`), then `python3 .pilot/pilot.py sync --out-dir <temp dir> [--have <temp dir>/have.json]`. It compares every entry with the `entries` of `meta/sync` and writes only what changed, or everything on a first sync.
    - Each file of `batches` holds `{ops}`: pass its `ops` unchanged to one database write (new documents, no version to read). Then `set` `meta/sync` with the content of `meta_file` when the answer has one (`if_version` if it exists), then write the files of `prune` the same way, ignoring a refusal.
    - A first sync of a large project (`full`, `total` in the hundreds) costs every entry through the conversation. Where `publish_files` is there, run `sync --seed` instead: it writes the whole wiki and architecture as `data/<kind>-<n>.json` (parts of at most 240 KB, each entry with its sections cut short): publish its `files` (`slug`, `base_version` from `get_artifact`, patch mode, naming only them; `remove` the `data/<kind>-<n>.json` it no longer lists), `set` `meta/sync` with its `meta_file`, and write its `prune` files. The documents of later syncs lay over those files.
@@ -63,7 +63,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
    dashboard's current version went live, not when its data was last refreshed — that is the snapshot's `at` —
    and PILOT's version of step 2; `get` first and pass `if_version` if it exists). Into `.pilot/state.json`, write only
    `dashboardUrl`, and only the first time, leaving every other field alone: a `--refresh` never leaves a change to commit.
-7. **Report.** The address; created, updated or unchanged; the snapshot's ticket and run counts, and the wiki's and architecture's entry counts when published. The
+7. **Report.** The address; created, updated or unchanged; the snapshot's change and run counts, and the wiki's and architecture's entry counts when published. The
    page is private until shared from the artifact's Share menu — people whose sessions should
    push events or edit the design system need the Contributor level. The page follows the runs by itself (that branch, written by the project's CI at each move of a run); a file
    changed by hand shows up at the next run's sync, or at `--refresh`; nothing needs scheduling.

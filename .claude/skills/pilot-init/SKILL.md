@@ -1,6 +1,6 @@
 ---
 name: pilot-init
-description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates the wiki Vision entry when the wiki module is on, adds a default pull request template if none exists, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
+description: "One-time bootstrap of a project adopting PILOT: asks for the project name, a short functional vision and the project's own commands, copies the skills, agents, workflows and canonical docs from github.com/Jonas-Eve/pilot, renders CLAUDE.md and README.md from templates, creates `wiki/VISION.md` when the wiki module is on, adds a default pull request template if none exists, and enables the optional modules asked for (wiki, architecture, dashboard, design, proto) with the content language. Refuses to run twice. Use to start using PILOT in a project that has not run it."
 argument-hint: "[project name] [functional vision] [--modules wiki,architecture,dashboard,design,proto | --no-modules] [--language en|fr|…]"
 disable-model-invocation: true
 ---
@@ -47,7 +47,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
    for a project with a product to describe); a module whose prerequisite is missing brings it along.
    **Language** of wiki and architecture text (`--language`, English by default).
    **The project's commands** the code checks read: `test`, `rules`, `e2e`, `mutation` (optional, exits non-zero when mutants survive), `coverage` (optional, exits non-zero when changed lines are uncovered), `build`, `a11y`, `render`,
-   `version` — ask once for those it has, leave the others unset; a project with several apps (`architecture/OVERVIEW.md`) may give an app its own `test`, `rules`, `e2e`, `mutation` or `coverage` (`config set appCommands.<app>.<key> "<cmd>"`). Optionally the build's final gate, `gate.build` (`always` by default, `features`, `smart` or `never`: `python3 .pilot/pilot.py config set gate.build <value>`).
+   `version` — ask once for those it has, leave the others unset; a project with several apps (`architecture/OVERVIEW.md`) may give an app its own `test`, `rules`, `e2e`, `mutation` or `coverage` (`config set appCommands.<app>.<key> "<cmd>"`). Optionally the gate mode, `gate` (`always` by default, `smart` or `never`: `python3 .pilot/pilot.py config set gate <value>`; `critical_paths` lists the globs that keep a ticket's gate open under `smart`).
 
 3. **Existing root docs.** If `CLAUDE.md` or `README.md` already exists, never overwrite silently: show what
    would change and ask whether to overwrite or skip that file.
@@ -76,13 +76,12 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 8. **State.** Write `.pilot/state.json` (schema above; set the commands with `config set`).
 
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
-   (`.pilot/formats.json`: `Intent` with `problem` and `value`, then `non-goal` and `Principles`), no status, in the wiki's language. Project-owned afterwards; suggest `/pilot-need` for the first
-   features, user flows and personas.
+   (`.pilot/formats.json`, `spec`: prose sections `## Problem`, `## Value`, `## Non-goals`, optionally `## Principles`), in the wiki's language. Nothing else is created: `changes/`, `wiki/personas.md` and the capabilities appear with the first change. Project-owned afterwards; suggest `/pilot-need` for the first requirements, or `/pilot-wiki-init <area>` for a product that already has code.
 
-10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the ADRs and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
+10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the guidelines and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
-    from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).
+    (and `changes/`) from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).
 
 12. **Report.** Run `python3 .pilot/pilot.py doctor` and include its result; what was created or skipped; offer
     `/pilot-dashboard` when the `dashboard` module is on (publishes a page: only if accepted).
