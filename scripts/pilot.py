@@ -418,8 +418,8 @@ def config_set(key, value, path=STATE_PATH):
     app, _, name = tail.rpartition(".") if head == "appCommands" else ("", "", tail)
     if head not in CONFIG_KEYS or (head == "commands" and tail not in COMMAND_KEYS) or (head == "appCommands" and (name not in pilot_checks.PER_APP_KEYS or not re.fullmatch(pilot_checks.APP_RE, app))):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS), "appCommands": list(pilot_checks.PER_APP_KEYS)})
-    if head == "gate" and ((tail not in ("", "build")) or value not in (pilot_checks.GATE_BUILD if tail else pilot_checks.GATE_MODES)):
-        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate": list(pilot_checks.GATE_MODES), "gate.build": list(pilot_checks.GATE_BUILD)}})
+    if head == "gate" and (tail or value not in pilot_checks.GATE_MODES):
+        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate": list(pilot_checks.GATE_MODES)}})
     if head == "smart" and (tail not in ("requirements", "tickets") or not str(value).isdigit()):
         raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"smart.requirements": "a number", "smart.tickets": "a number"}})
     if head == "critical_paths":
@@ -2483,7 +2483,7 @@ def build_parser():
     w = rs.add_parser("start", parents=[common])
     w.add_argument("workflow")
     w.add_argument("--target", help="what it works (ids, comma separated): claimed with the run's branch; none: the run is named by a random id")
-    w.add_argument("--data", help="JSON object kept in the run (e.g. the executant; on build, {\"gate\": \"always|features|smart|never\"} replaces gate.build for this run)")
+    w.add_argument("--data", help="JSON object kept in the run (e.g. the executant; on build, {\"gate\": \"always|smart|never\"} replaces the gate mode for this run)")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     w.add_argument("--who", help="the GitHub login recorded as the session's owner (the one typed in the cockpit), instead of the token's")

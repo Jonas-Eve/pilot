@@ -427,18 +427,6 @@ def jsonarg(ctx, key, default=None):
     return ctx.json(key) if key in ctx.args else default
 
 
-WIKI_KINDS = (("VISION", "vision", "wiki/VISION.md"), ("FEAT", "feat", "wiki/feat"), ("UF", "uf", "wiki/uf"), ("PERSONA", "persona", "wiki/persona"))
-
-
-def wiki_kind(rel):
-    """(type prefix, format id) of a wiki entry from its file name, or None."""
-    name = os.path.basename(rel)
-    if name == "VISION.md":
-        return "VISION", "vision"
-    m = re.match(r"^(FEAT|UF|PERSONA)-\d+(?:-[a-z0-9-]+)?\.md$", name)
-    return (m.group(1), m.group(1).lower()) if m else None
-
-
 def raw_texts(root, rels):
     return "\n".join(open(os.path.join(root, r), encoding="utf-8", errors="replace").read() for r in rels if os.path.isfile(os.path.join(root, r))).lower()
 
@@ -586,62 +574,9 @@ def rule_check(ctx):
     return problems
 
 
-ARCH_KINDS = (("OVERVIEW", "overview", "architecture/OVERVIEW.md"), ("RFC", "rfc", "architecture/rfc"), ("ADR", "adr", "architecture/adr"),
-              ("TICKET", "ticket", "architecture/tickets"), ("RUNBOOK", "runbook", "architecture/runbooks"))
-
-
 APP_RE = r"[a-z0-9][a-z0-9-]*"  # the name of an app in the overview
 COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
 PER_APP_KEYS = ("test", "rules", "e2e", "mutation", "coverage")  # the commands an app may have of its own: those a build runs for the apps its ticket touches
-APP_KINDS = ("RFC", "ADR")  # the types that may sit in `architecture/apps/<app>/<folder>/` when they concern one app
-
-
-def arch_dirs(root, where, prefix, bundle=""):
-    """The folders holding one architecture type: its own (`where` under `root`) and, for an ADR or an RFC, those of each app (`<bundle>/apps/<app>/<folder>`; `bundle` is
-    the architecture folder under `root`, empty when `root` is it)."""
-    dirs = [os.path.join(root, where)]
-    if prefix in APP_KINDS:
-        dirs += sorted(glob.glob(os.path.join(root, bundle, "apps", "*", os.path.basename(where))))
-    return dirs
-
-
-def arch_kind(rel):
-    """(type prefix, format id) of an architecture entry from its file name, or None. A `BUG-` file is a ticket."""
-    name = os.path.basename(rel)
-    if name == "OVERVIEW.md":
-        return "OVERVIEW", "overview"
-    m = re.match(r"^(RFC|ADR|TICKET|BUG|RUNBOOK)-\d+(?:-[a-z0-9-]+)?\.md$", name)
-    if not m:
-        return None
-    return ("TICKET", "ticket") if m.group(1) == "BUG" else (m.group(1), m.group(1).lower())
-
-
-def arch_docs(root, only=None, skip=()):
-    """{id: (path, parsed doc)} of the architecture entries under `root` (of type `only` when given), `skip` paths left out."""
-    found = {}
-    for prefix, _fmt, where in ARCH_KINDS:
-        if only and prefix != only:
-            continue
-        paths = [os.path.join(root, where)] if where.endswith(".md") else [p for d in arch_dirs(root, where, prefix, "architecture") for p in sorted(glob.glob(os.path.join(d, "*.md")))]
-        for path in paths:
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            if os.path.exists(path) and rel not in skip and arch_kind(rel):
-                doc = read_doc(path)
-                found.setdefault(front_value(doc["front"], "id") or rel, (rel, doc))
-    return found
-
-
-def wiki_docs(root):
-    """{id: (path, parsed doc)} of the wiki entries under `root`."""
-    found = {}
-    for prefix, _fmt, where in WIKI_KINDS:
-        paths = [os.path.join(root, where)] if where.endswith(".md") else sorted(glob.glob(os.path.join(root, where, "*.md")))
-        for path in paths:
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            if os.path.exists(path) and wiki_kind(rel):
-                doc = read_doc(path)
-                found.setdefault(front_value(doc["front"], "id") or rel, (rel, doc))
-    return found
 
 
 def glob_prefix(pattern):
@@ -652,9 +587,6 @@ def globs_overlap(a, b):
     """Whether two path globs may name the same file: one's literal directory prefix contains the other's (conservative)."""
     pa, pb = glob_prefix(a), glob_prefix(b)
     return pa.startswith(pb) or pb.startswith(pa)
-
-
-GATE_BUILD = ("always", "features", "never", "smart")  # `gate.build` of .pilot/state.json: when the build ends on a human's final gate
 
 
 QUESTION_KINDS = ("yes-no", "choice", "open")
