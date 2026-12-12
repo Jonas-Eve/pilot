@@ -264,7 +264,7 @@
    ],
    [
     "Produces",
-    "An accepted \"proto\" wiki entry, which the need references."
+    "An accepted prototype (its parcours list and page stay with the run), which `/pilot-need` reads."
    ],
    [
     "Human",

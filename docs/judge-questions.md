@@ -21,9 +21,10 @@ Audit of the workflows as they now stand: 12 questions, all closed with `fail_on
 | need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
 | proto | judge | 0 | Is there a parcours named in the intent that is absent from the list of parcours? | yes | closed | the parcours in the intent and the list of parcours |
 | technical-frame | judge | 0 | Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state? | yes | closed | the passage the question names, quoted |
-| technical-frame | judge | 1 | Does a decision or a rule assert the opposite of a decision or a rule of an accepted ADR listed in the inputs? | yes | closed | the passage the question names, quoted |
+| technical-frame | judge | 1 | Does a decision or a rule assert the opposite of a decision or a rule of a guideline listed in the inputs? | yes | closed | the passage the question names, quoted |
 | technical-frame | judge | 2 | Is there a pair of rules of these entries that cannot both hold? | yes | closed | the passage the question names, quoted |
 | ticket | judge | 0 | Does the diff add an entry point (route, command, handler, exported API) that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
+| wiki-init | judge | 0 | Is there a requirement or a scenario for which neither the code, nor a test, nor a document of the area states it (a citation of that evidence is required for each)? | yes | closed | the evidence of the requirement or scenario concerned, quoted |
 
 ## Moved to code checks
 

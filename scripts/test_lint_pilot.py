@@ -64,7 +64,7 @@ class LintTests(unittest.TestCase):
         self.edit("assets/workflows/technical-frame.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
             "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
         self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
-        for name in ("need", "build", "technical-frame", "design-system", "proto"):
+        for name in ("need", "build", "technical-frame", "design-system", "proto", "wiki-init"):
             self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
         self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 

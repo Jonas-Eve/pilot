@@ -428,7 +428,7 @@ function setLang(l,user){
 
 /* ---------- PILOT model (pilot-process.md §2 statuses, §3 runs; `pilot.py contract <workflow>`) ---------- */
 /* the statuses each workflow consumes (c), claims (k) and produces (p): what `pilot.py contract` prints, kept equal by test_pilot.py; it routes an entry to the skill that takes it */
-var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["approved","in_build","planned"],"k":"in_build","p":["failed","merged"]},"design-system":{"c":[],"k":null,"p":[]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"technical-frame":{"c":[],"k":null,"p":[]},"ticket":{"c":["in_build"],"k":null,"p":[]}};
+var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["approved","in_build","planned"],"k":"in_build","p":["failed","merged"]},"design-system":{"c":[],"k":null,"p":[]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"technical-frame":{"c":[],"k":null,"p":[]},"ticket":{"c":["in_build"],"k":null,"p":[]},"wiki-init":{"c":[],"k":null,"p":[]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient un changement : les exigences de la spec qu’elle ajoute, modifie ou retire, validées par l’humain à un gate, fusionnées par une PR de docs.','A request becomes a change: the spec requirements it adds, modifies or removes, validated by the human at a gate, merged by one docs PR.'],
@@ -437,7 +437,8 @@ var WFS=[
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, qu’une fonctionnalité, un parcours ou une RFC construits font ce qui est décrit ; une PR marque ce qui est passé « recetté » et purge ses tickets, un critère en échec devient un ticket de correction.','Verifies on the deployed main, by a human or an AI, that a built feature, user flow or RFC behaves as described; one PR marks what passed verified and purges its tickets, a failed criterion becomes a correction ticket.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
-  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les ADR et leurs règles, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the ADRs and their rules, the runbooks; it takes force when the PR merges.']
+  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les guidelines et leurs règles, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the ADRs and their rules, the runbooks; it takes force when the PR merges.']
+  ['wiki-init','/pilot-wiki-init',1,'Wiki existant','Wiki init','Décrit le wiki d’une zone de produit existante : le PM lit le code, les tests et les docs, un humain valide ; rien n’est à construire.','Writes the wiki of an existing area of the product: the PM reads the code, tests and docs, a human validates; nothing to build.'],
 ];
 /* where each workflow's diagram lives: private claude.ai Artifacts (a page, its steps and typed documents), plus the overview and the generic page of the `document` pattern. An id with no URL gets no "i". Kept equal to the workflow data's ids (+ overview, + the patterns) by test_pilot.py */
 var WF_DOCS={
@@ -448,6 +449,7 @@ var WF_DOCS={
   proto:'https://claude.ai/artifact/P7hVttzq4g3w3QZomC3dcK',
   'design-system':'https://claude.ai/artifact/XeBKFW9apsjDcxM4MhznCc',
   'technical-frame':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
+  'wiki-init':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
   overview:'https://claude.ai/artifact/LKNQk6QzYRe6JCx39DkQxY',
   document:'https://claude.ai/artifact/2EAJnruoQDuuwNrzbP7evF'
 };
@@ -1460,7 +1462,7 @@ var AGENTS=[
   ['designer','Designer','Comprend l’usage : design system, prototypes ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes; reviews an interface’s usage and accessibility.']
 ];
 /* persona -> workflow -> role (lead writes, validator checks the deliverable alone): a copy of the workflow data, checked by test_pilot.py */
-var ROLES_IN={"architect":{"build":["lead","validator"],"design-system":["validator"],"need":["validator"],"technical-frame":["lead"]},"designer":{"build":["validator"],"design-system":["lead"],"proto":["lead"]},"dev":{"design-system":["lead"],"technical-frame":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"design-system":["validator"],"technical-frame":["validator"],"ticket":["validator"]}};
+var ROLES_IN={"architect":{"build":["lead","validator"],"design-system":["validator"],"need":["validator"],"technical-frame":["lead"],"wiki-init":["validator"]},"designer":{"build":["validator"],"design-system":["lead"],"proto":["lead"]},"dev":{"design-system":["lead"],"technical-frame":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"],"wiki-init":["lead"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"design-system":["validator"],"technical-frame":["validator"],"ticket":["validator"]}};
 var ROLE_WORD={lead:['rédige','leads'],validator:['valide','validates']};
 function L(fr,en){return LANG==='fr'?fr:en;}
 function agentIn(key){var d=ROLES_IN[key]||{};return Object.keys(d).filter(wfOn).map(function(wf){return wf+' ('+d[wf].map(function(r){return L(ROLE_WORD[r][0],ROLE_WORD[r][1]);}).join(', ')+')';}).join(' · ');}

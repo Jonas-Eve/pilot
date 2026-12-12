@@ -13,7 +13,7 @@
   "start_in": [
    [
     "TEXT",
-    "The concern, in their words: a decision to set, a procedure to document, or the change of an existing entry or of the overview"
+    "The concern, in their words: a decision to set, a procedure to document, or the change of an existing guideline, runbook or of the overview"
    ]
   ],
   "start_out": [
@@ -30,7 +30,7 @@
    ],
    [
     "ARCHITECTURE",
-    "The overview, the ADRs whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
+    "The overview, the guidelines whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
    ]
   ],
   "audit_out": [
@@ -53,7 +53,7 @@
   "write_out": [
    [
     "ARCHITECTURE",
-    "One ADR (`architecture/adr/`, or `architecture/apps/<app>/adr/` when it binds one app: decision, why, rules `by: rule` or `by: judgment`, `applies_to`), or a runbook, or the overview's change. An ADR replacing another is a new file with `replaces`, and the old one set `superseded`"
+    "One guideline (`architecture/guidelines/<topic>.md`, or `architecture/apps/<app>/guidelines/<topic>.md` when it binds one app: decisions with their why, rules `by: rule` or `by: judgment`, rejected alternatives, `applies_to`), or a runbook (`kind: runbook`), or the overview's change. A decision that changes is edited in place: git keeps the history"
    ]
   ],
   "validator": "techlead",
@@ -80,7 +80,7 @@
   "check_out": [
    [
     "REPORT",
-    "Valid format and id in the file name, ADR `accepted`, `applies_to` present, every rule `by: rule` or `by: judgment`, the replaced ADR exists and is set `superseded`, ids unique, ambiguous words"
+    "Valid format and id in the file name, `applies_to` present, every decision with a why, every rule `by: rule` or `by: judgment`, ids unique, ambiguous words"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
@@ -90,7 +90,7 @@
     "fail_on": "yes"
    },
    {
-    "q": "Does a decision or a rule assert the opposite of a decision or a rule of an accepted ADR listed in the inputs?",
+    "q": "Does a decision or a rule assert the opposite of a decision or a rule of a guideline listed in the inputs?",
     "fail_on": "yes"
    },
    {
@@ -109,13 +109,13 @@
    ],
    [
     "ARCHITECTURE",
-    "Accepted ADRs whose `applies_to` meets the proposed ones'. Selected by script, index first"
+    "Guidelines whose `applies_to` meets the proposed ones'. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a decision or rule saying more than the intent? one opposite to a listed ADR's? two rules that cannot both hold?"
+    "Yes or no, with a quote: a decision or rule saying more than the intent? one opposite to a listed guideline's? two rules that cannot both hold?"
    ]
   ],
   "gate_title": "Gate 1 · Review",
@@ -156,13 +156,13 @@
    "in": [
     [
      "ARCHITECTURE",
-     "Validated ADR, and the ADRs and tooling whose `applies_to` meets its own"
+     "Validated guideline, and the guidelines and tooling whose `applies_to` meets its own"
     ]
    ],
    "out": [
     [
      "RULE",
-     "Linter, test or build constraint, limited to the ADR's `applies_to`"
+     "Linter, test or build constraint, limited to the guideline's `applies_to`"
     ],
     [
      "TEST",
@@ -219,7 +219,7 @@
    "out": [
     [
      "REPORT",
-     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to an ADR rule, examples ok, non-empty rule (injected violation detected)"
+     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to a guideline rule (`api-errors#R1`), examples ok, non-empty rule (injected violation detected)"
     ],
     [
      "REPORT",
@@ -247,7 +247,7 @@
    "in": [
     [
      "ARCHITECTURE",
-     "Validated ADR"
+     "Validated guideline"
     ],
     [
      "RULE",
@@ -261,7 +261,7 @@
    "out": [
     [
      "REPORT",
-     "List of defects, free critique: does the rule do what the ADR says?"
+     "List of defects, free critique: does the rule do what the guideline says?"
     ]
    ],
    "on_fail": {
@@ -334,7 +334,7 @@
     ],
     [
      "TEXT",
-     "If remediation work: a technical need for the plan workflow"
+     "If remediation work: a change for `/pilot-need`"
     ],
     [
      "TEXT",
@@ -351,7 +351,7 @@
      "to": "implement"
     }
    ],
-   "only_if": "technical-frame.rules-required"
+   "only_if": "technical-frame.gate-2-required"
   },
   {
    "id": "end",
@@ -370,7 +370,7 @@
     ],
     [
      "ARCHITECTURE",
-     "The entries in force on `main`, a replaced ADR `superseded`"
+     "The entries in force on `main`"
     ],
     [
      "RULE",
@@ -381,7 +381,7 @@
  ],
  "doc": {
   "eyebrow": "Admin · technical frame",
-  "lede": "The technical frame is how the code is built: the overview, the ADRs (a transverse decision and its rules) and the runbooks. Human T sets a decision that depends on no need; it becomes an ADR and, where a rule can be checked by a tool, a rule active in CI.",
+  "lede": "The technical frame is how the code is built: the overview, the guidelines (a transverse decision and its rules) and the runbooks. Human T sets a decision that depends on no need; it becomes a guideline and, where a rule can be checked by a tool, a rule active in CI.",
   "contract": [
    [
     "Triggered by",
@@ -389,11 +389,11 @@
    ],
    [
     "Produces",
-    "An ADR, a runbook or the overview's change, merged by one PR; rules active in CI when an ADR carries `by: rule` rules."
+    "A guideline, a runbook or the overview's change, merged by one PR; rules active in CI when a guideline carries `by: rule` rules."
    ],
    [
     "Human",
-    "Human T, at gate 1 on the entry and, only if a rule is implemented, at gate 2 on the rules. No human F."
+    "Human T, at gate 1 on the entry and, only if a rule is implemented, at gate 2 on the rules; both ruled by the mode `gate`. No human F."
    ]
   ],
   "notes": [
@@ -402,8 +402,8 @@
     "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor, with no maximum number of rounds."
    ],
    [
-    "Overview and ADRs",
-    "The overview has no status, like the vision: it is one file edited in place. An ADR is `accepted` and never edited: a later one replaces it (`replaces`) and the old one becomes `superseded`."
+    "Overview and guidelines",
+    "The overview and a guideline have no status: each is one file edited in place, git keeps the history. A guideline holds decisions (with their why), rules and the alternatives rejected."
    ],
    [
     "Runbooks",
@@ -422,9 +422,14 @@
     "The intent is cross-cutting: it is confronted with decisions already made, not with the state of the code."
    ],
    [
-    "Shared with Plan",
-    "A decision that comes with one RFC is written by Plan. A durable rule for all future code belongs here. Bringing existing code into compliance is a technical need for Plan."
+    "Shared with build",
+    "A decision that comes with one change is written by the build plan. A durable rule for all future code belongs here. Bringing existing code into compliance is a change for `/pilot-need`."
    ]
   ]
+ },
+ "patch": {
+  "gate": {
+   "only_if": "technical-frame.gate-required"
+  }
  }
 }

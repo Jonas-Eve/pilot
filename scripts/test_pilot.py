@@ -405,7 +405,7 @@ class VersionBumpTests(unittest.TestCase):
 class WorkflowDataTests(unittest.TestCase):
     def test_the_seven_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "technical-frame", "ticket"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "technical-frame", "ticket", "wiki-init"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -1510,12 +1510,64 @@ class ChecksTests(unittest.TestCase):
         out = self.run_check("need.check", need="sort", change="CHG-001")
         self.assertEqual([p["value"] for p in out if p["code"] == "value-not-in-need"], [])
 
-    def test_a_value_of_an_adr_decision_the_intent_does_not_state_is_flagged(self):
-        write("architecture/adr/ADR-001-x.md", "---\nid: ADR-001\ntitle: \"X\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [\"web/**\"]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: retry 7 times, message \"Try again later\" | why: w\n")
-        args = dict(entries="architecture/adr/ADR-001-x.md")
+    GUIDELINE = """---
+id: retries
+title: Retries
+description: how calls are retried
+kind: guideline
+applies_to: ["web/**"]
+---
+## Decisions
+### Decision: D1 Retry {n} times
+- why: flaky network
+## Rules
+### Rule: R1 Show "{msg}" after the last retry
+- by: {by}
+"""
+
+    def frame(self, n=7, msg="Try again later", by="rule"):
+        write("architecture/guidelines/retries.md", self.GUIDELINE.format(n=n, msg=msg, by=by))
+        return dict(entries="architecture/guidelines/retries.md")
+
+    def test_a_value_of_a_guideline_decision_the_intent_does_not_state_is_flagged(self):
+        args = self.frame()
         out = [p for p in self.run_check("technical-frame.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
         self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
-        self.assertNotIn("value-not-in-intent", self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args))
+        self.assertEqual(self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args), [])
+
+    def test_the_frame_rules_are_implemented_one_for_one_and_the_gates_follow_the_mode(self):
+        args = self.frame()
+        self.assertEqual(self.codes("technical-frame.rules-required", **args), [])
+        self.assertEqual(self.codes("technical-frame.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
+        args = self.frame()
+        res = lambda rules, ok=True: json.dumps({"rules": rules, "examples": [{"id": "e", "of": "retries#R1", "ok": True}], "violation_detected": ok})
+        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
+        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
+        gate = pilot_checks.CONDITIONS["technical-frame.gate-required"]
+        gate2 = pilot_checks.CONDITIONS["technical-frame.gate-2-required"]
+        ctx = lambda mode: pilot_checks.Ctx(dict(args), ".", {"gate": mode}, {})
+        self.assertEqual(gate(ctx("always")), [])
+        self.assertEqual(gate(ctx("smart")), [])  # a rule `by: rule` will block every following PR
+        self.assertEqual([p["code"] for p in gate(ctx("never"))], ["gate-not-required"])
+        self.assertEqual(gate2(ctx("always")), [])
+        self.assertEqual([p["code"] for p in gate2(ctx("never"))], ["gate-not-required"])
+        self.frame(by="judgment")
+        self.assertEqual([p["code"] for p in gate(ctx("smart"))], ["gate-not-required"])
+        self.assertEqual([p["code"] for p in gate2(ctx("always"))], ["no-rule-to-implement"])
+
+    def test_the_design_gates_follow_the_mode_and_smart_opens_gate_1_only_on_a_changed_element(self):
+        entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
+        write("architecture/design-system.md", entry)
+        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "always"}, {})), [])
+        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-2-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "never"}, {}))[0]["code"], "gate-not-required")
+        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None)), [])
+        os.remove("architecture/design-system.md")
+        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None))[0]["code"], "design-system-missing")
+
+    def test_wiki_init_writes_capabilities_only_and_never_a_verified_entry(self):
+        self.assertEqual(self.codes("wiki-init.check", entries="wiki/filter.md"), [])
+        self.assertEqual(self.codes("wiki-init.check", entries="wiki/verified.json"), ["verified-written"])
+        self.assertEqual(self.codes("wiki-init.check", entries="changes/CHG-001/change.md"), ["not-a-capability"])
 
     def test_the_ticket_claim_needs_its_dependencies_merged_and_refuses_a_done_ticket(self):
         self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-01"), [])

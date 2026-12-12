@@ -545,57 +545,117 @@ def need_check(ctx):
     return problems
 
 
+def frame_entries(ctx):
+    """[(path, parsed doc)] of the `entries` argument: guidelines, runbooks and the overview, read from the working tree (unreadable ones are left to `spec.guideline`)."""
+    out = []
+    for rel in csv(ctx, "entries"):
+        try:
+            out.append((rel, read_spec(os.path.join(ctx.root, rel))))
+        except OSError:
+            continue
+    return out
+
+
+def guideline_paths(root):
+    return sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md")) + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md")))
+
+
+def decision_text(doc):
+    """The text of the decisions and rules of a guideline: name, prose and every bullet."""
+    return " ".join(" ".join([b["name"], b["prose"]] + [str(x["value"]) for x in b["bullets"]]) for sec in ("Decisions", "Rules") for b in spec_blocks(doc, sec))
+
+
 @check("technical-frame.check")
 def frame_check(ctx):
-    """--arg entries=<csv of architecture paths: ADRs, runbooks, the overview> [--arg intent=<text>]
-    Each file is valid in its format and its id is in the file name; an ADR is `accepted`, has `applies_to` and rules each `by: rule|judgment`; an ADR it `replaces` exists and is `superseded`
-    (or is among the entries); ids are unique; the intent is not empty; with `intent`, a number or a quoted text of a decision or a rule that neither the intent nor an accepted ADR states is `value-not-in-intent`."""
-    problems, docs = [], {}
-    arch_validate(ctx, csv(ctx, "entries"), ("ADR", "RUNBOOK", "OVERVIEW"), problems, docs)
-    known = arch_docs(ctx.root, "ADR")
-    for ident, (rel, doc) in docs.items():
-        if not ident.startswith("ADR-"):
-            continue
-        if front_value(doc["front"], "status") != "accepted":
-            problems.append(problem("status-not-accepted", entry=rel))
-        old = front_value(doc["front"], "replaces")
-        if old not in (None, "", "null") and old not in docs and not (old in known and front_value(known[old][1]["front"], "status") == "superseded"):
-            problems.append(problem("replaced-adr-not-superseded", entry=rel, id=old))
+    """--arg entries=<csv of architecture paths: guidelines, runbooks, the overview> [--arg intent=<text>]
+    Each entry is valid in its format (`guideline_problems`, `overview_problems`) and a guideline's id is its file name; the intent is not empty; with `intent`, a number or a quoted text of a decision or a rule that neither the intent nor a guideline the run does not write states is `value-not-in-intent`."""
+    problems, written = [], set(csv(ctx, "entries"))
+    for rel, doc in frame_entries(ctx):
+        if rel == "architecture/OVERVIEW.md":
+            problems += [dict(p, entry=rel) for p in overview_problems(doc, ctx.root)]
+        elif re.match(r"architecture/(apps/[^/]+/)?guidelines/[^/]+\.md$", rel):
+            problems += spec_guideline(Ctx({"entries": rel}, ctx.root, {}, None))
+        else:
+            problems.append(problem("not-an-expected-entry", entry=rel, expected=["architecture/OVERVIEW.md", "architecture/guidelines/<topic>.md"]))
     if not str(ctx.args.get("intent", "x")).strip():
         problems.append(problem("intent-missing"))
     elif ctx.args.get("intent"):
-        source = str(ctx.args["intent"]) + "\n" + raw_texts(ctx.root, [rel for ident, (rel, _d) in known.items() if ident not in docs]) + "\n".join(committed_text(ctx.root, rel) for rel, _d in docs.values())  # the accepted ADRs the run does not write, and what an ADR it rewrites already stated
-        for ident, (rel, doc) in docs.items():
-            if ident.startswith("ADR-"):
-                for sec, line_id, text in section_texts(doc, ("Decision", "Rules")):
-                    problems += [problem("value-not-in-intent", entry=rel, id=line_id, value=v, hint="state it in the intent, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
+        others = [os.path.relpath(p, ctx.root).replace(os.sep, "/") for p in guideline_paths(ctx.root)]
+        source = str(ctx.args["intent"]) + "\n" + raw_texts(ctx.root, [r for r in others if r not in written]) + "\n".join(committed_text(ctx.root, rel) for rel in written)  # the guidelines the run does not write, and what a guideline it rewrites already stated
+        for rel, doc in frame_entries(ctx):
+            if rel != "architecture/OVERVIEW.md" and (doc["front"].get("kind") == "guideline"):
+                problems += [problem("value-not-in-intent", entry=rel, value=v, hint="state it in the intent, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(decision_text(doc), source)]
     return problems
+
+
+def frame_rules(ctx):
+    """{`<guideline>#R<n>`: by} of the rules of the `entries` guidelines."""
+    out = {}
+    for _rel, doc in frame_entries(ctx):
+        gid = doc["front"].get("id", "")
+        for b in spec_blocks(doc, "Rules", "Rule"):
+            out[f"{gid}#{b['id']}"] = bullet_value(b, "by")
+    return out
 
 
 @condition("technical-frame.rules-required")
 @check("technical-frame.rules-required")
 def rules_required(ctx):
-    """--arg entries=<csv of architecture paths>: ok when an ADR among them has a rule `by: rule` (a rule to implement), else `no-rule-to-implement`."""
-    for rel in csv(ctx, "entries"):
-        if arch_kind(rel) and arch_kind(rel)[0] == "ADR" and any(r["fields"].get("by") == "rule" for r in read_doc(os.path.join(ctx.root, rel))["sections"].get("Rules", [])):
-            return []
-    return [problem("no-rule-to-implement")]
+    """--arg entries=<csv of architecture paths>: ok when a guideline among them has a rule `by: rule` (a rule to implement), else `no-rule-to-implement`."""
+    return [] if "rule" in frame_rules(ctx).values() else [problem("no-rule-to-implement")]
+
+
+def frame_gate(ctx, name, always):
+    def why():
+        out = record_reasons(ctx)
+        if "rule" in frame_rules(ctx).values():
+            out.append("rule-by-rule")
+        return out
+    return gate_verdict(ctx, "technical-frame." + name, why, always)
+
+
+@condition("technical-frame.gate-required")
+@check("technical-frame.gate-required")
+def frame_gate_required(ctx):
+    """--arg entries: gate 1. Under `always` it opens; under `smart` on a challenge, an assumption, a rework, or a rule `by: rule` (it will block every following PR)."""
+    return frame_gate(ctx, "gate", True)
+
+
+@condition("technical-frame.gate-2-required")
+@check("technical-frame.gate-2-required")
+def frame_gate_2_required(ctx):
+    """--arg entries: gate 2, only with a rule to implement (`rules-required`); then ruled by the mode `gate` like gate 1."""
+    return frame_gate(ctx, "gate-2", "rule" in frame_rules(ctx).values()) if "rule" in frame_rules(ctx).values() else [problem("no-rule-to-implement")]
+
+
+@check("wiki-init.check")
+def wiki_init_check(ctx):
+    """--arg entries=<csv of wiki capability paths>: each is a valid capability (`spec.capability`), under `wiki/` and not `verified.json` (`verified-written`: nothing is verified before a recette), each requirement has a scenario."""
+    rels = csv(ctx, "entries")
+    out = [problem("verified-written", entry=r) for r in rels if os.path.basename(r) == "verified.json"]
+    rels = [r for r in rels if os.path.basename(r) != "verified.json"]
+    out += [problem("not-a-capability", entry=r) for r in rels if not re.fullmatch(r"wiki/[a-z0-9-]+\.md", r)]
+    rels = [r for r in rels if re.fullmatch(r"wiki/[a-z0-9-]+\.md", r)]
+    out += spec_capability(Ctx({"entries": ",".join(rels)}, ctx.root, {}, None))
+    return out
+
+
+@condition("wiki-init.gate-required")
+@check("wiki-init.gate-required")
+def wiki_init_gate_required(ctx):
+    """Gate: under `always` it opens; under `smart` on an assumption, a rework or an escalation (the judge already demands the evidence of each requirement)."""
+    return gate_verdict(ctx, "wiki-init", lambda: record_reasons(ctx))
 
 
 @check("technical-frame.check-2")
 def rule_check(ctx):
-    """--arg entries=<csv of ADR paths> --arg results=<json: rules [{id, of}], examples [{id, of, ok}], violation_detected>: each rule `by: rule` (`ADR-001#R1`) has a rule of the project"""
-    res, problems, by_rule, known = jsonarg(ctx, "results"), [], set(), set()
-    for rel in csv(ctx, "entries"):
-        doc = read_doc(os.path.join(ctx.root, rel))
-        ident = front_value(doc["front"], "id")
-        for r in doc["sections"].get("Rules", []):
-            known.add(f"{ident}#{r['id']}")
-            if r["fields"].get("by") == "rule":
-                by_rule.add(f"{ident}#{r['id']}")
+    """--arg entries=<csv of guideline paths> --arg results=<json: rules [{id, of}], examples [{id, of, ok}], violation_detected>: each rule `by: rule` (`api-errors#R1`) has a rule of the project"""
+    res, problems = jsonarg(ctx, "results"), []
+    rules = frame_rules(ctx)
+    by_rule = {i for i, by in rules.items() if by == "rule"}
     covered = {r.get("of") for r in res.get("rules", [])}
     problems += [problem("rule-without-implementation", id=i) for i in sorted(by_rule - covered)]
-    problems += [problem("implementation-without-rule", id=r.get("id")) for r in res.get("rules", []) if r.get("of") not in known]
+    problems += [problem("implementation-without-rule", id=r.get("id")) for r in res.get("rules", []) if r.get("of") not in rules]
     problems += [problem("example-fails", id=e.get("id")) for e in res.get("examples", []) if not e.get("ok")]
     if not res.get("rules"):
         problems.append(problem("empty-rule"))
@@ -1760,6 +1820,7 @@ def design_check(ctx):
     """--arg entry=<path>"""
     doc = ctx.doc("entry")
     problems = validate_markdown("design-entry", doc, ctx)
+    problems += [problem("missing-frontmatter", key=k) for k in ("id", "title", "description") if not front_value(doc["front"], k)]
     tokens = {t["id"]: t["fields"] for t in doc["sections"].get("Tokens", [])}
     for tid, f in tokens.items():
         for theme in ("light", "dark"):
@@ -1790,6 +1851,45 @@ def design_check(ctx):
                      if t.strip() and t.strip() not in tokens]
     problems += component_duplicates(doc, ctx.previous("entry"))
     return problems
+
+
+def design_gate(ctx, name, always, extra):
+    def why():
+        out = record_reasons(ctx)
+        if extra(ctx):
+            out.append("existing-element-changed" if name == "gate" else "uncovered")
+        return out
+    return gate_verdict(ctx, "design-system." + name, why, always)
+
+
+def design_elements(doc):
+    """{id: (category, tokens, states, light, dark)} of the tokens and components of a design-system document (None: {})."""
+    out = {}
+    for sec in ("Tokens", "Components"):
+        for x in (doc or {"sections": {}})["sections"].get(sec, []):
+            out[x["id"]] = tuple(sorted(x["fields"].items()))
+    return out
+
+
+def design_entry_changed(ctx):
+    """Whether the entry modifies or removes a token or a component that `main` already has."""
+    before = design_elements(ctx.previous("entry"))
+    now = design_elements(ctx.doc("entry"))
+    return any(now.get(i) != v for i, v in before.items())
+
+
+@condition("design-system.gate-required")
+@check("design-system.gate-required")
+def design_gate_required(ctx):
+    """--arg entry=<path>: gate 1. Under `always` it opens; under `smart` on a challenge, an assumption, a rework, or a change to an existing token or component (a plain addition passes)."""
+    return design_gate(ctx, "gate", True, design_entry_changed)
+
+
+@condition("design-system.gate-2-required")
+@check("design-system.gate-2-required")
+def design_gate_2_required(ctx):
+    """--arg entry=<path>: gate 2. Under `always` it opens; under `smart` on a challenge, an assumption or a rework."""
+    return design_gate(ctx, "gate-2", True, lambda _ctx: False)
 
 
 @check("design-system.check-2")
@@ -1853,16 +1953,12 @@ def ticket_deps_merged(ctx):
 
 @condition("design-system-exists")
 def design_system_exists(ctx):
-    """The project has a design system: a document under `design/` in the `design-entry` format with at least one token."""
-    found = []
-    for base, _dirs, files in os.walk(os.path.join(ctx.root, "design")):
-        found += [os.path.join(base, f) for f in sorted(files) if f.endswith(".md")]
-    for path in sorted(found):
-        try:
-            if read_doc(path)["sections"].get("Tokens"):
-                return []
-        except (OSError, ValueError, KeyError):
-            continue
+    """The project has a design system: `architecture/design-system.md` with at least one token."""
+    try:
+        if read_doc(os.path.join(ctx.root, "architecture", "design-system.md"))["sections"].get("Tokens"):
+            return []
+    except (OSError, ValueError, KeyError):
+        pass
     return [problem("design-system-missing")]
 
 
