@@ -6,6 +6,7 @@ ticket) and returns a list of problems, each `{"code": …}`; none means it pass
 """
 import datetime
 import glob
+import hashlib
 import html.parser
 import json
 import os
@@ -1772,3 +1773,960 @@ def design_system_exists(ctx):
         except (OSError, ValueError, KeyError):
             continue
     return [problem("design-system-missing")]
+
+
+# ---- v14 spec grammar (docs/openspec-redesign.md §3) -----------------------------------------------------
+# One parser serves the wiki, the delta, the plan, the guidelines, the overview and the vision: headings carry blocks
+# (`### Requirement: R4 name`, `#### Scenario: R4.1 name`, `### TCK-01 title`), bullets carry the data.
+
+HEAD_RE = re.compile(r"^(#{2,4})\s+(.*?)\s*$")
+TYPED_RE = re.compile(r"^([A-Z][A-Za-z]*):\s*(.*)$")
+BOLD_RE = re.compile(r"^-\s+\*\*([A-Z]+)\*\*\s*(.*)$")
+KEY_RE = re.compile(r"^-\s+([a-z_]+):[ \t]*(.*)$")
+ITEM_RE = re.compile(r"^\s+-\s+(.*)$")
+BASE_RE = re.compile(r"^\s*-\s*base:\s")
+GRAMMAR = ("GIVEN", "WHEN", "THEN", "AND", "BY", "REASON")
+REQ_ID = re.compile(r"R\d+")
+SCN_ID = re.compile(r"R(\d+)\.\d+")
+KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+SHALL_RE = re.compile(r"\b(SHALL|MUST)\b")
+
+
+def spec_formats():
+    return formats()["spec"]
+
+
+def front_dict(raw):
+    """The frontmatter as {key: value}: `key: value` lines, a trailing ` # comment` dropped, quotes removed."""
+    out = {}
+    for line in raw.splitlines():
+        m = re.match(r"^([A-Za-z_]+)\s*:\s*(.*?)\s*$", line)
+        if m:
+            out[m.group(1)] = re.sub(r"\s+#.*$", "", m.group(2)).strip().strip('"')
+    return out
+
+
+def as_list(value):
+    """A frontmatter or bullet value as a list: `[a, b]` or `a, b`; empty or `[]` is an empty list."""
+    value = (value or "").strip()
+    if value.startswith("[") and value.endswith("]"):
+        value = value[1:-1]
+    return [x.strip() for x in value.split(",") if x.strip()]
+
+
+def parse_spec(text):
+    """{"front", "front_raw", "sections": [{"name", "line", "prose", "blocks": [Block]}]}; a Block is {"level", "type", "id", "name", "line", "prose", "bullets", "children", "text"}.
+    `bullets` are {"key", "value", "items", "bold"}: `- **BY** e2e` (grammar, bold) or `- key: value` with `  - item` lines under it."""
+    front_raw, body = split_front(text)
+    offset = text[: len(text) - len(body)].count("\n")
+    lines = body.splitlines()
+    sections, stack, current = [], [], None
+    for number, line in enumerate(lines, 1 + offset):
+        m = HEAD_RE.match(line)
+        if m:
+            level, title = len(m.group(1)), m.group(2)
+            if level == 2:
+                current = {"name": title, "line": number, "prose": "", "blocks": []}
+                sections.append(current)
+                stack = []
+                continue
+            if current is None:
+                continue
+            typed = TYPED_RE.match(title)
+            kind, rest = (typed.group(1), typed.group(2)) if typed else ("", title)
+            words = rest.split(None, 1)
+            block = {"level": level, "type": kind, "id": words[0] if words else "", "name": words[1] if len(words) > 1 else "", "line": number,
+                     "prose": "", "bullets": [], "children": [], "text": line + "\n"}
+            while stack and stack[-1]["level"] >= level:
+                stack.pop()
+            for parent in stack:  # a child's heading is part of its parents' text
+                parent["text"] += line + "\n"
+            (stack[-1]["children"] if stack else current["blocks"]).append(block)
+            stack.append(block)
+            continue
+        if current is None:
+            continue
+        for b in stack:
+            b["text"] += line + "\n"
+        target = stack[-1] if stack else None
+        if target is None:
+            current["prose"] += line + "\n"
+            continue
+        bold, key, item = BOLD_RE.match(line), KEY_RE.match(line), ITEM_RE.match(line)
+        if bold:
+            target["bullets"].append({"key": bold.group(1), "value": bold.group(2).strip(), "items": [], "bold": True})
+        elif key:
+            target["bullets"].append({"key": key.group(1), "value": key.group(2).strip(), "items": [], "bold": False})
+        elif item and target["bullets"] and not target["bullets"][-1]["bold"]:
+            target["bullets"][-1]["items"].append(item.group(1).strip())
+        elif line.strip():
+            target["prose"] += line + "\n"
+    return {"front": front_dict(front_raw), "front_raw": front_raw, "sections": sections}
+
+
+def read_spec(path):
+    with open(path, encoding="utf-8") as handle:
+        return parse_spec(handle.read())
+
+
+def spec_section(doc, name):
+    return next((s for s in doc["sections"] if s["name"] == name), None)
+
+
+def spec_blocks(doc, section, kind=None):
+    s = spec_section(doc, section)
+    return [b for b in (s["blocks"] if s else []) if kind is None or b["type"] == kind]
+
+
+def bullet(block, key):
+    """The first bullet of a block with that key, or None."""
+    return next((b for b in block["bullets"] if b["key"] == key), None)
+
+
+def bullet_value(block, key):
+    b = bullet(block, key)
+    return b["value"] if b else None
+
+
+def block_text(block):
+    """What the grammar and the checks read of a block: its heading, prose and bullets, children included."""
+    return block["text"]
+
+
+def fingerprint(block):
+    """`sha256:…` of a block's text (children included), whitespace-normalised, its `- base:` line left out: what a delta's `base` records and `verified.json` compares."""
+    kept = [line for line in block["text"].splitlines() if not BASE_RE.match(line)]
+    return "sha256:" + hashlib.sha256(" ".join(" ".join(kept).split()).encode("utf-8")).hexdigest()
+
+
+def ambiguous_in(texts):
+    return sorted({w for t in texts for w in words_ambiguous(t)})
+
+
+def scenario_lines(block):
+    """The grammar bullets of a scenario, in order: [(KEYWORD, text)]."""
+    return [(b["key"], b["value"]) for b in block["bullets"] if b["bold"]]
+
+
+def scenario_shape(lines, flow):
+    """None when the GIVEN / WHEN / THEN lines are well formed, else a code. `AND` continues the previous line; a capability scenario has one WHEN, a flow may chain WHEN / THEN pairs."""
+    words = [k for k, _ in lines if k in ("GIVEN", "WHEN", "THEN", "AND")]
+    if not words or words[0] == "AND":
+        return "scenario-shape"
+    seq = [w for w in words if w != "AND"]
+    i = 0
+    while i < len(seq) and seq[i] == "GIVEN":
+        i += 1
+    pairs = 0
+    while i < len(seq):
+        if seq[i] != "WHEN":
+            return "scenario-shape"
+        i += 1
+        if i >= len(seq) or seq[i] != "THEN":
+            return "scenario-shape"
+        while i < len(seq) and seq[i] == "THEN":
+            i += 1
+        pairs += 1
+    if pairs == 0:
+        return "scenario-shape"
+    if pairs > 1 and not flow:
+        return "scenario-several-when"
+    return None
+
+
+def requirement_problems(req, flow=False, where=""):
+    """The problems of one `### Requirement:` block (statement, scenarios, BY), each tagged with its id."""
+    out, rid = [], req["id"]
+    tag = {"requirement": rid, **({"entry": where} if where else {})}
+    if not REQ_ID.fullmatch(rid):
+        out.append(problem("bad-requirement-id", **tag))
+    if not req["name"].strip():
+        out.append(problem("requirement-without-name", **tag))
+    if not SHALL_RE.search(req["prose"]):
+        out.append(problem("requirement-without-shall", **tag))
+    scenarios = [c for c in req["children"] if c["type"] == "Scenario"]
+    if not scenarios:
+        out.append(problem("requirement-without-scenario", **tag))
+    seen = set()
+    texts = [req["prose"]]
+    for sc in scenarios:
+        stag = {**tag, "scenario": sc["id"]}
+        m = SCN_ID.fullmatch(sc["id"])
+        if not m or (REQ_ID.fullmatch(rid) and m.group(1) != rid[1:]):
+            out.append(problem("bad-scenario-id", **stag))
+        if sc["id"] in seen:
+            out.append(problem("duplicate-scenario-id", **stag))
+        seen.add(sc["id"])
+        code = scenario_shape(scenario_lines(sc), flow)
+        if code:
+            out.append(problem(code, **stag))
+        by = [v for k, v in scenario_lines(sc) if k == "BY"]
+        if len(by) != 1 or by[0] not in spec_formats()["by"]:
+            out.append(problem("scenario-without-by" if not by else "bad-by", **stag, value=by[0] if by else None))
+        texts += [v for _, v in scenario_lines(sc)] + [sc["name"]]
+    out += [problem("ambiguous-word", **tag, word=w) for w in ambiguous_in(texts)]
+    out += [problem("unknown-block", **tag, block=c["type"] + ":" + c["id"]) for c in req["children"] if c["type"] != "Scenario"]
+    return out
+
+
+def capability_problems(doc, stem=None, personas=None, capabilities=None):
+    """A `wiki/<capability>.md` (or a flow): frontmatter, Purpose, unique requirements with their scenarios. `personas` and `capabilities` are the ids that exist."""
+    out, front = [], doc["front"]
+    if not front.get("id"):
+        out.append(problem("missing-frontmatter", key="id"))
+    elif stem is not None and front["id"] != stem:
+        out.append(problem("id-not-file-name", id=front["id"], file=stem))
+    elif not KEBAB.fullmatch(front["id"]):
+        out.append(problem("bad-id", id=front["id"]))
+    for key in ("title", "description"):
+        if not front.get(key):
+            out.append(problem("missing-frontmatter", key=key))
+    kind = front.get("kind")
+    if kind not in spec_formats()["capability_kinds"]:
+        out.append(problem("bad-kind", value=kind))
+    purpose = spec_section(doc, "Purpose")
+    if purpose is None or not purpose["prose"].strip():
+        out.append(problem("missing-purpose"))
+    reqs = spec_section(doc, "Requirements")
+    if reqs is None:
+        out.append(problem("missing-section", section="Requirements"))
+        blocks = []
+    else:
+        blocks = [b for b in reqs["blocks"]]
+        out += [problem("unknown-block", block=b["type"] + ":" + b["id"]) for b in blocks if b["type"] != "Requirement"]
+    seen = set()
+    for req in (b for b in blocks if b["type"] == "Requirement"):
+        if req["id"] in seen:
+            out.append(problem("duplicate-requirement-id", requirement=req["id"]))
+        seen.add(req["id"])
+        out += requirement_problems(req, flow=kind == "flow")
+    if personas is not None:
+        out += [problem("persona-not-found", id=p) for p in as_list(front.get("personas")) if p not in personas]
+    if kind == "flow":
+        crossed = as_list(front.get("capabilities"))
+        if not crossed:
+            out.append(problem("flow-without-capabilities"))
+        if capabilities is not None:
+            out += [problem("capability-not-found", id=c) for c in crossed if c not in capabilities]
+    return out
+
+
+def persona_block_problems(b):
+    out = []
+    if not re.fullmatch(r"P\d+", b["id"]):
+        out.append(problem("bad-persona-id", id=b["id"]))
+    if not b["name"].strip():
+        out.append(problem("persona-without-name", id=b["id"]))
+    for key in ("ROLE", "CONSTRAINTS", "FRICTIONS"):
+        if not (bullet_value(b, key) or "").strip():
+            out.append(problem("missing-field", id=b["id"], field=key))
+    out += [problem("unknown-field", id=b["id"], field=x["key"]) for x in b["bullets"] if x["key"] not in ("ROLE", "CONSTRAINTS", "FRICTIONS", "TEST")]
+    out += [problem("ambiguous-word", id=b["id"], word=w) for w in ambiguous_in([x["value"] for x in b["bullets"]])]
+    return out
+
+
+def persona_problems(doc):
+    """`wiki/personas.md`: `### Persona: P<n> <name>` blocks with ROLE, CONSTRAINTS, FRICTIONS (TEST optional); no scenario, no BY."""
+    out, seen = [], set()
+    for section in doc["sections"]:
+        for b in section["blocks"]:
+            if b["type"] != "Persona":
+                out.append(problem("unknown-block", block=b["type"] + ":" + b["id"]))
+                continue
+            if b["id"] in seen:
+                out.append(problem("duplicate-persona-id", id=b["id"]))
+            seen.add(b["id"])
+            out += persona_block_problems(b)
+    if not seen:
+        out.append(problem("no-persona"))
+    return out
+
+
+# -- the delta ---------------------------------------------------------------------------------------------
+def delta_operations(doc):
+    """{"ADDED": [Block], "MODIFIED": [...], "REMOVED": [...]} from the `## <OP> Requirements` sections of a delta file."""
+    out = {op: [] for op in spec_formats()["operations"]}
+    for section in doc["sections"]:
+        m = re.fullmatch(r"(ADDED|MODIFIED|REMOVED) (?:Requirements|Personas)", section["name"])
+        if m:
+            out[m.group(1)] += section["blocks"]
+    return out
+
+
+def wiki_requirements(doc, kind="Requirement"):
+    """{id: Block} of the blocks of that type (`Requirement`, `Persona`) in a wiki file."""
+    return {b["id"]: b for s in doc["sections"] for b in s["blocks"] if b["type"] == kind}
+
+
+def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requirement"):
+    """A `changes/<ID>/specs/<capability>.md` against the wiki file of the capability (None when the capability is new): ADDED ids absent, MODIFIED / REMOVED ids present,
+    the grammar of every ADDED / MODIFIED block, a REASON on each REMOVED, at least one block, no id twice; with `require_base`, each MODIFIED / REMOVED carries the current `base`."""
+    out, ops = [], delta_operations(delta)
+    noun = "Personas" if kind == "Persona" else "Requirements"
+    other = [s["name"] for s in delta["sections"] if not re.fullmatch(r"(ADDED|MODIFIED|REMOVED) " + noun, s["name"]) and not (kind == "Requirement" and s["name"] == "Purpose" and wiki is None)]
+    out += [problem("unknown-section", section=n) for n in other]
+    if not any(ops.values()):
+        out.append(problem("empty-delta"))
+    existing = wiki_requirements(wiki, kind) if wiki else {}
+    if wiki is None and kind == "Requirement":  # a new capability: the delta carries its front matter and Purpose, and adds only
+        out += [p for p in capability_problems({"front": delta["front"], "sections": [s for s in delta["sections"] if s["name"] == "Purpose"]}) if p["code"] in ("missing-frontmatter", "bad-id", "bad-kind", "missing-purpose")]
+    seen = set()
+    for op, blocks in ops.items():
+        for b in blocks:
+            tag = {"operation": op, "requirement": b["id"]}
+            if b["type"] != kind:
+                out.append(problem("unknown-block", **tag, block=b["type"]))
+                continue
+            if b["id"] in seen:
+                out.append(problem("duplicate-requirement-id", **tag))
+            seen.add(b["id"])
+            if op == "ADDED":
+                if b["id"] in existing:
+                    out.append(problem("added-id-exists", **tag))
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+                continue
+            if wiki is None:
+                out.append(problem("capability-not-found", **tag))
+            elif b["id"] not in existing:
+                out.append(problem("requirement-not-found", **tag))
+            if op == "MODIFIED":
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+            elif not (bullet_value(b, "REASON") or "").strip():
+                out.append(problem("removed-without-reason", **tag))
+            if require_base:
+                base = bullet_value(b, "base")
+                if base is None:
+                    out.append(problem("base-missing", **tag))
+                elif b["id"] in existing and base != fingerprint(existing[b["id"]]):
+                    out.append(problem("base-changed", **tag))
+    return out
+
+
+def next_ids(wiki, deltas=(), prefix="R"):
+    """The next free requirement id of a capability: after the wiki's and those of the open deltas (parsed delta docs)."""
+    used = [int(b["id"][1:]) for b in wiki_requirements(wiki).values() if REQ_ID.fullmatch(b["id"])] if wiki else []
+    for d in deltas:
+        used += [int(b["id"][1:]) for blocks in delta_operations(d).values() for b in blocks if REQ_ID.fullmatch(b["id"])]
+    return "%s%d" % (prefix, max(used, default=0) + 1)
+
+
+def _replace_lines(text, block, new_text):
+    """`text` with the lines of `block` (found by its heading line) replaced by `new_text` (None removes them)."""
+    lines = text.splitlines(keepends=True)
+    start = block["line"] - 1
+    end = start + block["text"].count("\n")
+    return "".join(lines[:start]) + (new_text if new_text is not None else "") + "".join(lines[end:])
+
+
+def stamp_base(delta_text, wiki, kind="Requirement"):
+    """The delta's text with the `- base: <fingerprint>` line written under each MODIFIED / REMOVED heading (replacing a previous one), from the current wiki. Written by code, never by the agent."""
+    doc = parse_spec(delta_text)
+    existing = wiki_requirements(wiki, kind) if wiki else {}
+    todo = [b for op in ("MODIFIED", "REMOVED") for b in delta_operations(doc)[op] if b["id"] in existing]
+    for b in sorted(todo, key=lambda x: -x["line"]):  # bottom first: the line numbers above stay valid
+        body = [l for l in b["text"].splitlines() if not BASE_RE.match(l)]
+        head = [body[0], "- base: " + fingerprint(existing[b["id"]])]
+        delta_text = _replace_lines(delta_text, b, "\n".join(head + body[1:]) + "\n")
+    return delta_text
+
+
+def new_capability_text(delta_text):
+    """The wiki file of a new capability: the delta's front matter and Purpose, its ADDED blocks as `## Requirements`."""
+    delta = parse_spec(delta_text)
+    front = "---\n" + delta["front_raw"].strip("\n") + "\n---\n"
+    purpose = spec_section(delta, "Purpose")
+    parts = [front, "## Purpose\n" + (purpose["prose"].strip("\n") + "\n" if purpose else ""), "## Requirements\n"]
+    parts += [b["text"].rstrip("\n") + "\n" for b in delta_operations(delta)["ADDED"]]
+    return "\n".join(parts)
+
+
+def apply_delta(wiki_text, delta_text, kind="Requirement"):
+    """(new wiki text, problems): ADDED blocks appended to `## Requirements`, MODIFIED replaced, REMOVED deleted, the `base` fingerprints checked against `wiki_text` (`base-changed`
+    refuses the merge). `wiki_text` None is a new capability: `new_capability_text`."""
+    delta = parse_spec(delta_text)
+    if wiki_text is None:
+        problems = delta_problems(delta, None, kind=kind) if kind == "Requirement" else [problem("capability-not-found")]
+        return (new_capability_text(delta_text) if not problems else None), problems
+    wiki = parse_spec(wiki_text)
+    flow = wiki["front"].get("kind") == "flow"
+    problems = delta_problems(delta, wiki, flow=flow, require_base=True, kind=kind)
+    if problems:
+        return wiki_text, problems
+    ops, existing = delta_operations(delta), wiki_requirements(wiki, kind)
+    text = wiki_text
+    for op in ("REMOVED", "MODIFIED"):
+        for d in sorted(ops[op], key=lambda x: -existing[x["id"]]["line"]):
+            cur = parse_spec(text)
+            block = wiki_requirements(cur, kind)[d["id"]]
+            if op == "REMOVED":
+                text = _replace_lines(text, block, None)
+            else:
+                body = [l for l in d["text"].splitlines() if not BASE_RE.match(l)]
+                text = _replace_lines(text, block, "\n".join(body).rstrip("\n") + "\n\n")
+    if ops["ADDED"]:
+        cur = parse_spec(text)
+        section = spec_section(cur, "Personas" if kind == "Persona" else "Requirements")
+        added = "\n".join("\n".join(l for l in b["text"].splitlines()).rstrip("\n") + "\n" for b in ops["ADDED"])
+        lines = text.splitlines(keepends=True)
+        last = max([section["line"]] + [b["line"] + b["text"].count("\n") - 1 for b in section["blocks"]])
+        end = last
+        text = "".join(lines[:end]).rstrip("\n") + "\n\n" + added + "".join(lines[end:])
+    return re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n", []
+
+
+# -- the change and its plan -------------------------------------------------------------------------------
+CHG_ID = re.compile(r"CHG-\d{3,}")
+TCK_ID = re.compile(r"TCK-\d+")
+SPECIAL_TARGETS = ("VISION", "personas")
+
+
+def change_problems(doc, folder, spec_files=None, wiki=None, extra_files=()):
+    """`changes/<ID>/change.md`: `folder` is the directory name, `spec_files` {capability: parsed delta} of `specs/`, `wiki` {capability: parsed wiki file}, `extra_files` the names present
+    besides (`VISION.md`). One spec file per capability target and no other; every delta valid against its wiki file."""
+    out, front = [], doc["front"]
+    spec_files, wiki = spec_files or {}, wiki or {}
+    if not CHG_ID.fullmatch(front.get("id", "")):
+        out.append(problem("bad-id", id=front.get("id")))
+    elif front["id"] != folder:
+        out.append(problem("id-not-folder", id=front["id"], folder=folder))
+    if front.get("status") not in ("draft", "approved"):
+        out.append(problem("bad-status", value=front.get("status")))
+    dep = front.get("depends_on", "")
+    if dep and not CHG_ID.fullmatch(dep):
+        out.append(problem("bad-depends-on", value=dep))
+    targets = as_list(front.get("targets"))
+    if not targets:
+        out.append(problem("missing-frontmatter", key="targets"))
+    intent = spec_section(doc, "Intent")
+    if intent is None or not intent["prose"].strip():
+        out.append(problem("missing-intent"))
+    caps = [t for t in targets if t not in SPECIAL_TARGETS]
+    out += [problem("spec-missing", capability=c) for c in caps if c not in spec_files]
+    out += [problem("spec-not-targeted", capability=c) for c in spec_files if c not in caps and c != "personas"]
+    if "VISION" in targets and "VISION.md" not in extra_files:
+        out.append(problem("vision-file-missing"))
+    if "VISION.md" in extra_files and "VISION" not in targets:
+        out.append(problem("vision-not-targeted"))
+    if "personas" in targets and "personas" not in spec_files:
+        out.append(problem("spec-missing", capability="personas"))
+    for cap, delta in spec_files.items():
+        if cap == "personas":
+            out += [dict(p, capability=cap) for p in delta_problems(delta, wiki.get("personas"), kind="Persona")]
+            continue
+        base = wiki.get(cap)
+        out += [dict(p, capability=cap) for p in delta_problems(delta, base, flow=(base["front"].get("kind") if base else delta["front"].get("kind")) == "flow")]
+    return out
+
+
+def covers_scenarios(ref, blocks):
+    """The scenario ids a `covers` entry (`recherche#R4` or `recherche#R4.1`) stands for, against {capability: {requirement id: Block}}; None when it does not resolve."""
+    cap, _, rest = ref.partition("#")
+    reqs = blocks.get(cap)
+    if reqs is None or not rest:
+        return None
+    rid = rest.split(".")[0]
+    if rid not in reqs:
+        return None
+    scenarios = [c["id"] for c in reqs[rid]["children"] if c["type"] == "Scenario"]
+    if "." in rest:
+        return [f"{cap}#{rest}"] if rest in scenarios else None
+    return [f"{cap}#{s}" for s in scenarios]
+
+
+def ticket_view(block):
+    """A plan ticket as a dict: scalar fields, the list fields split, `do` and `exit` as lists."""
+    def val(key):
+        return bullet_value(block, key) or ""
+    return {"id": block["id"], "title": block["name"], "layer": val("layer"), "scope": val("scope"), "kind": val("kind") or "code",
+            "covers": as_list(val("covers")), "decisions": as_list(val("decisions")), "depends_on": as_list(val("depends_on")),
+            "paths": as_list(val("allowed_paths")), "context": as_list(val("context")), "check": val("check"), "design": as_list(val("design")),
+            "locks": as_list(val("locks")), "gate": val("gate"), "done": val("done"), "from": val("from"), "source": val("source"),
+            "do": (bullet(block, "do") or {}).get("items", []), "exit": (bullet(block, "exit") or {}).get("items", []), "line": block["line"]}
+
+
+def plan_tickets(doc):
+    return [ticket_view(b) for sec in ("Tickets", "Corrections") for b in spec_blocks(doc, sec)]
+
+
+def depends_closure(tickets):
+    """{id: set of every ticket it depends on, transitively}."""
+    direct = {t["id"]: set(t["depends_on"]) for t in tickets}
+    out = {}
+    for tid in direct:
+        seen, todo = set(), list(direct[tid])
+        while todo:
+            d = todo.pop()
+            if d not in seen:
+                seen.add(d)
+                todo += list(direct.get(d, ()))
+        out[tid] = seen
+    return out
+
+
+def plan_fingerprint(text):
+    """`sha256:…` of a plan with its `## Corrections` section left out: recorded at the gate T, checked again at the closing."""
+    kept, skip = [], False
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(.*?)\s*$", line)
+        if m:
+            skip = m.group(1) == "Corrections"
+        if not skip:
+            kept.append(line)
+    return "sha256:" + hashlib.sha256(" ".join(" ".join(kept).split()).encode("utf-8")).hexdigest()
+
+
+def critical_tickets(tickets, critical_paths):
+    """The ids of the tickets whose `allowed_paths` meet a `critical_paths` glob of the project: they get a ticket gate, imposed by code."""
+    return sorted(t["id"] for t in tickets if any(globs_overlap(p, c) for p in t["paths"] for c in critical_paths))
+
+
+def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None, open_paths=None):
+    """`changes/<ID>/plan.md` against what surrounds it. `change` is the parsed change.md (None for a technical or fix change), `wiki` {capability: parsed file}, `deltas` {capability: parsed delta},
+    `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system (None: not checked), `open_paths` {branch: [globs]} the other open changes."""
+    out, front = [], doc["front"]
+    wiki, deltas, open_paths = wiki or {}, deltas or {}, open_paths or {}
+    kind = front.get("kind")
+    if not CHG_ID.fullmatch(front.get("id", "")):
+        out.append(problem("bad-id", id=front.get("id")))
+    elif front["id"] != folder:
+        out.append(problem("id-not-folder", id=front["id"], folder=folder))
+    for key in ("title", "description"):
+        if not front.get(key):
+            out.append(problem("missing-frontmatter", key=key))
+    if kind not in spec_formats()["plan_kinds"]:
+        out.append(problem("bad-kind", value=kind))
+    if kind == "fix" and not front.get("from"):
+        out.append(problem("fix-without-origin"))
+    if kind == "functional" and change is None:
+        out.append(problem("functional-without-change"))
+    if kind in ("technical", "fix"):
+        intent = spec_section(doc, "Intent")
+        if intent is None or not intent["prose"].strip():
+            out.append(problem("missing-intent"))
+        if deltas:
+            out.append(problem("delta-in-" + kind + "-change"))
+    dep = front.get("depends_on", "")
+    if dep and not CHG_ID.fullmatch(dep):
+        out.append(problem("bad-depends-on", value=dep))
+    # decisions
+    decisions = {}
+    for b in spec_blocks(doc, "Technical Decisions"):
+        if not re.fullmatch(r"D\d+", b["id"]):
+            out.append(problem("bad-decision-id", id=b["id"]))
+        if b["id"] in decisions:
+            out.append(problem("duplicate-decision-id", id=b["id"]))
+        decisions[b["id"]] = b
+        if not (bullet_value(b, "why") or "").strip():
+            out.append(problem("decision-without-why", id=b["id"]))
+    tickets = plan_tickets(doc)
+    ids = [t["id"] for t in tickets]
+    if not spec_blocks(doc, "Tickets"):
+        out.append(problem("no-tickets"))
+    seen = set()
+    for t in tickets:
+        if t["id"] in seen:
+            out.append(problem("duplicate-ticket-id", ticket=t["id"]))
+        seen.add(t["id"])
+    # blocks
+    blocks = {cap: wiki_requirements(d) for cap, d in wiki.items()}
+    blocks_with_delta = {cap: dict(blocks.get(cap, {})) for cap in set(blocks) | set(deltas)}
+    delta_scn = {}
+    for cap, d in deltas.items():
+        ops = delta_operations(d)
+        for op in ("ADDED", "MODIFIED"):
+            for b in ops[op]:
+                blocks_with_delta[cap][b["id"]] = b
+                delta_scn.update({f"{cap}#{c['id']}": c for c in b["children"] if c["type"] == "Scenario"})
+    plan_sc = set(delta_scn)
+    covered, by_e2e = set(), set()
+    for t in tickets:
+        tag = {"ticket": t["id"]}
+        if not TCK_ID.fullmatch(t["id"]):
+            out.append(problem("bad-ticket-id", **tag))
+        if not (t["layer"] or t["scope"]):
+            out.append(problem("ticket-without-layer", **tag))
+        if t["scope"] and apps is not None and t["scope"] not in apps:
+            out.append(problem("scope-not-an-app", **tag, scope=t["scope"]))
+        if t["kind"] not in spec_formats()["ticket_kinds"]:
+            out.append(problem("bad-ticket-kind", **tag, value=t["kind"]))
+        legacy = t["done"] == "legacy"
+        if not t["check"].strip():
+            out.append(problem("ticket-without-check", **tag))
+        if not t["paths"]:
+            out.append(problem("ticket-without-paths", **tag))
+        if not legacy and not t["do"]:
+            out.append(problem("ticket-without-do", **tag))
+        if not legacy and not t["exit"]:
+            out.append(problem("ticket-without-exit", **tag))
+        out += [problem("ambiguous-word", **tag, word=w) for w in ambiguous_in(t["exit"])]
+        out += [problem("unknown-dependency", **tag, depends=d) for d in t["depends_on"] if d not in ids]
+        out += [problem("unknown-decision", **tag, decision=d) for d in t["decisions"] if d not in decisions]
+        if t["done"] not in ("", "legacy"):
+            out.append(problem("bad-done", **tag, value=t["done"]))
+        if t["gate"] not in ("", "human"):
+            out.append(problem("bad-gate", **tag, value=t["gate"]))
+        for ref in t["covers"]:
+            got = covers_scenarios(ref, blocks_with_delta)
+            if got is None:
+                out.append(problem("unknown-ref", **tag, ref=ref))
+                continue
+            covered.update(got)
+        if design is not None:
+            out += [problem("design-system-missing", **tag, element=e) for e in t["design"] if e not in design]
+    # the closure and cycles
+    direct = {t["id"]: [d for d in t["depends_on"] if d in ids] for t in tickets}
+    if has_cycle(direct):
+        out.append(problem("dependency-cycle"))
+        closure = {}
+    else:
+        closure = depends_closure(tickets)
+    # decisions implemented
+    used = {d for t in tickets for d in t["decisions"]}
+    out += [problem("decision-not-implemented", id=d) for d in decisions if d not in used]
+    # coverage of the change's scenarios
+    if kind == "technical":
+        out += [problem("technical-covers-new-scenario", scenario=s) for s in sorted(covered & plan_sc)]
+    required = set(plan_sc) if kind == "functional" else set()
+    out += [problem("scenario-not-covered", scenario=s) for s in sorted(required - covered)]
+    # e2e
+    scenario_by = {}
+    for cap, reqs in blocks_with_delta.items():
+        for r in reqs.values():
+            for c in r["children"]:
+                if c["type"] == "Scenario":
+                    scenario_by[f"{cap}#{c['id']}"] = [v for k, v in scenario_lines(c) if k == "BY"]
+    pool = set(plan_sc) if kind == "functional" else covered
+    e2e_needed = {s for s in pool if "e2e" in scenario_by.get(s, [])}
+    e2e = [t for t in tickets if t["kind"] == "e2e"]
+    if e2e_needed:
+        if len(e2e) != 1:
+            out.append(problem("e2e-ticket-count", count=len(e2e)))
+        for t in e2e[:1]:
+            others = {x["id"] for x in tickets if x["id"] != t["id"]}
+            if closure and others - closure.get(t["id"], set()):
+                out.append(problem("e2e-not-last", ticket=t["id"], missing=sorted(others - closure[t["id"]])))
+            got = set()
+            for ref in t["covers"]:
+                got.update(covers_scenarios(ref, blocks_with_delta) or [])
+            out += [problem("e2e-not-covered", ticket=t["id"], scenario=s) for s in sorted(e2e_needed - got)]
+    elif e2e:
+        out.append(problem("e2e-ticket-without-scenario", ticket=e2e[0]["id"]))
+    # parallel disjointness
+    live = [t for t in tickets if t["done"] != "legacy"]
+    for i, a in enumerate(live):
+        for b in live[i + 1:]:
+            if b["id"] in closure.get(a["id"], ()) or a["id"] in closure.get(b["id"], ()) or set(a["locks"]) & set(b["locks"]):
+                continue
+            if any(globs_overlap(x, y) for x in a["paths"] for y in b["paths"]):
+                out.append(problem("overlap-without-dependency", tickets=[a["id"], b["id"]]))
+    for t in live:
+        for branch, globs in sorted(open_paths.items()):
+            if any(globs_overlap(x, y) for x in t["paths"] for y in globs):
+                out.append(problem("overlap-with-open-change", ticket=t["id"], branch=branch))
+    # corrections
+    for t in [ticket_view(b) for b in spec_blocks(doc, "Corrections")]:
+        if t["source"] not in ("review", "ci", "gate"):
+            out.append(problem("bad-correction-source", ticket=t["id"], value=t["source"]))
+    return out
+
+
+# -- guidelines, runbooks, overview, vision, verified record -------------------------------------------------
+def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
+    """`architecture/guidelines/<topic>.md` (or an app's): a guideline has `applies_to` globs and decisions with a `why`, rules each `by: rule|judgment`; a runbook has steps (and rollbacks)."""
+    out, front = [], doc["front"]
+    if not front.get("id"):
+        out.append(problem("missing-frontmatter", key="id"))
+    elif stem is not None and front["id"] != stem:
+        out.append(problem("id-not-file-name", id=front["id"], file=stem))
+    elif not KEBAB.fullmatch(front["id"]):
+        out.append(problem("bad-id", id=front["id"]))
+    for key in ("title", "description"):
+        if not front.get(key):
+            out.append(problem("missing-frontmatter", key=key))
+    kind = front.get("kind")
+    if kind not in spec_formats()["guideline_kinds"]:
+        out.append(problem("bad-kind", value=kind))
+        return out
+    if kind == "guideline":
+        globs = as_list(front.get("applies_to"))
+        if not globs:
+            out.append(problem("missing-frontmatter", key="applies_to"))
+        if app_path:
+            out += [problem("applies-to-outside-app", glob=g, app=app_path) for g in globs if not (g == app_path or g.startswith(app_path.rstrip("/") + "/"))]
+        decisions = spec_blocks(doc, "Decisions", "Decision")
+        if not decisions:
+            out.append(problem("no-decision"))
+        ids = {"D": [], "R": [], "A": []}
+        for b in decisions:
+            ids["D"].append(b["id"])
+            if not (bullet_value(b, "why") or "").strip():
+                out.append(problem("decision-without-why", id=b["id"]))
+        rules = spec_blocks(doc, "Rules", "Rule")
+        for b in rules:
+            ids["R"].append(b["id"])
+            if bullet_value(b, "by") not in spec_formats()["rule_by"]:
+                out.append(problem("rule-without-by", id=b["id"], value=bullet_value(b, "by")))
+        for b in spec_blocks(doc, "Rejected", "Rejected"):
+            ids["A"].append(b["id"])
+            if not (bullet_value(b, "why") or "").strip():
+                out.append(problem("rejected-without-why", id=b["id"]))
+        for letter, got in ids.items():
+            out += [problem("bad-block-id", id=i) for i in got if not re.fullmatch(letter + r"\d+", i)]
+            out += [problem("duplicate-id", id=i) for i in sorted({i for i in got if got.count(i) > 1})]
+        out += [problem("ambiguous-word", id=b["id"], word=w) for b in rules for w in ambiguous_in([b["name"], b["prose"]])]
+    else:
+        steps = spec_blocks(doc, "Steps", "Step")
+        if not steps:
+            out.append(problem("no-step"))
+        for letter, blocks, keys in (("S", steps, ("do", "expect")), ("B", spec_blocks(doc, "Rollback", "Rollback"), ("do",))):
+            seen = set()
+            for b in blocks:
+                if not re.fullmatch(letter + r"\d+", b["id"]):
+                    out.append(problem("bad-block-id", id=b["id"]))
+                if b["id"] in seen:
+                    out.append(problem("duplicate-id", id=b["id"]))
+                seen.add(b["id"])
+                out += [problem("missing-field", id=b["id"], field=k) for k in keys if not (bullet_value(b, k) or "").strip()]
+    return out
+
+
+def rule_refs(doc):
+    """The `<guideline>#R<n>` references of the `by: rule` rules of a guideline: what a project's lint rule or test must cite."""
+    gid = doc["front"].get("id", "")
+    return [f"{gid}#{b['id']}" for b in spec_blocks(doc, "Rules", "Rule") if bullet_value(b, "by") == "rule"]
+
+
+def overview_problems(doc, root=None):
+    """`architecture/OVERVIEW.md`: `### App:` blocks (purpose, stack, path) and `### Link:` blocks (from, to, how)."""
+    out, front = [], doc["front"]
+    for key in ("id", "title", "description"):
+        if not front.get(key):
+            out.append(problem("missing-frontmatter", key=key))
+    apps = spec_blocks(doc, "Apps", "App")
+    if not apps:
+        out.append(problem("no-app"))
+    names = [b["id"] for b in apps]
+    out += [problem("bad-app-id", id=n) for n in names if not KEBAB.fullmatch(n)]
+    out += [problem("duplicate-app-id", id=n) for n in sorted({n for n in names if names.count(n) > 1})]
+    for b in apps:
+        for key in ("purpose", "stack", "path"):
+            if not (bullet_value(b, key) or "").strip():
+                out.append(problem("missing-field", id=b["id"], field=key))
+        path = bullet_value(b, "path")
+        if root is not None and path and not os.path.exists(os.path.join(root, path)):
+            out.append(problem("app-path-not-found", id=b["id"], path=path))
+    for b in spec_blocks(doc, "Links", "Link"):
+        for key in ("from", "to"):
+            if bullet_value(b, key) not in names:
+                out.append(problem("link-unknown-app", id=b["id"], field=key, value=bullet_value(b, key)))
+        if not (bullet_value(b, "how") or "").strip():
+            out.append(problem("missing-field", id=b["id"], field="how"))
+    return out
+
+
+def vision_problems(doc):
+    out, front = [], doc["front"]
+    for key in ("id", "title", "description"):
+        if not front.get(key):
+            out.append(problem("missing-frontmatter", key=key))
+    for name in ("Problem", "Value", "Non-goals"):
+        s = spec_section(doc, name)
+        if s is None or not (s["prose"].strip() or s["blocks"]):
+            out.append(problem("missing-section" if s is None else "empty-section", section=name))
+    principles = spec_blocks(doc, "Principles", "Principle")
+    ids = [b["id"] for b in principles]
+    out += [problem("bad-block-id", id=i) for i in ids if not re.fullmatch(r"G\d+", i)]
+    out += [problem("duplicate-id", id=i) for i in sorted({i for i in ids if ids.count(i) > 1})]
+    out += [problem("ambiguous-word", id=b["id"], word=w) for b in principles for w in ambiguous_in([b["name"], b["prose"]])]
+    return out
+
+
+FP_RE = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def verified_dump(data):
+    """The canonical text of `wiki/verified.json`: sorted keys, two-space indent, one entry per block, a trailing newline."""
+    return json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def verified_problems(text, wiki=None):
+    """`wiki/verified.json` (JSON text): version, entries keyed `<capability>#R<n>` that exist in `wiki` ({capability: parsed}), valid fields, canonical text."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return [problem("not-json")]
+    out = []
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("verified"), dict):
+        return [problem("bad-shape")]
+    if text != verified_dump(data):
+        out.append(problem("not-canonical"))
+    for key, e in data["verified"].items():
+        tag = {"key": key}
+        cap, _, rid = key.partition("#")
+        if not REQ_ID.fullmatch(rid):
+            out.append(problem("bad-key", **tag))
+        elif wiki is not None and (cap not in wiki or key[len(cap) + 1:] not in wiki_requirements(wiki[cap])):
+            out.append(problem("requirement-not-found", **tag))
+        if not isinstance(e, dict):
+            out.append(problem("bad-entry", **tag))
+            continue
+        if not FP_RE.fullmatch(str(e.get("fingerprint", ""))):
+            out.append(problem("bad-fingerprint", **tag))
+        if not DATE_RE.match(str(e.get("date", ""))):
+            out.append(problem("not-a-date", **tag))
+        for field in ("by", "app_version", "run"):
+            if not str(e.get(field, "")).strip():
+                out.append(problem("missing-field", **tag, field=field))
+        if e.get("executor") not in spec_formats()["executors"]:
+            out.append(problem("bad-executor", **tag, value=e.get("executor")))
+        persona = e.get("persona")
+        if persona is not None and not re.fullmatch(r"P\d+", str(persona)):
+            out.append(problem("bad-persona", **tag))
+    return out
+
+
+def is_verified(entry, block):
+    """A requirement is verified when its record exists and its fingerprint is the current block's."""
+    return bool(entry) and entry.get("fingerprint") == fingerprint(block)
+
+
+# -- reading the project -------------------------------------------------------------------------------------
+NON_CAPABILITY = ("VISION.md", "personas.md", "index.md")
+
+
+def wiki_specs(root):
+    """{capability: parsed file} of `wiki/*.md` (the vision, the personas and the index left out)."""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(root, "wiki", "*.md"))):
+        if os.path.basename(path) not in NON_CAPABILITY:
+            out[os.path.basename(path)[:-3]] = read_spec(path)
+    return out
+
+
+def persona_ids(root):
+    path = os.path.join(root, "wiki", "personas.md")
+    return set(wiki_requirements(read_spec(path), "Persona")) if os.path.isfile(path) else set()
+
+
+def overview_app_paths(root):
+    """{app id: path} of the overview's `### App:` blocks."""
+    path = os.path.join(root, "architecture", "OVERVIEW.md")
+    if not os.path.isfile(path):
+        return {}
+    return {b["id"]: bullet_value(b, "path") or "" for b in spec_blocks(read_spec(path), "Apps", "App")}
+
+
+def design_ids(root):
+    """The token and component ids of `architecture/design-system.md`, or None when there is none."""
+    path = os.path.join(root, "architecture", "design-system.md")
+    if not os.path.isfile(path):
+        return None
+    doc = read_doc(path)
+    return {x["id"] for sec in ("Tokens", "Components") for x in doc["sections"].get(sec, [])}
+
+
+def open_change_paths(root, exclude=""):
+    """{branch: [allowed_paths globs]} of the `change/*` branches open on origin (their plan.md), `exclude` being the change itself."""
+    out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/change"], cwd=root, capture_output=True, text=True)
+    paths = {}
+    for ref in out.stdout.split():
+        cid = ref.rsplit("/", 1)[-1]
+        if cid == exclude or not CHG_ID.fullmatch(cid):
+            continue
+        shown = subprocess.run(["git", "show", f"{ref}:changes/{cid}/plan.md"], cwd=root, capture_output=True, text=True)
+        if shown.returncode == 0:
+            paths[ref] = sorted({g for t in plan_tickets(parse_spec(shown.stdout)) if t["done"] != "legacy" for g in t["paths"]})
+    return paths
+
+
+def spec_read(ctx, key):
+    try:
+        return read_spec(ctx.path(key))
+    except (OSError, ValueError) as err:
+        raise BadArg(key, str(err)[:200])
+
+
+def changes_dir(ctx):
+    cid = ctx.need("change")
+    return cid, os.path.join(ctx.root, "changes", cid)
+
+
+@check("spec.capability")
+def spec_capability(ctx):
+    """--arg entries=<csv of wiki capability paths>"""
+    out, specs, personas = [], wiki_specs(ctx.root), persona_ids(ctx.root)
+    for rel in csv(ctx, "entries"):
+        try:
+            doc = read_spec(os.path.join(ctx.root, rel))
+        except OSError:
+            out.append(problem("entry-not-found", entry=rel))
+            continue
+        out += [dict(p, entry=rel) for p in capability_problems(doc, os.path.basename(rel)[:-3], personas, set(specs) | {os.path.basename(r)[:-3] for r in csv(ctx, "entries")})]
+    return out
+
+
+@check("spec.persona")
+def spec_persona(ctx):
+    """--arg entry=<path of wiki/personas.md>"""
+    return persona_problems(spec_read(ctx, "entry"))
+
+
+@check("spec.change")
+def spec_change(ctx):
+    """--arg change=<CHG id>: `changes/<ID>/change.md`, its `specs/` and `VISION.md`."""
+    cid, folder = changes_dir(ctx)
+    doc = read_spec(os.path.join(folder, "change.md"))
+    specs = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md")))}
+    extra = [n for n in os.listdir(folder) if n != "change.md"]
+    return change_problems(doc, cid, specs, wiki_specs(ctx.root) | ({"personas": read_spec(os.path.join(ctx.root, "wiki", "personas.md"))} if os.path.isfile(os.path.join(ctx.root, "wiki", "personas.md")) else {}), extra)
+
+
+@check("spec.plan")
+def spec_plan(ctx):
+    """--arg change=<CHG id> [--arg critical=<csv of globs>]: `changes/<ID>/plan.md` against the change, the wiki, the overview, the design system and the other open changes."""
+    cid, folder = changes_dir(ctx)
+    plan = read_spec(os.path.join(folder, "plan.md"))
+    change = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
+    deltas = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))) if os.path.basename(p) != "personas.md"}
+    apps = set(overview_app_paths(ctx.root)) or None
+    return plan_problems(plan, cid, change, wiki_specs(ctx.root), deltas, apps, design_ids(ctx.root), open_change_paths(ctx.root, cid))
+
+
+@check("spec.guideline")
+def spec_guideline(ctx):
+    """--arg entries=<csv of guideline or runbook paths>"""
+    out, apps = [], overview_app_paths(ctx.root)
+    for rel in csv(ctx, "entries"):
+        try:
+            doc = read_spec(os.path.join(ctx.root, rel))
+        except OSError:
+            out.append(problem("entry-not-found", entry=rel))
+            continue
+        m = re.match(r"architecture/apps/([^/]+)/guidelines/", rel)
+        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None)]
+        if m and m.group(1) not in apps:
+            out.append(problem("app-not-declared", entry=rel, app=m.group(1)))
+    return out
+
+
+@check("spec.overview")
+def spec_overview(ctx):
+    """--arg entry=<path of architecture/OVERVIEW.md>"""
+    return overview_problems(spec_read(ctx, "entry"), ctx.root)
+
+
+@check("spec.vision")
+def spec_vision(ctx):
+    """--arg entry=<path of wiki/VISION.md>"""
+    return vision_problems(spec_read(ctx, "entry"))
+
+
+@check("spec.verified")
+def spec_verified(ctx):
+    """--arg entry=<path of wiki/verified.json>"""
+    try:
+        with open(ctx.path("entry"), encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError as err:
+        raise BadArg("entry", str(err)[:200])
+    return verified_problems(text, wiki_specs(ctx.root))

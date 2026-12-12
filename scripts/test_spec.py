@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Offline tests for the v14 spec grammar of scripts/pilot_checks.py. Run: python3 -m unittest scripts/test_spec.py"""
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import pilot_checks as pc  # noqa: E402
+
+CAP = """---
+id: recherche
+title: Search
+description: Find a journey
+kind: capability
+personas: [P1]
+---
+## Purpose
+Let a traveller find a journey.
+
+## Requirements
+
+### Requirement: R1 Accessibility filter
+The system SHALL offer a "step-free" filter on the results.
+
+#### Scenario: R1.1 Active filter
+- **GIVEN** a search with 8 journeys, 3 of them step-free
+- **WHEN** the traveller ticks "step-free"
+- **THEN** only the 3 step-free journeys remain
+- **AND** the count reads 3
+- **BY** e2e
+
+### Requirement: R2 Sort by duration
+The system MUST sort by duration on request.
+
+#### Scenario: R2.1 Sorted
+- **WHEN** the traveller sorts by duration
+- **THEN** the shortest journey comes first
+- **BY** test
+"""
+
+PERSONAS = """---
+id: personas
+title: Personas
+description: who
+---
+## Personas
+
+### Persona: P1 Wheelchair user
+- **ROLE** travels alone
+- **CONSTRAINTS** needs lifts
+- **FRICTIONS** broken lifts
+"""
+
+DELTA = """## ADDED Requirements
+
+### Requirement: R3 Price filter
+The system SHALL filter by price.
+
+#### Scenario: R3.1 Cheap
+- **WHEN** the traveller sets a ceiling
+- **THEN** only cheaper journeys remain
+- **BY** test
+
+## MODIFIED Requirements
+
+### Requirement: R2 Sort by duration
+The system MUST sort by duration or price on request.
+
+#### Scenario: R2.1 Sorted
+- **WHEN** the traveller sorts by price
+- **THEN** the cheapest journey comes first
+- **BY** test
+
+## REMOVED Requirements
+
+### Requirement: R1 Accessibility filter
+- **REASON** replaced by R3
+"""
+
+
+def codes(problems):
+    return sorted({p["code"] for p in problems})
+
+
+class ParserTests(unittest.TestCase):
+    def test_blocks_bullets_and_ids(self):
+        doc = pc.parse_spec(CAP)
+        self.assertEqual(doc["front"]["id"], "recherche")
+        reqs = pc.wiki_requirements(doc)
+        self.assertEqual(list(reqs), ["R1", "R2"])
+        self.assertEqual(reqs["R1"]["name"], "Accessibility filter")
+        scenario = reqs["R1"]["children"][0]
+        self.assertEqual(scenario["id"], "R1.1")
+        self.assertEqual([k for k, _ in pc.scenario_lines(scenario)], ["GIVEN", "WHEN", "THEN", "AND", "BY"])
+
+    def test_lowercase_bullets_with_nested_items(self):
+        doc = pc.parse_spec("## Tickets\n### TCK-01 Title\n- layer: api\n- depends_on:\n- do:\n  - one\n  - two\n")
+        t = pc.plan_tickets(doc)[0]
+        self.assertEqual((t["layer"], t["depends_on"], t["do"]), ("api", [], ["one", "two"]))
+
+    def test_fingerprint_ignores_whitespace_and_base_line(self):
+        a = pc.wiki_requirements(pc.parse_spec(CAP))["R2"]
+        b = pc.wiki_requirements(pc.parse_spec(CAP.replace("The system MUST", "The   system\nMUST ")))["R2"]
+        self.assertEqual(pc.fingerprint(a), pc.fingerprint(b))
+        c = pc.wiki_requirements(pc.parse_spec(CAP.replace("### Requirement: R2 Sort by duration\n", "### Requirement: R2 Sort by duration\n- base: sha256:x\n")))["R2"]
+        self.assertEqual(pc.fingerprint(a), pc.fingerprint(c))
+        d = pc.wiki_requirements(pc.parse_spec(CAP.replace("shortest", "longest")))["R2"]
+        self.assertNotEqual(pc.fingerprint(a), pc.fingerprint(d))
+
+
+class CapabilityTests(unittest.TestCase):
+    def check(self, text, **kw):
+        return pc.capability_problems(pc.parse_spec(text), "recherche", **kw)
+
+    def test_valid(self):
+        self.assertEqual(self.check(CAP, personas={"P1"}), [])
+
+    def test_requirement_checks(self):
+        self.assertIn("requirement-without-shall", codes(self.check(CAP.replace("SHALL offer", "offers"))))
+        self.assertIn("duplicate-requirement-id", codes(self.check(CAP.replace("R2 Sort", "R1 Sort"))))
+        self.assertIn("bad-scenario-id", codes(self.check(CAP.replace("R2.1", "R9.1"))))
+        self.assertIn("scenario-without-by", codes(self.check(CAP.replace("- **BY** test\n", ""))))
+        self.assertIn("bad-by", codes(self.check(CAP.replace("**BY** test", "**BY** magic"))))
+        self.assertIn("requirement-without-scenario", codes(self.check(CAP.split("#### Scenario: R2.1")[0])))
+
+    def test_scenario_shape(self):
+        self.assertIn("scenario-shape", codes(self.check(CAP.replace("- **WHEN** the traveller sorts by duration\n", ""))))
+        self.assertIn("scenario-shape", codes(self.check(CAP.replace("- **THEN** the shortest journey comes first\n", ""))))
+        swapped = CAP.replace("- **WHEN** the traveller sorts by duration\n- **THEN** the shortest journey comes first\n", "- **THEN** the shortest journey comes first\n- **WHEN** the traveller sorts by duration\n")
+        self.assertIn("scenario-shape", codes(self.check(swapped)))
+        two = CAP.replace("- **BY** test", "- **WHEN** again\n- **THEN** again\n- **BY** test")
+        self.assertIn("scenario-several-when", codes(self.check(two)))
+
+    def test_flow_may_chain_pairs(self):
+        flow = CAP.replace("kind: capability", "kind: flow\ncapabilities: [recherche]").replace("- **BY** test", "- **WHEN** again\n- **THEN** again\n- **BY** test")
+        self.assertEqual(self.check(flow, personas={"P1"}, capabilities={"recherche"}), [])
+        self.assertIn("capability-not-found", codes(self.check(flow, personas={"P1"}, capabilities=set())))
+        self.assertIn("flow-without-capabilities", codes(self.check(flow.replace("capabilities: [recherche]", ""), personas={"P1"})))
+
+    def test_front_and_purpose(self):
+        self.assertIn("id-not-file-name", codes(pc.capability_problems(pc.parse_spec(CAP), "other")))
+        self.assertIn("missing-purpose", codes(self.check(CAP.replace("Let a traveller find a journey.", ""))))
+        self.assertIn("missing-frontmatter", codes(self.check(CAP.replace("description: Find a journey\n", ""))))
+        self.assertIn("bad-kind", codes(self.check(CAP.replace("kind: capability", "kind: thing"))))
+        self.assertIn("persona-not-found", codes(self.check(CAP, personas=set())))
+
+    def test_ambiguous_word(self):
+        self.assertIn("ambiguous-word", codes(self.check(CAP.replace("shortest", "quickly the shortest"))))
+
+
+class PersonaTests(unittest.TestCase):
+    def test_valid_and_invalid(self):
+        self.assertEqual(pc.persona_problems(pc.parse_spec(PERSONAS)), [])
+        self.assertIn("missing-field", codes(pc.persona_problems(pc.parse_spec(PERSONAS.replace("- **FRICTIONS** broken lifts\n", "")))))
+        self.assertIn("duplicate-persona-id", codes(pc.persona_problems(pc.parse_spec(PERSONAS + PERSONAS.split("## Personas")[1]))))
+
+
+class DeltaTests(unittest.TestCase):
+    wiki = pc.parse_spec(CAP)
+
+    def test_valid_delta(self):
+        self.assertEqual(pc.delta_problems(pc.parse_spec(DELTA), self.wiki), [])
+
+    def test_existence_rules(self):
+        self.assertIn("added-id-exists", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("R3 Price filter", "R2 Price filter").replace("R3.1", "R2.1")), self.wiki)))
+        self.assertIn("requirement-not-found", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("### Requirement: R1 Accessibility", "### Requirement: R7 Accessibility")), self.wiki)))
+        self.assertIn("removed-without-reason", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("- **REASON** replaced by R3\n", "")), self.wiki)))
+        self.assertIn("empty-delta", codes(pc.delta_problems(pc.parse_spec("## Notes\nx\n"), self.wiki)))
+
+    def test_new_capability_needs_front_and_purpose(self):
+        new = "---\nid: favoris\ntitle: Fav\ndescription: d\nkind: capability\n---\n## Purpose\nKeep favourites.\n\n" + DELTA.split("## MODIFIED")[0]
+        self.assertEqual(pc.delta_problems(pc.parse_spec(new), None), [])
+        self.assertIn("missing-purpose", codes(pc.delta_problems(pc.parse_spec(new.replace("Keep favourites.", "")), None)))
+        self.assertIn("capability-not-found", codes(pc.delta_problems(pc.parse_spec(DELTA), None)))
+
+    def test_base_stamp_and_guard(self):
+        stamped = pc.stamp_base(DELTA, self.wiki)
+        self.assertEqual(stamped.count("- base: sha256:"), 2)
+        self.assertEqual(pc.delta_problems(pc.parse_spec(stamped), self.wiki, require_base=True), [])
+        self.assertIn("base-missing", codes(pc.delta_problems(pc.parse_spec(DELTA), self.wiki, require_base=True)))
+        moved = pc.parse_spec(CAP.replace("shortest", "longest"))
+        self.assertIn("base-changed", codes(pc.delta_problems(pc.parse_spec(stamped), moved, require_base=True)))
+        self.assertEqual(pc.stamp_base(stamped, self.wiki), stamped)  # idempotent
+
+    def test_apply_delta(self):
+        stamped = pc.stamp_base(DELTA, self.wiki)
+        text, problems = pc.apply_delta(CAP, stamped)
+        self.assertEqual(problems, [])
+        reqs = pc.wiki_requirements(pc.parse_spec(text))
+        self.assertEqual(list(reqs), ["R2", "R3"])
+        self.assertIn("sorts by price", text)
+        self.assertNotIn("base:", text)
+        self.assertEqual(pc.capability_problems(pc.parse_spec(text), "recherche", personas={"P1"}), [])
+
+    def test_apply_refuses_a_moved_wiki(self):
+        stamped = pc.stamp_base(DELTA, self.wiki)
+        text, problems = pc.apply_delta(CAP.replace("shortest", "longest"), stamped)
+        self.assertIn("base-changed", codes(problems))
+
+    def test_apply_creates_a_new_capability(self):
+        new = "---\nid: favoris\ntitle: Fav\ndescription: d\nkind: capability\n---\n## Purpose\nKeep favourites.\n\n" + DELTA.split("## MODIFIED")[0]
+        text, problems = pc.apply_delta(None, new)
+        self.assertEqual(problems, [])
+        self.assertEqual(pc.capability_problems(pc.parse_spec(text), "favoris"), [])
+
+    def test_persona_delta(self):
+        delta = "## ADDED Personas\n\n### Persona: P2 Senior\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n"
+        text, problems = pc.apply_delta(PERSONAS, delta, kind="Persona")
+        self.assertEqual(problems, [])
+        self.assertEqual(list(pc.wiki_requirements(pc.parse_spec(text), "Persona")), ["P1", "P2"])
+
+    def test_next_id_counts_open_deltas(self):
+        self.assertEqual(pc.next_ids(self.wiki), "R3")
+        self.assertEqual(pc.next_ids(self.wiki, [pc.parse_spec(DELTA)]), "R4")
+
+
+PLAN = """---
+id: CHG-012
+kind: functional
+title: Price filter
+description: filter journeys by price
+---
+## Technical Decisions
+### D1 Filter on the server side
+Prose.
+- why: one source of truth
+## Tickets
+### TCK-01 Price filter in the API
+- layer: api
+- kind: code
+- covers: recherche#R3
+- decisions: D1
+- depends_on:
+- allowed_paths: src/api/**
+- context: architecture/guidelines/api.md
+- check: pnpm test
+- do:
+  - add the filter
+- exit:
+  - the filter is applied
+### TCK-02 End to end
+- layer: web
+- kind: e2e
+- covers: recherche#R3.1
+- depends_on: TCK-01
+- allowed_paths: tests/e2e/**
+- check: pnpm e2e
+- do:
+  - write the test
+- exit:
+  - the test passes
+"""
+DELTA_E2E = DELTA.split("## MODIFIED")[0].replace("**BY** test", "**BY** e2e")
+CHANGE = "---\nid: CHG-012\nstatus: approved\ntargets: [recherche]\n---\n## Intent\nFilter by price.\n"
+
+
+class ChangeTests(unittest.TestCase):
+    wiki = {"recherche": pc.parse_spec(CAP)}
+
+    def test_valid_change(self):
+        specs = {"recherche": pc.parse_spec(pc.stamp_base(DELTA, self.wiki["recherche"]))}
+        self.assertEqual(pc.change_problems(pc.parse_spec(CHANGE), "CHG-012", specs, self.wiki), [])
+
+    def test_spec_file_rules(self):
+        change = pc.parse_spec(CHANGE)
+        self.assertIn("spec-missing", codes(pc.change_problems(change, "CHG-012", {}, self.wiki)))
+        extra = {"recherche": pc.parse_spec(DELTA), "favoris": pc.parse_spec(DELTA)}
+        self.assertIn("spec-not-targeted", codes(pc.change_problems(change, "CHG-012", extra, self.wiki)))
+        self.assertIn("id-not-folder", codes(pc.change_problems(change, "CHG-013", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
+        self.assertIn("bad-status", codes(pc.change_problems(pc.parse_spec(CHANGE.replace("approved", "merged")), "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
+        self.assertIn("missing-intent", codes(pc.change_problems(pc.parse_spec(CHANGE.replace("Filter by price.", "")), "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
+
+    def test_vision_target(self):
+        change = pc.parse_spec(CHANGE.replace("[recherche]", "[recherche, VISION]"))
+        self.assertIn("vision-file-missing", codes(pc.change_problems(change, "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
+        self.assertEqual(codes(pc.change_problems(change, "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki, ["VISION.md"])), [])
+
+
+class PlanTests(unittest.TestCase):
+    wiki = {"recherche": pc.parse_spec(CAP)}
+    deltas = {"recherche": pc.parse_spec(DELTA_E2E)}
+    change = pc.parse_spec(CHANGE)
+
+    def check(self, text=PLAN, **kw):
+        kw.setdefault("deltas", self.deltas)
+        kw.setdefault("change", self.change)
+        return pc.plan_problems(pc.parse_spec(text), "CHG-012", wiki=self.wiki, **kw)
+
+    def test_valid_plan(self):
+        self.assertEqual(self.check(), [])
+
+    def test_ticket_fields(self):
+        for needle, code in (("- check: pnpm test\n", "ticket-without-check"), ("- allowed_paths: src/api/**\n", "ticket-without-paths"), ("- layer: api\n", "ticket-without-layer"),
+                             ("- do:\n  - add the filter\n", "ticket-without-do"), ("- exit:\n  - the filter is applied\n", "ticket-without-exit")):
+            self.assertIn(code, codes(self.check(PLAN.replace(needle, "", 1))), code)
+        self.assertIn("ambiguous-word", codes(self.check(PLAN.replace("the filter is applied", "the filter is applied quickly"))))
+        self.assertIn("unknown-dependency", codes(self.check(PLAN.replace("depends_on: TCK-01", "depends_on: TCK-09"))))
+        self.assertIn("dependency-cycle", codes(self.check(PLAN.replace("- depends_on:\n- allowed_paths: src", "- depends_on: TCK-02\n- allowed_paths: src"))))
+        self.assertIn("bad-ticket-kind", codes(self.check(PLAN.replace("kind: code", "kind: magic"))))
+
+    def test_decisions(self):
+        self.assertIn("decision-without-why", codes(self.check(PLAN.replace("- why: one source of truth\n", ""))))
+        self.assertIn("decision-not-implemented", codes(self.check(PLAN.replace("- decisions: D1\n", ""))))
+        self.assertIn("unknown-decision", codes(self.check(PLAN.replace("decisions: D1", "decisions: D4"))))
+
+    def test_coverage(self):
+        self.assertIn("scenario-not-covered", codes(self.check(PLAN.replace("covers: recherche#R3\n", "covers: recherche#R2\n").replace("covers: recherche#R3.1", "covers: recherche#R2.1"))))
+        self.assertIn("unknown-ref", codes(self.check(PLAN.replace("covers: recherche#R3\n", "covers: recherche#R9\n"))))
+        self.assertIn("unknown-ref", codes(self.check(PLAN.replace("covers: recherche#R3\n", "covers: nope#R1\n"))))
+
+    def test_e2e_ticket(self):
+        self.assertIn("e2e-ticket-count", codes(self.check(PLAN.replace("kind: e2e", "kind: code"))))
+        self.assertIn("e2e-not-last", codes(self.check(PLAN.replace("- depends_on: TCK-01\n- allowed_paths: tests", "- depends_on:\n- allowed_paths: tests"))))
+        self.assertIn("e2e-not-covered", codes(self.check(PLAN.replace("covers: recherche#R3.1", "covers: recherche#R2.1"))))
+        no_e2e = {"recherche": pc.parse_spec(DELTA.split("## MODIFIED")[0])}
+        self.assertIn("e2e-ticket-without-scenario", codes(self.check(deltas=no_e2e)))
+        solo = PLAN.split("### TCK-02")[0]
+        self.assertEqual(self.check(solo, deltas=no_e2e), [])
+
+    def test_parallel_disjointness(self):
+        overlap = PLAN.replace("allowed_paths: tests/e2e/**", "allowed_paths: src/api/e2e/**").replace("- depends_on: TCK-01\n", "- depends_on:\n")
+        self.assertIn("overlap-without-dependency", codes(self.check(overlap)))
+        locked = overlap.replace("- check: pnpm test\n", "- check: pnpm test\n- locks: db\n").replace("- check: pnpm e2e\n", "- check: pnpm e2e\n- locks: db\n")
+        self.assertNotIn("overlap-without-dependency", codes(self.check(locked)))
+        dependent = PLAN.replace("allowed_paths: tests/e2e/**", "allowed_paths: src/api/e2e/**")
+        self.assertNotIn("overlap-without-dependency", codes(self.check(dependent)))
+
+    def test_overlap_with_open_change(self):
+        got = self.check(open_paths={"origin/change/CHG-011": ["src/api/**"]})
+        self.assertIn("overlap-with-open-change", codes(got))
+
+    def test_design_and_scope(self):
+        with_design = PLAN.replace("- check: pnpm test\n", "- check: pnpm test\n- design: FilterChip, color.accent\n")
+        self.assertIn("design-system-missing", codes(self.check(with_design, design={"color.accent"})))
+        self.assertEqual(self.check(with_design, design={"color.accent", "FilterChip"}), [])
+        scoped = PLAN.replace("- layer: api\n", "- scope: backend\n")
+        self.assertIn("scope-not-an-app", codes(self.check(scoped, apps={"api"})))
+
+    def test_legacy_ticket_is_not_run_but_covers(self):
+        legacy = PLAN.replace("- do:\n  - add the filter\n- exit:\n  - the filter is applied\n", "- done: legacy\n")
+        self.assertEqual(self.check(legacy), [])
+
+    def test_kinds(self):
+        tech = "---\nid: CHG-012\nkind: technical\ntitle: t\ndescription: d\n---\n## Intent\nUpgrade.\n## Tickets\n### TCK-01 Upgrade\n- layer: api\n- covers: recherche#R2\n- allowed_paths: src/**\n- check: c\n- do:\n  - x\n- exit:\n  - y\n"
+        self.assertEqual(pc.plan_problems(pc.parse_spec(tech), "CHG-012", wiki=self.wiki), [])
+        self.assertIn("missing-intent", codes(pc.plan_problems(pc.parse_spec(tech.replace("Upgrade.", "")), "CHG-012", wiki=self.wiki)))
+        self.assertIn("delta-in-technical-change", codes(pc.plan_problems(pc.parse_spec(tech), "CHG-012", wiki=self.wiki, deltas=self.deltas)))
+        self.assertIn("functional-without-change", codes(pc.plan_problems(pc.parse_spec(PLAN), "CHG-012", wiki=self.wiki, deltas=self.deltas)))
+        fix = tech.replace("technical", "fix")
+        self.assertIn("fix-without-origin", codes(pc.plan_problems(pc.parse_spec(fix), "CHG-012", wiki=self.wiki)))
+        e2e_fix = fix.replace("recherche#R2", "recherche#R1")
+        self.assertIn("e2e-ticket-count", codes(pc.plan_problems(pc.parse_spec(e2e_fix), "CHG-012", wiki=self.wiki)))  # R1.1 is BY e2e: a fix covering it needs the e2e ticket
+
+    def test_corrections_and_fingerprint(self):
+        corr = PLAN + "## Corrections\n### TCK-03 Fix\n- layer: api\n- source: review\n- covers: recherche#R3\n- allowed_paths: src/api/**\n- check: c\n- depends_on: TCK-01\n- do:\n  - x\n- exit:\n  - y\n"
+        self.assertEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(corr))
+        self.assertNotEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(PLAN.replace("add the filter", "add it")))
+        self.assertIn("bad-correction-source", codes(self.check(corr.replace("source: review", "source: whim"))))
+
+    def test_critical_tickets(self):
+        tickets = pc.plan_tickets(pc.parse_spec(PLAN))
+        self.assertEqual(pc.critical_tickets(tickets, ["src/api/auth/**"]), ["TCK-01"])
+        self.assertEqual(pc.critical_tickets(tickets, ["infra/**"]), [])
+
+
+GUIDELINE = """---
+id: api-errors
+title: API errors
+description: how the API reports errors
+kind: guideline
+applies_to: apps/api/**
+---
+## Decisions
+### Decision: D1 Errors follow RFC 7807
+Prose.
+- why: one shape for clients
+## Rules
+### Rule: R1 Every error response carries a type URI
+- by: rule
+### Rule: R2 Messages are readable
+- by: judgment
+## Rejected
+### Rejected: A1 Free-form messages
+- why: clients cannot parse them
+"""
+RUNBOOK = """---
+id: release
+title: Release
+description: how to release
+kind: runbook
+---
+## Steps
+### Step: S1 Tag
+- do: git tag
+- expect: tag exists
+## Rollback
+### Rollback: B1 Revert
+- do: git revert
+"""
+
+
+class GuidelineTests(unittest.TestCase):
+    def check(self, text, **kw):
+        return pc.guideline_problems(pc.parse_spec(text), **kw)
+
+    def test_valid(self):
+        self.assertEqual(self.check(GUIDELINE, stem="api-errors"), [])
+        self.assertEqual(self.check(RUNBOOK, stem="release"), [])
+
+    def test_guideline_rules(self):
+        self.assertIn("missing-frontmatter", codes(self.check(GUIDELINE.replace("applies_to: apps/api/**\n", ""))))
+        self.assertIn("decision-without-why", codes(self.check(GUIDELINE.replace("- why: one shape for clients\n", ""))))
+        self.assertIn("rule-without-by", codes(self.check(GUIDELINE.replace("- by: rule\n", ""))))
+        self.assertIn("duplicate-id", codes(self.check(GUIDELINE.replace("R2 Messages", "R1 Messages"))))
+        self.assertIn("id-not-file-name", codes(self.check(GUIDELINE, stem="other")))
+        self.assertIn("no-decision", codes(self.check(GUIDELINE.split("## Rules")[0].split("### Decision")[0])))
+        self.assertIn("ambiguous-word", codes(self.check(GUIDELINE.replace("are readable", "are simple"))))
+
+    def test_app_guideline_stays_in_its_app(self):
+        self.assertEqual(self.check(GUIDELINE, app_path="apps/api"), [])
+        self.assertIn("applies-to-outside-app", codes(self.check(GUIDELINE, app_path="apps/mobile")))
+
+    def test_runbook_rules(self):
+        self.assertIn("no-step", codes(self.check(RUNBOOK.split("## Steps")[0])))
+        self.assertIn("missing-field", codes(self.check(RUNBOOK.replace("- expect: tag exists\n", ""))))
+
+    def test_rule_refs(self):
+        self.assertEqual(pc.rule_refs(pc.parse_spec(GUIDELINE)), ["api-errors#R1"])
+
+
+OVERVIEW = """---
+id: OVERVIEW
+title: Overview
+description: the apps
+---
+## Apps
+### App: api
+- purpose: serves journeys
+- stack: Node 22, Fastify
+- path: apps/api
+### App: mobile
+- purpose: the traveller's app
+- stack: Expo
+- path: apps/mobile
+## Links
+### Link: L1 mobile to api
+- from: mobile
+- to: api
+- how: REST over HTTPS
+"""
+
+
+class OverviewVisionTests(unittest.TestCase):
+    def test_overview(self):
+        with tempfile.TemporaryDirectory() as root:
+            for p in ("apps/api", "apps/mobile"):
+                os.makedirs(os.path.join(root, p))
+            self.assertEqual(pc.overview_problems(pc.parse_spec(OVERVIEW), root), [])
+            self.assertIn("app-path-not-found", codes(pc.overview_problems(pc.parse_spec(OVERVIEW.replace("apps/mobile", "apps/nope")), root)))
+        self.assertIn("link-unknown-app", codes(pc.overview_problems(pc.parse_spec(OVERVIEW.replace("- to: api", "- to: ghost")))))
+        self.assertIn("duplicate-app-id", codes(pc.overview_problems(pc.parse_spec(OVERVIEW.replace("App: mobile", "App: api")))))
+        self.assertIn("no-app", codes(pc.overview_problems(pc.parse_spec(OVERVIEW.split("## Apps")[0]))))
+        self.assertIn("missing-field", codes(pc.overview_problems(pc.parse_spec(OVERVIEW.replace("- stack: Expo\n", "")))))
+
+    def test_vision(self):
+        vision = "---\nid: VISION\ntitle: v\ndescription: d\n---\n## Problem\np\n## Value\nv\n## Non-goals\nn\n## Principles\n### Principle: G1 Calm\nProse.\n"
+        self.assertEqual(pc.vision_problems(pc.parse_spec(vision)), [])
+        self.assertIn("empty-section", codes(pc.vision_problems(pc.parse_spec(vision.replace("## Value\nv\n", "## Value\n")))))
+        self.assertIn("missing-section", codes(pc.vision_problems(pc.parse_spec(vision.replace("## Non-goals\nn\n", "")))))
+        self.assertIn("duplicate-id", codes(pc.vision_problems(pc.parse_spec(vision + "### Principle: G1 Again\nx\n"))))
+
+
+class VerifiedTests(unittest.TestCase):
+    wiki = {"recherche": pc.parse_spec(CAP)}
+
+    def entry(self, **kw):
+        e = {"fingerprint": "sha256:" + "a" * 64, "app_version": "1.0.0", "date": "2026-12-12", "by": "someone", "executor": "ai", "persona": None, "run": "r1"}
+        return {**e, **kw}
+
+    def text(self, entries):
+        return pc.verified_dump({"version": 1, "verified": entries})
+
+    def test_valid_and_canonical(self):
+        self.assertEqual(pc.verified_problems(self.text({"recherche#R1": self.entry()}), self.wiki), [])
+        messy = json.dumps({"version": 1, "verified": {"recherche#R1": self.entry()}})
+        self.assertIn("not-canonical", codes(pc.verified_problems(messy, self.wiki)))
+
+    def test_field_rules(self):
+        self.assertIn("requirement-not-found", codes(pc.verified_problems(self.text({"recherche#R9": self.entry()}), self.wiki)))
+        self.assertIn("requirement-not-found", codes(pc.verified_problems(self.text({"ghost#R1": self.entry()}), self.wiki)))
+        self.assertIn("bad-fingerprint", codes(pc.verified_problems(self.text({"recherche#R1": self.entry(fingerprint="x")}), self.wiki)))
+        self.assertIn("bad-executor", codes(pc.verified_problems(self.text({"recherche#R1": self.entry(executor="bot")}), self.wiki)))
+        self.assertIn("not-a-date", codes(pc.verified_problems(self.text({"recherche#R1": self.entry(date="12/12")}), self.wiki)))
+        self.assertIn("not-json", codes(pc.verified_problems("{")))
+        self.assertEqual(pc.verified_problems(self.text({"recherche#R1": self.entry(executor="legacy", by="migration")}), self.wiki), [])
+
+    def test_verified_follows_the_fingerprint(self):
+        block = pc.wiki_requirements(self.wiki["recherche"])["R2"]
+        self.assertTrue(pc.is_verified(self.entry(fingerprint=pc.fingerprint(block)), block))
+        self.assertFalse(pc.is_verified(self.entry(), block))
+        self.assertFalse(pc.is_verified(None, block))
+
+
+def git(root, *args):
+    subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True)
+
+
+class ProjectReadingTests(unittest.TestCase):
+    def write(self, root, rel, text):
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        pathlib.Path(path).write_text(text, encoding="utf-8")
+
+    def test_checks_read_the_project(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "wiki/recherche.md", CAP)
+            self.write(root, "wiki/personas.md", PERSONAS)
+            self.write(root, "architecture/OVERVIEW.md", OVERVIEW)
+            os.makedirs(os.path.join(root, "apps/api"))
+            os.makedirs(os.path.join(root, "apps/mobile"))
+            self.write(root, "changes/CHG-012/change.md", CHANGE)
+            self.write(root, "changes/CHG-012/specs/recherche.md", pc.stamp_base(DELTA_E2E, pc.parse_spec(CAP)))
+            self.write(root, "changes/CHG-012/plan.md", PLAN.replace("- layer: api", "- scope: api").replace("- layer: web", "- scope: mobile"))
+            ctx = lambda **a: pc.Ctx(args=a, root=root)  # noqa: E731
+            self.assertEqual(pc.CHECKS["spec.capability"](ctx(entries="wiki/recherche.md")), [])
+            self.assertEqual(pc.CHECKS["spec.persona"](ctx(entry="wiki/personas.md")), [])
+            self.assertEqual(pc.CHECKS["spec.overview"](ctx(entry="architecture/OVERVIEW.md")), [])
+            self.assertEqual(pc.CHECKS["spec.change"](ctx(change="CHG-012")), [])
+            self.assertEqual(pc.CHECKS["spec.plan"](ctx(change="CHG-012")), [])
+            self.write(root, "architecture/guidelines/api-errors.md", GUIDELINE)
+            self.assertEqual(pc.CHECKS["spec.guideline"](ctx(entries="architecture/guidelines/api-errors.md")), [])
+            self.write(root, "architecture/apps/ghost/guidelines/x.md", GUIDELINE.replace("api-errors", "x"))
+            self.assertIn("app-not-declared", codes(pc.CHECKS["spec.guideline"](ctx(entries="architecture/apps/ghost/guidelines/x.md"))))
+            self.write(root, "wiki/verified.json", pc.verified_dump({"version": 1, "verified": {}}))
+            self.assertEqual(pc.CHECKS["spec.verified"](ctx(entry="wiki/verified.json")), [])
+
+    def test_open_change_paths_reads_origin_branches(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q", "-b", "main")
+            git(root, "config", "user.email", "t@t")
+            git(root, "config", "user.name", "t")
+            self.write(root, "changes/CHG-011/plan.md", PLAN.replace("CHG-012", "CHG-011"))
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "x")
+            git(root, "update-ref", "refs/remotes/origin/change/CHG-011", "HEAD")
+            self.assertEqual(pc.open_change_paths(root, "CHG-012"), {"origin/change/CHG-011": ["src/api/**", "tests/e2e/**"]})
+            self.assertEqual(pc.open_change_paths(root, "CHG-011"), {})
+
+
+if __name__ == "__main__":
+    unittest.main()
