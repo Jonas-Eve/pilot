@@ -238,7 +238,7 @@
   }
  },
  "spec": {
-  "doc": "The v14 spec grammar (docs/openspec-redesign.md section 3): keywords are fixed English; pilot_checks.py reads these lists.",
+  "doc": "The v14 spec grammar: keywords are fixed English; pilot_checks.py reads these lists.",
   "by": ["e2e", "test", "human", "judgment"],
   "capability_kinds": ["capability", "flow"],
   "ticket_kinds": ["code", "e2e"],
