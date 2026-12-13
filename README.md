@@ -52,8 +52,8 @@ yet to invoke one. Instead:
 Everything PILOT ships is a plain file copy living in your project's own git tree —
 there's no separate plugin-update mechanism to think about. Run `/pilot-update` in your
 project whenever you want to pick up a change made here: it re-clones this repo fresh and runs
-`pilot.py bootstrap` (dry run first): one idempotent script that moves a project from any older
-version in one jump, replaces and removes PILOT-owned files, never overwrites one you edited, and
+`pilot.py bootstrap` (dry run first): one idempotent script that moves a project from version 13 or
+later (an older one goes through the last 13.x first) in one jump, replaces and removes PILOT-owned files, never overwrites one you edited, and
 converts the wiki and architecture entries (no GitHub issue or label exists any more). Details: `docs/migration.md`.
 
 ## Developing this repo
