@@ -67,7 +67,10 @@ def read_all(project, pattern):
     for path in sorted(glob.glob(os.path.join(project, pattern), recursive=True)):
         if os.path.basename(path) in ("index.md", "README.md"):
             continue
-        out.append((os.path.relpath(path, project).replace(os.sep, "/"), pc.read_doc(path)))
+        rel = os.path.relpath(path, project).replace(os.sep, "/")
+        if "/legacy/" in f"/{rel}":
+            continue  # a version 12 tree kept for reference: already converted to the entries read here
+        out.append((rel, pc.read_doc(path)))
     return out
 
 
@@ -279,7 +282,7 @@ def plan(project, version=None):
     wiki_feat, wiki_uf, wiki_persona = (read_all(project, f"wiki/{k}/*.md") for k in ("feat", "uf", "persona"))
     arch = {k: read_all(project, f"architecture/{pat}") for k, pat in (("rfc", "**/rfc/*.md"), ("adr", "**/adr/*.md"), ("ticket", "tickets/*.md"), ("runbook", "runbooks/*.md"))}
     vision_path = os.path.join(project, "wiki", "VISION.md")
-    vision = pc.read_doc(vision_path) if "- problem |" in slurp(vision_path) else None
+    vision = pc.read_doc(vision_path) if re.search(r"^- (problem|value|non-goal) \|", slurp(vision_path), re.M) else None
     overview_path = os.path.join(project, "architecture", "OVERVIEW.md")
     overview_text_ = slurp(overview_path)
     overview = pc.read_doc(overview_path) if "## Apps" in overview_text_ and "### App:" not in overview_text_ else None
@@ -339,6 +342,8 @@ def plan(project, version=None):
             outside, kind = "", "flow"
             goal = purpose
             extra = f"capabilities: [{', '.join(crossed)}]\n"
+            if not crossed:
+                result["notes"].append(f"the flow `{slug}` crosses no feature in version 13 (no feature names it as its `userflow`): list its capabilities in `capabilities:` (`/pilot-need --rework`), `wiki lint` flags it until then")
         personas = [persona_id(p) for p in pc.as_list(front(doc, "personas"))]
         extra += f"personas: [{', '.join(personas)}]\n" if personas else ""
         for old, new in mp.items():

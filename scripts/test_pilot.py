@@ -1908,6 +1908,16 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(pilot_checks.change_claim_problems(root, change["id"]), [])
         self.assertNotIn(change["id"], out["steps"]["content"].get("plan_check", {}))  # the converted plan passes the checks
 
+    def test_a_version_12_legacy_tree_is_not_converted_again_and_a_vision_with_only_a_value_is(self):
+        root = self.project()
+        write(os.path.join(root, "architecture/legacy/adr/0001-old.md"), "---\ntype: ADR\ntitle: Old\ndescription: d\n---\n\n## Decision\n\nprose only\n")
+        write(os.path.join(root, "wiki/VISION.md"), "---\nid: VISION\ntitle: \"Vision\"\ndescription: d\n---\n\n## Intent\n- value | text: Finding places is easy.\n")
+        out = self.boot(root)
+        written = out["steps"]["content"]["written"]
+        self.assertFalse([w for w in written if "old" in w])
+        self.assertIn("wiki/VISION.md", written)
+        self.assertIn("## Problem", self.read(root, "wiki/VISION.md"))
+
     def boot(self, root, **kw):
         import pilot_bootstrap
         return pilot_bootstrap.bootstrap(root, kw.get("dry_run", False), True, None, pilot.STATE_KEYS + pilot.CONFIG_KEYS)
