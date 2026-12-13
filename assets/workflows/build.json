@@ -366,7 +366,7 @@
    "kind": "wait",
    "condition": "build.tickets-done",
    "title": "Tickets",
-   "actor": "The parent session: opens one child session per ready ticket (`pilot.py change schedule`), then waits for the merges",
+   "actor": "The parent session: opens one child session per ready ticket (`pilot.py pool build --of <ID>`), then waits for the merges",
    "in": [
     [
      "PLAN",
@@ -670,7 +670,7 @@
    ],
    [
     "Children",
-    "Each ready ticket runs as its own session (workflow `ticket`), all at once; a waiting ticket is launched when its dependencies merge. The parent never opens a session itself: `pilot.py change schedule` computes the list, its skill opens them."
+    "Each ready ticket runs as its own session (workflow `ticket`), all at once; a waiting ticket is launched when its dependencies merge. The parent never opens a session itself: `pilot.py pool build --of <ID>` computes the list, its skill opens them."
    ],
    [
     "Corrections",

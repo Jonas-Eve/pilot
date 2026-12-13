@@ -1,7 +1,7 @@
 # PILOT link — running a workflow
 
 Read by the skill of every workflow, named as the workflow's id (`pilot-need`, `pilot-build`, `pilot-ticket`, `pilot-accept`,
-`pilot-technical-frame`, `pilot-design-system`, `pilot-proto`). A skill names its workflow; this file says how any workflow runs. Never read the whole
+`pilot-technical-frame`, `pilot-design-system`, `pilot-proto`, `pilot-wiki-init`). A skill names its workflow; this file says how any workflow runs. Never read the whole
 JSON: `pilot.py` serves one step at a time.
 
 ## Start (once per run)
