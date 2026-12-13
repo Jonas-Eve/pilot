@@ -18,7 +18,7 @@
   pilot.py proto-pack                                   # the prototype bundle
   pilot.py wiki    index|show|search|lint|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
   pilot.py arch    index|show|search|lint|snapshot  # architecture/ (OVERVIEW, guidelines, runbooks, design system)
-  pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a project on any older version to this one (`/pilot-update` step 1)
+  pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a version 13 project to this one (an older one goes through the last 13.x first) (`/pilot-update` step 1)
 
 Every command prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
 (JSON says why), 2 GitHub or usage failure. `run` commands also return an `event`, the ready-made payload the skills forward
@@ -2603,7 +2603,7 @@ def build_parser():
     p.add_argument("action", choices=["get", "set"])
     p.add_argument("key")
     p.add_argument("value", nargs="?")
-    p = sub.add_parser("bootstrap", help="from a clone of PILOT: move a project on any older version to this one (files, state, blocks, wiki and architecture entries)")
+    p = sub.add_parser("bootstrap", help="from a clone of PILOT: move a version 13 project to this one (files, state, blocks, wiki and architecture entries)")
     p.add_argument("--project", required=True, help="the project's root directory")
     p.add_argument("--dry-run", action="store_true", help="list what it would do, write nothing")
     p.add_argument("--force", action="store_true", help="overwrite or delete PILOT-owned files even when the project edited them or the history cannot tell")
