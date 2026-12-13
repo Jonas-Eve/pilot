@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
@@ -1171,7 +1171,7 @@ class Machine:
         undeclared = pilot_checks.undeclared_apps(".")
         if undeclared:
             check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
-                  "(path included); with it, ADRs and RFCs get a folder per app and `appCommands.<app>.<key>` applies")
+                  "(path included); with it, the guidelines get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
@@ -2476,7 +2476,7 @@ def build_parser():
     p = sub.add_parser("pool", help="the targets a workflow may take now (not claimed, eligible from the files)")
     p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
-    p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for an RFC, a feature or a user flow, instead of the next one")
+    p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for a change (CHG-nnn), instead of the next one")
     p = sub.add_parser("resolve", help="what to do with a target: start, ask-resume, resume-orphaned or stop")
     p.add_argument("phase", choices=phases)
     p.add_argument("target")

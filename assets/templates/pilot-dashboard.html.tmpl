@@ -716,7 +716,7 @@ function foldCard(box,key,title){
   box.append(btn,body);
   return body;
 }
-/* ---------- entries: what the board shows, from the snapshot (tickets, runs) and the wiki and architecture documents (user flows, features, RFCs) ---------- */
+/* ---------- entries: what the board shows, from the snapshot (tickets, runs) and the wiki and architecture documents (capabilities, changes) ---------- */
 /* the entries: the newest full snapshot (database parts or files), then the entries changed after it (documents of the incremental sync) laid over it */
 var OVL={};
 function overlay(base,docs,key){
@@ -853,7 +853,7 @@ function card(x,stage,child){
     tk&&tk.length&&(stage==='in_progress'||stage==='in_review')?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){return h('li',{},h('a',{class:'ent',href:entUrl(t.id)},t.local),' · '+str(t.title,50)+' ',statusChip(t.state==='open'?'ready':t.state==='claimed'?'in_progress':'merged'));})):null,
     act?h('div',{class:'acts'},act):null);
 }
-/* a feature goes under its user flow when both are in the column */
+/* a capability goes under its flow when both are in the column */
 function urgent(a,b){return (+(runFor(b.id)&&runFor(b.id).state==='waiting-human')-+(runFor(a.id)&&runFor(a.id).state==='waiting-human'))||String(a.id).localeCompare(String(b.id));}
 var STAGES=[['plan','À planifier','To plan',[['plan','À planifier','To plan']]],
   ['build','En réalisation','In progress',[['design','Conception','Design'],['ready','Prêt','Ready'],['in_progress','En cours','In progress'],['in_review','En relecture','In review'],['blocked','Bloqué','Blocked']]],
