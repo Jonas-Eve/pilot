@@ -19,6 +19,7 @@ Audit of the workflows as they now stand: 12 questions, all closed with `fail_on
 | need | judge | 0 | Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
 | need | judge | 1 | Is there a scenario whose THEN contains no phrase naming a text, an element, a state or a count shown to the user? | yes | closed | the scenario's THEN |
 | need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
+| need | judge | 3 | Does the change declare `skip_specs: true` while its Intent asks for something a user can observe (a new or different result, message, screen, rule or limit)? | yes | closed | the Intent's sentence that asks for it |
 | proto | judge | 0 | Is there a parcours named in the intent that is absent from the list of parcours? | yes | closed | the parcours in the intent and the list of parcours |
 | technical-frame | judge | 0 | Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state? | yes | closed | the passage the question names, quoted |
 | technical-frame | judge | 1 | Does a decision or a rule assert the opposite of a decision or a rule of a guideline listed in the inputs? | yes | closed | the passage the question names, quoted |

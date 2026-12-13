@@ -81,7 +81,6 @@ The system SHALL sort the journeys.
 CHANGE = "---\nid: CHG-001\nstatus: {status}\ntargets: [filter]\n---\n## Intent\nSort journeys.\n"
 PLAN_HEAD = """---
 id: CHG-001
-kind: functional
 title: "Sort"
 description: "d"
 ---
@@ -448,14 +447,14 @@ class JudgeTests(unittest.TestCase):
         self.assertFalse(out["passed"])
 
     def test_disagreement_a_missing_quote_and_a_bad_answer_are_problems(self):
-        rows = self.passes([["no", "no", "no"], ["yes", "no", "no"]])
+        rows = self.passes([["no", "no", "no", "no"], ["yes", "no", "no", "no"]])
         rows[1][1]["quote"] = ""
         rows[0][1]["answer"] = "maybe"
         codes = {p["code"] for p in pilot.judge_check(pilot.load_workflows(), "need.judge", rows)["problems"]}
         self.assertTrue({"passes-disagree", "no-quote", "answer-not-yes-or-no"} <= codes)
 
     def test_a_quote_found_in_no_given_document_is_a_problem(self):
-        rows = self.passes([["no"] * 3] * 2)
+        rows = self.passes([["no"] * 4] * 2)
         rows[0][0]["quote"] = "a  quoted\npassage"
         wfs = pilot.load_workflows()
         self.assertTrue(pilot.judge_check(wfs, "need.judge", rows)["passed"])  # no documents given: not checked
@@ -466,7 +465,7 @@ class JudgeTests(unittest.TestCase):
 
     def test_one_pass_or_an_unknown_judge_is_refused(self):
         with self.assertRaises(pilot.Refused):
-            pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["no", "no", "no"]]))
+            pilot.judge_check(pilot.load_workflows(), "need.judge", self.passes([["no", "no", "no", "no"]]))
         with self.assertRaises(pilot.Refused):
             pilot.judge_check(pilot.load_workflows(), "nope", [[], []])
 
@@ -1457,7 +1456,9 @@ class AcceptTests(unittest.TestCase):
         out = pilot_checks.CHECKS["accept.record"](self.ctx(record=self._record("ko", "the filter hides everything")))
         self.assertEqual([p["code"] for p in out], ["fix-change-created"])
         plan = pilot_checks.read_spec("changes/CHG-002/plan.md")
-        self.assertEqual((plan["front"]["kind"], plan["front"]["from"]), ("fix", "accept"))
+        change = pilot_checks.read_spec("changes/CHG-002/change.md")
+        self.assertEqual((change["front"]["skip_specs"], change["front"]["from"], change["front"]["status"]), ("true", "accept", "approved"))
+        self.assertEqual(pilot_checks.change_claim_problems(".", "CHG-002"), [])  # build may take it
         self.assertEqual([t["covers"] for t in pilot_checks.plan_tickets(plan)], [["filter#R1.1"]])
         self.assertFalse(os.path.exists("wiki/verified.json"))  # nothing verified
 
@@ -1892,6 +1893,20 @@ class BootstrapTests(unittest.TestCase):
         for rel, text in V13.items():
             write(os.path.join(root, rel), text)
         return root
+
+    def test_an_rfc_with_no_pending_feature_becomes_a_skip_specs_change_with_its_plan(self):
+        root = self.project()
+        rfc = os.path.join(root, "architecture/rfc/RFC-001-sort.md")
+        write(rfc, V13["architecture/rfc/RFC-001-sort.md"].replace("targets: [FEAT-002]", "targets: []"))
+        write(os.path.join(root, "wiki/feat/FEAT-002-sort-results.md"), V13["wiki/feat/FEAT-002-sort-results.md"].replace("status: in_build", "status: verified"))
+        out = self.boot(root)
+        change = [c for c in out["steps"]["content"]["changes"] if c["from"] == "RFC-001"][0]
+        folder = os.path.join(root, "changes", change["id"])
+        front = pilot_checks.read_spec(os.path.join(folder, "change.md"))["front"]
+        self.assertEqual((front["status"], front["skip_specs"], change["targets"]), ("approved", "true", []))
+        self.assertFalse(os.path.exists(os.path.join(folder, "specs")))
+        self.assertEqual(pilot_checks.change_claim_problems(root, change["id"]), [])
+        self.assertNotIn(change["id"], out["steps"]["content"].get("plan_check", {}))  # the converted plan passes the checks
 
     def boot(self, root, **kw):
         import pilot_bootstrap

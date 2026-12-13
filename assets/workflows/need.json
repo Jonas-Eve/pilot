@@ -145,6 +145,10 @@
    {
     "q": "Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold?",
     "fail_on": "yes"
+   },
+   {
+    "q": "Does the change declare `skip_specs: true` while its Intent asks for something a user can observe (a new or different result, message, screen, rule or limit)?",
+    "fail_on": "yes"
    }
   ],
   "judge_in": [

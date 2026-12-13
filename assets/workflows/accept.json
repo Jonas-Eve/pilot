@@ -371,7 +371,7 @@
     ],
     [
      "CHANGE",
-     "If a case failed: a `kind: fix` change with one ticket per failed scenario, checked by the plan checks before it is written"
+     "If a case failed: a change (`skip_specs`, `from` the run) with one ticket per failed scenario, checked by the change and plan checks before it is written"
     ]
    ]
   },
@@ -389,7 +389,7 @@
    "out": [
     [
      "RECORD",
-     "One PR carries `verified.json` and the record; a failure's fix change is built by `/pilot-build`"
+     "One PR carries `verified.json` and the record; a failure's change is built by `/pilot-build`"
     ],
     [
      "TEXT",
@@ -416,7 +416,7 @@
    ],
    [
     "Produces",
-    "`wiki/verified.json` entries for the requirements whose scenarios all passed, the record in the PR body, and, if a case failed, a `kind: fix` change `CHG-nnn`."
+    "`wiki/verified.json` entries for the requirements whose scenarios all passed, the record in the PR body, and, if a case failed, a `skip_specs` change `CHG-nnn` `from` the run."
    ],
    [
     "Human",
@@ -442,7 +442,7 @@
    ],
    [
     "A failed case is a bug",
-    "The script creates the `kind: fix` change, validated by the plan checks before it is written; it is built by `/pilot-build`, launched by hand or proposed as a child session."
+    "The script creates the `skip_specs` change, validated by the change and plan checks before it is written; it is built by `/pilot-build`, launched by hand or proposed as a child session."
    ]
   ]
  }

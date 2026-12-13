@@ -24,7 +24,7 @@
   "start_in": [
    [
     "TEXT",
-    "The change's intent (`change.md`, or `plan.md` of a technical or fix change) and an optional direction given at launch"
+    "The change's intent (`change.md`) and an optional direction given at launch"
    ]
   ],
   "start_out": [
@@ -284,7 +284,7 @@
    "out": [
     [
      "REPORT",
-     "A functional change `approved` on main, a technical or fix change with its plan. Claim: branch `pilot-claim/build/<ID>` pushed atomically with the run branch; the push that loses the race ends the run"
+     "An `approved` change (its `change.md`) on main. Claim: branch `pilot-claim/build/<ID>` pushed atomically with the run branch; the push that loses the race ends the run"
     ]
    ],
    "after": "wait-deps"
@@ -652,7 +652,7 @@
   "contract": [
    [
     "Triggered by",
-    "An `approved` change on main (from need), or a technical or fix change with a plan on its `change/<ID>` branch (from the Recette)."
+    "An `approved` change on main (from need, or from the Recette for a failed case)."
    ],
    [
     "Produces",

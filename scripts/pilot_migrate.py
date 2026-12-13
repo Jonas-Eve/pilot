@@ -224,11 +224,8 @@ def plan_text(cid, rfc, rfc_id, tickets, caps, mapping, apps, check, branches):
     """The converted plan of an RFC. `tickets` = [(old id, doc)], `mapping` {old ref: new ref}."""
     decisions = rows(rfc, "Decision")
     alts = "; ".join(f"{oneline(r['fields'].get('option'))}: {oneline(r['fields'].get('why'))}" for r in rows(rfc, "Rejected"))
-    kind = "functional" if caps else "technical"
     ids = {old: f"TCK-{i:02d}" for i, (old, _d) in enumerate(tickets, 1)}
-    out = head(cid, front(rfc, "title") or rfc_id, front(rfc, "description") or front(rfc, "title") or rfc_id, f"kind: {kind}\n")
-    if kind == "technical":
-        out += f"## Intent\nMigrated from {rfc_id}: {oneline(front(rfc, 'description') or front(rfc, 'title'))}\n\n"
+    out = head(cid, front(rfc, "title") or rfc_id, front(rfc, "description") or front(rfc, "title") or rfc_id)
     out += "## Technical Decisions\n\n"
     numbers = []
     for r in decisions:
@@ -271,7 +268,9 @@ def plan_text(cid, rfc, rfc_id, tickets, caps, mapping, apps, check, branches):
 
 
 def change_text(cid, targets, intent):
-    return f"---\nid: {cid}\nstatus: approved\ntargets: [{', '.join(targets)}]\n---\n\n## Intent\n{oneline(intent)}\n"
+    """`change.md` of a migrated change: `targets` empty means a change with no delta of the wiki (`skip_specs`)."""
+    marker = f"targets: [{', '.join(targets)}]" if targets else "skip_specs: true"
+    return f"---\nid: {cid}\nstatus: approved\n{marker}\n---\n\n## Intent\n{oneline(intent)}\n"
 
 
 def plan(project, version=None):
@@ -385,12 +384,11 @@ def plan(project, version=None):
         tks = sorted(tickets_of.get(rid, []))
         ptext, ids = plan_text(cid, rfc, rid, tks, slugs, mapping, apps, check, branches)
         base = f"changes/{cid}/"
-        if slugs:
-            titles = ", ".join(pending[i][1] for i in targets)
-            write[base + "change.md"] = change_text(cid, slugs, f"Migrated from version 13 ({rid}): deliver {titles}. {oneline(front(rfc, 'description'))}")
-            for i in targets:
-                slug, _t, req, _text = pending[i]
-                write[f"{base}specs/{slug}.md"] = "## ADDED Requirements\n\n" + req
+        titles = ", ".join(pending[i][1] for i in targets) or oneline(front(rfc, "title"))
+        write[base + "change.md"] = change_text(cid, slugs, f"Migrated from version 13 ({rid}): deliver {titles}. {oneline(front(rfc, 'description'))}")
+        for i in targets:
+            slug, _t, req, _text = pending[i]
+            write[f"{base}specs/{slug}.md"] = "## ADDED Requirements\n\n" + req
         write[base + "plan.md"] = ptext
         result["changes"].append({"id": cid, "from": rid, "targets": slugs, "tickets": len(tks), "kind": "functional" if slugs else "technical"})
     for ident, (slug, title, req, _text) in pending.items():

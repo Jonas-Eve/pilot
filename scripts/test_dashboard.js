@@ -84,7 +84,7 @@ const STUB = (docs) => `
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
   check('À planifier: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
   check('Conception: a change whose plan phase runs', JSON.stringify(await col(page, 'design')) === JSON.stringify(['CHG-003']), JSON.stringify(await col(page, 'design')));
-  check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005']), JSON.stringify(await col(page, 'ready')));
+  check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005','CHG-010']), JSON.stringify(await col(page, 'ready')));
   check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001']), JSON.stringify(await col(page, 'in_progress')));
   check('En relecture: every ticket merged', JSON.stringify(await col(page, 'in_review')) === JSON.stringify(['CHG-002']), JSON.stringify(await col(page, 'in_review')));
   check('Bloqué: a change that waits for another open change', JSON.stringify(await col(page, 'blocked')) === JSON.stringify(['CHG-006']), JSON.stringify(await col(page, 'blocked')));
@@ -101,7 +101,7 @@ const STUB = (docs) => `
   check('a build confirmation carries the chosen gate', (await launch(page, '[data-id="CHG-005"]', 'never')) === '/pilot-build CHG-005 --gate never');
   check('a capability to verify launches /pilot-accept', (await hrefOf(page, '[data-id="journey-planning"] a.btn')) === '/pilot-accept journey-planning');
   check('every launch opens claude.ai/code/new for the repository, in a new tab', (await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 0 && as.every((a) => a.target === '_blank'))));
-  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à planifier/.test(await text(page, '.tally')) && /1\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à planifier/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
 
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');

@@ -50,6 +50,9 @@ CHANGES = [
     ("CHG-005", "Alertes ascenseur", "planned", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
      [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
     ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
+    # no delta of the wiki (`skip_specs`): a technical change, here with its plan
+    ("CHG-010", "Mise à jour du client HTTP", "planned", [], True, [], [],
+     [("TCK-01", "Remplacer le client HTTP", "code", [], "open")]),
 ]
 
 
@@ -58,7 +61,7 @@ APPS = {"api": "api", "app": "app"}  # the demo overview's apps and their paths
 
 def snapshot():
     runs = runs_in_progress()
-    changes = [{"id": i, "kind": "functional", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
+    changes = [{"id": i, "kind": "functional" if tg else "technical", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
                 "tickets": [{"id": k, "t": kt, "kind": kk, "depends_on": kd, "state": ks} for k, kt, kk, kd, ks in tk]} for i, ti, s, d, hp, tg, to, tk in CHANGES]
     return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(changes), "truncated": False, "changes": changes,
             "runs": runs, "claims": [{"workflow": "ticket", "target": "CHG-001/TCK-02", "branch": "pilot-claim/ticket/CHG-001/TCK-02"}],

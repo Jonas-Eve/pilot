@@ -878,8 +878,8 @@ class Machine:
         return False, "unknown-workflow"
 
     def _candidates(self, workflow):
-        if workflow == "build":  # a functional change `approved` on main, a technical or fix change that carries its plan
-            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" or (r["status"] is None and r["has_plan"]))
+        if workflow == "build":  # an `approved` change (change.md) on main
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved")
         if workflow == "accept":
             return sorted(c for c in pilot_checks.wiki_specs(".") if pilot_checks.unverified_requirements(".", c))
         return []

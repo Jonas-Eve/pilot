@@ -8,7 +8,7 @@ argument-hint: "[<CHG-nnn>] [--direction \"<text>\"] [--gate always|smart|never]
 
 Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `build`.
 
-**Target.** The id given, else `pilot.py pool build`: a change `approved` on `main`, or a technical or fix change that carries its plan. `resolve` (a stacked change whose `depends_on` is open answers `start` with `waits_on`), then `run start build --target <id>` (with `--data '{"gate": "<mode>"}'` when `--gate <mode>` was given: it replaces the project's `gate` for this run, every gate of it) claims it before any work. A plan already valid on `change/<ID>` skips the design phase.
+**Target.** The id given, else `pilot.py pool build`: an `approved` change on `main` (a `skip_specs` change has no delta of the wiki: its plan only has to keep the existing scenarios passing). `resolve` (a stacked change whose `depends_on` is open answers `start` with `waits_on`), then `run start build --target <id>` (with `--data '{"gate": "<mode>"}'` when `--gate <mode>` was given: it replaces the project's `gate` for this run, every gate of it) claims it before any work. A plan already valid on `change/<ID>` skips the design phase.
 
 **The plan phase.** The tech lead and the architect audit, the tech lead writes `changes/<ID>/plan.md`, code and a judge check it, the dev or architect validates it, human T decides (when the mode opens the gate). `--direction` is used as is under every mode; without it, it is asked under `always`, "no direction" under `never`, and under `smart` it is "no direction" unless the audit judges one is needed. After the gate, `build.branch` creates `change/<ID>` with the plan.
 

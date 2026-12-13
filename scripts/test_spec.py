@@ -220,7 +220,6 @@ class DeltaTests(unittest.TestCase):
 
 PLAN = """---
 id: CHG-012
-kind: functional
 title: Price filter
 description: filter journeys by price
 ---
@@ -344,16 +343,27 @@ class PlanTests(unittest.TestCase):
         legacy = PLAN.replace("- do:\n  - add the filter\n- exit:\n  - the filter is applied\n", "- done: legacy\n")
         self.assertEqual(self.check(legacy), [])
 
-    def test_kinds(self):
-        tech = "---\nid: CHG-012\nkind: technical\ntitle: t\ndescription: d\n---\n## Intent\nUpgrade.\n## Tickets\n### TCK-01 Upgrade\n- layer: api\n- covers: recherche#R2\n- allowed_paths: src/**\n- check: c\n- do:\n  - x\n- exit:\n  - y\n"
-        self.assertEqual(pc.plan_problems(pc.parse_spec(tech), "CHG-012", wiki=self.wiki), [])
-        self.assertIn("missing-intent", codes(pc.plan_problems(pc.parse_spec(tech.replace("Upgrade.", "")), "CHG-012", wiki=self.wiki)))
-        self.assertIn("delta-in-technical-change", codes(pc.plan_problems(pc.parse_spec(tech), "CHG-012", wiki=self.wiki, deltas=self.deltas)))
-        self.assertIn("functional-without-change", codes(pc.plan_problems(pc.parse_spec(PLAN), "CHG-012", wiki=self.wiki, deltas=self.deltas)))
-        fix = tech.replace("technical", "fix")
-        self.assertIn("fix-without-origin", codes(pc.plan_problems(pc.parse_spec(fix), "CHG-012", wiki=self.wiki)))
-        e2e_fix = fix.replace("recherche#R2", "recherche#R1")
-        self.assertIn("e2e-ticket-count", codes(pc.plan_problems(pc.parse_spec(e2e_fix), "CHG-012", wiki=self.wiki)))  # R1.1 is BY e2e: a fix covering it needs the e2e ticket
+    def test_a_change_with_no_delta_of_the_wiki(self):
+        tech_plan = "---\nid: CHG-012\ntitle: t\ndescription: d\n---\n## Tickets\n### TCK-01 Upgrade\n- layer: api\n- covers: recherche#R2\n- allowed_paths: src/**\n- check: c\n- do:\n  - x\n- exit:\n  - y\n"
+        skip = pc.parse_spec("---\nid: CHG-012\nstatus: approved\nskip_specs: true\n---\n## Intent\nUpgrade.\n")
+        plain = pc.parse_spec("---\nid: CHG-012\nstatus: approved\ntargets: [recherche]\n---\n## Intent\nUpgrade.\n")
+        plan = lambda change, **kw: codes(pc.plan_problems(pc.parse_spec(tech_plan), "CHG-012", change, self.wiki, **kw))
+        self.assertEqual(plan(skip), [])
+        self.assertIn("delta-in-skip-specs-change", plan(skip, deltas=self.deltas))
+        self.assertIn("plan-without-change", plan(None))
+        self.assertIn("scenario-not-covered", plan(plain, deltas=self.deltas))  # a change with deltas needs every new scenario covered
+        e2e = tech_plan.replace("recherche#R2", "recherche#R1")
+        self.assertIn("e2e-ticket-count", codes(pc.plan_problems(pc.parse_spec(e2e), "CHG-012", skip, self.wiki)))  # R1.1 is BY e2e: covering it needs the e2e ticket
+
+    def test_skip_specs_excludes_targets_and_specs_and_is_otherwise_required_to_target(self):
+        def change(front):
+            return pc.parse_spec("---\nid: CHG-012\nstatus: draft\n" + front + "---\n## Intent\nI.\n")
+        run = lambda front, specs=None: codes(pc.change_problems(change(front), "CHG-012", specs or {}, self.wiki))
+        self.assertEqual(run("skip_specs: true\n"), [])
+        self.assertIn("skip-specs-with-targets", run("skip_specs: true\ntargets: [recherche]\n"))
+        self.assertIn("skip-specs-with-specs", run("skip_specs: true\n", {"recherche": self.deltas["recherche"]}))
+        self.assertIn("bad-skip-specs", run("skip_specs: yes\n"))
+        self.assertIn("missing-frontmatter", run(""))  # no target and no `skip_specs`: a forgotten delta
 
     def test_corrections_and_fingerprint(self):
         corr = PLAN + "## Corrections\n### TCK-03 Fix\n- layer: api\n- source: review\n- covers: recherche#R3\n- allowed_paths: src/api/**\n- check: c\n- depends_on: TCK-01\n- do:\n  - x\n- exit:\n  - y\n"
@@ -573,6 +583,39 @@ class ChangeMechanicsTests(unittest.TestCase):
         path = os.path.join(self.root, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         pathlib.Path(path).write_text(text, encoding="utf-8")
+
+    def technical(self, intent="Upgrade the HTTP client."):
+        shutil = __import__("shutil")
+        shutil.rmtree(os.path.join(self.root, "changes", "CHG-012"))
+        self.write("changes/CHG-012/change.md", f"---\nid: CHG-012\nstatus: draft\nskip_specs: true\n---\n## Intent\n{intent}\n")
+
+    def test_a_change_with_skip_specs_is_a_technical_change_end_to_end(self):
+        self.technical()
+        self.assertEqual(pc.open_changes(self.root)[0]["kind"], "technical")
+        ctx = lambda args=None, state=None: pc.Ctx({"change": "CHG-012", **(args or {})}, self.root, state or {}, None, {})
+        self.assertEqual(pc.CHECKS["need.check"](ctx()), [])
+        self.assertEqual(pc.change_claim_problems(self.root, "CHG-012")[0]["code"], "not-approved")  # still a draft
+        self.write("changes/CHG-012/change.md", "---\nid: CHG-012\nstatus: approved\nskip_specs: true\n---\n## Intent\nUpgrade the HTTP client.\n")
+        self.assertEqual(pc.change_claim_problems(self.root, "CHG-012"), [])
+        merged = pc.change_merge(self.root, "CHG-012", dry_run=True)
+        self.assertEqual((merged["ok"], merged["written"]), (True, []))  # nothing to apply to the wiki
+
+    def test_the_gate_of_a_technical_need_opens_under_smart_but_not_under_never(self):
+        self.technical()
+        gate = lambda mode: [p["code"] for p in pc.CHECKS["need.gate-required"](pc.Ctx({"change": "CHG-012"}, self.root, {"gate": mode}, None, {}))]
+        self.assertEqual(gate("smart"), [])  # [] = the gate is required
+        self.assertEqual(gate("never"), ["gate-not-required"])
+
+    def test_a_technical_intent_cites_a_requirement_that_exists(self):
+        self.technical("Fix the bug against recherche#R1.1.")
+        run = lambda: [p["code"] for p in pc.CHECKS["need.check"](pc.Ctx({"change": "CHG-012"}, self.root, {}, None, {}))]
+        self.assertEqual(run(), [])
+        self.technical("Fix the bug against recherche#R9.")
+        self.assertEqual(run(), ["intent-cites-unknown-requirement"])
+
+    def test_a_change_without_change_md_is_not_eligible(self):
+        os.remove(os.path.join(self.root, "changes", "CHG-012", "change.md"))
+        self.assertEqual(pc.change_claim_problems(self.root, "CHG-012")[0]["code"], "change-without-change-md")
 
     def test_next_id_is_never_reused(self):
         self.assertEqual(pc.change_next_id(self.root), "CHG-013")

@@ -47,7 +47,6 @@ The system SHALL sort the places by distance.
 """
 PLAN = """---
 id: CHG-001
-kind: functional
 title: Sort
 description: d
 ---

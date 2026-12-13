@@ -27,6 +27,8 @@ Also a line for each of these when the step lists the source: an option already 
 
 No scope line. End with the proposal, one line per capability: `add <capability>: <requirement>`, `modify <capability>#R<n>: <what changes>` or `remove <capability>#R<n>: <why>` (a new capability: `create <capability>: <title>`), plus `persona: <who>` when a persona changes how a requirement is written or tested and `vision: <the principle or intent to add>` when the need teaches the vision something. Say why each fits, in one clause. A need too big for one change is proposed as two.
 
+A need with nothing a user can observe (a refactor, a dependency, tooling, a bug against a requirement the wiki already states) ends with one line `technical: <why>` instead of capability lines; for a bug, cite the requirement it violates (`<capability>#R<n>`). A durable rule of the code or an interface element is not a change: name `frame: technical-frame` or `frame: design-system`. A doubt between technical and functional is a `QUESTION`; without an answer it is functional.
+
 ## Challenge
 
 When you are called again with the human's messages:

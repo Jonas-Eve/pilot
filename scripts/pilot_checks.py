@@ -1209,19 +1209,20 @@ def run_name(ctx):
     return f"{rec['workflow']}/{(rec.get('target') or [''])[0]}" if rec.get("workflow") else "accept"
 
 
-def fix_plan_text(cid, run, title, failures):
-    """The `plan.md` of the `kind: fix` change a recette creates: one ticket per failed scenario."""
-    lines = ["---", f"id: {cid}", "kind: fix", f"title: {title}", f"description: corrections of the recette {run}", f"from: {run}", "---", "## Intent", f"Fix the scenarios that failed the recette {run}.", "## Technical Decisions", "## Tickets"]
+def fix_texts(cid, run, title, failures):
+    """(`change.md`, `plan.md`) of the change a recette creates for its failed scenarios: `skip_specs`, `from` the run, one ticket per failed scenario."""
+    change = "\n".join(["---", f"id: {cid}", "status: approved", "skip_specs: true", f"from: {run}", "---", "## Intent", f"Fix the scenarios that failed the recette {run}."]) + "\n"
+    lines = ["---", f"id: {cid}", f"title: {title}", f"description: corrections of the recette {run}", "---", "## Technical Decisions", "## Tickets"]
     for n, f in enumerate(failures, 1):
         lines += [f"### TCK-{n:02d} Fix {f['source']}", "- layer: code", "- kind: code", f"- covers: {f['source']}", "- depends_on:", f"- allowed_paths: {', '.join(f['paths'])}",
                   f"- check: {f['check']}", "- do:", f"  - make the scenario pass: {f['comment']}", "- exit:", f"  - the scenario {f['source']} passes"]
-    return "\n".join(lines) + "\n"
+    return change, "\n".join(lines) + "\n"
 
 
 @check("accept.record")
 def accept_record(ctx):
     """--arg target --arg record=<json> --arg version=<app version> [--arg by=<login>]: an action. The scenarios whose cases passed mark their requirement `verified` (every scenario of a requirement ok) in `wiki/verified.json`;
-    the failed ones create a `kind: fix` change (one ticket per failed scenario, `allowed_paths` the files the delivering commit touched), checked by the plan checks before it is written."""
+    the failed ones create a `skip_specs` change `from` the run (one ticket per failed scenario, `allowed_paths` the files the delivering commit touched), checked by the plan checks before it is written."""
     rec = jsonarg(ctx, "record")
     cap, ids, scenarios = accept_scope(ctx)
     plan = json.loads(read_text(os.path.join(ctx.root, CASES_PATH)))
@@ -1245,12 +1246,12 @@ def accept_record(ctx):
         check_cmd = project_command(ctx.root, "test") or "true"
         cid = change_next_id(ctx.root)
         rows = [{"source": c["source"], "paths": paths, "check": check_cmd, "comment": results.get(c["id"], {}).get("comment") or "see the recette record"} for c in failed]
-        text = fix_plan_text(cid, run_name(ctx), f"Fix {cap}", rows)
-        doc = parse_spec(text)
-        found = plan_problems(doc, cid, None, wiki_specs(ctx.root), {}, None, None, {})
+        change_text, plan_text = fix_texts(cid, run_name(ctx), f"Fix {cap}", rows)
+        found = change_problems(parse_spec(change_text), cid, {}, wiki_specs(ctx.root)) + plan_problems(parse_spec(plan_text), cid, parse_spec(change_text), wiki_specs(ctx.root), {}, None, None, {})
         if found:
             return out + [problem("fix-plan-invalid", problems=[p["code"] for p in found])]
-        write_text(os.path.join(ctx.root, "changes", cid, "plan.md"), text)
+        write_text(os.path.join(ctx.root, "changes", cid, "change.md"), change_text)
+        write_text(os.path.join(ctx.root, "changes", cid, "plan.md"), plan_text)
         out.append(problem("fix-change-created", info=True, change=cid, tickets=len(rows)))
     return out
 
@@ -1838,7 +1839,13 @@ def change_problems(doc, folder, spec_files=None, wiki=None, extra_files=()):
     if dep and not CHG_ID.fullmatch(dep):
         out.append(problem("bad-depends-on", value=dep))
     targets = as_list(front.get("targets"))
-    if not targets:
+    skip = front.get("skip_specs")
+    if skip not in (None, "", "true"):
+        out.append(problem("bad-skip-specs", value=skip))
+    if skip == "true":  # a change with no delta of the wiki: nothing to target, nothing under specs/
+        out += [problem("skip-specs-with-targets", targets=targets)] if targets else []
+        out += [problem("skip-specs-with-specs", capability=c) for c in sorted(spec_files)]
+    elif not targets:
         out.append(problem("missing-frontmatter", key="targets"))
     intent = spec_section(doc, "Intent")
     if intent is None or not intent["prose"].strip():
@@ -1924,11 +1931,10 @@ def critical_tickets(tickets, critical_paths):
 
 
 def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None, open_paths=None):
-    """`changes/<ID>/plan.md` against what surrounds it. `change` is the parsed change.md (None for a technical or fix change), `wiki` {capability: parsed file}, `deltas` {capability: parsed delta},
+    """`changes/<ID>/plan.md` against what surrounds it. `change` is the parsed change.md (required: a change with `skip_specs: true` has no delta of the wiki), `wiki` {capability: parsed file}, `deltas` {capability: parsed delta},
     `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system (None: not checked), `open_paths` {branch: [globs]} the other open changes."""
     out, front = [], doc["front"]
     wiki, deltas, open_paths = wiki or {}, deltas or {}, open_paths or {}
-    kind = front.get("kind")
     if not CHG_ID.fullmatch(front.get("id", "")):
         out.append(problem("bad-id", id=front.get("id")))
     elif front["id"] != folder:
@@ -1936,21 +1942,11 @@ def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, d
     for key in ("title", "description"):
         if not front.get(key):
             out.append(problem("missing-frontmatter", key=key))
-    if kind not in spec_formats()["plan_kinds"]:
-        out.append(problem("bad-kind", value=kind))
-    if kind == "fix" and not front.get("from"):
-        out.append(problem("fix-without-origin"))
-    if kind == "functional" and change is None:
-        out.append(problem("functional-without-change"))
-    if kind in ("technical", "fix"):
-        intent = spec_section(doc, "Intent")
-        if intent is None or not intent["prose"].strip():
-            out.append(problem("missing-intent"))
-        if deltas:
-            out.append(problem("delta-in-" + kind + "-change"))
-    dep = front.get("depends_on", "")
-    if dep and not CHG_ID.fullmatch(dep):
-        out.append(problem("bad-depends-on", value=dep))
+    if change is None:
+        out.append(problem("plan-without-change"))
+    skip = change is not None and change["front"].get("skip_specs") == "true"
+    if skip and deltas:
+        out.append(problem("delta-in-skip-specs-change"))
     # decisions
     decisions = {}
     for b in spec_blocks(doc, "Technical Decisions"):
@@ -2027,9 +2023,9 @@ def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, d
     used = {d for t in tickets for d in t["decisions"]}
     out += [problem("decision-not-implemented", id=d) for d in decisions if d not in used]
     # coverage of the change's scenarios
-    if kind == "technical":
+    if skip:
         out += [problem("technical-covers-new-scenario", scenario=s) for s in sorted(covered & plan_sc)]
-    required = set(plan_sc) if kind == "functional" else set()
+    required = set() if skip else set(plan_sc)
     out += [problem("scenario-not-covered", scenario=s) for s in sorted(required - covered)]
     # e2e
     scenario_by = {}
@@ -2038,7 +2034,7 @@ def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, d
             for c in r["children"]:
                 if c["type"] == "Scenario":
                     scenario_by[f"{cap}#{c['id']}"] = [v for k, v in scenario_lines(c) if k == "BY"]
-    pool = set(plan_sc) if kind == "functional" else covered
+    pool = covered if skip else set(plan_sc)
     e2e_needed = {s for s in pool if "e2e" in scenario_by.get(s, [])}
     e2e = [t for t in tickets if t["kind"] == "e2e"]
     if e2e_needed:
@@ -2411,7 +2407,10 @@ def change_summary(root, cid):
     row = {"id": cid, "kind": "functional", "status": None, "title": "", "targets": [], "has_plan": os.path.isfile(os.path.join(folder, "plan.md")), "touched": []}
     if os.path.isfile(os.path.join(folder, "change.md")):
         doc = read_spec(os.path.join(folder, "change.md"))
-        row.update(status=doc["front"].get("status"), targets=as_list(doc["front"].get("targets")), depends_on=doc["front"].get("depends_on") or None)
+        row.update(status=doc["front"].get("status"), targets=as_list(doc["front"].get("targets")), depends_on=doc["front"].get("depends_on") or None,
+                   kind="technical" if doc["front"].get("skip_specs") == "true" else "functional")
+        if doc["front"].get("from"):
+            row["from"] = doc["front"]["from"]
         intent = spec_section(doc, "Intent")
         row["title"] = ((intent or {}).get("prose") or "").strip().splitlines()[0][:120] if intent and intent["prose"].strip() else ""
         for path in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))):
@@ -2419,10 +2418,7 @@ def change_summary(root, cid):
             ops = delta_operations(read_spec(path))
             row["touched"] += [f"{cap}#{b['id']}" for op in ops for b in ops[op]]
     if row["has_plan"]:
-        plan = read_spec(os.path.join(folder, "plan.md"))
-        row["kind"] = plan["front"].get("kind", row["kind"])
-        row["title"] = plan["front"].get("title") or row["title"]
-        row["depends_on"] = plan["front"].get("depends_on") or row.get("depends_on")
+        row["title"] = read_spec(os.path.join(folder, "plan.md"))["front"].get("title") or row["title"]
     return row
 
 
@@ -2689,6 +2685,11 @@ def need_check(ctx):
             problems += [problem("value-not-in-need", capability=cap, requirement=rid, value=v, hint="state it in the need, ask a QUESTION, or `run advance --override` with a reason") for v in unstated_values(text, source)]
     everything = " ".join(t for _c, _r, t in texts).lower()
     problems += [problem("parcours-not-covered", parcours=p) for p in csv(ctx, "parcours") if p.lower() not in everything]
+    if doc["front"].get("skip_specs") == "true":  # a requirement the Intent cites (a bug against it) must exist in the wiki
+        blocks = {cap: wiki_requirements(d) for cap, d in wiki_specs(ctx.root).items()}
+        intent = spec_section(doc, "Intent")
+        problems += [problem("intent-cites-unknown-requirement", ref=ref) for ref in sorted(set(re.findall(r"[a-z0-9][a-z0-9-]*#R\d+(?:\.\d+)?", (intent or {}).get("prose", ""))))
+                     if covers_scenarios(ref, blocks) is None]
     return problems
 
 
@@ -2702,11 +2703,13 @@ def need_stamp(ctx):
 @condition("need.gate-required")
 @check("need.gate-required")
 def need_gate_required(ctx):
-    """--arg change=<CHG id>: gate F. Under `always` it opens; under `smart` when the audit had a delta (a challenge), an assumption, a rework, a MODIFIED or REMOVED block, or more requirements than `smart.requirements`."""
+    """--arg change=<CHG id>: gate F. Under `always` it opens; under `smart` when the change is `skip_specs`, the audit had a delta (a challenge), an assumption, a rework, a MODIFIED or REMOVED block, or more requirements than `smart.requirements`."""
     def why():
         out = record_reasons(ctx)
         _cid, _plan, _change, deltas = change_docs(ctx)
         added, modified, removed = delta_summary(deltas)
+        if (_change or {"front": {}})["front"].get("skip_specs") == "true":  # nothing else would show the human that the need was judged technical
+            out.append("skip-specs")
         if modified or removed:
             out.append("modified-or-removed")
         if added + modified + removed > smart_limit(read_state(ctx.root), "requirements"):
@@ -2716,20 +2719,16 @@ def need_gate_required(ctx):
 
 
 def change_claim_problems(root, cid):
-    """The eligibility of a change for `build`: its folder, its status when functional, a `depends_on` change still open (`depends-on-open`, which the run waits for)."""
+    """The eligibility of a change for `build`: its folder, its `change.md` (always), its status `approved`, a `depends_on` change still open (`depends-on-open`, which the run waits for)."""
     folder = os.path.join(root, "changes", cid)
     if not os.path.isdir(folder):
         return [problem("change-not-found", id=cid)]
-    out = []
-    plan = read_spec(os.path.join(folder, "plan.md")) if os.path.isfile(os.path.join(folder, "plan.md")) else None
-    change = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
-    if change is not None and change["front"].get("status") != "approved":
-        out.append(problem("not-approved", status=change["front"].get("status")))
-    if change is None and plan is None:
-        out.append(problem("change-without-change-or-plan", id=cid))
-    if change is None and plan is not None and plan["front"].get("kind") == "functional":
-        out.append(problem("functional-without-change", id=cid))
-    dep = (change or plan or {"front": {}})["front"].get("depends_on") or (plan or {"front": {}})["front"].get("depends_on")
+    path = os.path.join(folder, "change.md")
+    if not os.path.isfile(path):
+        return [problem("change-without-change-md", id=cid)]
+    front = read_spec(path)["front"]
+    out = [problem("not-approved", status=front.get("status"))] if front.get("status") != "approved" else []
+    dep = front.get("depends_on")
     if dep and os.path.isdir(os.path.join(root, "changes", dep)):
         out.append(problem("depends-on-open", change=dep))
     return out
