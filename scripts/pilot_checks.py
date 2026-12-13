@@ -916,7 +916,7 @@ def merge_scope_problems(root, change_id, files):
     return [problem("outside-allowed-files", path=p) for p in files if not ok(p)]
 
 
-# ---- the source diff against the spec: what build may add that no criterion, RFC element or declared assumption states ------------------
+# ---- the source diff against the spec: what build may add that no scenario, change element or declared assumption states ------------------
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|mocks?|fixtures?|e2e|specs?|tests-[\w-]+)(/|$)|(^|/)(test_[^/]*|[^/]*_test\.\w+|[^/]*\.(test|spec)\.\w+|conftest\.py)$")
 SOURCE_EXT = (".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".vue", ".svelte")
 TRIVIAL_NUMBERS = {"0", "1", "2", "-1"}

@@ -29,7 +29,7 @@ A change has one id series `CHG-nnn`. Only `change.md` stores a state (`draft`, 
 | Status | Means | Reached by |
 |---|---|---|
 | `approved` | the need gate validated the change; `changes/<ID>/` is on `main` | `need` (its docs PR merges) |
-| `planned` | `plan.md` exists and passed the plan gate | `build` (plan phase) |
+| `planned` | `plan.md` exists and passed the plan gate | `build` (plan phase), `accept` (a fix change) |
 | `in_build` | `build` holds the claim; tickets are running | `build` (claim) |
 | `merged` | the code and the delta are on `main` | `build` (PR merged) |
 | `verified` | every scenario of a requirement passed a recette for its current fingerprint | `accept` |

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Browser test of assets/templates/pilot-dashboard.html.tmpl: renders it (as /pilot-dashboard does), loads it in headless Chromium with a stubbed
  * `window.claude` (an in-memory db holding the documents of scripts/demo_snapshot.py: snapshot, run events, wiki, architecture, design, prototypes)
- * and checks the board (where each user flow, feature, RFC and ticket sits, what each card launches), the runs and their buttons, the wiki and
+ * and checks the board (where each change and ticket sits, what each card launches), the runs and their buttons, the wiki and
  * architecture tabs, the search, the role, the language switch and the renderer's HTML escaping.
  * Run: node scripts/test_dashboard.js   (needs `playwright` with a Chromium available, and python3) */
 const { chromium } = require('playwright');
