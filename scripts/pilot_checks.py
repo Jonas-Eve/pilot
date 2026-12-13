@@ -807,10 +807,6 @@ def files_apps(apps, files):
     return sorted(found), loose
 
 
-def ticket_files(doc):
-    return [x.strip().strip("\"'") for x in (front_value(doc["front"], "allowed_files") or "").strip("[]").split(",") if x.strip().strip("\"'")]
-
-
 def _results_problems(ctx, rules):
     res = jsonarg(ctx, "results") or {}
     return [problem(code, **({"detail": res.get(key)} if res.get(key) not in (None, True) else {})) for key, code in rules if not res.get(key)]

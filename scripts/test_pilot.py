@@ -1372,9 +1372,6 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["docs/z.md", "other/c.js"])
         self.assertEqual(out.merged_calls, [])
 
-    def test_quoted_allowed_files_are_read_without_their_quotes(self):
-        self.assertEqual(pilot_checks.ticket_files({"front": 'allowed_files: ["a/b.py", \'c/*.py\']'}), ["a/b.py", "c/*.py"])
-
     def test_a_check_without_its_results_argument_reports_problems_instead_of_crashing(self):
         self.assertEqual(pilot_checks._results_problems(pilot_checks.Ctx({}, ".", {}, None), (("tests_ok", "tests-failing"),))[0]["code"], "tests-failing")
 

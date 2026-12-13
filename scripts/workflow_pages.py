@@ -153,7 +153,7 @@ def render_overview(datas):
                  f'<td>{e(c.get("claims") or "—")}</td><td>{e(", ".join(c["produces"]) or "—")}</td><td>{len(d["steps"])}</td></tr>')
     chain = "need → build → accept"
     body = (f'<section><p class="eyebrow">Overview</p><h1>The workflows</h1><p class="sub">A request becomes a change (<b>need</b>), then a plan and its tickets and the code (<b>build</b>), then a recette on the deployed main (<b>accept</b>). '
-            f'The admin workflows (<b>technical-frame</b>, <b>design-system</b>, <b>proto</b>) keep the technical frame, the design system and the prototypes.</p><p class="chips" style="margin-top:8px"><span class="chip">{chain}</span></p></section>'
+            f'The admin workflows (<b>technical-frame</b>, <b>design-system</b>, <b>proto</b>, <b>wiki-init</b>) keep the technical frame, the design system, the prototypes and the wiki of an existing area.</p><p class="chips" style="margin-top:8px"><span class="chip">{chain}</span></p></section>'
             f'<section class="box" style="overflow-x:auto"><table style="width:100%;font-size:.85rem;border-collapse:collapse"><thead><tr><th align=left>Command</th><th align=left>Title</th><th align=left>Kind</th><th align=left>Takes</th><th align=left>Claims into</th><th align=left>Produces</th><th align=left>Steps</th></tr></thead><tbody>{rows}</tbody></table></section>'
             f'<section class="box"><h2>Statuses</h2><ul class="sub" style="margin-top:6px;padding-left:1.2em"><li><code>CHG</code>: approved → planned → in_build → merged; failed</li><li>capability requirements: verified or not (<code>wiki/verified.json</code>)</li>'
             f'<li><code>TCK</code>: ready → in_progress → in_review → merged; blocked, failed</li></ul></section>')
