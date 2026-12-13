@@ -1,6 +1,6 @@
 ---
 name: pilot-update
-description: "Brings a project to the current PILOT, from version 13 or later in one jump (an older project goes through the last 13.x first), from a fresh clone of github.com/Jonas-Eve/pilot: one idempotent script re-syncs every PILOT-owned file (skills, agents, .pilot/ scripts, formats, workflows, docs), deletes what no longer exists upstream, cleans .pilot/state.json, refreshes the PILOT:* blocks of CLAUDE.md/README.md, migrates the wiki and architecture of versions 12 and 13 to the version 14 layout (capabilities, guidelines, changes). It never overwrites or deletes a file the project edited. Then it exports an old design system, asks for the project's commands and refreshes the dashboard. Use periodically, or when PILOT may have changed upstream."
+description: "Brings a project to the current PILOT, from version 13 or later in one jump (an older project goes through the last 13.x first), from a fresh clone of github.com/Jonas-Eve/pilot: one idempotent script re-syncs every PILOT-owned file (skills, agents, .pilot/ scripts, formats, workflows, docs), deletes what no longer exists upstream, cleans .pilot/state.json, refreshes the PILOT:* blocks of CLAUDE.md/README.md, migrates the wiki and architecture of versions 12 and 13 to the version 14 layout (capabilities, guidelines, changes). It never overwrites or deletes a file the project edited. Then it asks for the project's commands and refreshes the dashboard. Use periodically, or when PILOT may have changed upstream."
 disable-model-invocation: true
 ---
 
