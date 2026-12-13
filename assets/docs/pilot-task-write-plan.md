@@ -2,7 +2,7 @@
 
 Injected by the `write` step of the build workflow into the `pilot-techlead` persona's `Agent` call, after the audit and the human's direction.
 
-You receive the change (`change.md`, and its `specs/` deltas unless it is `skip_specs`), the capabilities it touches, the guidelines that apply (`architecture/guidelines/`), the overview, the design system, the audit's delta and proposal, the human's direction and, on later turns, the validator's defects or the gate's returns. Write `changes/<ID>/plan.md` in format `plan` (`.pilot/formats.json`, `spec`): frontmatter (`id` = the folder, `kind`, `title`, `description`, `depends_on` for a stacked technical change), `## Technical Decisions`, `## Tickets`.
+You receive the change (`change.md`, and its `specs/` deltas unless it is `skip_specs`), the capabilities it touches, the guidelines that apply (`architecture/guidelines/`), the overview, the design system, the audit's delta and proposal, the human's direction and, on later turns, the validator's defects or the gate's returns. Write `changes/<ID>/plan.md` in format `plan` (`.pilot/formats.json`, `spec`): frontmatter (`id` = the folder, `title`, `description`), `## Technical Decisions`, `## Tickets`.
 
 Do:
 - Technical Decisions `### D1 …`: what is decided and why (`- why:`), one block each; `- rejected:` only for an option really weighed. Durable design only: approach, contracts, states. A rule that must bind beyond this change is not written here: stop and write an open `QUESTION`, the run goes to `/pilot-technical-frame`.
