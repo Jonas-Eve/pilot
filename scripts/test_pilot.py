@@ -180,6 +180,11 @@ def sh(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
 
 
+def read(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def read_json(path):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
@@ -2317,6 +2322,21 @@ class GateCardTests(unittest.TestCase):
         self.assertEqual(self.m.run_show(self.run)["data"]["dossier"], "just prose")
         self.m.run_note(self.run, data={"dossier": DOSSIER})
         self.assertNotIn("dossier_refused", self.m.run_show(self.run))
+
+    def test_a_gate_card_carries_the_documents_to_validate_verbatim(self):
+        need = {"id": "gate", "title": "Gate", "kind": "human-gate", "in": [["WIKI", "the change"]]}
+        plan = {"id": "gate", "title": "Gate", "kind": "human-gate", "in": [["PLAN", "the split"]]}
+        record = {"workflow": "build", "state": "waiting-human", "target": ["CHG-001"], "step": "gate", "awaiting": {"kind": "gate", "step": "gate"}, "data": {}}
+        docs = lambda step: {d["path"]: d for d in pilot.Machine.gate_card(record, [step])["documents"]}
+        shown = docs(need)
+        self.assertIn("changes/CHG-001/change.md", shown)
+        self.assertEqual(shown["changes/CHG-001/change.md"]["text"], read(os.path.join(self.p.root, "changes/CHG-001/change.md")))
+        self.assertEqual(list(docs(plan)), ["changes/CHG-001/plan.md"])
+        long = os.path.join(self.p.root, "changes/CHG-001/plan.md")
+        write(long, read(long) + "x" * (pilot.CARD_DOC_MAX + 10))
+        self.assertTrue(docs(plan)["changes/CHG-001/plan.md"]["truncated"])
+        record["target"] = ["not-a-change"]
+        self.assertNotIn("documents", pilot.Machine.gate_card(record, [need]))
 
     def test_a_gate_card_says_why_a_human_decides(self):
         record = self.m.run_show(self.run)

@@ -367,6 +367,7 @@ MODULES = {
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
+CARD_DOC_MAX, CARD_DOCS = 12000, 8  # what a gate card carries of a document to validate: characters of each, how many documents
 CARD_ITEM_MAX, CARD_ITEMS, CARD_FILES = 160, 8, 12  # a line of a gate card (an assumption, a problem, a need), how many of them, and how many changed files
 
 
@@ -1574,6 +1575,36 @@ class Machine:
         return {"total": len(rows), "files": files, "branch": record.get("branch")} if rows else None
 
     @staticmethod
+    def gate_documents(record, step):
+        """The documents a human validates at a gate, read by code from the run's last saved commit (else the working tree), verbatim: the change and its deltas
+        where the step takes a WIKI, the plan where it takes a PLAN. [{path, text, truncated}] bounded by CARD_DOC_MAX and CARD_DOCS."""
+        kinds = {kind for kind, _what in step.get("in") or []}
+        target = (record.get("target") or [""])[0]
+        if not re.fullmatch(r"CHG-\d+", target) or not kinds & {"WIKI", "PLAN"}:
+            return []
+        folder, commit = f"changes/{target}", record.get("commit")
+        if commit and git("cat-file", "-e", f"{commit}^{{commit}}").returncode:
+            commit = None
+        if commit:
+            names = [n for n in git_out("ls-tree", "-r", "--name-only", commit, "--", folder).splitlines()]
+        else:
+            names = sorted(os.path.relpath(os.path.join(d, f), ".").replace(os.sep, "/") for d, _s, fs in os.walk(folder) for f in fs)
+        wanted = (["change.md"] + sorted(n[len(folder) + 1:] for n in names if n.startswith(f"{folder}/specs/") and n.endswith(".md")) if "WIKI" in kinds else []) + (
+            ["plan.md"] if "PLAN" in kinds else [])
+        out = []
+        for name in wanted[:CARD_DOCS]:
+            path = f"{folder}/{name}"
+            if path not in names:
+                continue
+            if commit:
+                text = git("show", f"{commit}:{path}").stdout
+            else:
+                with open(path, encoding="utf-8") as handle:
+                    text = handle.read()
+            out.append({"path": path, "text": text[:CARD_DOC_MAX], "truncated": len(text) > CARD_DOC_MAX})
+        return out
+
+    @staticmethod
     def gate_card(record, steps):
         """What a human decides at a gate or after an escalation, bounded for the snapshot: assembled by code from the run, never written by an agent
         except the dossier (checked by `pilot_checks.parse_dossier`). None when the run waits for no gate or escalation."""
@@ -1594,6 +1625,9 @@ class Machine:
                     {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
+        documents = Machine.gate_documents(record, step)
+        if documents:
+            card["documents"] = documents  # what the human validates, verbatim: never a session's account of it
         why = (data.get("gate_why") or {}).get(record.get("step"))
         if why:
             card["why"] = [cut(t) for t in pilot_checks.gate_reason_texts(why.get("mode"), why.get("reasons") or [])[:CARD_ITEMS]]  # why a human decides here, from the gate's condition
@@ -2069,6 +2103,8 @@ class Machine:
                 ask["text"] = record["question"]["text"]
             elif (record["data"] or {}).get("escalated"):
                 ask["failures"] = record["data"]["escalated"]
+            if was["kind"] == "gate" and (shown.get("card") or {}).get("documents"):
+                ask["documents"] = shown["card"]["documents"]
             shown["ask_human"] = ask
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
