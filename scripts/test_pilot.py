@@ -1523,6 +1523,13 @@ class BuildBranchTests(unittest.TestCase):
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-009"}, ".", {}, None))], ["plan-missing"])
 
 
+class AmbiguousWordTests(unittest.TestCase):
+    def test_a_word_in_a_code_span_is_not_ambiguous(self):
+        word = pilot_checks.formats()["ambiguous"][0]
+        self.assertEqual(pilot_checks.words_ambiguous(f"it is {word} here"), [word])
+        self.assertEqual(pilot_checks.words_ambiguous(f"read `{word}` here"), [])
+
+
 class PlanPhaseTests(unittest.TestCase):
     def test_a_plan_written_by_this_run_is_still_checked_judged_and_validated(self):
         Project(self, remote=False)

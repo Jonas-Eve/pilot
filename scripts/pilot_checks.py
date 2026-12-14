@@ -103,7 +103,7 @@ def read_doc(path):
 
 
 def words_ambiguous(text):
-    low = f" {text.lower()} "
+    low = f" {re.sub(r'`[^`]*`', ' ', text).lower()} "  # a code span (`os.environ`) is an identifier, not prose
     return [w for w in formats()["ambiguous"] if re.search(rf"(?<![\w-]){re.escape(w.lower())}(?![\w-])", low)]
 
 
