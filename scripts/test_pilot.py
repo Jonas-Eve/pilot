@@ -2335,6 +2335,9 @@ class GateCardTests(unittest.TestCase):
         long = os.path.join(self.p.root, "changes/CHG-001/plan.md")
         write(long, read(long) + "x" * (pilot.CARD_DOC_MAX + 10))
         self.assertTrue(docs(plan)["changes/CHG-001/plan.md"]["truncated"])
+        shown = pilot.Machine.gate_display(pilot.Machine.gate_card(record, [plan]))
+        self.assertIn("changes/CHG-001/plan.md (truncated)", shown)
+        self.assertTrue(shown.startswith("## Gate"))
         record["target"] = []  # a need works no target: the change it wrote, which main does not have yet
         self.assertNotIn("documents", pilot.Machine.gate_card(record, [need]))
         write(os.path.join(self.p.root, "changes/CHG-009/change.md"), "---\nid: CHG-009\n---\n\nnew\n")

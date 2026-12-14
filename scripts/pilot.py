@@ -1617,6 +1617,20 @@ class Machine:
         return out
 
     @staticmethod
+    def gate_display(card):
+        """The gate as the human reads it, in markdown, to print verbatim: the title, why a human decides, the documents to validate in full, the assumptions."""
+        if card.get("kind") != "gate":
+            return None
+        out = [f"## {card.get('title') or 'Gate'}"]
+        if card.get("why"):
+            out += ["", "**Why a human decides**"] + [f"- {t}" for t in card["why"]]
+        for doc in card.get("documents") or []:
+            out += ["", f"### {doc['path']}" + (" (truncated)" if doc.get("truncated") else ""), "", "````markdown", doc["text"].rstrip("\n"), "````"]
+        if card.get("assumptions"):
+            out += ["", "**Assumptions**"] + [f"- {a}" for a in card["assumptions"]]
+        return "\n".join(out)
+
+    @staticmethod
     def gate_card(record, steps):
         """What a human decides at a gate or after an escalation, bounded for the snapshot: assembled by code from the run, never written by an agent
         except the dossier (checked by `pilot_checks.parse_dossier`). None when the run waits for no gate or escalation."""
@@ -1709,7 +1723,7 @@ class Machine:
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
         gate = Machine.gate_card(record, self._wf(record["workflow"])["steps"])
-        return {"ok": True, "run": number, "overrides": overrides, **record, **({"card": gate} if gate else {}),
+        return {"ok": True, "run": number, "overrides": overrides, **record, **({"card": gate, "display": Machine.gate_display(gate)} if gate else {}),
                 "current": self.step_out(record, step) if step else None}
 
     def run_note(self, number, assumption=None, data=None):
@@ -2115,8 +2129,6 @@ class Machine:
                 ask["text"] = record["question"]["text"]
             elif (record["data"] or {}).get("escalated"):
                 ask["failures"] = record["data"]["escalated"]
-            if was["kind"] == "gate" and (shown.get("card") or {}).get("documents"):
-                ask["documents"] = shown["card"]["documents"]
             shown["ask_human"] = ask
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
