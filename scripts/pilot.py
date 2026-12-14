@@ -581,6 +581,9 @@ class GhClient:
     def merge_pull(self, number, method):
         return json.loads(self._run(f"repos/{self.repo}/pulls/{number}/merge", method="PUT", body={"merge_method": method}))
 
+    def delete_branch(self, ref):
+        self._run(f"repos/{self.repo}/git/refs/heads/{ref}", method="DELETE")
+
 
 def entry_hash(entry):
     """What a flow run remembers of an entry: a short hash of its title and prose, so a later change is seen."""
@@ -1363,6 +1366,9 @@ class Machine:
     def pr_merge(self, number, method="squash", run=None):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one). A build run's PR is refused
         (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files)."""
+        pull = self.gh.get_pull(number)
+        if pull.get("merged"):  # merged by hand meanwhile: nothing to merge, the run goes on
+            return {"ok": True, "pr": number, "merged": True, "already": True, "sha": pull.get("merge_commit_sha") or ""}
         verdict, waited = self.pr_ci(number), 0
         while verdict.get("ci_reason") and waited < pilot_checks.CI_WAIT:  # no check registered yet (a young PR): wait for the grace period, bounded
             pilot_checks._sleep(pilot_checks.CI_POLL)
@@ -1376,6 +1382,14 @@ class Machine:
                 raise Refused({"ok": False, "reason": "outside-allowed-files", "pr": number, "problems": problems})
         done = self.gh.merge_pull(number, method)
         out = {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
+        if out["merged"]:
+            head = (pull.get("head") or {}).get("ref")
+            if head and head != (pull.get("base") or {}).get("ref") and ((pull.get("head") or {}).get("repo") or {}).get("full_name") == self.gh.repo:
+                try:  # the PR's branch is spent (best effort)
+                    self.gh.delete_branch(head)
+                    out["deleted"] = head
+                except Exception:
+                    pass
         if out["merged"]:  # what this merge unblocks: the parked runs to wake (best effort, the merge stands)
             try:
                 out["wake"] = self.run_wake()["wake"]

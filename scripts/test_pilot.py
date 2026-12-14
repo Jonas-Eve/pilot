@@ -269,6 +269,9 @@ class FakeGh:
         self.merged_calls.append((number, method))
         return {"merged": self.merged, "sha": "abc"}
 
+    def delete_branch(self, ref):
+        self.deleted = getattr(self, "deleted", []) + [ref]
+
     def repo_info(self):
         return {"permissions": {"push": True}}
 
@@ -1378,6 +1381,32 @@ class PullRequestTests(unittest.TestCase):
     def test_a_docs_pr_is_merged_without_a_scope(self):
         gh = FakeGh(files=["wiki/other.md"])
         self.assertTrue(pilot.Machine(gh).pr_merge(1)["merged"])
+
+    def test_a_pr_already_merged_by_hand_is_not_merged_again(self):
+        gh = FakeGh(files=["docs/z.md"])
+        gh.get_pull = lambda number: {"number": number, "merged": True, "merge_commit_sha": "m1", "head": {"sha": "s"}}
+        out = pilot.Machine(gh).pr_merge(1, run="build/CHG-001")
+        self.assertEqual((out["merged"], out["already"], out["sha"], gh.merged_calls), (True, True, "m1", []))
+
+    def test_a_merged_pr_has_its_branch_deleted(self):
+        gh = FakeGh(files=["wiki/other.md"])
+        gh.get_pull = lambda number: {"number": number, "head": {"sha": "s", "ref": "change/CHG-001", "repo": {"full_name": "o/r"}}, "base": {"ref": "main"},
+                                      "created_at": "2020-01-01T00:00:00Z", "updated_at": "2020-01-01T00:00:00Z"}
+        self.assertEqual(pilot.Machine(gh).pr_merge(1)["deleted"], "change/CHG-001")
+        self.assertEqual(gh.deleted, ["change/CHG-001"])
+
+    def test_the_change_is_still_read_after_its_delta_was_merged_and_the_folder_removed(self):
+        p = Project(self, remote=False)
+        write(os.path.join(p.root, "changes/CHG-005/plan.md"), "---\nid: CHG-005\n---\n\n## Tickets\n\n### TCK-01 x\n- paths: web/**\n")
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-q", "-m", "plan", cwd=p.root)
+        shutil.rmtree(os.path.join(p.root, "changes/CHG-005"))
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-q", "-m", "merge delta", cwd=p.root)
+        folder = pilot_checks.change_folder(p.root, "CHG-005", history=True)
+        self.assertTrue(os.path.isfile(os.path.join(folder, "plan.md")))
+        self.assertIsNone(pilot_checks.change_folder(p.root, "CHG-404", history=True))
+        self.assertIsNone(pilot_checks.change_folder(p.root, "CHG-005"))
 
     def test_the_merge_scope_helper_alone(self):
         self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-001", ["web/x/y.js"]), [])

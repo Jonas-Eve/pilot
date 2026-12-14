@@ -4,6 +4,7 @@
 A check reads what it needs through a `Ctx` (the documents, the previous version of one, the vocabulary, the run's data, a
 ticket) and returns a list of problems, each `{"code": …}`; none means it passes. Formats are `assets/formats.json`.
 """
+import atexit
 import datetime
 import glob
 import hashlib
@@ -14,6 +15,7 @@ import posixpath
 import re
 import shutil
 import subprocess
+import tempfile
 import unicodedata
 import time
 
@@ -904,8 +906,9 @@ def merge_scope_problems(root, change_id, files):
     """The `outside-allowed-files` problems of a build PR: its `files` (paths) must stay within the union of the `allowed_paths` of the plan's tickets, the change's own
     folder, the wiki (the merged delta), the architecture (its guidelines) and the generated indexes."""
     from fnmatch import fnmatch
-    plan_path = os.path.join(root, "changes", change_id, "plan.md")
-    if not os.path.isfile(plan_path):
+    folder = change_folder(root, change_id, history=True)
+    plan_path = os.path.join(folder or "", "plan.md")
+    if not folder or not os.path.isfile(plan_path):
         return [problem("change-not-found", id=change_id)]
     allowed = [g for t in plan_tickets(read_spec(plan_path)) for g in t["paths"]]
     ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or is_generated_index(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
@@ -2668,11 +2671,28 @@ def record_reasons(ctx):
     return why
 
 
-def change_docs(ctx, cid=None):
-    """(cid, plan, change, deltas) of `--arg change=<ID>` read from the working tree: plan and change are parsed docs or None, deltas {capability: parsed}."""
+def change_folder(root, cid, history=False):
+    """The folder of a change, or None: `changes/<cid>/` of the working tree, else (the merged delta removed it from the branch) a copy of it exported from
+    the commit before the one that deleted it, so the checks that run after `build.merge-delta` (the final gate, the PR's scope) still read the plan."""
+    folder = os.path.join(root, "changes", cid)
+    if os.path.isdir(folder) or not history:
+        return folder if os.path.isdir(folder) else None
+    gone = _git(root, "log", "-1", "--diff-filter=D", "--format=%H", "--", f"changes/{cid}/").strip()
+    if not gone:
+        return None
+    tmp = tempfile.mkdtemp(prefix="pilot-change-")
+    atexit.register(shutil.rmtree, tmp, True)
+    packed = subprocess.run(["git", "archive", f"{gone}^", f"changes/{cid}"], cwd=root, capture_output=True)
+    if packed.returncode or subprocess.run(["tar", "-x", "-C", tmp], input=packed.stdout, capture_output=True).returncode:
+        return None
+    return os.path.join(tmp, "changes", cid)
+
+
+def change_docs(ctx, cid=None, history=False):
+    """(cid, plan, change, deltas) of `--arg change=<ID>` (`history`: `change_folder`): plan and change are parsed docs or None, deltas {capability: parsed}."""
     cid = cid or ctx.need("change")
-    folder = os.path.join(ctx.root, "changes", cid)
-    if not os.path.isdir(folder):
+    folder = change_folder(ctx.root, cid, history)
+    if not folder:
         raise BadArg("change", f"no change folder changes/{cid}")
     one = lambda name: read_spec(os.path.join(folder, name)) if os.path.isfile(os.path.join(folder, name)) else None  # noqa: E731
     deltas = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md")))}
@@ -2837,7 +2857,7 @@ def final_gate_required(ctx):
     """--arg change=<CHG id>: the final gate T. `always` opens; `smart` on an escalation, an assumption, a rework, or a scenario the change verifies `BY judgment`."""
     def why():
         out = record_reasons(ctx)
-        _cid, _plan, _change, deltas = change_docs(ctx)
+        _cid, _plan, _change, deltas = change_docs(ctx, history=True)  # the merged delta already removed the folder
         for d in deltas.values():
             for blocks in delta_operations(d).values():
                 if any("judgment" in [v for k, v in scenario_lines(c) if k == "BY"] for b in blocks for c in b["children"] if c["type"] == "Scenario"):
