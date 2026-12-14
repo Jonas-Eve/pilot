@@ -2335,8 +2335,11 @@ class GateCardTests(unittest.TestCase):
         long = os.path.join(self.p.root, "changes/CHG-001/plan.md")
         write(long, read(long) + "x" * (pilot.CARD_DOC_MAX + 10))
         self.assertTrue(docs(plan)["changes/CHG-001/plan.md"]["truncated"])
-        record["target"] = ["not-a-change"]
+        record["target"] = []  # a need works no target: the change it wrote, which main does not have yet
         self.assertNotIn("documents", pilot.Machine.gate_card(record, [need]))
+        write(os.path.join(self.p.root, "changes/CHG-009/change.md"), "---\nid: CHG-009\n---\n\nnew\n")
+        write(os.path.join(self.p.root, "changes/CHG-009/specs/cap.md"), "## ADDED Requirements\n")
+        self.assertEqual(sorted(docs(need)), ["changes/CHG-009/change.md", "changes/CHG-009/specs/cap.md"])
 
     def test_a_gate_card_says_why_a_human_decides(self):
         record = self.m.run_show(self.run)

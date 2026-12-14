@@ -1579,29 +1579,41 @@ class Machine:
         """The documents a human validates at a gate, read by code from the run's last saved commit (else the working tree), verbatim: the change and its deltas
         where the step takes a WIKI, the plan where it takes a PLAN. [{path, text, truncated}] bounded by CARD_DOC_MAX and CARD_DOCS."""
         kinds = {kind for kind, _what in step.get("in") or []}
-        target = (record.get("target") or [""])[0]
-        if not re.fullmatch(r"CHG-\d+", target) or not kinds & {"WIKI", "PLAN"}:
+        if not kinds & {"WIKI", "PLAN"}:
             return []
-        folder, commit = f"changes/{target}", record.get("commit")
+        commit = record.get("commit")
         if commit and git("cat-file", "-e", f"{commit}^{{commit}}").returncode:
             commit = None
         if commit:
-            names = [n for n in git_out("ls-tree", "-r", "--name-only", commit, "--", folder).splitlines()]
+            names = git_out("ls-tree", "-r", "--name-only", commit, "--", "changes").splitlines()
         else:
-            names = sorted(os.path.relpath(os.path.join(d, f), ".").replace(os.sep, "/") for d, _s, fs in os.walk(folder) for f in fs)
-        wanted = (["change.md"] + sorted(n[len(folder) + 1:] for n in names if n.startswith(f"{folder}/specs/") and n.endswith(".md")) if "WIKI" in kinds else []) + (
-            ["plan.md"] if "PLAN" in kinds else [])
+            names = sorted(os.path.relpath(os.path.join(d, f), ".").replace(os.sep, "/") for d, _s, fs in os.walk("changes") for f in fs)
+        target = (record.get("target") or [""])[0]
+        if re.fullmatch(r"CHG-\d+", target):
+            ids = [target]
+        else:  # a run that works no target (need) writes a change main does not have yet
+            on_main = set()
+            for ref in ("origin/main", "main", "origin/master", "master"):
+                if git("rev-parse", "--verify", "-q", ref).returncode == 0:
+                    base = (git_out("merge-base", commit, ref) if commit else "") or ref  # what main had when the run began
+                    on_main = set(git_out("ls-tree", "-r", "--name-only", base, "--", "changes").splitlines())
+                    break
+            ids = sorted({n.split("/")[1] for n in names if n not in on_main and re.fullmatch(r"changes/CHG-\d+/.*", n)})
         out = []
-        for name in wanted[:CARD_DOCS]:
-            path = f"{folder}/{name}"
-            if path not in names:
-                continue
-            if commit:
-                text = git("show", f"{commit}:{path}").stdout
-            else:
-                with open(path, encoding="utf-8") as handle:
-                    text = handle.read()
-            out.append({"path": path, "text": text[:CARD_DOC_MAX], "truncated": len(text) > CARD_DOC_MAX})
+        for cid in ids:
+            folder = f"changes/{cid}"
+            wanted = (["change.md"] + sorted(n[len(folder) + 1:] for n in names if n.startswith(f"{folder}/specs/") and n.endswith(".md")) if "WIKI" in kinds else []) + (
+                ["plan.md"] if "PLAN" in kinds else [])
+            for name in wanted:
+                path = f"{folder}/{name}"
+                if path not in names or len(out) >= CARD_DOCS:
+                    continue
+                if commit:
+                    text = git("show", f"{commit}:{path}").stdout
+                else:
+                    with open(path, encoding="utf-8") as handle:
+                        text = handle.read()
+                out.append({"path": path, "text": text[:CARD_DOC_MAX], "truncated": len(text) > CARD_DOC_MAX})
         return out
 
     @staticmethod
