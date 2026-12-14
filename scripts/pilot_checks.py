@@ -2791,10 +2791,12 @@ def build_claim(ctx):
 @condition("build.plan-missing")
 @check("build.plan-missing")
 def plan_missing(ctx):
-    """--arg change=<CHG id>: the plan phase applies (ok) when the change has no valid plan; a valid one (`spec.plan` passes) skips it: `plan-exists`."""
+    """--arg change=<CHG id>: the plan phase applies (ok) when the change has no valid plan; a valid one (`spec.plan` passes) skips it: `plan-exists`, unless this run wrote it."""
     cid = ctx.need("change")
     if not os.path.isfile(os.path.join(ctx.root, "changes", cid, "plan.md")):
         return []
+    if any(h.get("step") == "write" and h.get("result") != "skip" for h in (ctx.record or {}).get("history") or []):
+        return []  # this run wrote the plan: its checks, judge and validator still apply
     return [problem("plan-exists", reason="a valid plan already exists")] if not spec_plan(ctx) else []
 
 

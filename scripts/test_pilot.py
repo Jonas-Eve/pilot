@@ -1523,6 +1523,16 @@ class BuildBranchTests(unittest.TestCase):
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-009"}, ".", {}, None))], ["plan-missing"])
 
 
+class PlanPhaseTests(unittest.TestCase):
+    def test_a_plan_written_by_this_run_is_still_checked_judged_and_validated(self):
+        Project(self, remote=False)
+        cond = pilot_checks.CONDITIONS["build.plan-missing"]
+        ctx = lambda history: pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None, {"history": history})
+        self.assertEqual([x["code"] for x in cond(ctx([]))], ["plan-exists"])  # a plan that came with the run: the phase is skipped
+        self.assertEqual([x["code"] for x in cond(ctx([{"step": "write", "result": "skip", "auto": "build.plan-missing"}]))], ["plan-exists"])
+        self.assertEqual(cond(ctx([{"step": "write", "result": "ok"}])), [])  # this run wrote it
+
+
 class ChecksTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self, remote=False)
