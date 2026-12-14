@@ -585,6 +585,10 @@ def glob_prefix(pattern):
     return re.split(r"[*?\[]", pattern, maxsplit=1)[0].rstrip("/")
 
 
+WHOLE_PROJECT = "**"  # a guideline's `applies_to` is a path glob: the whole repository
+WHOLE_PROJECT_TERMS = {"project", "repo", "repository", "all", "global", "everything"}  # what a version 13 ADR wrote for "binds the whole project": a scope word, not a path
+
+
 def globs_overlap(a, b):
     """Whether two path globs may name the same file: one's literal directory prefix contains the other's (conservative)."""
     pa, pb = glob_prefix(a), glob_prefix(b)
@@ -2089,6 +2093,7 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
         globs = as_list(front.get("applies_to"))
         if not globs:
             out.append(problem("missing-frontmatter", key="applies_to"))
+        out += [problem("applies-to-not-a-glob", glob=g) for g in globs if g.strip().lower() in WHOLE_PROJECT_TERMS]  # a scope word (`project`) names no file: `**` binds the whole repository
         if app_path:
             out += [problem("applies-to-outside-app", glob=g, app=app_path) for g in globs if not (g == app_path or g.startswith(app_path.rstrip("/") + "/"))]
         decisions = spec_blocks(doc, "Decisions", "Decision")

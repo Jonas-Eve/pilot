@@ -413,7 +413,7 @@ def plan(project, version=None):
         app = parts[2] if parts[0] == "architecture" and len(parts) >= 3 and parts[1] == "apps" else (parts[1] if parts[0] == "apps" else "")
         folder = f"architecture/apps/{app}/guidelines" if app else "architecture/guidelines"
         slug = unique(slugify(KIND_PREFIX.sub("", os.path.splitext(os.path.basename(rel))[0]) or front(doc, "title")), taken)
-        applies = pc.as_list(front(doc, "applies_to")) or ["**"]
+        applies = [pc.WHOLE_PROJECT if g.strip().lower() in pc.WHOLE_PROJECT_TERMS else g for g in pc.as_list(front(doc, "applies_to"))] or [pc.WHOLE_PROJECT]
         write[f"{folder}/{slug}.md"] = guideline_text(slug, doc, applies)
     for rel, doc in arch["runbook"]:
         delete.append(rel)
