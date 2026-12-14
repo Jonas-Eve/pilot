@@ -12,4 +12,5 @@ jobs:
           fetch-depth: 0  # the version-bump test compares with origin/main
       - run: python3 scripts/lint_pilot.py
       - run: python3 -m unittest scripts/test_lint_pilot.py
+      - run: python3 -m unittest scripts/test_spec.py
       - run: python3 -m unittest scripts/test_pilot.py

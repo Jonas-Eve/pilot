@@ -1,6 +1,6 @@
 ---
 name: pilot-technical-frame
-description: "Creates or changes an entry of the project's technical frame, kept in architecture/: an ADR (a transverse decision and its rules), a runbook (how to operate the product) or the overview. \"<concern>\" creates; --edit <id> \"<change>\" changes entry <id>. Runs the `technical-frame` workflow (architect leads the discussion, code checks, judge, validator, a first gate on the entry, then the implementation of its `by: rule` rules and a second gate only if there are any, one PR). Works no ticket; the RFCs and ticket files are written by /pilot-plan; questions about the architecture are /pilot-architecture."
+description: "Creates or changes an entry of the project's technical frame, kept in architecture/: a guideline (transverse decisions and their rules), a runbook (how to operate the product) or the overview. \"<concern>\" creates; --edit <id> \"<change>\" changes entry <id>. Runs the `technical-frame` workflow (architect leads the discussion, code checks, judge, validator, a first gate on the entry, then the implementation of its `by: rule` rules and a second gate only if there are any, both ruled by the mode `gate`, one PR). Works no ticket; a decision that belongs to one change is in its plan (/pilot-build)."
 argument-hint: "\"<concern>\" | --edit <id> \"<change>\" | --resume <run id> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
 disable-model-invocation: true
 ---
@@ -14,8 +14,8 @@ Run `python3 .pilot/pilot.py doctor --no-wiki` instead of the runner's first ste
 
 Runs the **`technical-frame`** workflow: `python3 .pilot/pilot.py run start technical-frame` (no ticket); `--resume <run id>` is `run resume <id>` instead, then the runner's loop.
 
-- **Intention.** The human's text: the concern, or the change to entry `<id>` (`arch show <id>` first; a `superseded` ADR is history, say so and stop: a new ADR replaces it). A free text with no flag is the same run; ask for the intention when none was given. An ADR that comes with one feature is not written here: point at `/pilot-plan`.
-- Specific to it: the run ends by one PR, merged only after its gate(s); an ADR that replaces another sets the old one `superseded`.
+- **Intention.** The human's text: the concern, or the change to entry `<id>` (`arch show <id>` first; a decision that changes is edited in place). A free text with no flag is the same run; ask for the intention when none was given. A decision that comes with one change is not written here: it goes in that change's plan (`/pilot-build`).
+- Specific to it: the run ends by one PR, merged only after its gate(s).
 
 ## Report
 

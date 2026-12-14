@@ -1,14 +1,13 @@
 ---
 name: pilot-need
-description: "Runs the need workflow: a request becomes the wiki entries it creates or changes (features, user flow, personas, the vision), validated by human F at one gate, merged by one docs PR (the plan then takes the `specified` features). Takes a raw request, an accepted prototype or an entry sent back for rework. --edit and --remove of a feature, user flow, persona or the vision go through it too."
-argument-hint: "\"<request>\" [--proto <prototype run>] | --rework <entry id> | --edit <id> \"<change>\" | --remove <id> | --resume <run> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
+description: "Runs the need workflow: a request becomes a change (changes/CHG-nnn/: the requirements and scenarios it adds, modifies or removes per capability, the personas and the vision it touches), validated by human F at one gate (when the mode `gate` opens it), merged by one docs PR; /pilot-build then builds it. Takes a raw request, an accepted prototype or a change sent back for rework. Also the way to change or retire a requirement, a persona or the vision."
+argument-hint: "\"<request>\" [--proto <prototype run>] [--gate always|smart|never] | --rework <CHG-nnn> | --resume <run> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
 ---
 
 # PILOT — need
 
-Read `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, then run workflow `need`. Human F decides at the single gate; no human T.
+Read `.pilot/pilot-process.md`, `.pilot/pilot-link-runner.md`, `.pilot/pilot-link-knowledge.md` and `.pilot/pilot-link-wiki.md`, then run workflow `need`: `python3 .pilot/pilot.py run start need` (no target; `--data '{"gate": "<mode>"}'` when `--gate` was given), the change id is `pilot.py change next-id`. Human F decides at the single gate; no human T.
 
-**Input.** The request as the human wrote it. `--proto <run>`: the prototype run must have ended `accepted` (`pilot.py run show <run>`); its parcours are the `parcours` the checks read: each must appear in a step of a user flow or in a criterion's `when`. `--rework <id>`: the entry to reframe (sent back by plan, build or accept) and the reason are the request.
-`--edit <id> "<change>"`: the entry's text is part of the need, the change is the request; the run updates that id, never adds one. `--remove <id>`: the entry becomes `deprecated` through the same run (a feature is never deleted).
+**Input.** The request as the human wrote it. `--proto <run>`: the prototype run must have ended `accepted` (`pilot.py run show <run>`); its parcours are the `parcours` the checks read: each must appear in a scenario. `--rework <CHG-nnn>`: the change to reframe (sent back by build or accept) and the reason are the request. Changing or retiring an existing requirement, persona or the vision is an ordinary request: the change MODIFIES or REMOVES it (a REMOVED block carries its reason).
 
-**Specific.** The `end` step is the merge of the docs PR: the entries are `specified`, nothing else is created.
+**Specific.** The `end` step is the merge of the docs PR: the change is `approved` on `main`, nothing else is created. Offer `/pilot-build <CHG-nnn>` as the next command.

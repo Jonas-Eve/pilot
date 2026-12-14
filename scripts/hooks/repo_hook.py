@@ -6,7 +6,7 @@
                        and hand its errors back to the model
   repo_hook.py review-track  PostToolUse on Agent: a run of the maintainer review (docs/maintainer-review.md) that ended
                        with `VERDICT: PASS` is recorded for the diff it saw
-  repo_hook.py pr-gate PreToolUse on create_pull_request / `gh pr create` / `gh api` POST to repos/…/pulls: refuse while the diff touches what projects copy
+  repo_hook.py pr-gate PreToolUse on create_pull_request / `gh pr create` / `gh api` POST to repos/…/pulls (only a PR to Jonas-Eve/pilot, or naming no repo): refuse while the diff touches what projects copy
                        and no passing review of that exact diff is recorded
 
 Reads the hook payload on stdin. Exit 2 = feedback to the model (stderr); any internal failure exits 0, never blocks.
@@ -168,12 +168,37 @@ def creates_pr_with_api(command):
     return False
 
 
+GATED_REPO = "jonas-eve/pilot"
+
+
+def pr_target(tool, params, command):
+    """`owner/repo` (lower case) a PR creation names, or None when it names none (`gh pr create` without `-R`: the repo of the checkout)."""
+    if str(tool).startswith("mcp__"):
+        return f"{params.get('owner', '')}/{params.get('repo', '')}".lower() if params.get("owner") and params.get("repo") else None
+    for words in simple_commands(command):
+        if words[:3] == ["gh", "pr", "create"]:
+            for i, w in enumerate(words):
+                if w in ("-R", "--repo") and i + 1 < len(words):
+                    return words[i + 1].lower()
+                if w.startswith("--repo="):
+                    return w.split("=", 1)[1].lower()
+        elif words[:2] == ["gh", "api"]:
+            for w in words[2:]:
+                m = re.fullmatch(r"/?repos/([^/\s]+/[^/\s]+)/pulls/?", w.split("?")[0])
+                if m:
+                    return m.group(1).lower()
+    return None
+
+
 def pr_gate(payload, root=ROOT):
     tool, params = payload.get("tool_name"), payload.get("tool_input") or {}
     command = str(params.get("command", ""))
     if not ((str(tool).startswith("mcp__") and str(tool).lower().endswith("__create_pull_request"))
             or (tool == "Bash" and (runs_command(command, "gh", "pr", "create") or creates_pr_with_api(command)))):
         return 0
+    target = pr_target(tool, params, command)
+    if target is not None and target != GATED_REPO:
+        return 0  # a PR to another repository (a project migrated with PILOT) is not a change to PILOT
     scope = review_scope(root)
     if scope is None:
         return 0

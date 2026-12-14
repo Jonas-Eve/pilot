@@ -1,5 +1,5 @@
 # PILOT-owned (`/pilot-update` replaces it): keeps the cockpit current. Every move of a run or a claim, and every push to the default
-# branch (or a manual run), rewrites the single file of the branch `pilot-cockpit`: the dashboard snapshot, which the cockpit page reads.
+# branch (or a manual run), rewrites the single file of the branch `pilot-cockpit`: the dashboard snapshot, which the cockpit page reads (the open changes, with the plans read from their `change/` branches).
 name: pilot-cockpit
 on:
   push:
@@ -10,11 +10,11 @@ permissions:
   contents: write
 concurrency:
   # one group serializes the writes (a pending run is replaced by the newest); an event the job skips (another branch's push or deletion) must not replace a pending one
-  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))) && 'pilot-cockpit' || 'pilot-cockpit-ignored' }}
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/') || startsWith(github.ref_name, 'change/') || startsWith(github.ref_name, 'ticket/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/') || startsWith(github.event.ref, 'change/') || startsWith(github.event.ref, 'ticket/')))) && 'pilot-cockpit' || 'pilot-cockpit-ignored' }}
   cancel-in-progress: false
 jobs:
   snapshot:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/')))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref_name == github.event.repository.default_branch || startsWith(github.ref_name, 'pilot-run/') || startsWith(github.ref_name, 'pilot-claim/') || startsWith(github.ref_name, 'change/') || startsWith(github.ref_name, 'ticket/'))) || (github.event_name == 'delete' && (startsWith(github.event.ref, 'pilot-run/') || startsWith(github.event.ref, 'pilot-claim/') || startsWith(github.event.ref, 'change/') || startsWith(github.event.ref, 'ticket/')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +26,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [ -f .pilot/pilot.py ] || { echo "no PILOT on the default branch yet"; exit 0; }
+          # a change's plan lives on its branch until the build merges: lay each open change's folder over the default branch's, so the snapshot sees the plans
+          for ref in $(git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/change/*'); do
+            git checkout "$ref" -- "changes/${ref#origin/change/}" 2>/dev/null || true
+          done
           python3 .pilot/pilot.py snapshot --out "$RUNNER_TEMP/snapshot.json"
           git -c init.defaultBranch=pilot-cockpit init -q "$RUNNER_TEMP/out"
           cp "$RUNNER_TEMP/snapshot.json" "$RUNNER_TEMP/out/snapshot.json"

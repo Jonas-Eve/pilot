@@ -64,7 +64,7 @@ class LintTests(unittest.TestCase):
         self.edit("assets/workflows/technical-frame.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
             "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
         self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
-        for name in ("need", "technical-frame", "design-system", "proto"):
+        for name in ("need", "build", "technical-frame", "design-system", "proto", "wiki-init"):
             self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
         self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 
@@ -197,7 +197,7 @@ class LintTests(unittest.TestCase):
         self.assertEqual({tuple(r[:3]): r[4] for r in rows}, data)
 
     def test_the_run_commands_of_claude_md_are_those_of_the_parser(self):
-        self.edit("CLAUDE.md", lambda t: t.replace("answer, reply, park, restore, resume", "resume", 1))
+        self.edit("CLAUDE.md", lambda t: t.replace("answer, relay, reply, park, restore, resume", "resume", 1))
         self.assertTrue(self.errors("run-call"))
 
     def test_every_command_of_the_parser_is_listed_in_the_docstring_and_claude_md(self):
@@ -271,6 +271,16 @@ class ReviewGateTests(unittest.TestCase):
         self.assertEqual(self.gate("mcp__github__create_pull_request"), 2)
         self.assertEqual(self.gate("mcp__github__get_file_contents"), 0)
 
+    def test_only_a_pr_to_pilot_itself_is_gated(self):
+        self.edit()
+        self.assertEqual(self.gate(owner="Jonas-Eve", repo="pilot"), 2)
+        self.assertEqual(self.gate(owner="Jonas-Eve", repo="pilot-test"), 0)
+        api = lambda repo: self.gate("Bash", command=f"gh api repos/{repo}/pulls -f title=t -f head=h -f base=main")
+        self.assertEqual(api("Jonas-Eve/pilot"), 2)
+        self.assertEqual(api("Jonas-Eve/pilot-test"), 0)
+        self.assertEqual(self.gate("Bash", command="gh pr create --repo Jonas-Eve/pilot-test --title t"), 0)
+        self.assertEqual(self.gate("Bash", command="gh pr create --title t"), 2)  # no repo named: the checkout's own
+
     def test_a_shipped_change_is_refused_until_a_review_passed(self):
         self.edit()
         self.assertEqual(self.gate(), 2)
@@ -322,8 +332,8 @@ class ReviewGateTests(unittest.TestCase):
     def test_a_pr_creation_behind_a_prefix_or_a_shell_is_still_seen(self):
         self.edit()
         for command in ("GH_TOKEN=x gh pr create --title t", "env gh pr create --title t", "command gh pr create",
-                        "bash -c 'gh pr create --title t'", "sh -c \"cd x && gh api repos/o/r/pulls -X POST -f a=b\"",
-                        "FOO=1 BAR=2 gh api repos/o/r/pulls --method=POST"):
+                        "bash -c 'gh pr create --title t'", "sh -c \"cd x && gh api repos/Jonas-Eve/pilot/pulls -X POST -f a=b\"",
+                        "FOO=1 BAR=2 gh api repos/Jonas-Eve/pilot/pulls --method=POST"):
             self.assertEqual(self.gate("Bash", command=command), 2, command)
         for command in ("GH_TOKEN=x gh pr view 5", "bash -c 'gh pr view 5'", "echo bash -c 'gh pr create'"):
             self.assertEqual(self.gate("Bash", command=command), 0, command)
@@ -361,17 +371,17 @@ class ReviewGateTests(unittest.TestCase):
 
     def test_a_pr_created_through_the_rest_api_is_gated_too(self):
         self.edit()
-        for command in ("gh api repos/o/r/pulls -X POST -f title=t -f head=b -f base=main",
-                        "gh api repos/o/r/pulls --method POST --input body.json",
-                        "gh api -f title=t -f head=b -f base=main /repos/o/r/pulls",
-                        "cd x && gh api repos/o/r/pulls -F title=t"):
+        for command in ("gh api repos/Jonas-Eve/pilot/pulls -X POST -f title=t -f head=b -f base=main",
+                        "gh api repos/Jonas-Eve/pilot/pulls --method POST --input body.json",
+                        "gh api -f title=t -f head=b -f base=main /repos/Jonas-Eve/pilot/pulls",
+                        "cd x && gh api repos/Jonas-Eve/pilot/pulls -F title=t"):
             self.assertEqual(self.gate("Bash", command=command), 2, command)
-        for command in ("gh api repos/o/r/pulls",
-                        "gh api repos/o/r/pulls -X GET -f state=open",
-                        "gh api repos/o/r/pulls/5/comments -X POST -f body=x",
-                        "gh api repos/o/r/pulls/5 -X PATCH -f title=x",
-                        'echo "gh api repos/o/r/pulls -X POST -f a=b"',
-                        "cat <<'EOF'\ngh api repos/o/r/pulls -X POST -f a=b\nEOF"):
+        for command in ("gh api repos/Jonas-Eve/pilot/pulls",
+                        "gh api repos/Jonas-Eve/pilot/pulls -X GET -f state=open",
+                        "gh api repos/Jonas-Eve/pilot/pulls/5/comments -X POST -f body=x",
+                        "gh api repos/Jonas-Eve/pilot/pulls/5 -X PATCH -f title=x",
+                        'echo "gh api repos/Jonas-Eve/pilot/pulls -X POST -f a=b"',
+                        "cat <<'EOF'\ngh api repos/Jonas-Eve/pilot/pulls -X POST -f a=b\nEOF"):
             self.assertEqual(self.gate("Bash", command=command), 0, command)
 
     def test_without_git_history_the_gate_stays_open(self):

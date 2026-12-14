@@ -1,6 +1,6 @@
 # PILOT link — pushing live events to the project's dashboard
 
-Read by the skills that run a workflow (`pilot-need|plan|build|accept|technical-frame|design-system|proto`) and by `pilot-dashboard`.
+Read by the skills that run a workflow (`pilot-need|build|ticket|accept|technical-frame|design-system|proto|wiki-init`) and by `pilot-dashboard`.
 Best-effort only: the repository (its files and its `pilot-run/`, `pilot-claim/` branches) stays the source of truth; a push that fails or is skipped never blocks or changes a run.
 
 **When.** `.pilot/state.json` has `dashboardUrl`, does not turn the `dashboard` module off (`modules.dashboard` set to `false`), and the dashboard's database tool is available. Else skip everything below, silently. Once.
