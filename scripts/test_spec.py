@@ -427,6 +427,9 @@ class GuidelineTests(unittest.TestCase):
         self.assertIn("rule-without-by", codes(self.check(GUIDELINE.replace("- by: rule\n", ""))))
         self.assertIn("duplicate-id", codes(self.check(GUIDELINE.replace("R2 Messages", "R1 Messages"))))
         self.assertIn("id-not-file-name", codes(self.check(GUIDELINE, stem="other")))
+        self.assertIn("applies-to-not-a-glob", codes(self.check(GUIDELINE.replace("applies_to: apps/api/**", "applies_to: project"))))
+        self.assertNotIn("applies-to-not-a-glob", codes(self.check(GUIDELINE.replace("applies_to: apps/api/**", "applies_to: **"))))
+        self.assertNotIn("applies-to-not-a-glob", codes(self.check(GUIDELINE.replace("applies_to: apps/api/**", "applies_to: api"))))  # a bare folder name is a path
         self.assertIn("no-decision", codes(self.check(GUIDELINE.split("## Rules")[0].split("### Decision")[0])))
         self.assertIn("ambiguous-word", codes(self.check(GUIDELINE.replace("are readable", "are simple"))))
 

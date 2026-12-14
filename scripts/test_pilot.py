@@ -1923,6 +1923,7 @@ V13 = {
     "wiki/feat/FEAT-004-dark.md": "---\nid: FEAT-004\ntitle: \"Dark\"\ndescription: \"d\"\nstatus: deprecated\nuserflow: null\n---\n\n## Goal\n- G1 | text: A dark theme.\n\n## Criteria\n- AC1 | when: I switch | then: it is dark | by: human\n",
     "architecture/OVERVIEW.md": "---\nid: OVERVIEW\ntitle: \"Overview\"\ndescription: \"d\"\n---\n\n## Apps\n- api | purpose: serves places | stack: Python | path: .\n",
     "architecture/adr/ADR-001-cache.md": "---\nid: ADR-001\ntitle: \"Cache\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: Reads dominate.\n\n## Decision\n- D1 | text: Cache in memory | why: speed\n\n## Rejected\n- A1 | option: redis | why: one more service\n\n## Rules\n- R1 | text: No cache without an expiry | by: rule\n",
+    "architecture/adr/ADR-003-whole.md": "---\nid: ADR-003\ntitle: \"Whole\"\ndescription: \"d\"\nstatus: accepted\napplies_to: [project]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: a | why: b\n",
     "architecture/adr/ADR-002-old.md": "---\nid: ADR-002\ntitle: \"Old\"\ndescription: \"d\"\nstatus: superseded\napplies_to: [src/**]\nreplaces: null\n---\n\n## Context\n- C1 | text: c\n\n## Decision\n- D1 | text: a | why: b\n",
     "architecture/rfc/RFC-001-sort.md": "---\nid: RFC-001\ntitle: \"Sort\"\ndescription: \"Sort the results.\"\nstatus: in_build\ntargets: [FEAT-002]\n---\n\n## Decision\n- D1 | text: Sort on the server | why: one place for the rule\n\n## Rejected\n- A1 | option: sort on the client | why: slow on phones\n\n## Components\n- C1 | text: the sort module\n",
     "architecture/tickets/TICKET-001-model.md": "---\nid: TICKET-001\ntitle: \"Sort model\"\ndescription: \"d\"\nstatus: merged\nrfc: RFC-001\ndepends_on: []\nallowed_files: [src/model/**]\n---\n\n## Action\n- T1 | text: Write the model\n\n## Covers\n- V1 | ref: FEAT-002#AC1\n\n## Exit\n- X1 | text: tests pass\n",
@@ -2076,6 +2077,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("### Rule: R1 No cache without an expiry", g)
         self.assertIn("- by: rule", g)
         self.assertIn("### Rejected: A1 redis\n- why: one more service", g)
+        self.assertIn("kind: guideline\napplies_to: **\n", self.read(root, "architecture/guidelines/whole.md"))  # a version 13 `[project]` is the whole repository, a glob
         self.assertFalse(os.path.exists(os.path.join(root, "architecture/guidelines/old.md")))  # superseded: deleted
         rb = self.read(root, "architecture/guidelines/deploy.md")
         self.assertIn("kind: runbook", rb)

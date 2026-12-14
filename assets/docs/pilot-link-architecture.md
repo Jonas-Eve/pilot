@@ -9,7 +9,7 @@ Technical only: *how* and *why*, never what the product does (that is the wiki).
 | File | What it is |
 |---|---|
 | `architecture/OVERVIEW.md` | the apps (`### App: <name>`: purpose, stack, `path`) and how they link (`### Link:` from, to, how); the app ids are the vocabulary of a ticket's `scope` |
-| `architecture/guidelines/<topic>.md` (`architecture/apps/<app>/guidelines/` when it binds one app) | `kind: guideline`: `applies_to` globs, decisions `D<n>` each with its `why`, rules `R<n>` each `by: rule` (a tool checks it: linter, test, build step) or `by: judgment` (asked to the architect in each build's review), rejected alternatives `A<n>` |
+| `architecture/guidelines/<topic>.md` (`architecture/apps/<app>/guidelines/` when it binds one app) | `kind: guideline`: `applies_to` path globs (`**` for the whole repository; a scope word such as `project` is refused, `applies-to-not-a-glob`), decisions `D<n>` each with its `why`, rules `R<n>` each `by: rule` (a tool checks it: linter, test, build step) or `by: judgment` (asked to the architect in each build's review), rejected alternatives `A<n>` |
 | the same folder | `kind: runbook`: how to operate the product (deploy, provision, onboard a client), steps `S<n>` (`do`, `expect`) and rollback `B<n>`; no workflow runs it |
 | `architecture/design-system.md` | the tokens and components, the structured lines `- id | key: value` (the only format that has them); written by `design-system` alone |
 
