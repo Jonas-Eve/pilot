@@ -2183,6 +2183,23 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(payload["reason"], "stale-reply")
         self.assertEqual(self.reply("ticket-gate", "ok")["step"]["id"], "merge")  # the new wait's own wait_id works
 
+    def test_a_gate_card_says_why_a_human_decides(self):
+        record = self.m.run_show(self.run)
+        record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
+        record["data"] = {"gate_why": {"ticket-gate": {"mode": "smart", "reasons": ["several-layers", "critical-path"]}}}
+        self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"],
+                         [pilot_checks.GATE_REASONS["several-layers"], pilot_checks.GATE_REASONS["critical-path"]])
+        record["data"] = {"gate_why": {"ticket-gate": {"mode": "always", "reasons": []}}}
+        self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"], ["the project's gate mode is always"])
+        record["data"] = {}
+        self.assertNotIn("why", pilot.Machine.gate_card(record, self.steps))
+
+    def test_every_reason_a_gate_can_give_has_its_sentence(self):
+        source = pathlib.Path(pilot_checks.__file__).read_text(encoding="utf-8")
+        codes = set(re.findall(r'(?:out|why)\.append\("([a-z-]+)"\)', source)) | set(re.findall(r'\["([a-z-]+)"\] if ', source))
+        codes -= {"rule-by-rule-unused"}
+        self.assertEqual(sorted(codes - set(pilot_checks.GATE_REASONS)), [])
+
     def _at_final_gate(self):
         cid, record = self.m._run_comment(self.run)
         record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})

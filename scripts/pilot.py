@@ -1463,12 +1463,14 @@ class Machine:
     def _condition_problems(self, condition, number, record):
         """The problems of a coded condition (none: it holds, or the id is unknown). It reads the working tree, the project's config and
         the ticket of run `number`."""
+        return [p for p in self._condition_raw(condition, record)[0] if not p.get("info")]
+
+    def _condition_raw(self, condition, record):
+        """(what a coded condition returns, the Ctx it ran in): a gate that opens leaves `ctx.gate_opened` (why)."""
         fn = pilot_checks.CONDITIONS.get(condition)
-        if fn is None:
-            return []
         target = (record.get("target") or [""])[0]
         ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0]}, ".", record.get("data"), self, record)
-        return [p for p in fn(ctx) if not p.get("info")]
+        return (list(fn(ctx)) if fn else []), ctx
 
     def _wait_condition(self, step, number, record):
         """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
@@ -1484,8 +1486,15 @@ class Machine:
                 if problems:
                     return target, problems
                 entry = {"result": "ok", "auto": step["condition"]}
-            elif step.get("only_if") and self._condition_problems(step["only_if"], number, record):
-                entry = {"result": "skip", "auto": step["only_if"]}
+            elif step.get("only_if"):
+                raw, ctx = self._condition_raw(step["only_if"], record)
+                if any(not p.get("info") for p in raw):
+                    entry = {"result": "skip", "auto": step["only_if"]}
+                else:
+                    opened = getattr(ctx, "gate_opened", None)
+                    if opened:  # the gate opens: remember why, for its card
+                        record.setdefault("data", {}).setdefault("gate_why", {})[step["id"]] = {"mode": opened["mode"], "reasons": list(opened["reasons"])}
+                    break
             else:
                 break
             record["history"].append({"step": step["id"], "at": now_iso(), **entry})
@@ -1571,6 +1580,9 @@ class Machine:
                     {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
+        why = (data.get("gate_why") or {}).get(record.get("step"))
+        if why:
+            card["why"] = [cut(t) for t in pilot_checks.gate_reason_texts(why.get("mode"), why.get("reasons") or [])[:CARD_ITEMS]]  # why a human decides here, from the gate's condition
         overrides = sum(1 for h in record.get("history") or [] if h.get("override"))
         if overrides:
             card["overrides"] = overrides

@@ -116,6 +116,7 @@ def live_documents():
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["tests-failing: test_limit_zero"]}, session=session("bob")),
         run("CHG-002", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["CHG-002"], awaiting={"kind": "gate", "step": "final-gate", "wait_id": "5"},
             card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"],
+                  "why": ["the run recorded an assumption a human should confirm", "a scenario is verified `BY judgment`: only a human can check it"],
                   "choices": [{"result": "ok", "label": "validate", "note": False}, {"result": "reject:modification", "label": "modification", "to": "implement", "note": True}, {"result": "reject:review", "label": "review", "to": "extra-review", "note": True}],
                   "needs": ["REPORT: The dossier", "TICKET: The ticket and the PR's link"],
                   "changes": {"total": 14, "branch": "pilot-run/build/CHG-002", "files": [{"path": "src/places.py", "status": "M"}, {"path": "tests/test_limit.py", "status": "A"}, {"path": "changes/CHG-002/plan.md", "status": "M", "title": "Limite du nombre de lieux"}]}, "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "limit-results#R1.1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},

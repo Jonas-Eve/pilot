@@ -2617,9 +2617,41 @@ def gate_verdict(ctx, name, smart_reasons, always=True):
     if mode == "never":
         return [problem("gate-not-required", gate=name, reason="the gate mode is never")]
     if mode == "always":
-        return [] if always else [problem("gate-not-required", gate=name, reason="no rule of the mode always opens this gate")]
+        if not always:
+            return [problem("gate-not-required", gate=name, reason="no rule of the mode always opens this gate")]
+        ctx.gate_opened = {"gate": name, "mode": mode, "reasons": smart_reasons()}
+        return []
     why = smart_reasons()
-    return [] if why else [problem("gate-not-required", gate=name, reason="the gate mode is smart and nothing asks for a human", reasons=[])]
+    if not why:
+        return [problem("gate-not-required", gate=name, reason="the gate mode is smart and nothing asks for a human", reasons=[])]
+    ctx.gate_opened = {"gate": name, "mode": mode, "reasons": why}  # the gate opens: its card says why (`gate_reason_texts`)
+    return []
+
+
+GATE_REASONS = {
+    "escalated": "a check, a judge or the validator ran out of loops",
+    "assumption": "the run recorded an assumption a human should confirm",
+    "rework": "a judge or the validator sent the work back at least once",
+    "challenge": "the audit challenged the request or the delta",
+    "skip-specs": "the change was judged technical (no delta of the wiki): nothing else shows the human that call",
+    "modified-or-removed": "the change modifies or removes an existing requirement",
+    "many-requirements": "the change touches more requirements than the `smart.requirements` limit",
+    "many-tickets": "the plan has more tickets than the `smart.tickets` limit",
+    "several-layers": "the plan spans several layers",
+    "critical-path": "a ticket touches a path listed in `critical_paths`",
+    "judgment": "a scenario is verified `BY judgment`: only a human can check it",
+    "rule-by-rule": "a guideline has a rule to implement in code",
+    "failed-case": "a case of the recette failed",
+    "sensitive": "the ticket is marked `gate: human` or touches a critical path",
+    "existing-element-changed": "an existing design-system element changes",
+    "uncovered": "a design-system need is not covered by an existing element",
+}
+
+
+def gate_reason_texts(mode, reasons):
+    """The sentences a gate card shows for why a human decides: one per reason code, or the mode itself when only the mode opened it."""
+    texts = [GATE_REASONS.get(r, r) for r in reasons]
+    return texts or ([f"the project's gate mode is {mode}"] if mode else [])
 
 
 def record_reasons(ctx):
