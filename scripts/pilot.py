@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
@@ -775,6 +775,14 @@ def git(*args, env=None, check=False):
     return done
 
 
+def fetch_coordination_refs():
+    """Bring the branches a run reads from origin (change, ticket and claim branches), whatever the clone's own refspec: a session opened on `change/<ID>` has a single-branch
+    clone, where a plain `git fetch origin` never brings the ticket branches that say a dependency is merged."""
+    if git("remote", "get-url", "origin").returncode == 0:
+        git("fetch", "-q", "origin")
+        git("fetch", "-q", "origin", *(f"+refs/heads/{b}/*:refs/remotes/origin/{b}/*" for b in ("change", "ticket", "pilot-claim")))
+
+
 def git_out(*args, env=None, check=False):
     return git(*args, env=env, check=check).stdout.strip()
 
@@ -903,6 +911,7 @@ class Machine:
         (done, blocked by a failed dependency, failed), from the plan and git. `spawn` says whether the caller asks before opening the sessions (`pilot_checks.spawn_decision`: `gate` is the
         run's mode, else the project's; `smart` asks only when a ticket to launch is sensitive)."""
         self._cfg("build")
+        fetch_coordination_refs()
         plan = self._plan_of(of) if pilot_checks.CHG_ID.fullmatch(of) else None
         if plan is None:
             raise Refused({"ok": False, "reason": "not-found", "target": of})
@@ -1082,8 +1091,7 @@ class Machine:
     def run_wake(self):
         """The parked runs whose coded wait condition now holds on the default branch (their dependency, need or design system is merged): `wake` lists
         each with the `session_id` that holds it (None: a local or unknown session) and the `resume` command that continues it; `waiting` the others."""
-        if git("remote", "get-url", "origin").returncode == 0:
-            git("fetch", "-q", "origin")
+        fetch_coordination_refs()
         base = next((r for r in ("origin/main", "main", "origin/master", "master") if git("rev-parse", "--verify", "-q", r).returncode == 0), None)
         parked = [i for i in self.list_runs() if i["record"].get("state") == "waiting" and (i["record"].get("wait") or {}).get("condition")]
         if not base or not parked:
@@ -1378,6 +1386,22 @@ class Machine:
                    + f" Details: `python3 .pilot/pilot.py run show {number}`. Go on with `{parent}`: `python3 .pilot/pilot.py run wake`, then its `resume`.")
         return {"parent": parent, "session_id": sid, "message": message}
 
+    def run_archivable(self, number):
+        """What a parent checks before archiving the session of an ended child run: the run is done with a result `ok`, its parent was told and the run has a session. Returns that
+        `session_id`; the parent then requires the session to be idle with no unpushed work (`get_session`) before `archive_session`. A refusal says why it must not be archived."""
+        _cid, record = self._run_comment(number, fresh=True)
+        if record.get("state") != "done" or record.get("result") not in (None, *pilot_checks.CHILD_OK):
+            raise Refused({"ok": False, "reason": "not-ended-ok", "run": number, "state": record.get("state"), "result": record.get("result")})
+        if not record.get("parent"):
+            raise Refused({"ok": False, "reason": "no-parent", "run": number, "hint": "only a child's session is archived, by its parent"})
+        if record.get("parent_told") is False:
+            raise Refused({"ok": False, "reason": "parent-not-told", "run": number, "hint": "send `tell_parent`, then `run told`"})
+        url = (record.get("session") or {}).get("url") or ""
+        sid = url.rsplit("/", 1)[-1] if "/session_" in url else None  # `archive_session` takes the `session_…` id of the claude.ai URL, not a local session id
+        if not sid:
+            raise Refused({"ok": False, "reason": "no-session", "run": number})
+        return {"ok": True, "run": number, "session_id": sid}
+
     def run_told(self, number):
         """Record that the parent's session was told of this ended run (the message `run end` returned as `tell_parent`)."""
         cid, record = self._run_comment(number)
@@ -1529,8 +1553,7 @@ class Machine:
     def _wait_condition(self, step, number, record):
         """The problems of a wait step's coded condition (none: met, or the step has no condition). Origin is fetched first: a condition reads `refs/remotes/origin`,
         and a session's clone may predate the merge it waits for."""
-        if git("remote", "get-url", "origin").returncode == 0:
-            git("fetch", "-q", "origin")
+        fetch_coordination_refs()
         return self._condition_problems(step.get("condition"), number, record)
 
     def _pass_waits(self, number, record, steps, target):
@@ -2674,6 +2697,8 @@ def build_parser():
     w.add_argument("run")
     w = rs.add_parser("told", parents=[common], help="record that the parent's session received the `tell_parent` message of this ended run")
     w.add_argument("run")
+    w = rs.add_parser("archivable", parents=[common], help="the session of an ended child run that its parent may archive (refused: why it must not)")
+    w.add_argument("run")
     w = rs.add_parser("reply", parents=[common], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
     w.add_argument("run")
     w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
@@ -2834,6 +2859,8 @@ def run_runs(args, gh):
         return machine.run_relay(args.run)
     if cmd == "told":
         return machine.run_told(args.run)
+    if cmd == "archivable":
+        return machine.run_archivable(args.run)
     if cmd == "reply":
         return machine.run_reply(args.run, args.step, args.wait_id, args.choice, args.text)
     if cmd == "park":
