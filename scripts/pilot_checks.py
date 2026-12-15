@@ -1608,6 +1608,18 @@ HISTORY_REF_RE = re.compile(r"(?<![\w&/#-])#\d{2,5}\b")
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 
 
+def entry_words(doc):
+    """The words of an entry's sections: their prose and their blocks, front matter left out."""
+    if doc is None:
+        return 0
+    return sum(len(s["prose"].split()) + sum(len(b["text"].split()) for b in s["blocks"]) for s in doc["sections"])
+
+
+def growth_problem(code, words, before_words, limit, **extra):
+    """`<code>` when an entry is over `limit` words and the run made it longer: an entry already over stays valid until it grows, and shrinking it is always allowed."""
+    return [problem(code, words=words, limit=limit, **extra)] if words > limit and words > before_words else []
+
+
 def unchanged_blocks(before):
     """The `(id, fingerprint)` of every block and the prose of every section of an entry as it was: what a rewrite did not touch."""
     if before is None:
@@ -1792,6 +1804,11 @@ def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requi
                     out.append(problem("base-missing", **tag))
                 elif b["id"] in existing and base != fingerprint(existing[b["id"]]):
                     out.append(problem("base-changed", **tag))
+    if kind == "Requirement":
+        old = sum(len(b["text"].split()) for op in ("MODIFIED", "REMOVED") for b in ops[op] if b["id"] in existing)
+        new = sum(len(b["text"].split()) for op in ("ADDED", "MODIFIED") for b in ops[op])
+        before = entry_words(wiki)
+        out += growth_problem("capability-too-long", before - old + new, before, spec_formats()["limits"]["wiki_entry_words"])
     return out
 
 
@@ -2190,6 +2207,7 @@ def fresh_entry_problems(doc, before=None):
         words = len((bullet_value(b, "do") or "").split())
         if words > limit:
             out.append(problem("step-too-long", id=b["id"], words=words, limit=limit))
+    out += growth_problem("entry-too-long", entry_words(doc), entry_words(before), spec_formats()["limits"]["guideline_entry_words"])
     return out + history_reference_problems(doc, before)
 
 
@@ -2366,6 +2384,7 @@ def spec_capability(ctx):
             continue
         out += [dict(p, entry=rel) for p in capability_problems(doc, os.path.basename(rel)[:-3], personas, set(specs) | {os.path.basename(r)[:-3] for r in csv(ctx, "entries")})]
         out += [dict(p, entry=rel) for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]  # every entry the run writes, whole
+        out += [dict(p, entry=rel) for p in growth_problem("capability-too-long", entry_words(doc), 0, spec_formats()["limits"]["wiki_entry_words"])]
     return out
 
 

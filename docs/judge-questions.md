@@ -4,7 +4,7 @@ Human-only document: no agent reads it.
 
 **Rule.** A judge question must be closed (yes or no) and its answer provable by a quote from the documents given to the judge. A question that no quote can settle is subjective and is rewritten or removed; a question a code check can answer is moved to that check. A kept question fails on `yes`: the judge must quote the case that makes it fail, so an absence ("no criterion states...") is asked as the existence of a case ("is there a case whose..."). Every document a question quotes is in the `in` of its step (`JudgeTests.JUDGE_INPUTS` fixes them); a document too large to be served whole is selected by script, index first.
 
-Audit of the workflows as they now stand: 12 questions, all closed with `fail_on: yes`.
+Audit of the workflows as they now stand: 13 questions, all closed with `fail_on: yes`.
 
 **Not moved to code, on purpose.** A contradiction (need 2, build 1, technical-frame 1 and 2), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
 
@@ -16,6 +16,7 @@ Audit of the workflows as they now stand: 12 questions, all closed with `fail_on
 | build | judge | 0 | Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide? | yes | closed | the ticket's `do` and `exit`, quoted |
 | build | judge | 1 | Is there a decision that contradicts an applicable guideline? | yes | closed | the decision and the guideline rule it contradicts, quoted |
 | build | judge | 2 | Is there a ticket that implements something no scenario or decision asks for? | yes | closed | the ticket's `do` and the absence of any scenario or decision it serves, quoted |
+| build | judge | 3 | Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the wiki or of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted |
 | need | judge | 0 | Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
 | need | judge | 1 | Is there a scenario whose THEN contains no phrase naming a text, an element, a state or a count shown to the user? | yes | closed | the scenario's THEN |
 | need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
@@ -52,5 +53,6 @@ The persona workflow and the design-system workflow have no judge step left (`dr
 
 ## Kept as judge questions on purpose
 
+- plan question 3 (restating the wiki): code cannot tell a decision that adds a technical fact from one that paraphrases a requirement; the question quotes both texts.
 - plan question 1 (the decision covers the criterion): code cannot compare a technical decision with a functional criterion; the question quotes both.
 - proto question 0 (each parcours of the intent is listed): the intent is free text, so code cannot extract its parcours; `parcours-without-screen` already checks the list against the HTML.

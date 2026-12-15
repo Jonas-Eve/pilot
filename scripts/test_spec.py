@@ -179,6 +179,17 @@ class DeltaTests(unittest.TestCase):
         self.assertEqual(pc.delta_problems(pc.parse_spec(judged.replace("- **BY** judgment", "- **BY** human")), self.wiki), [])
         self.assertNotIn("by-without-reason", codes(pc.capability_problems(pc.parse_spec(CAP.replace("- **BY** test", "- **BY** judgment")))))  # what exists is left alone
 
+    def test_a_capability_may_not_grow_past_its_ceiling(self):
+        limit = pc.spec_formats()["limits"]["wiki_entry_words"]
+        filler = "Scenario text. " * 6
+        big = DELTA.replace("- **THEN** only cheaper journeys remain", "- **THEN** " + ("word " * limit))
+        self.assertIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(big), self.wiki)))
+        long_wiki = pc.parse_spec(CAP.replace("- **THEN** the shortest journey comes first", "- **THEN** " + ("word " * (limit + 50))))
+        small = DELTA.split("## REMOVED")[0]
+        self.assertIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(small), long_wiki)))  # it grows
+        shrink = "## MODIFIED Requirements\n\n### Requirement: R2 Sort by duration\nThe system MUST sort.\n\n#### Scenario: R2.1 Sorted\n- **WHEN** the traveller sorts\n- **THEN** the shortest first\n- **BY** test\n- **REASON** none\n"
+        self.assertNotIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(shrink), long_wiki)))  # it shrinks: an old long entry stays valid
+
     def test_existence_rules(self):
         self.assertIn("added-id-exists", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("R3 Price filter", "R2 Price filter").replace("R3.1", "R2.1")), self.wiki)))
         self.assertIn("requirement-not-found", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("### Requirement: R1 Accessibility", "### Requirement: R7 Accessibility")), self.wiki)))
@@ -463,6 +474,11 @@ class GuidelineTests(unittest.TestCase):
         long_old = RUNBOOK.replace("- do: git tag", "- do: " + "word " * 500)
         self.assertEqual(pc.fresh_entry_problems(pc.parse_spec(long_old), pc.parse_spec(long_old)), [])  # an untouched long step stays
         self.assertIn("step-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(long_old.replace("word word", "word other word")), pc.parse_spec(long_old))))
+        gmax = pc.spec_formats()["limits"]["guideline_entry_words"]
+        bloated = GUIDELINE.replace("Prose.", "Prose. " + "word " * gmax)
+        self.assertIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated), pc.parse_spec(GUIDELINE))))
+        self.assertNotIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated), pc.parse_spec(bloated))))  # already long, not grown
+        self.assertNotIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated.replace("word word", "word")), pc.parse_spec(bloated))))  # shrunk
         limit = pc.spec_formats()["limits"]["step_words"]
         self.assertNotIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * limit)))
         self.assertIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * (limit + 1))))

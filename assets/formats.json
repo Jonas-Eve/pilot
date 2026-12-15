@@ -249,7 +249,9 @@
   "executors": ["ai", "human", "legacy"],
   "limits": {
    "doc": "Size ceilings for what is written or changed now, not for a block the run left as it was.",
-   "step_words": 100
+   "step_words": 100,
+   "wiki_entry_words": 1000,
+   "guideline_entry_words": 1200
   },
   "filler": {
    "doc": "Text that says nothing, refused in what is written or changed now, not in a block the run left as it was: a scenario's name or WHEN, a runbook step's `expect`.",
