@@ -165,6 +165,12 @@ class DeltaTests(unittest.TestCase):
     def test_valid_delta(self):
         self.assertEqual(pc.delta_problems(pc.parse_spec(DELTA), self.wiki), [])
 
+    def test_generic_scenario_is_refused_in_a_delta_only(self):
+        generic = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling", "#### Scenario: R3.1 The feature is used\n- **WHEN** the feature is used.")
+        self.assertEqual(sorted(p["scenario"] for p in pc.delta_problems(pc.parse_spec(generic), self.wiki) if p["code"] == "generic-scenario"), ["R3.1"])
+        self.assertIn("generic-scenario", codes(pc.delta_problems(pc.parse_spec(generic.replace("R3.1", "R2.1").replace("R3 Price", "R2 Price")), self.wiki)))  # MODIFIED too
+        self.assertNotIn("generic-scenario", codes(pc.capability_problems(pc.parse_spec(CAP.replace("the traveller ticks", "the feature is used")))))  # what exists is left alone
+
     def test_existence_rules(self):
         self.assertIn("added-id-exists", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("R3 Price filter", "R2 Price filter").replace("R3.1", "R2.1")), self.wiki)))
         self.assertIn("requirement-not-found", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("### Requirement: R1 Accessibility", "### Requirement: R7 Accessibility")), self.wiki)))
@@ -433,13 +439,27 @@ class GuidelineTests(unittest.TestCase):
         self.assertIn("no-decision", codes(self.check(GUIDELINE.split("## Rules")[0].split("### Decision")[0])))
         self.assertIn("ambiguous-word", codes(self.check(GUIDELINE.replace("are readable", "are simple"))))
 
+    def test_filler_and_history_in_a_runbook_or_guideline(self):
+        self.assertEqual(self.check(RUNBOOK.replace("- expect:", "- skip:"), stem="release"), [])  # `expect` is optional
+        fresh = lambda text: codes(pc.fresh_entry_problems(pc.parse_spec(text)))
+        self.assertIn("filler-expect", fresh(RUNBOOK.replace("- expect: tag exists", "- expect: The step completes without error.")))
+        self.assertIn("history-reference", fresh(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")))
+        self.assertIn("history-reference", fresh(RUNBOOK.replace("- do: ", "- do: after #747 ", 1)))
+        self.assertEqual(codes(self.check(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)"), stem="api-errors")), [])  # an existing entry is still valid
+        self.assertEqual(codes(self.check(RUNBOOK.replace("- expect: tag exists", "- expect: the step completes without error"), stem="release")), [])
+        for name, lst in pc.spec_formats()["filler"].items():
+            if isinstance(lst, list):
+                self.assertTrue(all(x == pc._norm(x) for x in lst), name)  # a filler entry is written the way `_norm` reads text
+        for fine in ("see `#123` in code", "colour `#333`", "ADR 0060", "FEAT-086#AC3", "api#R1", "issue-7"):
+            self.assertEqual([p for p in pc.fresh_entry_problems(pc.parse_spec(GUIDELINE.replace("one shape for clients", "one shape for clients: " + fine))) if p["code"] == "history-reference"], [], fine)
+
     def test_app_guideline_stays_in_its_app(self):
         self.assertEqual(self.check(GUIDELINE, app_path="apps/api"), [])
         self.assertIn("applies-to-outside-app", codes(self.check(GUIDELINE, app_path="apps/mobile")))
 
     def test_runbook_rules(self):
         self.assertIn("no-step", codes(self.check(RUNBOOK.split("## Steps")[0])))
-        self.assertIn("missing-field", codes(self.check(RUNBOOK.replace("- expect: tag exists\n", ""))))
+        self.assertIn("missing-field", codes(self.check(RUNBOOK.replace("- do: git tag\n", ""))))
 
     def test_rule_refs(self):
         self.assertEqual(pc.rule_refs(pc.parse_spec(GUIDELINE)), ["api-errors#R1"])

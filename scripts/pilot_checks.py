@@ -1581,6 +1581,34 @@ def scenario_shape(lines, flow):
     return None
 
 
+def _norm(text):
+    return " ".join((text or "").lower().replace("\u2019", "'").split()).rstrip(".:;! ")
+
+
+def filler_scenario_problems(req):
+    """`generic-scenario` for each scenario of a requirement whose name or WHEN is a filler sentence (`spec.filler.scenario`): it says nothing the THEN does not, and hides which case the scenario is."""
+    out, filler = [], spec_formats()["filler"]["scenario"]
+    for sc in (c for c in req["children"] if c["type"] == "Scenario"):
+        whens = [v for k, v in scenario_lines(sc) if k == "WHEN"]
+        if any(_norm(x) in filler for x in [sc["name"]] + whens):
+            out.append(problem("generic-scenario", requirement=req["id"], scenario=sc["id"]))
+    return out
+
+
+HISTORY_REF_RE = re.compile(r"(?<![\w&/#-])#\d{2,5}\b")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+
+
+def history_reference_problems(doc):
+    """`history-reference` for each `#<number>` (a pull request or an issue) in a guideline or a runbook, code spans left out: who changed it and when lives in git, not in the rule."""
+    out = []
+    for section in doc["sections"]:
+        for where, text in [(section["name"], section["prose"])] + [(b["id"] or b["name"], b["text"]) for b in section["blocks"]]:
+            refs = sorted(set(HISTORY_REF_RE.findall(CODE_SPAN_RE.sub("", text))))
+            out += [problem("history-reference", at=where, ref=r) for r in refs]
+    return out
+
+
 def requirement_problems(req, flow=False, where=""):
     """The problems of one `### Requirement:` block (statement, scenarios, BY), each tagged with its id."""
     out, rid = [], req["id"]
@@ -1730,14 +1758,14 @@ def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requi
             if op == "ADDED":
                 if b["id"] in existing:
                     out.append(problem("added-id-exists", **tag))
-                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) + filler_scenario_problems(b) if kind == "Requirement" else persona_block_problems(b))]
                 continue
             if wiki is None:
                 out.append(problem("capability-not-found", **tag))
             elif b["id"] not in existing:
                 out.append(problem("requirement-not-found", **tag))
             if op == "MODIFIED":
-                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) + filler_scenario_problems(b) if kind == "Requirement" else persona_block_problems(b))]
             elif not (bullet_value(b, "REASON") or "").strip():
                 out.append(problem("removed-without-reason", **tag))
             if require_base:
@@ -2121,7 +2149,7 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
         steps = spec_blocks(doc, "Steps", "Step")
         if not steps:
             out.append(problem("no-step"))
-        for letter, blocks, keys in (("S", steps, ("do", "expect")), ("B", spec_blocks(doc, "Rollback", "Rollback"), ("do",))):
+        for letter, blocks, keys in (("S", steps, ("do",)), ("B", spec_blocks(doc, "Rollback", "Rollback"), ("do",))):
             seen = set()
             for b in blocks:
                 if not re.fullmatch(letter + r"\d+", b["id"]):
@@ -2131,6 +2159,13 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
                 seen.add(b["id"])
                 out += [problem("missing-field", id=b["id"], field=k) for k in keys if not (bullet_value(b, k) or "").strip()]
     return out
+
+
+def fresh_entry_problems(doc):
+    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue."""
+    filler = spec_formats()["filler"]["expect"]
+    out = [problem("filler-expect", id=b["id"]) for b in spec_blocks(doc, "Steps", "Step") if _norm(bullet_value(b, "expect")) in filler]
+    return out + history_reference_problems(doc)
 
 
 def rule_refs(doc):
@@ -2346,7 +2381,7 @@ def spec_guideline(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         m = re.match(r"architecture/apps/([^/]+)/guidelines/", rel)
-        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None)]
+        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None) + fresh_entry_problems(doc)]
         if m and m.group(1) not in apps:
             out.append(problem("app-not-declared", entry=rel, app=m.group(1)))
     return out
