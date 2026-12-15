@@ -793,6 +793,32 @@ class PoolTests(unittest.TestCase):
         record = self.m._load("ticket/CHG-001/TCK-02")
         self.assertEqual((record["state"], record["step"]), ("running", "claim"))
 
+    def test_a_wait_the_wake_and_the_build_scope_fetch_the_coordination_refs_first(self):
+        calls = []
+        with unittest.mock.patch.object(pilot, "fetch_coordination_refs", lambda: calls.append(1)):
+            run = self.m.run_start("ticket", "CHG-001/TCK-02")["run"]
+            record = self.m._load(run)
+            self.m._wait_condition({"condition": "ticket.deps-merged"}, run, record)
+            self.m.run_wake()
+            self.m.build_scope("CHG-001")
+        self.assertEqual(len(calls), 3)
+
+    def test_the_coordination_refs_come_into_a_single_branch_clone_that_only_knows_the_change_branch(self):
+        for ref in ("change/CHG-001", "ticket/CHG-001/TCK-01"):  # merged on origin
+            sh("push", "-q", "origin", f"HEAD:refs/heads/{ref}", cwd=self.p.root)
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        path = os.path.join(other.name, "clone")
+        sh("clone", "-q", "--single-branch", "-b", "change/CHG-001", self.p.origin, path)  # a session opened on the change branch
+        self.assertNotIn("refs/remotes/origin/ticket/CHG-001/TCK-01", sh("for-each-ref", "--format=%(refname)", cwd=path).stdout)
+        cwd = os.getcwd()
+        os.chdir(path)
+        try:
+            pilot.fetch_coordination_refs()
+            self.assertIn("refs/remotes/origin/ticket/CHG-001/TCK-01", sh("for-each-ref", "--format=%(refname)").stdout)
+        finally:
+            os.chdir(cwd)
+
     def test_accept_takes_the_capabilities_with_unverified_requirements(self):
         self.assertEqual(self.m.resolve("accept", "filter")["action"], "start")
         self.assertEqual(self.m.resolve("accept", "filter#R1")["action"], "start")
@@ -946,6 +972,34 @@ class RunStartTests(unittest.TestCase):
         self.m.run_start("ticket", "CHG-001/TCK-01")  # a session opened with `/pilot-ticket`, no `--parent`
         self.assertEqual(self.m._load("ticket/CHG-001/TCK-01")["parent"], "build/CHG-001")
         self.assertEqual(self.m.run_end("ticket/CHG-001/TCK-01", "ok")["tell_parent"]["session_id"], "session_PARENT1")
+
+    def test_a_parent_may_archive_only_the_session_of_a_child_that_ended_ok_and_reported(self):
+        self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
+        self.m.run_start("ticket", "CHG-001/TCK-01", session_url="https://claude.ai/code/session_CHILD1")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_archivable("ticket/CHG-001/TCK-01")
+        self.assertEqual(caught.exception.payload["reason"], "not-ended-ok")
+        self.m.run_end("ticket/CHG-001/TCK-01", "ok")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_archivable("ticket/CHG-001/TCK-01")
+        self.assertEqual(caught.exception.payload["reason"], "parent-not-told")
+        self.m.run_told("ticket/CHG-001/TCK-01")
+        self.assertEqual(self.m.run_archivable("ticket/CHG-001/TCK-01")["session_id"], "session_CHILD1")
+        self.m.run_start("ticket", "CHG-001/TCK-02", parent="build/CHG-001")  # a session with no claude.ai URL has no id `archive_session` can use
+        self.m.run_end("ticket/CHG-001/TCK-02", "ok")
+        self.m.run_told("ticket/CHG-001/TCK-02")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_archivable("ticket/CHG-001/TCK-02")
+        self.assertEqual(caught.exception.payload["reason"], "no-session")
+        ds = self.m.run_start("design-system", parent="build/CHG-001", session_url="https://claude.ai/code/session_DS1")["run"]
+        self.m.run_end(ds, "accepted")
+        self.m.run_told(ds)
+        self.assertEqual(self.m.run_archivable(ds)["session_id"], "session_DS1")  # ended `accepted`, like a result the parent resumes on
+        top = self.m.run_start("need", session_url="https://claude.ai/code/session_TOP1")["run"]  # no parent: a human's own session
+        self.m.run_end(top, "ok")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_archivable(top)
+        self.assertEqual(caught.exception.payload["reason"], "no-parent")
 
     def test_a_run_without_a_parent_has_no_one_to_tell(self):
         self.m.run_start("ticket", "CHG-001/TCK-01")
