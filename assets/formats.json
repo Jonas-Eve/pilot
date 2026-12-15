@@ -250,7 +250,7 @@
   "limits": {
    "doc": "Size ceilings for what is written or changed now, not for a block the run left as it was.",
    "step_words": 100,
-   "wiki_entry_words": 1000,
+   "wiki_entry_words": 1500,
    "guideline_entry_words": 1200
   },
   "filler": {
