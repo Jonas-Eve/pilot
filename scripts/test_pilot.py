@@ -2012,7 +2012,19 @@ class CliTests(unittest.TestCase):
         debt = cli("wiki", "debt")[1]
         self.assertEqual(debt["codes"].get("generic-scenario"), 1)
         self.assertEqual(debt["entries"][0]["entry"], "filter.md")
-        self.assertTrue(cli("arch", "debt")[1]["ok"])
+        with open("wiki/filter.md", "a", encoding="utf-8") as handle:  # every branch: a judgment without reason, a length over the ceiling
+            handle.write("\n#### Scenario: R1.9 Slow\n- **WHEN** the traveller waits\n- **THEN** " + "word " * 1100 + "\n- **BY** judgment\n")
+        codes = cli("wiki", "debt")[1]["codes"]
+        self.assertEqual({k: codes.get(k) for k in ("by-without-reason", "capability-too-long")}, {"by-without-reason": codes["by-without-reason"], "capability-too-long": 1})
+        self.assertIn("by-without-reason", codes)
+        self.assertNotIn("VISION.md", json.dumps(cli("wiki", "debt")[1]["entries"]))
+        os.makedirs("architecture/guidelines", exist_ok=True)
+        with open("architecture/guidelines/deploy.md", "w", encoding="utf-8") as handle:
+            handle.write("---\nid: deploy\ntitle: Deploy\ndescription: d\nkind: runbook\n---\n## Steps\n### Step: S1 Tag\n- do: git tag (#746)\n- expect: the step completes without error\n")
+        arch = cli("arch", "debt")[1]
+        self.assertTrue(arch["ok"])
+        self.assertEqual((arch["entries"][0]["entry"], arch["entries"][0]["codes"]), ("guidelines/deploy.md", {"filler-expect": 1, "history-reference": 1}))
+        self.assertNotIn("OVERVIEW.md", json.dumps(arch["entries"]))
 
     def test_a_companion_missing_next_to_the_script_is_refused(self):
         with unittest.mock.patch.object(pilot, "missing_companions", return_value=["formats.json"]):

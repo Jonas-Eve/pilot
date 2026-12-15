@@ -2362,7 +2362,8 @@ class Bundle:
         return []
 
     def debt(self):
-        """What the entries hold that a run could no longer write (the rules of `pilot-process.md` on new content, applied to the whole entry): per code, and per entry with the worst first. Never a failure: it measures."""
+        """What the entries hold that a run could no longer write (the rules on new content, applied to the whole entry): per code, and per entry with the worst first. Never a failure: it measures.
+        Measured: a wiki capability, an architecture guideline or runbook; never the vision, the personas, the overview or the design system. A maintainer's tool, so no skill or link doc lists it."""
         rows, codes = [], {}
         for e in self.parse():
             found = self._debt(e)
