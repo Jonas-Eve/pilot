@@ -1469,13 +1469,15 @@ function renderBanner(){
   }
   el.replaceChildren.apply(el,n?[n]:[]);
 }
-/* the footer: when the data was last updated, and a low-key way to resynchronise it (emphasised past 24 h); nothing until there is data */
+/* the footer: when the data was last updated, a low-key way to resynchronise it (emphasised past 24 h), and why the live branch is not followed when the data is over 10 min old; nothing until there is data */
 function renderSync(){
   var g=S.gh, el=document.getElementById('sync');
   if(g.state!=='live'){el.replaceChildren();return;}
   var a=openLink(REFRESH_CMD,L('Resynchroniser','Resync'),false);
   a.className='sync'+((Date.now()-new Date(g.at).getTime())/3600e3>24?' old':'');
-  el.replaceChildren(h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.at):tr(ago(g.at)))+' · '),a);
+  var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.at):tr(ago(g.at)))+' · '),a];
+  if(S.branchErr&&Date.now()-new Date(g.at).getTime()>600e3)kids.push(h('span',{class:'sync old',title:String(S.branchErr)},L(' · lecture de la branche pilot-cockpit impossible : données de la base, peut-être anciennes',' · cannot read the pilot-cockpit branch: showing the database snapshot, possibly stale')));
+  el.replaceChildren.apply(el,kids);
 }
 function renderChrome(){
   var dl=document.getElementById('meList'), logins={}; Object.keys(S.runs).forEach(function(k){var s=S.runs[k].session; if(s&&s.who)logins[s.who]=1;});
@@ -1577,18 +1579,23 @@ function fileJson(x,d){
   }
   return null;
 }
-/* the project's CI rewrites `snapshot.json` on the branch `pilot-cockpit` at every move of a run: read it every minute through the viewer's GitHub connector (nothing when it is not there) */
+/* the project's CI rewrites `snapshot.json` on the branch `pilot-cockpit` at every move of a run: read it every minute through the viewer's GitHub connector; a missing connector, branch or readable file sets `S.branchErr`, which the footer reports once the database snapshot is more than 10 min old (a project without the CI workflow only warns when its data really is old) */
 function watchBranch(){
+  var fail=function(why){S.branchErr=why;if(BUILT)renderSync();};
   if(!window.claude||!window.claude.use)return;
   window.claude.use('mcp').then(function(m){
-    if(!m||!m.watchTool)return;
+    if(!m||!m.watchTool){fail('GitHub connector unavailable');return;}
     var p=String(S.repo).split('/');
     m.watchTool('GitHub','get_file_contents',{owner:p[0],repo:p[1],path:'snapshot.json',ref:'refs/heads/pilot-cockpit'},function(ev){
-      if(!ev||ev.type!=='data')return;
+      if(!ev)return;
+      if(ev.type==='error'||ev.error){fail(String(ev.error&&ev.error.message||ev.error||ev.message||'error'));return;}
+      if(ev.type!=='data')return;
       var v=fileJson(ev.result&&ev.result.payload!==undefined?ev.result.payload:ev.result,0);
-      if(v&&v.at&&snapId(v.repo)===snapId(S.repo)&&(!S.branchSnap||String(v.at)>String(S.branchSnap.at))){S.branchSnap=v;pickSnapshot();render();}
+      if(!v){fail('snapshot.json unreadable');return;}
+      S.branchErr=null;
+      if(v.at&&snapId(v.repo)===snapId(S.repo)&&(!S.branchSnap||String(v.at)>String(S.branchSnap.at))){S.branchSnap=v;pickSnapshot();render();}else renderSync();
     },{refetchInterval:60000});
-  }).catch(function(){});
+  }).catch(function(e){fail(String(e&&e.message||e||'GitHub connector unavailable'));});
 }
 if(window.claude&&window.claude.use){
   watchBranch();
