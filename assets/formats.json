@@ -246,6 +246,10 @@
   "rule_by": ["rule", "judgment"],
   "operations": ["ADDED", "MODIFIED", "REMOVED"],
   "executors": ["ai", "human", "legacy"],
+  "limits": {
+   "doc": "Size ceilings for what is written or changed now (never for what already exists).",
+   "step_words": 100
+  },
   "filler": {
    "doc": "Text that says nothing, refused in what is written or changed now (never in what already exists): a scenario's name or WHEN, a runbook step's `expect`.",
    "scenario": ["the feature is used"],

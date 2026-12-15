@@ -447,6 +447,10 @@ class GuidelineTests(unittest.TestCase):
         self.assertIn("history-reference", fresh(RUNBOOK.replace("- do: ", "- do: after #747 ", 1)))
         self.assertEqual(codes(self.check(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)"), stem="api-errors")), [])  # an existing entry is still valid
         self.assertEqual(codes(self.check(RUNBOOK.replace("- expect: tag exists", "- expect: the step completes without error"), stem="release")), [])
+        limit = pc.spec_formats()["limits"]["step_words"]
+        self.assertNotIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * limit)))
+        self.assertIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * (limit + 1))))
+        self.assertEqual(codes(self.check(RUNBOOK.replace("- do: git tag", "- do: " + "word " * 500), stem="release")), [])  # an existing long step stays valid
         for name, lst in pc.spec_formats()["filler"].items():
             if isinstance(lst, list):
                 self.assertTrue(all(x == pc._norm(x) for x in lst), name)  # a filler entry is written the way `_norm` reads text

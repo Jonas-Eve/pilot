@@ -2162,9 +2162,14 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
 
 
 def fresh_entry_problems(doc):
-    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue."""
+    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue, a step whose `do` is over `spec.limits.step_words` words (split it into steps)."""
     filler = spec_formats()["filler"]["expect"]
     out = [problem("filler-expect", id=b["id"]) for b in spec_blocks(doc, "Steps", "Step") if _norm(bullet_value(b, "expect")) in filler]
+    limit = spec_formats()["limits"]["step_words"]
+    for b in spec_blocks(doc, "Steps", "Step") + spec_blocks(doc, "Rollback", "Rollback"):
+        words = len((bullet_value(b, "do") or "").split())
+        if words > limit:
+            out.append(problem("step-too-long", id=b["id"], words=words, limit=limit))
     return out + history_reference_problems(doc)
 
 
