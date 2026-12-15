@@ -1998,6 +1998,22 @@ class CliTests(unittest.TestCase):
             answer = cli("--repo", "o/r", "wiki", "snapshot", "--out", os.path.join(out, "w.json"))[1]
             self.assertEqual((answer["file"], answer["files"][0], answer["documents"][0]["id_suffix"]), (os.path.join(out, "w.json"),) * 2 + ("",))
 
+    def test_debt_measures_what_a_run_could_no_longer_write(self):
+        Project(self, remote=False)
+        wiki = cli("wiki", "debt")
+        self.assertEqual(wiki[0], 0)
+        self.assertTrue(wiki[1]["ok"])  # it measures, it never fails
+        self.assertEqual(wiki[1]["total"], 0)  # the fixture's scenarios are clean
+        os.makedirs("wiki", exist_ok=True)
+        with open("wiki/filter.md", encoding="utf-8") as handle:
+            text = handle.read()
+        with open("wiki/filter.md", "w", encoding="utf-8") as handle:
+            handle.write(re.sub(r"(\*\*WHEN\*\* ).*", r"\1the feature is used", text, count=1))
+        debt = cli("wiki", "debt")[1]
+        self.assertEqual(debt["codes"].get("generic-scenario"), 1)
+        self.assertEqual(debt["entries"][0]["entry"], "filter.md")
+        self.assertTrue(cli("arch", "debt")[1]["ok"])
+
     def test_a_companion_missing_next_to_the_script_is_refused(self):
         with unittest.mock.patch.object(pilot, "missing_companions", return_value=["formats.json"]):
             with contextlib.redirect_stdout(io.StringIO()) as out:

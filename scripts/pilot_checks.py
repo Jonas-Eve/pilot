@@ -1620,6 +1620,12 @@ def growth_problem(code, words, before_words, limit, **extra):
     return [problem(code, words=words, limit=limit, **extra)] if words > limit and words > before_words else []
 
 
+def capability_debt(doc):
+    """What a wiki capability already holds that a run could no longer write: its generic scenarios, its `judgment` scenarios without a reason, its length over the ceiling."""
+    out = [p for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]
+    return out + growth_problem("capability-too-long", entry_words(doc), 0, spec_formats()["limits"]["wiki_entry_words"])
+
+
 def unchanged_blocks(before):
     """The `(id, fingerprint)` of every block and the prose of every section of an entry as it was: what a rewrite did not touch."""
     if before is None:
