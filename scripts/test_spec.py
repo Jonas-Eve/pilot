@@ -442,7 +442,8 @@ class GuidelineTests(unittest.TestCase):
     def test_filler_and_history_in_a_runbook_or_guideline(self):
         self.assertEqual(self.check(RUNBOOK.replace("- expect:", "- skip:"), stem="release"), [])  # `expect` is optional
         fresh = lambda text: codes(pc.fresh_entry_problems(pc.parse_spec(text)))
-        self.assertIn("filler-expect", fresh(RUNBOOK.replace("- expect: tag exists", "- expect: The step completes without error.")))
+        for text in ("The step completes without error.", "the step completes", "The step completes successfully", "It works"):
+            self.assertIn("filler-expect", fresh(RUNBOOK.replace("- expect: tag exists", "- expect: " + text)), text)
         self.assertIn("history-reference", fresh(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")))
         self.assertIn("history-reference", fresh(RUNBOOK.replace("- do: ", "- do: after #747 ", 1)))
         self.assertEqual(codes(self.check(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)"), stem="api-errors")), [])  # an existing entry is still valid
@@ -564,6 +565,8 @@ class ProjectReadingTests(unittest.TestCase):
             self.write(root, "changes/CHG-012/plan.md", PLAN.replace("- layer: api", "- scope: api").replace("- layer: web", "- scope: mobile"))
             ctx = lambda **a: pc.Ctx(args=a, root=root)  # noqa: E731
             self.assertEqual(pc.CHECKS["spec.capability"](ctx(entries="wiki/recherche.md")), [])
+            self.write(root, "wiki/vague.md", CAP.replace("id: recherche", "id: vague").replace('the traveller ticks "step-free"', "the feature is used"))
+            self.assertIn("generic-scenario", codes(pc.CHECKS["spec.capability"](ctx(entries="wiki/vague.md"))))  # a brownfield entry is written now
             self.assertEqual(pc.CHECKS["spec.persona"](ctx(entry="wiki/personas.md")), [])
             self.assertEqual(pc.CHECKS["spec.overview"](ctx(entry="architecture/OVERVIEW.md")), [])
             self.assertEqual(pc.CHECKS["spec.change"](ctx(change="CHG-012")), [])

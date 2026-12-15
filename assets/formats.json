@@ -253,7 +253,7 @@
   "filler": {
    "doc": "Text that says nothing, refused in what is written or changed now (never in what already exists): a scenario's name or WHEN, a runbook step's `expect`.",
    "scenario": ["the feature is used"],
-   "expect": ["the step completes without error"]
+   "expect": ["the step completes without error", "the step completes", "the step completes successfully", "it works"]
   }
  }
 }

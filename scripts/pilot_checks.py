@@ -2345,6 +2345,7 @@ def spec_capability(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         out += [dict(p, entry=rel) for p in capability_problems(doc, os.path.basename(rel)[:-3], personas, set(specs) | {os.path.basename(r)[:-3] for r in csv(ctx, "entries")})]
+        out += [dict(p, entry=rel) for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]  # the entries a run writes, not the wiki as it stands
     return out
 
 

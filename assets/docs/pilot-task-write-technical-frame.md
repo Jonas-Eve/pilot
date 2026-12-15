@@ -6,7 +6,7 @@ You receive the human's technical intention and the audit's delta. Write the ent
 - a **guideline** (`architecture/guidelines/<topic>.md`, `kind: guideline`; the id is the file name, kebab-case): a technical decision independent of any change. `applies_to`: the path globs it binds. It binds one app of the overview: the file is `architecture/apps/<app>/guidelines/<topic>.md`, its globs inside that app's path. Decisions D1…: the choice and its `why`. Rejected A1…: an option considered, with `why`, only when the human stated it. Rules R1…: what to do or not do when building, imperative, one per line, each `by: rule` when a linter, a test, a build step or a script can check it (say how: the command, the pattern, the tool), `by: judgment` only when it needs reading.
 - a **runbook** (`architecture/guidelines/<topic>.md`, `kind: runbook`): how to operate the product, Steps S1… (`do`; `expect` only when there is an outcome to check) and, if needed, Rollback B1….
 - the **overview** (`architecture/OVERVIEW.md`): the apps (`### App:` purpose, stack, path) and how they link (`### Link:` from, to, how); edit only what the intention changes.
-- No `#<number>` of a pull request or an issue in an entry: git keeps who and when. A step is one action: split a `do` of more than 100 words.
+- No `#<number>` of a pull request or an issue in an entry (a code span is exempt): git keeps who and when. A step is one action: split a `do` of more than 100 words.
 
 Replacing: a decision that no longer holds is edited in place (git keeps the history); do not keep the old text. A decision that depends on one change is not a guideline: it belongs to that change's plan (build); say so and stop.
 
