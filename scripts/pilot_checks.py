@@ -2511,6 +2511,17 @@ def gate_mode(state):
     return "always" if gate in (None, "features") else gate if gate in GATE_MODES else "always"
 
 
+def run_gate_mode(record, state):
+    """The gate mode of a run: its own (`data.gate`, set at start) else the project's."""
+    mode = ((record or {}).get("data") or {}).get("gate")
+    return mode if mode in GATE_MODES else gate_mode(state)
+
+
+def spawn_decision(mode, important):
+    """Whether the caller opens a child session without asking (`auto`) or asks first (`ask`): `never` never asks, `always` always, `smart` only when what is launched `important`ly asks for a human."""
+    return "auto" if mode == "never" or (mode == "smart" and not important) else "ask"
+
+
 def critical_paths_of(state):
     value = (state or {}).get("critical_paths") or []
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []

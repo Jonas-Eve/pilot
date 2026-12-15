@@ -3,7 +3,7 @@
 
   pilot.py workflow list|show [ID] [--step S|--raw]|check   # the workflows as data, one step at a time; check validates them all
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
-  pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
+  pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
   pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
@@ -898,9 +898,10 @@ class Machine:
             (candidates if ok else excluded).append({"target": target} if ok else {"target": target, "reason": reason})
         return {"pick": candidates[0] if candidates else None, "candidates": candidates[:limit], "candidate_count": len(candidates), "excluded": excluded}
 
-    def build_scope(self, of):
+    def build_scope(self, of, gate=None):
         """The tickets a build of change `of` launches: `launch` (every dependency merged, not claimed), `waiting` ({ticket: open dependencies}: launched when they merge), `running`, `skipped` with the reason
-        (done, blocked by a failed dependency, failed), from the plan and git."""
+        (done, blocked by a failed dependency, failed), from the plan and git. `spawn` says whether the caller asks before opening the sessions (`pilot_checks.spawn_decision`: `gate` is the
+        run's mode, else the project's; `smart` asks only when a ticket to launch is sensitive)."""
         self._cfg("build")
         plan = self._plan_of(of) if pilot_checks.CHG_ID.fullmatch(of) else None
         if plan is None:
@@ -909,7 +910,10 @@ class Machine:
         done, claimed = pilot_checks.git_ticket_states(".", of, tickets)
         sched = pilot_checks.ticket_schedule(tickets, done, (), claimed)
         skipped = [{"target": f"{of}/{t}", "reason": "done"} for t in sched["done"]] + [{"target": f"{of}/{t}", "reason": "dep-failed"} for t in sorted(sched["blocked"])]
-        return {"phase": "build", "of": of, "launch": [{"target": f"{of}/{t}", "waits_on": []} for t in sched["launch"]],
+        state = read_state()
+        sensitive = bool(pilot_checks.critical_tickets([t for t in tickets if t["id"] in sched["launch"]], pilot_checks.critical_paths_of(state))) or any(t["gate"] == "human" for t in tickets if t["id"] in sched["launch"])
+        return {"phase": "build", "of": of, "spawn": pilot_checks.spawn_decision(gate if gate in pilot_checks.GATE_MODES else pilot_checks.gate_mode(state), sensitive),
+                "launch": [{"target": f"{of}/{t}", "waits_on": []} for t in sched["launch"]],
                 "waiting": {f"{of}/{t}": deps for t, deps in sched["waiting"].items()}, "running": [f"{of}/{t}" for t in sched["running"]], "skipped": skipped, "complete": sched["complete"]}
 
     def resolve(self, workflow, target, resume=False):
@@ -1032,27 +1036,24 @@ class Machine:
                 rows.append(row)
         return {"ok": True, "runs": rows}
 
-    SPAWN_MODES = ("ask", "auto")
-
     def spawn_command(self, number, waits_on):
         """The command that launches the child a parked run waits for."""
         intent = (waits_on.get("intent") or "").replace('"', "'")
         return f'/pilot-{waits_on["workflow"]} "{intent}" --parent {number}'
 
-    def run_needs(self, number, workflow, intent, spawn="ask"):
+    def run_needs(self, number, workflow, intent):
         """Park run `number` at its current step until a child run of `workflow` (started with `--parent <number>`) ends well: a workflow that needs another.
-        Returns the `launch` command; `spawn` `auto` tells the caller to open the child's session without asking. `needs-cycle` when `workflow` is in the run's chain."""
+        Returns the `launch` command; `spawn` is `auto` (open the child's session without asking) only when the run's gate mode is `never`. `needs-cycle` when `workflow` is in the run's chain."""
         _cid, record = self._run_comment(number, fresh=True)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         if workflow not in self.wfs or workflow == "ticket":
             raise Refused({"ok": False, "reason": "unknown-workflow", "workflow": workflow, "allowed": sorted(w for w in self.wfs if w != "ticket")})
-        if spawn not in self.SPAWN_MODES:
-            raise Refused({"ok": False, "reason": "bad-spawn", "allowed": list(self.SPAWN_MODES)})
         if not str(intent or "").strip():
             raise Refused({"ok": False, "reason": "intent-required"})
         if self.needs_cycle(workflow, number):
             raise Refused({"ok": False, "reason": "needs-cycle", "workflow": workflow, "hint": "a workflow cannot need one already in its chain of parents"})
+        spawn = pilot_checks.spawn_decision(pilot_checks.run_gate_mode(record, read_state()), True)  # a missing workflow always asks, unless the mode is never
         record["waits_on"] = {"workflow": workflow, "intent": intent.strip(), "spawn": spawn}
         record["state"] = "waiting"
         record["wait"] = {"condition": "child-ended", "reason": "needs", "since": now_iso(), "checked": now_iso(), "run": number}
@@ -2596,6 +2597,7 @@ def build_parser():
     p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for a change (CHG-nnn), instead of the next one")
+    p.add_argument("--gate", choices=pilot_checks.GATE_MODES, help="with --of: the run's gate mode, which decides whether the sessions are opened without asking (`spawn`)")
     p = sub.add_parser("resolve", help="what to do with a target: start, ask-resume, resume-orphaned or stop")
     p.add_argument("phase", choices=phases)
     p.add_argument("target")
@@ -2642,7 +2644,6 @@ def build_parser():
     w.add_argument("run")
     w.add_argument("--workflow", required=True)
     w.add_argument("--intent", required=True, help="the child's prefilled intent")
-    w.add_argument("--spawn", default="ask", choices=["ask", "auto"], help="`ask`: propose the child to the human; `auto`: the caller opens its session at once")
     rs.add_parser("spawn-list", parents=[common], help="the runs waiting for a child, with the command that launches it")
     rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
     w = rs.add_parser("show", parents=[common])
@@ -2810,7 +2811,7 @@ def run_runs(args, gh):
     if cmd == "start":
         return machine.run_start(args.workflow, args.target, json.loads(args.data) if args.data else None, args.session_id, args.session_url, args.who, args.parent)
     if cmd == "needs":
-        return machine.run_needs(args.run, args.workflow, args.intent, args.spawn)
+        return machine.run_needs(args.run, args.workflow, args.intent)
     if cmd == "spawn-list":
         return machine.run_spawn_list()
     if cmd == "show":
@@ -2926,10 +2927,12 @@ def run(args, gh):
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
     machine = Machine(gh)
+    if args.cmd == "pool" and args.gate and not args.of:
+        raise Refused({"ok": False, "reason": "gate-is-for-of"})
     if args.cmd == "pool" and args.of:
         if args.phase != "build":
             raise Refused({"ok": False, "reason": "of-is-for-build"})
-        return machine.build_scope(args.of)
+        return machine.build_scope(args.of, args.gate)
     if args.cmd == "pool":
         return {"phase": args.phase, **machine.pool(args.phase, args.limit)}
     if args.cmd == "resolve":
