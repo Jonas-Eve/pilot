@@ -165,11 +165,19 @@ class DeltaTests(unittest.TestCase):
     def test_valid_delta(self):
         self.assertEqual(pc.delta_problems(pc.parse_spec(DELTA), self.wiki), [])
 
-    def test_generic_scenario_is_refused_in_a_delta_only(self):
+    def test_generic_scenario_is_refused_in_what_is_written_now(self):
         generic = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling", "#### Scenario: R3.1 The feature is used\n- **WHEN** the feature is used.")
         self.assertEqual(sorted(p["scenario"] for p in pc.delta_problems(pc.parse_spec(generic), self.wiki) if p["code"] == "generic-scenario"), ["R3.1"])
         self.assertIn("generic-scenario", codes(pc.delta_problems(pc.parse_spec(generic.replace("R3.1", "R2.1").replace("R3 Price", "R2 Price")), self.wiki)))  # MODIFIED too
         self.assertNotIn("generic-scenario", codes(pc.capability_problems(pc.parse_spec(CAP.replace("the traveller ticks", "the feature is used")))))  # what exists is left alone
+
+    def test_judgment_needs_a_reason_in_a_delta_only(self):
+        judged = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling\n- **THEN** only cheaper journeys remain\n- **BY** test", "#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling\n- **THEN** only cheaper journeys remain\n- **BY** judgment")
+        self.assertEqual([p["scenario"] for p in pc.delta_problems(pc.parse_spec(judged), self.wiki) if p["code"] == "by-without-reason"], ["R3.1"])
+        reasoned = judged.replace("- **BY** judgment", "- **BY** judgment\n- **REASON** the order of the results is read by a person, no assertion states it")
+        self.assertEqual(pc.delta_problems(pc.parse_spec(reasoned), self.wiki), [])
+        self.assertEqual(pc.delta_problems(pc.parse_spec(judged.replace("- **BY** judgment", "- **BY** human")), self.wiki), [])
+        self.assertNotIn("by-without-reason", codes(pc.capability_problems(pc.parse_spec(CAP.replace("- **BY** test", "- **BY** judgment")))))  # what exists is left alone
 
     def test_existence_rules(self):
         self.assertIn("added-id-exists", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("R3 Price filter", "R2 Price filter").replace("R3.1", "R2.1")), self.wiki)))

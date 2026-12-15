@@ -1586,9 +1586,13 @@ def _norm(text):
 
 
 def filler_scenario_problems(req):
-    """`generic-scenario` for each scenario of a requirement whose name or WHEN is a filler sentence (`spec.filler.scenario`): it says nothing the THEN does not, and hides which case the scenario is."""
+    """`generic-scenario` for each scenario of a requirement whose name or WHEN is a filler sentence (`spec.filler.scenario`): it says nothing the THEN does not, and hides which case the scenario is.
+    `by-without-reason` for a scenario whose `BY` is in `spec.by_needs_reason` and that has no `- **REASON**` line saying what no test or human check can see."""
     out, filler = [], spec_formats()["filler"]["scenario"]
     for sc in (c for c in req["children"] if c["type"] == "Scenario"):
+        lines = scenario_lines(sc)
+        if any(k == "BY" and v in spec_formats()["by_needs_reason"] for k, v in lines) and not any(k == "REASON" and v.strip() for k, v in lines):
+            out.append(problem("by-without-reason", requirement=req["id"], scenario=sc["id"]))
         whens = [v for k, v in scenario_lines(sc) if k == "WHEN"]
         if any(_norm(x) in filler for x in [sc["name"]] + whens):
             out.append(problem("generic-scenario", requirement=req["id"], scenario=sc["id"]))
