@@ -1347,9 +1347,15 @@ function crumbs(e){
   });
   return h('nav',{class:'crumbs','aria-label':L('Fil d’Ariane','Breadcrumb')},out);
 }
+/* a chip to an entry; `cap#R1` opens the capability, and an id no entry carries (a capability the change itself creates, not in the wiki until it merges) is plain text, never a dead link */
+function relChip(i,cls){
+  var base=String(i).split('#')[0];
+  if(rawEntry(base))return base===i?chipLink(i,'',cls):h('a',{class:'chip'+(cls?' '+cls:''),href:entUrl(base),title:titleOf(base)},i);
+  return h('span',{class:'chip'+(cls?' '+cls:''),title:L('Pas encore dans le wiki : créé par un change non fusionné, ou instantané du wiki ancien (/pilot-dashboard --refresh).','Not in the wiki yet: created by an unmerged change, or an old wiki snapshot (/pilot-dashboard --refresh).')},i);
+}
 function relGroup(label,list,cls){
   list=list.filter(function(x,i,a){return x&&a.indexOf(x)===i;});
-  return list.length?h('div',{class:'rel'},h('b',{},label),list.map(function(i){return chipLink(i,'',cls);})):null;
+  return list.length?h('div',{class:'rel'},h('b',{},label),list.map(function(i){return relChip(i,cls);})):null;
 }
 function relations(e){
   var m=model(), k=e.type, out=[];
@@ -1377,9 +1383,19 @@ function sectionsOf(e){
     })));
   });
 }
+/* the workflow in progress on an entry: the timeline of each run on it (a change: its build and its tickets' runs), the one that waits for a human first */
+function runTimelines(e){
+  var rs=runsOf(e.id).filter(function(r){return r.state!=='done'&&wfStepsOf(r.workflow);}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(a.run).localeCompare(String(b.run));});
+  if(!rs.length)return null;
+  return h('section',{class:'sec','aria-label':L('Workflow en cours','Workflow in progress')},h('h2',{},L('Workflow en cours','Workflow in progress')),rs.map(function(r){
+    var st=RUN_STATE[r.state]||['',r.state];
+    return h('div',{class:'run-tl'},h('p',{class:'note'},h('span',{class:'mono'},r.run+' '),h('span',{class:'chip '+st[0]},st[1]),' ',sessChip(r)),wfTimeline(r.workflow,r));
+  }));
+}
 function vDetail(){
   var e=rawEntry(S.detail);
-  if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail));
+  if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail),
+    h('p',{class:'note'},L('Elle n’est pas dans le dernier instantané du wiki et de l’architecture (ou pas encore fusionnée) : relancez ','It is not in the latest wiki and architecture snapshot (or not merged yet): run '),code(REFRESH_CMD)));
   var k=e.type, st=stageOf(e), cmd=cmdFor(e,st), run=runFor(e.id), acts=[];
   if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
   else if(cmd)acts.push(launchLink(e,st,cmd,true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
@@ -1391,6 +1407,7 @@ function vDetail(){
         st==='plan'?h('span',{class:'chip'},L('à planifier','to plan')):st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):st&&k==='CHANGE'?h('span',{class:'chip acc'},L('en réalisation','in build')):null)),
     e.description?h('p',{class:'note'},str(e.description,600)):null,
     acts.length?h('div',{class:'acts'},acts):null,
+    runTimelines(e),
     relations(e),
     files.length?h('div',{class:'rel'},h('b',{},L('Fichiers autorisés','Allowed files')),files.map(function(f){return h('span',{class:'chip mono'},f);})):null,
     sectionsOf(e));

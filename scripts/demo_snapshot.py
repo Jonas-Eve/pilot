@@ -46,7 +46,7 @@ CHANGES = [
     ("CHG-002", "Carte temps réel des équipements", "in_build", [], True, ["equipment-tracking"], ["equipment-tracking#R1", "equipment-tracking#R2"],
      [("TCK-01", "Flux d'état des équipements", "code", [], "merged"), ("TCK-02", "Carte des équipements", "code", ["TCK-01"], "merged")]),
     ("CHG-003", "Relais vers un conseiller", "approved", [], False, ["help-relay"], ["help-relay#R1", "help-relay#R2"], []),
-    ("CHG-004", "Export du trajet en PDF", "approved", [], False, ["journey-planning"], ["journey-planning#R4"], []),
+    ("CHG-004", "Export du trajet en PDF", "approved", [], False, ["journey-planning", "pdf-export"], ["journey-planning#R4", "pdf-export#R1"], []),
     ("CHG-005", "Alertes ascenseur", "planned", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
      [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
     ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
