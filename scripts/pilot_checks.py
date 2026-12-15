@@ -439,13 +439,18 @@ def fold(text):
     return " ".join(text.lower().split())
 
 
-def committed_text(root, rel):
-    """The text of an entry as the default branch has it (what a rewrite starts from), or ''."""
+def committed_raw(root, rel):
+    """The text of an entry as the default branch has it, or None when it has none."""
     for ref in ("origin/main", "main", "origin/master", "master"):
         out = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=root, capture_output=True, text=True)
         if out.returncode == 0:
-            return out.stdout.lower()
-    return ""
+            return out.stdout
+    return None
+
+
+def committed_text(root, rel):
+    """The text of an entry as the default branch has it (what a rewrite starts from), or ''."""
+    return (committed_raw(root, rel) or "").lower()
 
 
 def unstated_values(text, source):
@@ -1603,11 +1608,20 @@ HISTORY_REF_RE = re.compile(r"(?<![\w&/#-])#\d{2,5}\b")
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 
 
-def history_reference_problems(doc):
-    """`history-reference` for each `#<number>` (a pull request or an issue) in a guideline or a runbook, code spans left out: who changed it and when lives in git, not in the rule."""
-    out = []
+def unchanged_blocks(before):
+    """The `(id, fingerprint)` of every block and the prose of every section of an entry as it was: what a rewrite did not touch."""
+    if before is None:
+        return set()
+    return {("block", b["id"], fingerprint(b)) for s in before["sections"] for b in s["blocks"]} | {("prose", s["name"], s["prose"]) for s in before["sections"]}
+
+
+def history_reference_problems(doc, before=None):
+    """`history-reference` for each `#<number>` (a pull request or an issue) in a guideline or a runbook, code spans left out: who changed it and when lives in git, not in the rule. With `before` (the entry as it was), only what the rewrite changed."""
+    out, same = [], unchanged_blocks(before)
     for section in doc["sections"]:
-        for where, text in [(section["name"], section["prose"])] + [(b["id"] or b["name"], b["text"]) for b in section["blocks"]]:
+        for where, text, key in [(section["name"], section["prose"], ("prose", section["name"], section["prose"]))] + [(b["id"] or b["name"], b["text"], ("block", b["id"], fingerprint(b))) for b in section["blocks"]]:
+            if key in same:
+                continue
             refs = sorted(set(HISTORY_REF_RE.findall(CODE_SPAN_RE.sub("", text))))
             out += [problem("history-reference", at=where, ref=r) for r in refs]
     return out
@@ -2165,16 +2179,18 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
     return out
 
 
-def fresh_entry_problems(doc):
-    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue, a step whose `do` is over `spec.limits.step_words` words (split it into steps)."""
-    filler = spec_formats()["filler"]["expect"]
-    out = [problem("filler-expect", id=b["id"]) for b in spec_blocks(doc, "Steps", "Step") if _norm(bullet_value(b, "expect")) in filler]
+def fresh_entry_problems(doc, before=None):
+    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue, a step whose `do` is over `spec.limits.step_words` words (split it into steps).
+    With `before` (the entry as the default branch has it), a block the run left as it was is not judged: editing one rule of an old entry does not make the run clean the rest."""
+    filler, same = spec_formats()["filler"]["expect"], unchanged_blocks(before)
+    new = lambda b: ("block", b["id"], fingerprint(b)) not in same  # noqa: E731
+    out = [problem("filler-expect", id=b["id"]) for b in spec_blocks(doc, "Steps", "Step") if new(b) and _norm(bullet_value(b, "expect")) in filler]
     limit = spec_formats()["limits"]["step_words"]
-    for b in spec_blocks(doc, "Steps", "Step") + spec_blocks(doc, "Rollback", "Rollback"):
+    for b in (x for x in spec_blocks(doc, "Steps", "Step") + spec_blocks(doc, "Rollback", "Rollback") if new(x)):
         words = len((bullet_value(b, "do") or "").split())
         if words > limit:
             out.append(problem("step-too-long", id=b["id"], words=words, limit=limit))
-    return out + history_reference_problems(doc)
+    return out + history_reference_problems(doc, before)
 
 
 def rule_refs(doc):
@@ -2349,7 +2365,7 @@ def spec_capability(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         out += [dict(p, entry=rel) for p in capability_problems(doc, os.path.basename(rel)[:-3], personas, set(specs) | {os.path.basename(r)[:-3] for r in csv(ctx, "entries")})]
-        out += [dict(p, entry=rel) for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]  # the entries a run writes, not the wiki as it stands
+        out += [dict(p, entry=rel) for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]  # every entry the run writes, whole
     return out
 
 
@@ -2391,7 +2407,8 @@ def spec_guideline(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         m = re.match(r"architecture/apps/([^/]+)/guidelines/", rel)
-        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None) + fresh_entry_problems(doc)]
+        raw = committed_raw(ctx.root, rel)
+        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None) + fresh_entry_problems(doc, parse_spec(raw) if raw is not None else None)]
         if m and m.group(1) not in apps:
             out.append(problem("app-not-declared", entry=rel, app=m.group(1)))
     return out

@@ -456,6 +456,13 @@ class GuidelineTests(unittest.TestCase):
         self.assertIn("history-reference", fresh(RUNBOOK.replace("- do: ", "- do: after #747 ", 1)))
         self.assertEqual(codes(self.check(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)"), stem="api-errors")), [])  # an existing entry is still valid
         self.assertEqual(codes(self.check(RUNBOOK.replace("- expect: tag exists", "- expect: the step completes without error"), stem="release")), [])
+        old = GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")
+        edited = old.replace("Messages are readable", "Messages are readable and short")  # R2 changes, D1 keeps its old reference
+        self.assertEqual(codes(pc.fresh_entry_problems(pc.parse_spec(edited), pc.parse_spec(old))), [])
+        self.assertIn("history-reference", codes(pc.fresh_entry_problems(pc.parse_spec(edited.replace("clients cannot parse", "clients cannot parse (#12)")), pc.parse_spec(old))))
+        long_old = RUNBOOK.replace("- do: git tag", "- do: " + "word " * 500)
+        self.assertEqual(pc.fresh_entry_problems(pc.parse_spec(long_old), pc.parse_spec(long_old)), [])  # an untouched long step stays
+        self.assertIn("step-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(long_old.replace("word word", "word other word")), pc.parse_spec(long_old))))
         limit = pc.spec_formats()["limits"]["step_words"]
         self.assertNotIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * limit)))
         self.assertIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * (limit + 1))))
@@ -560,6 +567,24 @@ class ProjectReadingTests(unittest.TestCase):
         path = os.path.join(root, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         pathlib.Path(path).write_text(text, encoding="utf-8")
+
+    def test_spec_guideline_judges_only_what_the_run_changed(self):
+        old = GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "architecture/OVERVIEW.md", OVERVIEW)
+            os.makedirs(os.path.join(root, "apps/api"))
+            os.makedirs(os.path.join(root, "apps/mobile"))
+            self.write(root, "architecture/guidelines/api-errors.md", old)
+            git = lambda *a: subprocess.run(["git", "-c", "user.email=a@b.c", "-c", "user.name=t", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+            git("init", "-q", "-b", "main")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            ctx = pc.Ctx(args={"entries": "architecture/guidelines/api-errors.md"}, root=root)
+            self.assertEqual(pc.CHECKS["spec.guideline"](ctx), [])  # untouched: the old reference stays
+            self.write(root, "architecture/guidelines/api-errors.md", old.replace("Messages are readable", "Messages are readable and short"))
+            self.assertEqual(pc.CHECKS["spec.guideline"](ctx), [])  # another block edited
+            self.write(root, "architecture/guidelines/api-errors.md", old.replace("clients cannot parse", "clients cannot parse (#12)"))
+            self.assertIn("history-reference", codes(pc.CHECKS["spec.guideline"](ctx)))
 
     def test_checks_read_the_project(self):
         with tempfile.TemporaryDirectory() as root:
