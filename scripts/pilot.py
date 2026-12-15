@@ -16,8 +16,8 @@
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack                                   # the prototype bundle
-  pilot.py wiki    index|show|search|lint|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
-  pilot.py arch    index|show|search|lint|snapshot  # architecture/ (OVERVIEW, guidelines, runbooks, design system)
+  pilot.py wiki    index|show|search|lint|debt|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
+  pilot.py arch    index|show|search|lint|debt|snapshot  # architecture/ (OVERVIEW, guidelines, runbooks, design system)
   pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a version 13 project to this one (an older one goes through the last 13.x first) (`/pilot-update` step 1)
 
 Every command prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
@@ -2358,6 +2358,24 @@ class Bundle:
             ids[e["id"]] = e["path"]
         return {"ok": not problems, "total": len(entries), "problems": problems}
 
+    def _debt(self, e):
+        return []
+
+    def debt(self):
+        """What the entries hold that a run could no longer write (the rules on new content, applied to the whole entry): per code, and per entry with the worst first. Never a failure: it measures.
+        Measured: a wiki capability, an architecture guideline or runbook; never the vision, the personas, the overview or the design system. A maintainer's tool, so no skill or link doc lists it."""
+        rows, codes = [], {}
+        for e in self.parse():
+            found = self._debt(e)
+            if found:
+                by = {}
+                for p in found:
+                    by[p["code"]] = by.get(p["code"], 0) + 1
+                    codes[p["code"]] = codes.get(p["code"], 0) + 1
+                rows.append({"entry": e["path"], "count": len(found), "codes": by})
+        rows.sort(key=lambda r: (-r["count"], r["entry"]))
+        return {"ok": True, "total": len(rows), "entries": rows, "codes": dict(sorted(codes.items(), key=lambda kv: -kv[1]))}
+
     @classmethod
     def _sections(cls, e):
         """The entry's blocks as `{section: [{type, id, name, fields: {key: text}, children: [ids]}]}`, cut short: a snapshot carries them, never the whole file."""
@@ -2418,6 +2436,9 @@ class Wiki(Bundle):
     def _row_extra(self, e):
         return {"verified": sorted(k.split("#", 1)[1] for k in self._verified() if k.split("#", 1)[0] == e["id"])} if e["type"] == "CAPABILITY" else {}
 
+    def _debt(self, e):
+        return pilot_checks.capability_debt(e["doc"]) if e["type"] == "CAPABILITY" else []
+
     def _problems(self, e, entries):
         stem = os.path.basename(e["path"])[:-3]
         if e["type"] == "VISION":
@@ -2462,6 +2483,9 @@ class Architecture(Bundle):
         if e["type"] == "GUIDELINE":
             return {"rules": [{"id": b["id"], "by": pilot_checks.bullet_value(b, "by")} for b in pilot_checks.spec_blocks(e["doc"], "Rules", "Rule")]}
         return {}
+
+    def _debt(self, e):
+        return pilot_checks.fresh_entry_problems(e["doc"]) if e["type"] in ("GUIDELINE", "RUNBOOK") else []
 
     def _problems(self, e, entries):
         root = os.path.dirname(os.path.abspath(self.root))
@@ -2782,6 +2806,7 @@ def build_parser():
     w.add_argument("query")
     w.add_argument("--limit", type=int, default=8)
     ws.add_parser("lint", help="mechanical checks, no judgment")
+    ws.add_parser("debt", help="what the entries hold that a run could no longer write: per rule and per entry, worst first")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's wiki document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/wiki-N.json, the files the cockpit page loads from beside itself")
@@ -2796,6 +2821,7 @@ def build_parser():
     w.add_argument("query")
     w.add_argument("--limit", type=int, default=8)
     ws.add_parser("lint", help="mechanical checks, no judgment")
+    ws.add_parser("debt", help="what the entries hold that a run could no longer write: per rule and per entry, worst first")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's architecture document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/architecture-N.json, the files the cockpit page loads from beside itself")
@@ -2818,6 +2844,8 @@ def run_bundle(args, gh):
         return bundle.search(args.query, args.limit)
     if cmd == "lint":
         return bundle.lint(gh)
+    if cmd == "debt":
+        return bundle.debt()
     if cmd == "snapshot":
         doc = bundle.snapshot(gh)
         if (args.data_dir or args.out) and not doc.get("repo"):
