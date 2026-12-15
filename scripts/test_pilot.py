@@ -771,6 +771,10 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "not-found")
         code, out = cli("pool", "ticket", "--of", "CHG-001")
         self.assertEqual((code, out["reason"]), (1, "of-is-for-build"))
+        code, out = cli("pool", "build", "--of", "CHG-001", "--gate", "never")  # the argparse wiring the skill relies on
+        self.assertEqual((code, out["spawn"]), (0, "auto"))
+        code, out = cli("pool", "build", "--gate", "never")
+        self.assertEqual((code, out["reason"]), (1, "gate-is-for-of"))
 
     def test_a_ticket_waits_on_an_open_dependency_and_a_merged_one_is_done(self):
         self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-02")["waits_on"], ["TCK-01"])
@@ -839,7 +843,7 @@ class RunStartTests(unittest.TestCase):
 
     def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
         parent = self.m.run_start("technical-frame")["run"]
-        out = self.m.run_needs(parent, "design-system", "add the FilterChip", "ask")
+        out = self.m.run_needs(parent, "design-system", "add the FilterChip")
         self.assertEqual(out["launch"]["command"], f'/pilot-design-system "add the FilterChip" --parent {parent}')
         self.assertEqual(self.m.run_spawn_list()["spawn"][0]["launch"], out["launch"]["command"])
         self.assertEqual(self.m._load(parent)["state"], "waiting")
@@ -857,6 +861,18 @@ class RunStartTests(unittest.TestCase):
         record = self.m._load(parent)
         self.assertEqual((record["state"], "waits_on" in record, "wait" in record), ("waiting-human", False, False))  # a human start
         self.assertEqual(self.m.run_list()["runs"][0].get("parent"), None)
+
+    def test_the_gate_mode_decides_whether_a_child_session_is_opened_without_asking(self):
+        self.assertEqual([pilot.pilot_checks.spawn_decision(m, i) for m, i in (("always", False), ("always", True), ("smart", False), ("smart", True), ("never", True))], ["ask", "ask", "auto", "ask", "auto"])
+        ask = self.m.run_start("technical-frame")["run"]
+        self.assertEqual(self.m.run_needs(ask, "design-system", "x")["launch"]["spawn"], "ask")  # project mode always
+        auto = self.m.run_start("technical-frame", data={"gate": "never"})["run"]
+        self.assertEqual(self.m.run_needs(auto, "design-system", "x")["launch"]["spawn"], "auto")
+        smart = self.m.run_start("technical-frame", data={"gate": "smart"})["run"]
+        self.assertEqual(self.m.run_needs(smart, "design-system", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
+        self.assertEqual([self.m.build_scope("CHG-001", g)["spawn"] for g in ("always", "smart", "never")], ["ask", "auto", "auto"])  # no sensitive ticket
+        write(".pilot/state.json", json.dumps({"critical_paths": ["web/**"]}))  # TCK-01, the ticket to launch, edits web/**
+        self.assertEqual([self.m.build_scope("CHG-001", g)["spawn"] for g in ("always", "smart", "never")], ["ask", "ask", "auto"])
 
     def test_the_needs_link_refuses_a_cycle_an_unknown_workflow_and_a_missing_parent(self):
         parent = self.m.run_start("technical-frame")["run"]
