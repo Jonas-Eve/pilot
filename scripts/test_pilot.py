@@ -932,6 +932,12 @@ class RunStartTests(unittest.TestCase):
             self.m.run_told("ticket/CHG-001/TCK-01")
         self.assertEqual(caught.exception.payload["reason"], "nothing-to-tell")
 
+    def test_a_ticket_of_a_change_being_built_reports_to_that_build_without_a_parent_flag(self):
+        self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
+        self.m.run_start("ticket", "CHG-001/TCK-01")  # a session opened with `/pilot-ticket`, no `--parent`
+        self.assertEqual(self.m._load("ticket/CHG-001/TCK-01")["parent"], "build/CHG-001")
+        self.assertEqual(self.m.run_end("ticket/CHG-001/TCK-01", "ok")["tell_parent"]["session_id"], "session_PARENT1")
+
     def test_a_run_without_a_parent_has_no_one_to_tell(self):
         self.m.run_start("ticket", "CHG-001/TCK-01")
         self.assertNotIn("tell_parent", self.m.run_end("ticket/CHG-001/TCK-01", "ok"))

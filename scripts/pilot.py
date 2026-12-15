@@ -1252,6 +1252,11 @@ class Machine:
         old = self._load(run, quiet=True)
         if old and old["state"] != "done":
             raise Refused({"ok": False, "reason": "run-in-progress", "run": run, "step": old["step"], "hint": "`pilot.py run resume`"})
+        if not parent and workflow == "ticket" and targets:  # a ticket of a change being built reports to that build, whether or not its session was launched with `--parent`
+            build = f"build/{targets[0].split('/')[0]}"
+            held = self._load(build, quiet=True)
+            if held and held["state"] != "done":
+                parent = build
         if parent:
             above = self._load(parent, quiet=True)
             if not above:
