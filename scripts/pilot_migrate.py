@@ -194,7 +194,7 @@ def guideline_text(slug, doc, applies_to):
 def runbook_text(slug, doc):
     title = front(doc, "title") or slug
     steps = rows(doc, "Steps")
-    out = head(slug, title, front(doc, "description") or title, "kind: runbook\n") + "## Steps\n\n" + "\n".join(block("Step", r["id"], r["fields"].get("do"), "", do=r["fields"].get("do"), expect=r["fields"].get("expect") or "the step completes without error") for r in steps) + "\n"
+    out = head(slug, title, front(doc, "description") or title, "kind: runbook\n") + "## Steps\n\n" + "\n".join(block("Step", r["id"], r["fields"].get("do"), "", do=r["fields"].get("do"), expect=r["fields"].get("expect")) for r in steps) + "\n"
     if rows(doc, "Rollback"):
         out += "\n## Rollback\n\n" + "\n".join(block("Rollback", r["id"], r["fields"].get("do"), "", do=r["fields"].get("do")) for r in rows(doc, "Rollback"))
     return out

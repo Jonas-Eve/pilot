@@ -240,11 +240,23 @@
  "spec": {
   "doc": "The v14 spec grammar: keywords are fixed English; pilot_checks.py reads these lists.",
   "by": ["e2e", "test", "human", "judgment"],
+  "by_needs_reason": ["judgment"],
   "capability_kinds": ["capability", "flow"],
   "ticket_kinds": ["code", "e2e"],
   "guideline_kinds": ["guideline", "runbook"],
   "rule_by": ["rule", "judgment"],
   "operations": ["ADDED", "MODIFIED", "REMOVED"],
-  "executors": ["ai", "human", "legacy"]
+  "executors": ["ai", "human", "legacy"],
+  "limits": {
+   "doc": "Size ceilings for what is written or changed now, not for a block the run left as it was.",
+   "step_words": 100,
+   "wiki_entry_words": 1000,
+   "guideline_entry_words": 1200
+  },
+  "filler": {
+   "doc": "Text that says nothing, refused in what is written or changed now, not in a block the run left as it was: a scenario's name or WHEN, a runbook step's `expect`.",
+   "scenario": ["the feature is used"],
+   "expect": ["the step completes without error", "the step completes", "the step completes successfully", "it works"]
+  }
  }
 }

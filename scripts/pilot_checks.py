@@ -439,13 +439,18 @@ def fold(text):
     return " ".join(text.lower().split())
 
 
-def committed_text(root, rel):
-    """The text of an entry as the default branch has it (what a rewrite starts from), or ''."""
+def committed_raw(root, rel):
+    """The text of an entry as the default branch has it, or None when it has none."""
     for ref in ("origin/main", "main", "origin/master", "master"):
         out = subprocess.run(["git", "show", f"{ref}:{rel}"], cwd=root, capture_output=True, text=True)
         if out.returncode == 0:
-            return out.stdout.lower()
-    return ""
+            return out.stdout
+    return None
+
+
+def committed_text(root, rel):
+    """The text of an entry as the default branch has it (what a rewrite starts from), or ''."""
+    return (committed_raw(root, rel) or "").lower()
 
 
 def unstated_values(text, source):
@@ -1581,6 +1586,59 @@ def scenario_shape(lines, flow):
     return None
 
 
+def _norm(text):
+    return " ".join((text or "").lower().replace("\u2019", "'").split()).rstrip(".:;! ")
+
+
+def filler_scenario_problems(req):
+    """`generic-scenario` for each scenario of a requirement whose name or WHEN is a filler sentence (`spec.filler.scenario`): it says nothing the THEN does not, and hides which case the scenario is.
+    `by-without-reason` for a scenario whose `BY` is in `spec.by_needs_reason` and that has no `- **REASON**` line saying what no test or human check can see."""
+    out, filler = [], spec_formats()["filler"]["scenario"]
+    for sc in (c for c in req["children"] if c["type"] == "Scenario"):
+        lines = scenario_lines(sc)
+        if any(k == "BY" and v in spec_formats()["by_needs_reason"] for k, v in lines) and not any(k == "REASON" and v.strip() for k, v in lines):
+            out.append(problem("by-without-reason", requirement=req["id"], scenario=sc["id"]))
+        whens = [v for k, v in scenario_lines(sc) if k == "WHEN"]
+        if any(_norm(x) in filler for x in [sc["name"]] + whens):
+            out.append(problem("generic-scenario", requirement=req["id"], scenario=sc["id"]))
+    return out
+
+
+HISTORY_REF_RE = re.compile(r"(?<![\w&/#-])#\d{2,5}\b")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+
+
+def entry_words(doc):
+    """The words of an entry's sections: their prose and their blocks, front matter left out."""
+    if doc is None:
+        return 0
+    return sum(len(s["prose"].split()) + sum(len(b["text"].split()) for b in s["blocks"]) for s in doc["sections"])
+
+
+def growth_problem(code, words, before_words, limit, **extra):
+    """`<code>` when an entry is over `limit` words and the run made it longer: an entry already over stays valid until it grows, and shrinking it is always allowed."""
+    return [problem(code, words=words, limit=limit, **extra)] if words > limit and words > before_words else []
+
+
+def unchanged_blocks(before):
+    """The `(id, fingerprint)` of every block and the prose of every section of an entry as it was: what a rewrite did not touch."""
+    if before is None:
+        return set()
+    return {("block", b["id"], fingerprint(b)) for s in before["sections"] for b in s["blocks"]} | {("prose", s["name"], s["prose"]) for s in before["sections"]}
+
+
+def history_reference_problems(doc, before=None):
+    """`history-reference` for each `#<number>` (a pull request or an issue) in a guideline or a runbook, code spans left out: who changed it and when lives in git, not in the rule. With `before` (the entry as it was), only what the rewrite changed."""
+    out, same = [], unchanged_blocks(before)
+    for section in doc["sections"]:
+        for where, text, key in [(section["name"], section["prose"], ("prose", section["name"], section["prose"]))] + [(b["id"] or b["name"], b["text"], ("block", b["id"], fingerprint(b))) for b in section["blocks"]]:
+            if key in same:
+                continue
+            refs = sorted(set(HISTORY_REF_RE.findall(CODE_SPAN_RE.sub("", text))))
+            out += [problem("history-reference", at=where, ref=r) for r in refs]
+    return out
+
+
 def requirement_problems(req, flow=False, where=""):
     """The problems of one `### Requirement:` block (statement, scenarios, BY), each tagged with its id."""
     out, rid = [], req["id"]
@@ -1730,14 +1788,14 @@ def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requi
             if op == "ADDED":
                 if b["id"] in existing:
                     out.append(problem("added-id-exists", **tag))
-                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) + filler_scenario_problems(b) if kind == "Requirement" else persona_block_problems(b))]
                 continue
             if wiki is None:
                 out.append(problem("capability-not-found", **tag))
             elif b["id"] not in existing:
                 out.append(problem("requirement-not-found", **tag))
             if op == "MODIFIED":
-                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) if kind == "Requirement" else persona_block_problems(b))]
+                out += [dict(p, operation=op) for p in (requirement_problems(b, flow) + filler_scenario_problems(b) if kind == "Requirement" else persona_block_problems(b))]
             elif not (bullet_value(b, "REASON") or "").strip():
                 out.append(problem("removed-without-reason", **tag))
             if require_base:
@@ -1746,6 +1804,11 @@ def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requi
                     out.append(problem("base-missing", **tag))
                 elif b["id"] in existing and base != fingerprint(existing[b["id"]]):
                     out.append(problem("base-changed", **tag))
+    if kind == "Requirement":
+        old = sum(len(b["text"].split()) for op in ("MODIFIED", "REMOVED") for b in ops[op] if b["id"] in existing)
+        new = sum(len(b["text"].split()) for op in ("ADDED", "MODIFIED") for b in ops[op])
+        before = entry_words(wiki)
+        out += growth_problem("capability-too-long", before - old + new, before, spec_formats()["limits"]["wiki_entry_words"])
     return out
 
 
@@ -2121,7 +2184,7 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
         steps = spec_blocks(doc, "Steps", "Step")
         if not steps:
             out.append(problem("no-step"))
-        for letter, blocks, keys in (("S", steps, ("do", "expect")), ("B", spec_blocks(doc, "Rollback", "Rollback"), ("do",))):
+        for letter, blocks, keys in (("S", steps, ("do",)), ("B", spec_blocks(doc, "Rollback", "Rollback"), ("do",))):
             seen = set()
             for b in blocks:
                 if not re.fullmatch(letter + r"\d+", b["id"]):
@@ -2131,6 +2194,21 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
                 seen.add(b["id"])
                 out += [problem("missing-field", id=b["id"], field=k) for k in keys if not (bullet_value(b, k) or "").strip()]
     return out
+
+
+def fresh_entry_problems(doc, before=None):
+    """What an entry a run writes or changes must not carry, though an existing one may (`guideline_problems` validates both): a filler `expect`, a `#<number>` of a pull request or an issue, a step whose `do` is over `spec.limits.step_words` words (split it into steps).
+    With `before` (the entry as the default branch has it), a block the run left as it was is not judged: editing one rule of an old entry does not make the run clean the rest."""
+    filler, same = spec_formats()["filler"]["expect"], unchanged_blocks(before)
+    new = lambda b: ("block", b["id"], fingerprint(b)) not in same  # noqa: E731
+    out = [problem("filler-expect", id=b["id"]) for b in spec_blocks(doc, "Steps", "Step") if new(b) and _norm(bullet_value(b, "expect")) in filler]
+    limit = spec_formats()["limits"]["step_words"]
+    for b in (x for x in spec_blocks(doc, "Steps", "Step") + spec_blocks(doc, "Rollback", "Rollback") if new(x)):
+        words = len((bullet_value(b, "do") or "").split())
+        if words > limit:
+            out.append(problem("step-too-long", id=b["id"], words=words, limit=limit))
+    out += growth_problem("entry-too-long", entry_words(doc), entry_words(before), spec_formats()["limits"]["guideline_entry_words"])
+    return out + history_reference_problems(doc, before)
 
 
 def rule_refs(doc):
@@ -2305,6 +2383,8 @@ def spec_capability(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         out += [dict(p, entry=rel) for p in capability_problems(doc, os.path.basename(rel)[:-3], personas, set(specs) | {os.path.basename(r)[:-3] for r in csv(ctx, "entries")})]
+        out += [dict(p, entry=rel) for s in doc["sections"] for b in s["blocks"] if b["type"] == "Requirement" for p in filler_scenario_problems(b)]  # every entry the run writes, whole
+        out += [dict(p, entry=rel) for p in growth_problem("capability-too-long", entry_words(doc), 0, spec_formats()["limits"]["wiki_entry_words"])]
     return out
 
 
@@ -2346,7 +2426,8 @@ def spec_guideline(ctx):
             out.append(problem("entry-not-found", entry=rel))
             continue
         m = re.match(r"architecture/apps/([^/]+)/guidelines/", rel)
-        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None)]
+        raw = committed_raw(ctx.root, rel)
+        out += [dict(p, entry=rel) for p in guideline_problems(doc, os.path.basename(rel)[:-3], apps.get(m.group(1)) if m else None) + fresh_entry_problems(doc, parse_spec(raw) if raw is not None else None)]
         if m and m.group(1) not in apps:
             out.append(problem("app-not-declared", entry=rel, app=m.group(1)))
     return out

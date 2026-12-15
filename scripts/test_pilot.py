@@ -2190,6 +2190,13 @@ class BootstrapTests(unittest.TestCase):
         ov = self.read(root, "architecture/OVERVIEW.md")
         self.assertIn("### App: api\n- purpose: serves places\n- stack: Python\n- path: .", ov)
 
+    def test_a_runbook_step_without_expect_gets_no_filler(self):
+        import pilot_migrate
+        text = pilot_migrate.runbook_text("x", {"front": "id: x\ntitle: T\n", "sections": {"Steps": [{"id": "S1", "fields": {"do": "Tag"}}]}})
+        self.assertIn("- do: Tag", text)
+        self.assertNotIn("expect", text)
+        self.assertEqual(pilot_checks.fresh_entry_problems(pilot_checks.parse_spec(text)), [])
+
     def test_the_converted_wiki_and_architecture_lint_clean(self):
         root = self.project()
         out = self.boot(root)

@@ -165,6 +165,31 @@ class DeltaTests(unittest.TestCase):
     def test_valid_delta(self):
         self.assertEqual(pc.delta_problems(pc.parse_spec(DELTA), self.wiki), [])
 
+    def test_generic_scenario_is_refused_in_what_is_written_now(self):
+        generic = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling", "#### Scenario: R3.1 The feature is used\n- **WHEN** the feature is used.")
+        self.assertEqual(sorted(p["scenario"] for p in pc.delta_problems(pc.parse_spec(generic), self.wiki) if p["code"] == "generic-scenario"), ["R3.1"])
+        self.assertIn("generic-scenario", codes(pc.delta_problems(pc.parse_spec(generic.replace("R3.1", "R2.1").replace("R3 Price", "R2 Price")), self.wiki)))  # MODIFIED too
+        self.assertNotIn("generic-scenario", codes(pc.capability_problems(pc.parse_spec(CAP.replace("the traveller ticks", "the feature is used")))))  # what exists is left alone
+
+    def test_judgment_needs_a_reason_in_a_delta_only(self):
+        judged = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling\n- **THEN** only cheaper journeys remain\n- **BY** test", "#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling\n- **THEN** only cheaper journeys remain\n- **BY** judgment")
+        self.assertEqual([p["scenario"] for p in pc.delta_problems(pc.parse_spec(judged), self.wiki) if p["code"] == "by-without-reason"], ["R3.1"])
+        reasoned = judged.replace("- **BY** judgment", "- **BY** judgment\n- **REASON** the order of the results is read by a person, no assertion states it")
+        self.assertEqual(pc.delta_problems(pc.parse_spec(reasoned), self.wiki), [])
+        self.assertEqual(pc.delta_problems(pc.parse_spec(judged.replace("- **BY** judgment", "- **BY** human")), self.wiki), [])
+        self.assertNotIn("by-without-reason", codes(pc.capability_problems(pc.parse_spec(CAP.replace("- **BY** test", "- **BY** judgment")))))  # what exists is left alone
+
+    def test_a_capability_may_not_grow_past_its_ceiling(self):
+        limit = pc.spec_formats()["limits"]["wiki_entry_words"]
+        filler = "Scenario text. " * 6
+        big = DELTA.replace("- **THEN** only cheaper journeys remain", "- **THEN** " + ("word " * limit))
+        self.assertIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(big), self.wiki)))
+        long_wiki = pc.parse_spec(CAP.replace("- **THEN** the shortest journey comes first", "- **THEN** " + ("word " * (limit + 50))))
+        small = DELTA.split("## REMOVED")[0]
+        self.assertIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(small), long_wiki)))  # it grows
+        shrink = "## MODIFIED Requirements\n\n### Requirement: R2 Sort by duration\nThe system MUST sort.\n\n#### Scenario: R2.1 Sorted\n- **WHEN** the traveller sorts\n- **THEN** the shortest first\n- **BY** test\n- **REASON** none\n"
+        self.assertNotIn("capability-too-long", codes(pc.delta_problems(pc.parse_spec(shrink), long_wiki)))  # it shrinks: an old long entry stays valid
+
     def test_existence_rules(self):
         self.assertIn("added-id-exists", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("R3 Price filter", "R2 Price filter").replace("R3.1", "R2.1")), self.wiki)))
         self.assertIn("requirement-not-found", codes(pc.delta_problems(pc.parse_spec(DELTA.replace("### Requirement: R1 Accessibility", "### Requirement: R7 Accessibility")), self.wiki)))
@@ -433,13 +458,44 @@ class GuidelineTests(unittest.TestCase):
         self.assertIn("no-decision", codes(self.check(GUIDELINE.split("## Rules")[0].split("### Decision")[0])))
         self.assertIn("ambiguous-word", codes(self.check(GUIDELINE.replace("are readable", "are simple"))))
 
+    def test_filler_and_history_in_a_runbook_or_guideline(self):
+        self.assertEqual(self.check(RUNBOOK.replace("- expect:", "- skip:"), stem="release"), [])  # `expect` is optional
+        fresh = lambda text: codes(pc.fresh_entry_problems(pc.parse_spec(text)))
+        for text in ("The step completes without error.", "the step completes", "The step completes successfully", "It works"):
+            self.assertIn("filler-expect", fresh(RUNBOOK.replace("- expect: tag exists", "- expect: " + text)), text)
+        self.assertIn("history-reference", fresh(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")))
+        self.assertIn("history-reference", fresh(RUNBOOK.replace("- do: ", "- do: after #747 ", 1)))
+        self.assertEqual(codes(self.check(GUIDELINE.replace("one shape for clients", "one shape for clients (#746)"), stem="api-errors")), [])  # an existing entry is still valid
+        self.assertEqual(codes(self.check(RUNBOOK.replace("- expect: tag exists", "- expect: the step completes without error"), stem="release")), [])
+        old = GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")
+        edited = old.replace("Messages are readable", "Messages are readable and short")  # R2 changes, D1 keeps its old reference
+        self.assertEqual(codes(pc.fresh_entry_problems(pc.parse_spec(edited), pc.parse_spec(old))), [])
+        self.assertIn("history-reference", codes(pc.fresh_entry_problems(pc.parse_spec(edited.replace("clients cannot parse", "clients cannot parse (#12)")), pc.parse_spec(old))))
+        long_old = RUNBOOK.replace("- do: git tag", "- do: " + "word " * 500)
+        self.assertEqual(pc.fresh_entry_problems(pc.parse_spec(long_old), pc.parse_spec(long_old)), [])  # an untouched long step stays
+        self.assertIn("step-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(long_old.replace("word word", "word other word")), pc.parse_spec(long_old))))
+        gmax = pc.spec_formats()["limits"]["guideline_entry_words"]
+        bloated = GUIDELINE.replace("Prose.", "Prose. " + "word " * gmax)
+        self.assertIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated), pc.parse_spec(GUIDELINE))))
+        self.assertNotIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated), pc.parse_spec(bloated))))  # already long, not grown
+        self.assertNotIn("entry-too-long", codes(pc.fresh_entry_problems(pc.parse_spec(bloated.replace("word word", "word")), pc.parse_spec(bloated))))  # shrunk
+        limit = pc.spec_formats()["limits"]["step_words"]
+        self.assertNotIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * limit)))
+        self.assertIn("step-too-long", fresh(RUNBOOK.replace("- do: git tag", "- do: " + "word " * (limit + 1))))
+        self.assertEqual(codes(self.check(RUNBOOK.replace("- do: git tag", "- do: " + "word " * 500), stem="release")), [])  # an existing long step stays valid
+        for name, lst in pc.spec_formats()["filler"].items():
+            if isinstance(lst, list):
+                self.assertTrue(all(x == pc._norm(x) for x in lst), name)  # a filler entry is written the way `_norm` reads text
+        for fine in ("see `#123` in code", "colour `#333`", "ADR 0060", "FEAT-086#AC3", "api#R1", "issue-7"):
+            self.assertEqual([p for p in pc.fresh_entry_problems(pc.parse_spec(GUIDELINE.replace("one shape for clients", "one shape for clients: " + fine))) if p["code"] == "history-reference"], [], fine)
+
     def test_app_guideline_stays_in_its_app(self):
         self.assertEqual(self.check(GUIDELINE, app_path="apps/api"), [])
         self.assertIn("applies-to-outside-app", codes(self.check(GUIDELINE, app_path="apps/mobile")))
 
     def test_runbook_rules(self):
         self.assertIn("no-step", codes(self.check(RUNBOOK.split("## Steps")[0])))
-        self.assertIn("missing-field", codes(self.check(RUNBOOK.replace("- expect: tag exists\n", ""))))
+        self.assertIn("missing-field", codes(self.check(RUNBOOK.replace("- do: git tag\n", ""))))
 
     def test_rule_refs(self):
         self.assertEqual(pc.rule_refs(pc.parse_spec(GUIDELINE)), ["api-errors#R1"])
@@ -528,6 +584,24 @@ class ProjectReadingTests(unittest.TestCase):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         pathlib.Path(path).write_text(text, encoding="utf-8")
 
+    def test_spec_guideline_judges_only_what_the_run_changed(self):
+        old = GUIDELINE.replace("one shape for clients", "one shape for clients (#746)")
+        with tempfile.TemporaryDirectory() as root:
+            self.write(root, "architecture/OVERVIEW.md", OVERVIEW)
+            os.makedirs(os.path.join(root, "apps/api"))
+            os.makedirs(os.path.join(root, "apps/mobile"))
+            self.write(root, "architecture/guidelines/api-errors.md", old)
+            git = lambda *a: subprocess.run(["git", "-c", "user.email=a@b.c", "-c", "user.name=t", *a], cwd=root, check=True, capture_output=True)  # noqa: E731
+            git("init", "-q", "-b", "main")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            ctx = pc.Ctx(args={"entries": "architecture/guidelines/api-errors.md"}, root=root)
+            self.assertEqual(pc.CHECKS["spec.guideline"](ctx), [])  # untouched: the old reference stays
+            self.write(root, "architecture/guidelines/api-errors.md", old.replace("Messages are readable", "Messages are readable and short"))
+            self.assertEqual(pc.CHECKS["spec.guideline"](ctx), [])  # another block edited
+            self.write(root, "architecture/guidelines/api-errors.md", old.replace("clients cannot parse", "clients cannot parse (#12)"))
+            self.assertIn("history-reference", codes(pc.CHECKS["spec.guideline"](ctx)))
+
     def test_checks_read_the_project(self):
         with tempfile.TemporaryDirectory() as root:
             self.write(root, "wiki/recherche.md", CAP)
@@ -540,6 +614,8 @@ class ProjectReadingTests(unittest.TestCase):
             self.write(root, "changes/CHG-012/plan.md", PLAN.replace("- layer: api", "- scope: api").replace("- layer: web", "- scope: mobile"))
             ctx = lambda **a: pc.Ctx(args=a, root=root)  # noqa: E731
             self.assertEqual(pc.CHECKS["spec.capability"](ctx(entries="wiki/recherche.md")), [])
+            self.write(root, "wiki/vague.md", CAP.replace("id: recherche", "id: vague").replace('the traveller ticks "step-free"', "the feature is used"))
+            self.assertIn("generic-scenario", codes(pc.CHECKS["spec.capability"](ctx(entries="wiki/vague.md"))))  # a brownfield entry is written now
             self.assertEqual(pc.CHECKS["spec.persona"](ctx(entry="wiki/personas.md")), [])
             self.assertEqual(pc.CHECKS["spec.overview"](ctx(entry="architecture/OVERVIEW.md")), [])
             self.assertEqual(pc.CHECKS["spec.change"](ctx(change="CHG-012")), [])

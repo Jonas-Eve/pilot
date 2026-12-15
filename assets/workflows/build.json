@@ -141,7 +141,7 @@
     "Decisions with a why and implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, no overlap with an open change, design elements present"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, four fixed questions, citation required",
   "judge_questions": [
    {
     "q": "Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide?",
@@ -153,6 +153,10 @@
    },
    {
     "q": "Is there a ticket that implements something no scenario or decision asks for?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id?",
     "fail_on": "yes"
    }
   ],
