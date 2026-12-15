@@ -1527,7 +1527,10 @@ class Machine:
         return (list(fn(ctx)) if fn else []), ctx
 
     def _wait_condition(self, step, number, record):
-        """The problems of a wait step's coded condition (none: met, or the step has no condition)."""
+        """The problems of a wait step's coded condition (none: met, or the step has no condition). Origin is fetched first: a condition reads `refs/remotes/origin`,
+        and a session's clone may predate the merge it waits for."""
+        if git("remote", "get-url", "origin").returncode == 0:
+            git("fetch", "-q", "origin")
         return self._condition_problems(step.get("condition"), number, record)
 
     def _pass_waits(self, number, record, steps, target):

@@ -784,6 +784,15 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-02")["action"], "start")
         self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-09")["reason"], "not-found")
 
+    def test_a_wait_on_a_merged_dependency_is_passed_even_when_the_clone_predates_the_merge(self):
+        for ref in ("change/CHG-001", "ticket/CHG-001/TCK-01"):  # merged on origin, unknown to this clone
+            sh("push", "-q", "origin", f"HEAD:refs/heads/{ref}", cwd=self.p.root)
+            sh("update-ref", "-d", f"refs/remotes/origin/{ref}", cwd=self.p.root)
+        self.m.run_start("ticket", "CHG-001/TCK-02")
+        self.m.run_resume("ticket/CHG-001/TCK-02")
+        record = self.m._load("ticket/CHG-001/TCK-02")
+        self.assertEqual((record["state"], record["step"]), ("running", "claim"))
+
     def test_accept_takes_the_capabilities_with_unverified_requirements(self):
         self.assertEqual(self.m.resolve("accept", "filter")["action"], "start")
         self.assertEqual(self.m.resolve("accept", "filter#R1")["action"], "start")
