@@ -372,6 +372,7 @@ const STUB = (docs) => `
       await pg.goto(FILE); await pg.waitForTimeout(900); const t = await pg.textContent('#sync'); await pg.close(); return [t, pg.errors]; };
     const warn = /lecture de la branche pilot-cockpit impossible/;
     for (const mode of ['error', 'junk', 'noconnector']) { const [t, errs] = await mk(mode); check(`an unreadable pilot-cockpit branch (${mode}) is reported in the footer`, warn.test(t) && errs.length === 0, JSON.stringify([t, errs])); }
+    for (const [mode, why] of [['error', '404 Not Found'], ['junk', 'not json'], ['noconnector', 'GitHub connector unavailable']]) { const [t] = await mk(mode); check(`the footer shows the exact reason of the failed read (${mode})`, t.includes(why), t); }
     check('no warning while the branch answers', !warn.test((await mk('ok'))[0]));
     check('the warning goes away once the branch answers again', !warn.test((await mk('recover'))[0]));
     check('no warning while the database snapshot is fresh', !warn.test((await mk('error', new Date().toISOString()))[0]));

@@ -1493,7 +1493,7 @@ function renderSync(){
   var a=openLink(REFRESH_CMD,L('Resynchroniser','Resync'),false);
   a.className='sync'+((Date.now()-new Date(g.at).getTime())/3600e3>24?' old':'');
   var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.at):tr(ago(g.at)))+' · '),a];
-  if(S.branchErr&&Date.now()-new Date(g.at).getTime()>600e3)kids.push(h('span',{class:'sync old',title:String(S.branchErr)},L(' · lecture de la branche pilot-cockpit impossible : données de la base, peut-être anciennes',' · cannot read the pilot-cockpit branch: showing the database snapshot, possibly stale')));
+  if(S.branchErr&&Date.now()-new Date(g.at).getTime()>600e3)kids.push(h('span',{class:'sync old',title:String(S.branchErr)},L(' · lecture de la branche pilot-cockpit impossible : données de la base, peut-être anciennes',' · cannot read the pilot-cockpit branch: showing the database snapshot, possibly stale')+' — '+String(S.branchErr).replace(/\s+/g,' ').slice(0,200)));
   el.replaceChildren.apply(el,kids);
 }
 function renderChrome(){
@@ -1608,7 +1608,7 @@ function watchBranch(){
       if(ev.type==='error'||ev.error){fail(String(ev.error&&ev.error.message||ev.error||ev.message||'error'));return;}
       if(ev.type!=='data')return;
       var v=fileJson(ev.result&&ev.result.payload!==undefined?ev.result.payload:ev.result,0);
-      if(!v){fail('snapshot.json unreadable');return;}
+      if(!v){var raw=ev.result&&ev.result.payload!==undefined?ev.result.payload:ev.result;fail('snapshot.json unreadable: '+(typeof raw==='string'?raw:JSON.stringify(raw)).slice(0,160));return;}
       S.branchErr=null;
       if(v.at&&snapId(v.repo)===snapId(S.repo)&&(!S.branchSnap||String(v.at)>String(S.branchSnap.at))){S.branchSnap=v;pickSnapshot();render();}else renderSync();
     },{refetchInterval:60000});
