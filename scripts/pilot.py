@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
@@ -1177,6 +1177,10 @@ class Machine:
             check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
                   "(path included); with it, the guidelines get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
+        untold = [i["run"] for i in self.list_runs() if i["record"].get("parent_told") is False]
+        if untold:
+            check("parent-not-told", True, f"{len(untold)} ended runs never reported to their parent's session (does not fail): the parent waits; send each `tell_parent` message of "
+                  "`run end`, then `run told <run>`: " + ", ".join(untold[:10]))
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}
@@ -1342,11 +1346,40 @@ class Machine:
         self._touch(record)
         if data:
             record["record"] = data
+        notice = self._parent_notice(number, record)
+        if notice:
+            record["parent_told"] = False  # until `run told`: `doctor` lists a child that ended and never reported
         released = self.release(record)
         record["claims_released"] = released
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]) if result in (None, "ok") else [],
-                "event": self._run_event(number, record, "end")}
+                **({"tell_parent": notice} if notice else {}), "event": self._run_event(number, record, "end")}
+
+    def _parent_notice(self, number, record):
+        """What a child run owes its parent's session when it ends, composed by code: `{parent, session_id, message}` (`session_id` None: no session known,
+        the human is told); None for a run without a parent. The message is sent, then `run told` records it."""
+        parent = record.get("parent")
+        if not parent:
+            return None
+        try:
+            session = self._run_comment(parent)[1].get("session") or {}
+        except Refused:
+            session = {}
+        url = session.get("url") or ""
+        sid = url.rsplit("/", 1)[-1] if "/session_" in url else session.get("id")
+        assumptions = [str(a.get("text") if isinstance(a, dict) else a)[:200] for a in record.get("assumptions", [])][:5]
+        message = (f"{number} ended: {record.get('result') or 'ok'}." + (" Assumptions: " + " | ".join(assumptions) + "." if assumptions else "")
+                   + f" Details: `python3 .pilot/pilot.py run show {number}`. Go on with `{parent}`: `python3 .pilot/pilot.py run wake`, then its `resume`.")
+        return {"parent": parent, "session_id": sid, "message": message}
+
+    def run_told(self, number):
+        """Record that the parent's session was told of this ended run (the message `run end` returned as `tell_parent`)."""
+        cid, record = self._run_comment(number)
+        if record.get("state") != "done" or record.get("parent_told") is not False:
+            raise Refused({"ok": False, "reason": "nothing-to-tell", "run": number, "hint": "only an ended run with a parent that `run end` asked to report"})
+        record["parent_told"] = True
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "parent_told": True}
 
     NEXT = {"need": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed
 
@@ -2630,6 +2663,8 @@ def build_parser():
     w.add_argument("--text", required=True)
     w = rs.add_parser("relay", parents=[common], help="where a child run's open question goes first: its parent run, with what the change already knows (plan decisions, earlier answers)")
     w.add_argument("run")
+    w = rs.add_parser("told", parents=[common], help="record that the parent's session received the `tell_parent` message of this ended run")
+    w.add_argument("run")
     w = rs.add_parser("reply", parents=[common], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
     w.add_argument("run")
     w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
@@ -2788,6 +2823,8 @@ def run_runs(args, gh):
         return machine.run_answer(args.run, args.text)
     if cmd == "relay":
         return machine.run_relay(args.run)
+    if cmd == "told":
+        return machine.run_told(args.run)
     if cmd == "reply":
         return machine.run_reply(args.run, args.step, args.wait_id, args.choice, args.text)
     if cmd == "park":
