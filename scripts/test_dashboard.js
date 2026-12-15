@@ -108,9 +108,14 @@ const STUB = (docs) => `
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');
   await page.click('[data-id="CHG-001"] a.ent'); await page.waitForTimeout(150);
-  check('a change’s detail: crumbs Work > change, its capability, requirements and tickets as links', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001']) && (await page.$$('.detail .rel a.chip[href="#e/journey-planning"]')).length === 1 && (await page.$$('.detail .rel a.chip[href="#e/CHG-001%2FTCK-02"]')).length === 1);
+  check('a change’s detail: crumbs Work > change, its capability, requirements and tickets as links', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001']) && (await page.$$('.detail .rel a.chip[href="#e/journey-planning"]')).length === 4 && (await page.$$('.detail .rel a.chip[href="#e/CHG-001%2FTCK-02"]')).length === 1);
   await page.click('.detail .rel a.chip[href="#e/CHG-001%2FTCK-02"]'); await page.waitForTimeout(150);
   check('a ticket’s breadcrumb goes down from its change, with what it depends on', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001', 'CHG-001/TCK-02']) && (await page.$$('.detail .rel a.chip[href="#e/CHG-001%2FTCK-01"]')).length === 1);
+  await page.goto(FILE + '#e/CHG-001'); await page.waitForTimeout(150);
+  check('a change’s detail shows the workflow in progress: the timeline of each run on it, its current step marked', /Workflow en cours/.test(await text(page, '.detail')) && (await page.$$('.detail .run-tl .tl li.cur')).length >= 1);
+  check('a requirement chip opens its capability', (await page.$$('.detail .rel a.chip[href="#e/journey-planning"]')).length >= 1);
+  await page.goto(FILE + '#e/CHG-004'); await page.waitForTimeout(150);
+  check('a capability no entry carries yet is plain text with its reason, never a dead link', (await page.$$('.detail .rel a.chip[href^="#e/pdf-export"]')).length === 0 && (await page.$$('.detail .rel span.chip[title]')).length >= 1);
   await page.goto(FILE + '#e/journey-planning'); await page.waitForTimeout(150);
   check('a capability’s detail lists its requirements and the open changes that touch it', (await page.$$('.detail .sec li')).length === 3 && (await page.$$('.detail .rel a.chip[href="#e/CHG-001"]')).length === 1 && /Wiki/.test(await text(page, '.crumbs')));
   check('the detail replaces the board and the tabs have no current one', (await page.$$('.board')).length === 0);
