@@ -901,6 +901,25 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["state"], "done")
         self.assertEqual(self.m.run_start("ticket", "CHG-001/TCK-01")["ok"], True)  # a finished run may start again
 
+    def test_a_child_that_ends_gets_its_message_to_the_parent_composed_by_code_and_doctor_lists_it_until_told(self):
+        self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
+        self.m.run_start("ticket", "CHG-001/TCK-01", parent="build/CHG-001")
+        self.m.run_note("ticket/CHG-001/TCK-01", assumption="a default")
+        out = self.m.run_end("ticket/CHG-001/TCK-01", "ok")
+        tell = out["tell_parent"]
+        self.assertEqual((tell["parent"], tell["session_id"]), ("build/CHG-001", "session_PARENT1"))
+        self.assertIn("ticket/CHG-001/TCK-01 ended: ok", tell["message"])
+        self.assertIn("parent-not-told", [n["name"] for n in self.m.doctor()["notes"]])
+        self.assertEqual(self.m.run_told("ticket/CHG-001/TCK-01")["parent_told"], True)
+        self.assertNotIn("parent-not-told", [n["name"] for n in self.m.doctor()["notes"]])
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_told("ticket/CHG-001/TCK-01")
+        self.assertEqual(caught.exception.payload["reason"], "nothing-to-tell")
+
+    def test_a_run_without_a_parent_has_no_one_to_tell(self):
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.assertNotIn("tell_parent", self.m.run_end("ticket/CHG-001/TCK-01", "ok"))
+
     def test_without_a_remote_the_claims_stay_local(self):
         sh("remote", "remove", "origin", cwd=self.p.root)
         self.m.run_start("ticket", "CHG-001/TCK-01")
