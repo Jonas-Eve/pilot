@@ -2013,10 +2013,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(debt["codes"].get("generic-scenario"), 1)
         self.assertEqual(debt["entries"][0]["entry"], "filter.md")
         with open("wiki/filter.md", "a", encoding="utf-8") as handle:  # every branch: a judgment without reason, a length over the ceiling
-            handle.write("\n#### Scenario: R1.9 Slow\n- **WHEN** the traveller waits\n- **THEN** " + "word " * 1100 + "\n- **BY** judgment\n")
+            handle.write("\n#### Scenario: R1.9 Slow\n- **WHEN** the traveller waits\n- **THEN** " + "word " * (pilot_checks.spec_formats()["limits"]["wiki_entry_words"] + 100) + "\n- **BY** judgment\n")
         codes = cli("wiki", "debt")[1]["codes"]
-        self.assertEqual({k: codes.get(k) for k in ("by-without-reason", "capability-too-long")}, {"by-without-reason": codes["by-without-reason"], "capability-too-long": 1})
-        self.assertIn("by-without-reason", codes)
+        self.assertEqual((codes.get("by-without-reason"), codes.get("capability-too-long")), (1, 1))
         self.assertNotIn("VISION.md", json.dumps(cli("wiki", "debt")[1]["entries"]))
         os.makedirs("architecture/guidelines", exist_ok=True)
         with open("architecture/guidelines/deploy.md", "w", encoding="utf-8") as handle:
