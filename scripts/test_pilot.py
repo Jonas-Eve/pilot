@@ -1223,6 +1223,44 @@ class RunEngineTests(unittest.TestCase):
         p.merge_ticket("TCK-01")
         self.assertEqual(m.run_resume("ticket/CHG-001/TCK-02")["step"], "claim")
 
+    def test_a_build_waits_on_an_overlapping_smaller_change_and_goes_on_once_it_is_merged(self):
+        p = Project(self, remote=True)
+        write(os.path.join(p.root, "changes/CHG-000/plan.md"), PLAN_HEAD.replace("CHG-001", "CHG-000") + PLAN_TICKET.format(id="TCK-01", deps="", files="web/**"))
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-qm", "an open smaller change", cwd=p.root)
+        sh("push", "-q", "origin", "main", cwd=p.root)
+        sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-000", "HEAD:refs/heads/change/CHG-001", cwd=p.root)  # both plans are on origin
+        m = pilot.Machine(None)
+        m.run_start("build", "CHG-001")
+        record = m._load("build/CHG-001")
+        steps = m.wfs["build"]["steps"]
+        at = next(i for i, s in enumerate(steps) if s["id"] == "wait-overlap")
+        target, problems = m._pass_waits("build/CHG-001", record, steps, at)
+        self.assertEqual((steps[target]["id"], [x["code"] for x in problems]), ("wait-overlap", ["overlap-with-open-change"]))
+        sh("rm", "-rq", "changes/CHG-000", cwd=p.root)
+        sh("commit", "-qm", "CHG-000 merged: its folder is gone", cwd=p.root)
+        sh("push", "-q", "origin", "main", cwd=p.root)  # its branch stays on origin
+        target, problems = m._pass_waits("build/CHG-001", record, steps, at)
+        self.assertEqual((steps[target]["id"], [x["code"] for x in problems]), ("join", ["tickets-open"]))  # past the wait, on to the tickets: `corrections` is only a jump target
+
+    def test_wake_releases_a_build_parked_on_an_overlapping_smaller_change(self):
+        p = Project(self, remote=True)
+        write(os.path.join(p.root, "changes/CHG-000/plan.md"), PLAN_HEAD.replace("CHG-001", "CHG-000") + PLAN_TICKET.format(id="TCK-01", deps="", files="web/**"))
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-qm", "an open smaller change", cwd=p.root)
+        sh("push", "-q", "origin", "main", cwd=p.root)
+        sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-000", "HEAD:refs/heads/change/CHG-001", cwd=p.root)
+        m = pilot.Machine(None)
+        m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_BLD")
+        record = m._load("build/CHG-001")
+        record.update({"state": "waiting", "wait": {"condition": "build.no-open-overlap", "reason": "overlap-with-open-change"}})
+        m._write_file("build/CHG-001", record)
+        self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "build/CHG-001", "reason": "overlap-with-open-change"}]})
+        sh("rm", "-rq", "changes/CHG-000", cwd=p.root)
+        sh("commit", "-qm", "CHG-000 merged", cwd=p.root)
+        sh("push", "-q", "origin", "main", cwd=p.root)
+        self.assertEqual([w["run"] for w in m.run_wake()["wake"]], ["build/CHG-001"])
+
     def test_wake_lists_the_parked_runs_whose_condition_holds_on_the_default_branch(self):
         p = Project(self, remote=False)
         m = pilot.Machine(None)
