@@ -638,6 +638,12 @@ class ProjectReadingTests(unittest.TestCase):
             git(root, "update-ref", "refs/remotes/origin/change/CHG-011", "HEAD")
             self.assertEqual(pc.open_change_paths(root, "CHG-012"), {"origin/change/CHG-011": ["src/api/**", "tests/e2e/**"]})
             self.assertEqual(pc.open_change_paths(root, "CHG-011"), {})
+            git(root, "update-ref", "refs/remotes/origin/main", "HEAD")  # `changes/CHG-011/` is on origin/main: still open
+            self.assertEqual(list(pc.open_change_paths(root, "CHG-012")), ["origin/change/CHG-011"])
+            git(root, "rm", "-rq", "changes/CHG-011")
+            git(root, "commit", "-qm", "merged: the folder is gone")
+            git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(pc.open_change_paths(root, "CHG-012"), {})  # a leftover branch of a merged change is not an open change
 
 
 class ChangeMechanicsTests(unittest.TestCase):

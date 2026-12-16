@@ -2353,12 +2353,16 @@ def design_ids(root):
 
 
 def open_change_paths(root, exclude=""):
-    """{branch: [allowed_paths globs]} of the `change/*` branches open on origin (their plan.md), `exclude` being the change itself."""
+    """{branch: [allowed_paths globs]} of the `change/*` branches open on origin (their plan.md), `exclude` being the change itself. A change is open while
+    `changes/<ID>/` is on origin/main: a branch whose folder is gone from it (merged) is a leftover, not an open change."""
     out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/change"], cwd=root, capture_output=True, text=True)
     paths = {}
+    has_main = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main"], cwd=root, capture_output=True).returncode == 0
     for ref in out.stdout.split():
         cid = ref.rsplit("/", 1)[-1]
         if cid == exclude or not CHG_ID.fullmatch(cid):
+            continue
+        if has_main and subprocess.run(["git", "rev-parse", "--verify", "-q", f"origin/main:changes/{cid}"], cwd=root, capture_output=True).returncode != 0:
             continue
         shown = subprocess.run(["git", "show", f"{ref}:changes/{cid}/plan.md"], cwd=root, capture_output=True, text=True)
         if shown.returncode == 0:
@@ -3105,14 +3109,40 @@ def build_branch(ctx):
 
 @check("build.rebase")
 def build_rebase(ctx):
-    """An action: rebases `change/<ID>` onto origin/main (a conflict is `rebase-conflict`: the run parks for the human)."""
-    root = ctx.root
-    if _remote(root) and subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=root, capture_output=True).returncode != 0:
+    """--arg change=<CHG id>: an action. Rebases `change/<ID>` onto origin/main (a conflict is `rebase-conflict`: the run parks for the human), pushes it (`--force-with-lease`)
+    and leaves the working tree on it (detached, safe to run again), so the wiki update and the run's PR carry the tickets' code. A tree that cannot move there is `checkout-failed`."""
+    root, remote, cid = ctx.root, _remote(ctx.root), ctx.need("change")
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=root, capture_output=True).returncode != 0:
         return [problem("fetch-failed", branch="main")]
-    base = "origin/main" if _remote(root) else "main"
-    if subprocess.run(["git", "rebase", base], cwd=root, capture_output=True, text=True).returncode != 0:
-        subprocess.run(["git", "rebase", "--abort"], cwd=root, capture_output=True)
-        return [problem("rebase-conflict", base=base)]
+    base = "origin/main" if remote else "main"
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", f"+refs/heads/change/{cid}:refs/remotes/origin/change/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        listed = subprocess.run(["git", "ls-remote", "--heads", "origin", f"change/{cid}"], cwd=root, capture_output=True, text=True)
+        if listed.returncode != 0 or listed.stdout.strip():
+            return [problem("fetch-failed", branch=f"change/{cid}")]
+    source = f"origin/change/{cid}" if remote else f"change/{cid}"
+    tip = subprocess.run(["git", "rev-parse", "--verify", "-q", source], cwd=root, capture_output=True, text=True).stdout.strip()
+    if not tip:
+        return [problem("change-branch-missing", branch=f"change/{cid}")]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, "tree")
+        if subprocess.run(["git", "worktree", "add", "-q", "--detach", tree, tip], cwd=root, capture_output=True).returncode != 0:
+            return [problem("rebase-failed", detail="worktree")]
+        try:
+            if subprocess.run(["git", "rebase", base], cwd=tree, capture_output=True, text=True).returncode != 0:
+                subprocess.run(["git", "rebase", "--abort"], cwd=tree, capture_output=True)
+                return [problem("rebase-conflict", base=base)]
+            new = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True).stdout.strip()
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
+    if remote and new != tip:
+        pushed = subprocess.run(["git", "push", "-q", f"--force-with-lease=refs/heads/change/{cid}:{tip}", "origin", f"{new}:refs/heads/change/{cid}"], cwd=root, capture_output=True, text=True)
+        if pushed.returncode != 0:
+            return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+    if subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip() != new:
+        moved = subprocess.run(["git", "checkout", "-q", "--detach", new], cwd=root, capture_output=True, text=True)  # detached: a second pass (the retry of merge-delta) starts from the branch's own tip
+        if moved.returncode != 0:
+            return [problem("checkout-failed", branch=f"change/{cid}", detail=moved.stderr.strip()[-200:])]
+    subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", new], cwd=root, check=True)
     return []
 
 

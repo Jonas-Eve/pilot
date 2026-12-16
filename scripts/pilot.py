@@ -5,7 +5,7 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
@@ -32,6 +32,7 @@ import concurrent.futures
 import contextlib
 import copy
 import datetime
+import fnmatch
 import glob
 import hashlib
 import json
@@ -1123,14 +1124,40 @@ class Machine:
 
     def release(self, record):
         """Delete the claim branches of a run (local and origin)."""
-        released = []
+        released, self.release_failed = [], []
         for target in record.get("target") or []:
             ref = self.claim_ref(record["workflow"], target)
             git("branch", "-D", ref)
-            if git("remote", "get-url", "origin").returncode == 0:
-                git("push", "origin", "--delete", ref)
+            if git("remote", "get-url", "origin").returncode == 0 and git("push", "origin", "--delete", ref).returncode and git_out("ls-remote", "--heads", "origin", ref):
+                self.release_failed.append(ref)  # still on origin: `prune` lists it with the command that removes it
             released.append(ref)
         return released
+
+    PRUNE_PATTERNS = ("change/{c}", "ticket/{c}/*", "pilot-claim/build/{c}", "pilot-claim/ticket/{c}/*", "pilot-run/build/{c}", "pilot-run/ticket/{c}/*")
+
+    def prune(self, apply=False, only=None, spare=None):
+        """The branches a merged change left on origin: `change/<ID>`, its `ticket/<ID>/*`, and the claim and run branches of its build and tickets, for every change
+        whose `changes/<ID>/` is no longer on origin/main (`only`: that one; `spare`: a run still open, whose own branch and claim stay). Lists them; `apply` deletes them. What origin refuses to delete is `failed`,
+        with the command a person with the right can run."""
+        if git("remote", "get-url", "origin").returncode:
+            return {"ok": True, "changes": [], "branches": [], "deleted": [], "failed": []}
+        if git("fetch", "-q", "origin", "main").returncode or not git_out("rev-parse", "--verify", "-q", "refs/remotes/origin/main"):
+            return {"ok": False, "reason": "no-origin-main", "hint": "without origin/main no change can be told merged: nothing is listed or deleted"}
+        heads = [line.split("\t")[1][len("refs/heads/"):] for line in git_out("ls-remote", "--heads", "origin").splitlines() if "\t" in line]
+        ids = sorted({m.group(1) for h in heads for m in [re.match(r"(?:change|ticket|pilot-claim/build|pilot-claim/ticket|pilot-run/build|pilot-run/ticket)/(CHG-\d+)", h)] if m})
+        ids = [c for c in ids if (not only or c == only) and git("rev-parse", "--verify", "-q", f"origin/main:changes/{c}").returncode]
+        keep = {f"pilot-run/{spare}", f"pilot-claim/{spare}"} if spare else set()
+        branches = sorted(h for c in ids for h in heads if h not in keep and any(fnmatch.fnmatchcase(h, pat.format(c=c)) for pat in self.PRUNE_PATTERNS))
+        out = {"ok": True, "changes": ids, "branches": branches, "deleted": [], "failed": []}
+        if apply:
+            for ref in branches:
+                done = git("push", "origin", "--delete", ref)
+                (out["deleted"] if done.returncode == 0 else out["failed"]).append(ref)
+                if done.returncode == 0:
+                    git("branch", "-D", ref)
+        if out["failed"] or (branches and not apply):
+            out["command"] = "git push origin --delete " + " ".join(out["failed"] or branches)
+        return out
 
     def doctor(self, wiki_dir=WIKI_DIR, modules=None):
         """Cheap checks that the other commands can work here; changes nothing."""
@@ -1276,9 +1303,24 @@ class Machine:
                   **({"parent": parent} if parent else {})}
         waiting = self._enter(record, wf["steps"][0])
         self._touch(record)
-        self._run_write(run, None, record, wf["steps"][0]["id"], claim=targets)
+        self._fresh = self._leave_old_run_branch(run) if targets else None
+        try:
+            self._run_write(run, None, record, wf["steps"][0]["id"], claim=targets)
+        finally:
+            self._fresh = None
         return {"ok": True, "run": run, "claimed": [self.claim_ref(workflow, t) for t in targets], "step": self.step_view(wf["steps"][0]),
                 **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}), "event": self._run_event(run, record, "start")}
+
+    def _leave_old_run_branch(self, run):
+        """A run that starts and wins its claim begins on the current tree: the `pilot-run/<run>` an earlier, ended or abandoned run left (here or on origin) is
+        not its base. Drops the local branch and returns {"lease": sha or ""} of origin's, which the first save overwrites (`--force-with-lease` on that sha)."""
+        branch = self.run_branch(run)
+        if git_out("symbolic-ref", "-q", "--short", "HEAD") != branch:
+            git("branch", "-D", branch)
+        if git("remote", "get-url", "origin").returncode:
+            return {"lease": ""}
+        git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        return {"lease": git_out("rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}")}
 
     def _save_work(self, run, record, step, always_push=True, claim=()):
         """Save the working tree of a run: one commit on `pilot-run/<run>` (built from the whole working tree and the run's record, without touching the
@@ -1302,7 +1344,8 @@ class Machine:
             git("add", "-A", env=env, check=True)
             git("add", "-f", "--", self.record_path(run), env=env, check=True)
             tree = git_out("write-tree", env=env)
-        if not tip and remote_url:  # a new container: the earlier save is on the remote only
+        fresh = getattr(self, "_fresh", None)
+        if not tip and remote_url and not fresh:  # a new container: the earlier save is on the remote only
             remote = f"refs/remotes/origin/{branch}"
             git("fetch", "-q", "origin", f"+refs/heads/{branch}:{remote}")
             saved = git_out("rev-parse", "--verify", "-q", remote)
@@ -1313,7 +1356,10 @@ class Machine:
         base = tip or head
         committed = False
         if tree != git_out("rev-parse", f"{base}^{{tree}}"):
-            commit = git_out("commit-tree", tree, "-p", base, "-m", f"wip(run {run}): {record['workflow']} {step}", env=git_identity(), check=True)
+            parents = ["-p", base]
+            if tip and head != tip and git("merge-base", "--is-ancestor", head, tip).returncode:  # the tree moved onto a newer base (the rebased change): the branch joins it, so its PR merges against that base
+                parents += ["-p", head]
+            commit = git_out("commit-tree", tree, *parents, "-m", f"wip(run {run}): {record['workflow']} {step}", env=git_identity(), check=True)
             git("update-ref", f"refs/heads/{branch}", commit, check=True)
             tip, committed = commit, True
         if not tip:
@@ -1328,6 +1374,8 @@ class Machine:
         else:
             specs = [f"{tip}:refs/heads/{branch}"] + [f"{tip}:refs/heads/{ref}" for ref in refs]
             lease = [f"--force-with-lease=refs/heads/{ref}:" for ref in refs]
+            if fresh and refs:  # the first save of a run that won its claim replaces what an earlier run left on its branch
+                lease.append(f"--force-with-lease=refs/heads/{branch}:{fresh['lease']}")
             done = git("push", "--atomic", *lease, "-u", "origin", *specs) if refs else git("push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
             pushed, error = done.returncode == 0, (done.stderr.strip()[-300:] if done.returncode else None)
             if refs and not pushed:
@@ -1366,7 +1414,8 @@ class Machine:
         released = self.release(record)
         record["claims_released"] = released
         self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "result": result, "released": released, "next": self._next(record["workflow"]) if result in (None, "ok") else [],
+        return {"ok": True, "run": number, "result": result, "released": released,
+                **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
                 **({"tell_parent": notice} if notice else {}), "event": self._run_event(number, record, "end")}
 
     def _parent_notice(self, number, record):
@@ -1454,6 +1503,16 @@ class Machine:
                     out["deleted"] = head
                 except Exception:
                     pass
+        if out["merged"]:  # the merged change's branches are spent: the build run's change, or the changes whose folder this PR removed (best effort)
+            try:
+                ids = {run.split("/", 1)[1]} if run and run.startswith("build/") else {m.group(1) for f in self.gh.pull_files(number) for m in [re.match(r"changes/(CHG-\d+)/", f)] if m}
+                pruned = [self.prune(apply=True, only=c, spare=run) for c in sorted(ids)]  # the build run is still open: its `run end` saves its branch again
+                if any(p["branches"] for p in pruned):
+                    out["pruned"] = [b for p in pruned for b in p["deleted"]]
+                    if any(p["failed"] for p in pruned):
+                        out["prune_failed"] = [b for p in pruned for b in p["failed"]]
+            except Exception:
+                pass
         if out["merged"]:  # what this merge unblocks: the parked runs to wake (best effort, the merge stands)
             try:
                 out["wake"] = self.run_wake()["wake"]
@@ -2738,6 +2797,9 @@ def build_parser():
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
     w.add_argument("--who", help="the GitHub login recorded as the session's owner (the one typed in the cockpit), instead of the token's")
+    w = rs.add_parser("prune", parents=[common], help="the branches a merged change left on origin (change, ticket, claim, run); --apply deletes them")
+    w.add_argument("--apply", action="store_true")
+    w.add_argument("--change", help="only this change")
     w = rs.add_parser("end", parents=[common])
     w.add_argument("run")
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
@@ -2887,6 +2949,8 @@ def run_runs(args, gh):
         return machine.run_relay(args.run)
     if cmd == "told":
         return machine.run_told(args.run)
+    if cmd == "prune":
+        return machine.prune(apply=args.apply, only=args.change)
     if cmd == "archivable":
         return machine.run_archivable(args.run)
     if cmd == "reply":

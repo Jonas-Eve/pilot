@@ -876,6 +876,82 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "lost-race")
         self.assertNotIn("pilot-run/ticket/CHG-001/TCK-01", self.p.refs())  # the atomic push left nothing behind
 
+    def test_a_restart_in_another_clone_begins_on_current_main_not_on_what_an_ended_run_left(self):
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.m.run_end("ticket/CHG-001/TCK-01", "abandoned")
+        old = sh("rev-parse", "origin/pilot-run/ticket/CHG-001/TCK-01", cwd=self.p.root).stdout.strip()
+        other = self.p.clone(self)
+        write(os.path.join(other, "later.txt"), "x")
+        sh("add", "-A", cwd=other)
+        sh("commit", "-qm", "main moved", cwd=other)
+        sh("push", "-q", "origin", "main", cwd=other)
+        moved = sh("rev-parse", "HEAD", cwd=other).stdout.strip()
+        previous = os.getcwd()
+        os.chdir(other)
+        try:
+            self.addCleanup(os.chdir, previous)
+            self.assertTrue(pilot.Machine(None).run_start("ticket", "CHG-001/TCK-01")["ok"])  # no `lost-race`, no `restore-first`
+            tip = sh("rev-parse", "refs/heads/pilot-run/ticket/CHG-001/TCK-01", cwd=other).stdout.strip()
+            self.assertEqual(sh("merge-base", "--is-ancestor", moved, tip, cwd=other).returncode, 0)
+            self.assertNotEqual(sh("merge-base", "--is-ancestor", old, tip, cwd=other).returncode, 0)  # the old save is replaced, not extended
+        finally:
+            os.chdir(previous)
+
+    def test_prune_lists_and_deletes_the_branches_of_a_change_whose_folder_left_main(self):
+        self.p.refs()
+        for ref in ("change/CHG-009", "ticket/CHG-009/TCK-01", "pilot-claim/build/CHG-009", "pilot-run/build/CHG-009", "change/CHG-001"):
+            sh("push", "-q", "origin", f"main:refs/heads/{ref}", cwd=self.p.root)  # CHG-001 still has its folder on main: open
+        listed = self.m.prune()
+        self.assertEqual(listed["changes"], ["CHG-009"])
+        self.assertEqual(listed["branches"], ["change/CHG-009", "pilot-claim/build/CHG-009", "pilot-run/build/CHG-009", "ticket/CHG-009/TCK-01"])
+        self.assertIn("git push origin --delete", listed["command"])
+        self.assertIn("change/CHG-009", self.p.refs())  # listing deletes nothing
+        done = self.m.prune(apply=True)
+        self.assertEqual((done["deleted"], done["failed"]), (listed["branches"], []))
+        self.assertEqual(self.p.refs() & set(listed["branches"]), set())
+        self.assertIn("change/CHG-001", self.p.refs())
+
+    def test_a_merge_of_the_docs_pr_that_removed_a_change_folder_prunes_its_branches(self):
+        for ref in ("change/CHG-009", "ticket/CHG-009/TCK-01"):
+            sh("push", "-q", "origin", f"main:refs/heads/{ref}", cwd=self.p.root)
+        out = pilot.Machine(FakeGh(files=["changes/CHG-009/plan.md", "wiki/filter.md"])).pr_merge(1)
+        self.assertEqual(out["pruned"], ["change/CHG-009", "ticket/CHG-009/TCK-01"])
+        self.assertEqual(self.p.refs() & {"change/CHG-009", "ticket/CHG-009/TCK-01"}, set())
+
+    def test_an_end_whose_claim_origin_refuses_to_delete_says_so(self):
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        hook = os.path.join(self.p.origin, "hooks", "pre-receive")
+        write(hook, "#!/bin/sh\nwhile read old new ref; do [ \"$new\" = 0000000000000000000000000000000000000000 ] && exit 1; done; exit 0\n")
+        os.chmod(hook, 0o755)
+        out = self.m.run_end("ticket/CHG-001/TCK-01", "abandoned")
+        self.assertEqual(out["release_failed"], ["pilot-claim/ticket/CHG-001/TCK-01"])
+
+    def test_the_run_branch_joins_a_newer_base_when_the_tree_moves_onto_it(self):
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        sh("checkout", "-q", "--detach", cwd=self.p.root)
+        write(os.path.join(self.p.root, "later.txt"), "x")
+        sh("add", "-A", cwd=self.p.root)
+        sh("commit", "-qm", "rebased change", cwd=self.p.root)
+        self.m.run_note("ticket/CHG-001/TCK-01", assumption="a default")  # saves the tree again
+        head = sh("rev-parse", "HEAD", cwd=self.p.root).stdout.strip()
+        self.assertEqual(sh("merge-base", "--is-ancestor", head, "pilot-run/ticket/CHG-001/TCK-01", cwd=self.p.root).returncode, 0)
+
+    def test_prune_deletes_nothing_when_origin_main_cannot_be_read(self):
+        sh("push", "-q", "origin", "main:refs/heads/change/CHG-009", cwd=self.p.root)
+        sh("remote", "set-url", "origin", os.path.join(self.p.root, "nowhere.git"), cwd=self.p.root)
+        sh("update-ref", "-d", "refs/remotes/origin/main", cwd=self.p.root)
+        out = self.m.prune(apply=True)
+        self.assertEqual((out["ok"], out["reason"]), (False, "no-origin-main"))
+        sh("remote", "set-url", "origin", self.p.origin, cwd=self.p.root)
+        self.assertIn("change/CHG-009", self.p.refs())
+
+    def test_prune_spares_the_branch_of_a_run_still_open(self):
+        for ref in ("change/CHG-009", "pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"):
+            sh("push", "-q", "origin", f"main:refs/heads/{ref}", cwd=self.p.root)
+        out = self.m.prune(apply=True, only="CHG-009", spare="build/CHG-009")  # what `pr merge` does while the build run has its end to come
+        self.assertEqual(out["deleted"], ["change/CHG-009"])
+        self.assertEqual(self.p.refs() & {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"}, {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"})
+
     def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
         parent = self.m.run_start("technical-frame")["run"]
         out = self.m.run_needs(parent, "design-system", "add the FilterChip")
@@ -1625,6 +1701,52 @@ class BuildBranchTests(unittest.TestCase):
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))], ["branch-created"])
         os.remove("changes/CHG-001/plan.md")
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-009"}, ".", {}, None))], ["plan-missing"])
+
+    def test_rebase_moves_the_change_onto_main_pushes_it_and_leaves_the_tree_on_it(self):
+        p = Project(self, remote=True)
+        sh("push", "-q", "origin", "main:refs/heads/change/CHG-001", cwd=p.root)
+        sh("checkout", "-q", "-b", "work", cwd=p.root)
+        sh("checkout", "-q", "-B", "ticketwork", "origin/change/CHG-001", cwd=p.root)
+        write(os.path.join(p.root, "web/code.js"), "code")  # a ticket's code, merged on the change branch
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-qm", "ticket", cwd=p.root)
+        sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-001", cwd=p.root)
+        other = p.clone(self)
+        write(os.path.join(other, "later.txt"), "x")
+        sh("add", "-A", cwd=other)
+        sh("commit", "-qm", "main moved", cwd=other)
+        sh("push", "-q", "origin", "main", cwd=other)
+        sh("checkout", "-q", "main", cwd=p.root)  # the run's tree: on main, without the ticket code
+        out = pilot_checks.CHECKS["build.rebase"](pilot_checks.Ctx({"change": "CHG-001"}, p.root, {}, None))
+        self.assertEqual(out, [])
+        self.assertTrue(os.path.isfile(os.path.join(p.root, "web/code.js")) and os.path.isfile(os.path.join(p.root, "later.txt")))
+        sh("fetch", "-q", "origin", cwd=p.root)
+        self.assertEqual(sh("merge-base", "--is-ancestor", "origin/main", "origin/change/CHG-001", cwd=p.root).returncode, 0)  # pushed on the new base
+        self.assertEqual(sh("rev-parse", "HEAD", cwd=p.root).stdout, sh("rev-parse", "origin/change/CHG-001", cwd=p.root).stdout)
+        self.assertEqual(pilot_checks.CHECKS["build.rebase"](pilot_checks.Ctx({"change": "CHG-001"}, p.root, {}, None)), [])  # the retry of merge-delta runs it again
+        self.assertEqual(sh("rev-parse", "HEAD", cwd=p.root).stdout, sh("rev-parse", "origin/change/CHG-001", cwd=p.root).stdout)
+
+    def test_rebase_needs_the_change(self):
+        with self.assertRaises(KeyError):
+            pilot_checks.CHECKS["build.rebase"](pilot_checks.Ctx({}, ".", {}, None))
+
+    def test_rebase_reports_a_conflict_and_a_missing_branch(self):
+        p = Project(self, remote=True)
+        ctx = pilot_checks.Ctx({"change": "CHG-001"}, p.root, {}, None)
+        self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.rebase"](ctx)], ["change-branch-missing"])
+        sh("push", "-q", "origin", "main:refs/heads/change/CHG-001", cwd=p.root)
+        write(os.path.join(p.root, "wiki/clash.md"), "change side")
+        sh("checkout", "-q", "-B", "tmp", "origin/change/CHG-001", cwd=p.root)
+        sh("add", "-A", cwd=p.root)
+        sh("commit", "-qm", "c", cwd=p.root)
+        sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-001", cwd=p.root)
+        other = p.clone(self)
+        write(os.path.join(other, "wiki/clash.md"), "main side")
+        sh("add", "-A", cwd=other)
+        sh("commit", "-qm", "m", cwd=other)
+        sh("push", "-q", "origin", "main", cwd=other)
+        sh("checkout", "-q", "main", cwd=p.root)
+        self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.rebase"](ctx)], ["rebase-conflict"])
 
 
 class AmbiguousWordTests(unittest.TestCase):
