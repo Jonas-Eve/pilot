@@ -1255,7 +1255,7 @@ def accept_record(ctx):
         cid = change_next_id(ctx.root)
         rows = [{"source": c["source"], "paths": paths, "check": check_cmd, "comment": results.get(c["id"], {}).get("comment") or "see the recette record"} for c in failed]
         change_text, plan_text = fix_texts(cid, run_name(ctx), f"Fix {cap}", rows)
-        found = change_problems(parse_spec(change_text), cid, {}, wiki_specs(ctx.root)) + plan_problems(parse_spec(plan_text), cid, parse_spec(change_text), wiki_specs(ctx.root), {}, None, None, {})
+        found = change_problems(parse_spec(change_text), cid, {}, wiki_specs(ctx.root)) + plan_problems(parse_spec(plan_text), cid, parse_spec(change_text), wiki_specs(ctx.root), {}, None, None)
         if found:
             return out + [problem("fix-plan-invalid", problems=[p["code"] for p in found])]
         write_text(os.path.join(ctx.root, "changes", cid, "change.md"), change_text)
@@ -2002,11 +2002,11 @@ def critical_tickets(tickets, critical_paths):
     return sorted(t["id"] for t in tickets if any(globs_overlap(p, c) for p in t["paths"] for c in critical_paths))
 
 
-def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None, open_paths=None):
+def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None):
     """`changes/<ID>/plan.md` against what surrounds it. `change` is the parsed change.md (required: a change with `skip_specs: true` has no delta of the wiki), `wiki` {capability: parsed file}, `deltas` {capability: parsed delta},
-    `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system (None: not checked), `open_paths` {branch: [globs]} the other open changes."""
+    `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system (None: not checked)."""
     out, front = [], doc["front"]
-    wiki, deltas, open_paths = wiki or {}, deltas or {}, open_paths or {}
+    wiki, deltas = wiki or {}, deltas or {}
     if not CHG_ID.fullmatch(front.get("id", "")):
         out.append(problem("bad-id", id=front.get("id")))
     elif front["id"] != folder:
@@ -2130,10 +2130,6 @@ def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, d
                 continue
             if any(globs_overlap(x, y) for x in a["paths"] for y in b["paths"]):
                 out.append(problem("overlap-without-dependency", tickets=[a["id"], b["id"]]))
-    for t in live:
-        for branch, globs in sorted(open_paths.items()):
-            if any(globs_overlap(x, y) for x in t["paths"] for y in globs):
-                out.append(problem("overlap-with-open-change", ticket=t["id"], branch=branch))
     # corrections
     for t in [ticket_view(b) for b in spec_blocks(doc, "Corrections")]:
         if t["source"] not in ("review", "ci", "gate"):
@@ -2352,17 +2348,23 @@ def design_ids(root):
     return {x["id"] for sec in ("Tokens", "Components") for x in doc["sections"].get(sec, [])}
 
 
+def change_folder_on_main(root, cid):
+    """The change is open: `changes/<ID>/` is on origin/main (the working tree's `changes/` where there is no origin/main)."""
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main"], cwd=root, capture_output=True).returncode == 0:
+        return subprocess.run(["git", "rev-parse", "--verify", "-q", f"origin/main:changes/{cid}"], cwd=root, capture_output=True).returncode == 0
+    return os.path.isdir(os.path.join(root, "changes", cid))
+
+
 def open_change_paths(root, exclude=""):
     """{branch: [allowed_paths globs]} of the `change/*` branches open on origin (their plan.md), `exclude` being the change itself. A change is open while
     `changes/<ID>/` is on origin/main: a branch whose folder is gone from it (merged) is a leftover, not an open change."""
     out = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/change"], cwd=root, capture_output=True, text=True)
     paths = {}
-    has_main = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/remotes/origin/main"], cwd=root, capture_output=True).returncode == 0
     for ref in out.stdout.split():
         cid = ref.rsplit("/", 1)[-1]
         if cid == exclude or not CHG_ID.fullmatch(cid):
             continue
-        if has_main and subprocess.run(["git", "rev-parse", "--verify", "-q", f"origin/main:changes/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        if not change_folder_on_main(root, cid):
             continue
         shown = subprocess.run(["git", "show", f"{ref}:changes/{cid}/plan.md"], cwd=root, capture_output=True, text=True)
         if shown.returncode == 0:
@@ -2416,13 +2418,13 @@ def spec_change(ctx):
 
 @check("spec.plan")
 def spec_plan(ctx):
-    """--arg change=<CHG id> [--arg critical=<csv of globs>]: `changes/<ID>/plan.md` against the change, the wiki, the overview, the design system and the other open changes."""
+    """--arg change=<CHG id> [--arg critical=<csv of globs>]: `changes/<ID>/plan.md` against the change, the wiki, the overview and the design system."""
     cid, folder = changes_dir(ctx)
     plan = read_spec(os.path.join(folder, "plan.md"))
     change = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
     deltas = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))) if os.path.basename(p) != "personas.md"}
     apps = set(overview_app_paths(ctx.root)) or None
-    return plan_problems(plan, cid, change, wiki_specs(ctx.root), deltas, apps, design_ids(ctx.root), open_change_paths(ctx.root, cid))
+    return plan_problems(plan, cid, change, wiki_specs(ctx.root), deltas, apps, design_ids(ctx.root))
 
 
 @check("spec.guideline")
@@ -2909,7 +2911,7 @@ def plan_missing(ctx):
 
 @check("build.plan-check")
 def plan_check_v14(ctx):
-    """--arg change=<CHG id>: the plan against the change, the wiki, the overview, the design system and the other open changes (`spec.plan`), a `critical` ticket list as info."""
+    """--arg change=<CHG id>: the plan against the change, the wiki, the overview and the design system (`spec.plan`), a `critical` ticket list as info."""
     out = spec_plan(ctx)
     cid, plan, _change, _deltas = change_docs(ctx)
     if plan is not None:
@@ -3049,14 +3051,35 @@ def ticket_deps_merged_v14(ctx):
 
 @condition("build.deps-merged")
 def build_deps_merged(ctx):
-    """The change this one stacks on (`depends_on`) is merged: its folder is gone from the tree and its branch from origin."""
+    """The change this one stacks on (`depends_on`) is merged: its folder is gone from origin/main (a leftover branch never counts)."""
     cid = ctx.need("change")
     _cid, plan, change, _deltas = change_docs(ctx, cid)
     dep = ((change or plan or {"front": {}})["front"].get("depends_on")) or ""
     if not dep:
         return []
-    ref = subprocess.run(["git", "for-each-ref", f"refs/remotes/origin/change/{dep}"], cwd=ctx.root, capture_output=True, text=True).stdout.strip()
-    return [problem("depends-on-open", change=dep)] if os.path.isdir(os.path.join(ctx.root, "changes", dep)) or ref else []
+    return [problem("depends-on-open", change=dep)] if change_folder_on_main(ctx.root, dep) else []
+
+
+@condition("build.no-open-overlap")
+def build_no_open_overlap(ctx):
+    """--arg change=<CHG id>: no open change with a smaller id has a ticket whose `allowed_paths` overlap this plan's (`overlap-with-open-change`: the run waits until it is merged; the smaller id goes
+    first, so two overlapping changes never wait on each other). The plan is read from `change/<ID>`, as `build.branch` pushed it; only changes whose plan is on origin are compared: a smaller change not yet planned is not seen)."""
+    cid = ctx.need("change")
+    shown = ""
+    for ref in (f"origin/change/{cid}", f"change/{cid}"):
+        got = subprocess.run(["git", "show", f"{ref}:changes/{cid}/plan.md"], cwd=ctx.root, capture_output=True, text=True)
+        if got.returncode == 0:
+            shown = got.stdout
+            break
+    if not shown:
+        return []
+    mine = [t for t in plan_tickets(parse_spec(shown)) if t["done"] != "legacy"]
+    out = []
+    for ref, globs in sorted(open_change_paths(ctx.root, cid).items()):
+        other = ref.rsplit("/", 1)[-1]
+        if int(other[4:]) < int(cid[4:]):
+            out += [problem("overlap-with-open-change", change=other, ticket=t["id"]) for t in mine if any(globs_overlap(x, y) for x in t["paths"] for y in globs)]
+    return out
 
 
 @condition("build.direction-asked")

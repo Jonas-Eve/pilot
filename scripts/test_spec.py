@@ -353,9 +353,8 @@ class PlanTests(unittest.TestCase):
         dependent = PLAN.replace("allowed_paths: tests/e2e/**", "allowed_paths: src/api/e2e/**")
         self.assertNotIn("overlap-without-dependency", codes(self.check(dependent)))
 
-    def test_overlap_with_open_change(self):
-        got = self.check(open_paths={"origin/change/CHG-011": ["src/api/**"]})
-        self.assertIn("overlap-with-open-change", codes(got))
+    def test_an_overlap_with_an_open_change_is_a_wait_not_a_plan_defect(self):
+        self.assertNotIn("overlap-with-open-change", codes(self.check()))
 
     def test_design_and_scope(self):
         with_design = PLAN.replace("- check: pnpm test\n", "- check: pnpm test\n- design: FilterChip, color.accent\n")
@@ -644,6 +643,46 @@ class ProjectReadingTests(unittest.TestCase):
             git(root, "commit", "-qm", "merged: the folder is gone")
             git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
             self.assertEqual(pc.open_change_paths(root, "CHG-012"), {})  # a leftover branch of a merged change is not an open change
+
+    def test_an_open_change_with_a_smaller_id_that_overlaps_makes_the_build_wait(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q", "-b", "main")
+            git(root, "config", "user.email", "t@t")
+            git(root, "config", "user.name", "t")
+            self.write(root, "changes/CHG-011/plan.md", PLAN.replace("CHG-012", "CHG-011"))  # its folder is on main: open
+            self.write(root, "changes/CHG-012/plan.md", PLAN)
+            self.write(root, "changes/CHG-013/plan.md", PLAN.replace("CHG-012", "CHG-013"))
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "x")
+            for cid in ("CHG-011", "CHG-012", "CHG-013"):
+                git(root, "update-ref", f"refs/remotes/origin/change/{cid}", "HEAD")
+            git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            wait = lambda cid: pc.CONDITIONS["build.no-open-overlap"](pc.Ctx(args={"change": cid}, root=root))  # noqa: E731
+            self.assertEqual({p["change"] for p in wait("CHG-012")}, {"CHG-011"})  # a smaller id goes first
+            self.assertEqual({p["change"] for p in wait("CHG-013")}, {"CHG-011", "CHG-012"})
+            self.assertEqual(wait("CHG-011"), [])  # and never waits on a bigger one: no deadlock
+            git(root, "rm", "-rq", "changes/CHG-011")
+            git(root, "commit", "-qm", "CHG-011 merged")
+            git(root, "update-ref", "refs/remotes/origin/main", "HEAD")  # its branch is still on origin: only the folder counts
+            self.assertEqual({p["change"] for p in wait("CHG-012")}, set())
+
+    def test_a_stacked_change_is_merged_once_its_folder_is_gone_whatever_branch_is_left(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q", "-b", "main")
+            git(root, "config", "user.email", "t@t")
+            git(root, "config", "user.name", "t")
+            self.write(root, "changes/CHG-012/change.md", CHANGE.replace("\n---\n", "\ndepends_on: CHG-011\n---\n", 1))
+            self.write(root, "changes/CHG-012/plan.md", PLAN)
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "x")
+            git(root, "update-ref", "refs/remotes/origin/change/CHG-011", "HEAD")  # the leftover branch of the merged change
+            self.assertEqual(pc.CONDITIONS["build.deps-merged"](pc.Ctx(args={"change": "CHG-012"}, root=root)), [])
+            os.makedirs(os.path.join(root, "changes/CHG-011"))
+            self.assertEqual([p["code"] for p in pc.CONDITIONS["build.deps-merged"](pc.Ctx(args={"change": "CHG-012"}, root=root))], ["depends-on-open"])
+            os.rmdir(os.path.join(root, "changes/CHG-011"))
+            self.write(root, "changes/CHG-011/plan.md", PLAN.replace("CHG-012", "CHG-011"))  # a stale tree still holds the folder; origin/main no longer does
+            git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            self.assertEqual(pc.CONDITIONS["build.deps-merged"](pc.Ctx(args={"change": "CHG-012"}, root=root)), [])
 
 
 class ChangeMechanicsTests(unittest.TestCase):

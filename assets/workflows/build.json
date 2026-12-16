@@ -55,7 +55,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: constraint no guideline covers, conflict with a guideline, hole in the change, overlap with an open change. Empty if nothing to report"
+    "Delta: constraint no guideline covers, conflict with a guideline, hole in the change. Empty if nothing to report"
    ],
    [
     "REPORT",
@@ -132,13 +132,13 @@
    ],
    [
     "WIKI",
-    "The change, the overview, the design system and the open changes"
+    "The change, the overview and the design system"
    ]
   ],
   "check_out": [
    [
     "REPORT",
-    "Decisions with a why and implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, no overlap with an open change, design elements present"
+    "Decisions with a why and implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, design elements present"
    ]
   ],
   "judge_actor": "AI, four fixed questions, citation required",
@@ -336,6 +336,26 @@
    ]
   },
   {
+   "id": "wait-overlap",
+   "kind": "wait",
+   "condition": "build.no-open-overlap",
+   "title": "Waiting for an overlapping change",
+   "actor": "The runner evaluates the condition at entry and at each resume request",
+   "in": [
+    [
+     "PLAN",
+     "The tickets' `allowed_paths`, against those of the open changes with a smaller id"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "No open change with a smaller id overlaps: the run goes on. Otherwise it is paused until that change is merged"
+    ]
+   ],
+   "after": "branch"
+  },
+  {
    "id": "corrections",
    "kind": "agent",
    "title": "Correction tickets",
@@ -363,7 +383,7 @@
      "Correction tickets appended to `## Corrections` by script (`source: review|ci|gate`); the frozen part of the plan is untouched. At most two rounds, then an escalation to the human"
     ]
    ],
-   "after": "branch"
+   "after": "wait-overlap"
   },
   {
    "id": "join",
@@ -686,7 +706,7 @@
    ],
    [
     "Stacking",
-    "A change may depend on another open change (`depends_on`); it waits for its merge."
+    "A change may depend on another open change (`depends_on`); it waits for its merge. Once its plan is on `change/<ID>`, it also waits until every open change with a smaller id whose plan is on origin and whose `allowed_paths` overlap is merged (a smaller change not yet planned is not seen). An open change is one whose `changes/<ID>/` is on origin/main: a leftover branch never counts."
    ]
   ]
  }
