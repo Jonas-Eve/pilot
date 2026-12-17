@@ -3,10 +3,10 @@ Injected by the `implement` step of the build workflow into the `pilot-dev` pers
 
 You receive a ticket of the plan (`do`, `exit`, `allowed_paths`, `check`), the plan's decisions it names, the scenarios it covers (from the delta), the guidelines (decisions and rules) named by its `context` or whose `applies_to` meets its paths, the project's test conventions and the current code, on the change's branch.
 
-1. Read the decisions, the scenarios and the guidelines first. `allowed_paths` is the only place you may change; a file outside it is never touched, even to fix it.
+1. Read the decisions, the scenarios and the guidelines first. `allowed_paths` plus the test, mock and fixture files are the only places you may change; any other file is never touched, even to fix it.
 2. Tests first. For each covered scenario whose `BY` is `test`, write the test from its `GIVEN`/`WHEN`/`THEN`, naming the scenario id (`recherche#R4.1`) in the test's name, run it, and confirm it fails for the expected reason (not a typo or a setup error). Commit the failing tests on their own before the code.
 3. A scenario whose `BY` is `e2e`, `human` or `judgment` gets no test from you: never write, edit or delete an e2e test.
-4. Then the minimum code that makes the tests pass, inside `allowed_paths`, following every decision and guideline rule given, until each `exit` condition holds and the ticket's `check` command passes. Refactor with the tests green.
+4. Then the minimum code that makes the tests pass, inside `allowed_paths`, updating the tests, mocks and fixtures the change breaks, following every decision and guideline rule given, until each `exit` condition holds and the ticket's `check` command passes. Refactor with the tests green.
 5. Run the project's own test, lint and build commands from its test conventions; report what failed and what you did not run.
 6. A choice no decision, guideline or scenario covers:
    - options that differ in effect or cost: a `QUESTION` (the card of the contract), and stop before writing anything that depends on it;

@@ -1598,6 +1598,18 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["docs/z.md", "other/c.js"])
         self.assertEqual(out.merged_calls, [])
 
+    def test_a_test_file_is_always_within_scope_but_a_spec_or_a_doc_is_not(self):
+        for ok in ["api/tests/x.py", "web/a.test.tsx", "apps/n/tests/helpers/mock.ts", "web/a.spec.ts", "pkg/test_a.py"]:
+            self.assertTrue(pilot_checks.is_test_path(ok), ok)
+        for no in ["web/a.js", "changes/CHG-001/specs/x.md", "e2e/tests/a.spec.ts", "tests-e2e/a.ts", "playwright/tests/a.spec.ts", "docs/specs/x.ts", "wiki/specs/a.md", "docs/z.md"]:
+            self.assertFalse(pilot_checks.is_test_path(no), no)
+        ok = FakeGh(files=["web/a.js", "api/tests/helpers/mockPort.py", "web/a.test.js"])
+        self.assertTrue(pilot.Machine(ok).pr_merge(1, run="build/CHG-001")["merged"])
+        mixed = FakeGh(files=["api/tests/helpers/mockPort.py", "other/c.js"])
+        with self.assertRaises(pilot.Refused) as caught:
+            pilot.Machine(mixed).pr_merge(1, run="build/CHG-001")
+        self.assertEqual([p["path"] for p in caught.exception.payload["problems"]], ["other/c.js"])
+
     def test_a_check_without_its_results_argument_reports_problems_instead_of_crashing(self):
         self.assertEqual(pilot_checks._results_problems(pilot_checks.Ctx({}, ".", {}, None), (("tests_ok", "tests-failing"),))[0]["code"], "tests-failing")
 
@@ -1911,6 +1923,20 @@ applies_to: ["web/**"]
         write("web/a.test.js", "test('filter#R2 sorts', () => {})\n")
         results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"filter#R2.1": ["web/a.test.js::filter#R2"]}})
         self.assertEqual(self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD"), [])
+
+    def test_the_ticket_check_accepts_a_test_file_outside_the_allowed_paths(self):
+        write("api/tests/mockPort.py", "x")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {}})
+        self.assertNotIn("outside-allowed-paths", self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD"))
+        os.remove("api/tests/mockPort.py")
+
+    def test_an_e2e_ticket_keeps_the_strict_allowed_paths(self):
+        plan = pathlib.Path("changes/CHG-001/plan.md")
+        plan.write_text(plan.read_text().replace("- kind: code", "- kind: e2e"))
+        write("api/tests/mockPort.py", "x")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {}})
+        self.assertIn("outside-allowed-paths", self.codes("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD"))
+        os.remove("api/tests/mockPort.py")
 
     def test_the_ticket_check_flags_an_unexplained_literal_in_source_only_and_a_declared_one_passes(self):
         write("web/a.test.js", "test('filter#R2 sorts', () => {})\nconst slow = 60000;\n")  # a test file: not scanned
