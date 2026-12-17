@@ -913,20 +913,28 @@ def test_ref_problem(root, ref):
 
 def merge_scope_problems(root, change_id, files):
     """The `outside-allowed-files` problems of a build PR: its `files` (paths) must stay within the union of the `allowed_paths` of the plan's tickets, the change's own
-    folder, the wiki (the merged delta), the architecture (its guidelines) and the generated indexes."""
+    folder, the wiki (the merged delta), the architecture (its guidelines), the generated indexes and the test files (`is_test_path`)."""
     from fnmatch import fnmatch
     folder = change_folder(root, change_id, history=True)
     plan_path = os.path.join(folder or "", "plan.md")
     if not folder or not os.path.isfile(plan_path):
         return [problem("change-not-found", id=change_id)]
     allowed = [g for t in plan_tickets(read_spec(plan_path)) for g in t["paths"]]
-    ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or is_generated_index(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
+    ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or is_generated_index(p) or is_test_path(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
     return [problem("outside-allowed-files", path=p) for p in files if not ok(p)]
 
 
 # ---- the source diff against the spec: what build may add that no scenario, change element or declared assumption states ------------------
 TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|mocks?|fixtures?|e2e|specs?|tests-[\w-]+)(/|$)|(^|/)(test_[^/]*|[^/]*_test\.\w+|[^/]*\.(test|spec)\.\w+|conftest\.py)$")
 SOURCE_EXT = (".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".vue", ".svelte")
+
+
+def is_test_path(path):
+    """A test, mock or fixture file: always within a ticket's scope (a new method on a port breaks every double of it, which no plan can list), never the spec, the docs or an e2e test (an e2e ticket lists its own)."""
+    return (not path.startswith(("changes/", "wiki/", "architecture/")) and not path.endswith(".md") and not re.search(r"(^|/)([\w.-]*e2e[\w.-]*|playwright|specs?)(/|$)", path)
+            and bool(TEST_PATH.search(path)))
+
+
 TRIVIAL_NUMBERS = {"0", "1", "2", "-1"}
 ENTRY_PATTERNS = (
     re.compile(r"^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|interface|type|enum)\s+(\w+)"),
@@ -3208,7 +3216,7 @@ def ticket_check(ctx):
         diff = res.get("diff_paths", [])
         problems.append(problem("diff-from-supplied-paths", info=True))
     diff = [p for p in diff if not p.startswith(".pilot/") and not is_generated_index(p)]
-    problems += [problem("outside-allowed-paths", path=p) for p in diff if not any(fnmatch(p, g) or (g.endswith("/**") and p.startswith(g[:-2])) for g in ticket["paths"])]
+    problems += [problem("outside-allowed-paths", path=p) for p in diff if not (ticket["kind"] == "code" and is_test_path(p)) and not any(fnmatch(p, g) or (g.endswith("/**") and p.startswith(g[:-2])) for g in ticket["paths"])]
     scenarios = ticket_scenarios(ticket, wiki, deltas)
     refs, e2e_refs = res.get("test_refs", {}), res.get("e2e_refs", {})
     for sid, info in scenarios.items():

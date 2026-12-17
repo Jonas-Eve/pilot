@@ -1478,7 +1478,7 @@ class Machine:
 
     def pr_merge(self, number, method="squash", run=None):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one). A build run's PR is refused
-        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files)."""
+        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files, and test files)."""
         pull = self.gh.get_pull(number)
         if pull.get("merged"):  # merged by hand meanwhile: nothing to merge, the run goes on
             return {"ok": True, "pr": number, "merged": True, "already": True, "sha": pull.get("merge_commit_sha") or ""}
@@ -2817,7 +2817,7 @@ def build_parser():
     w = ps.add_parser("merge", parents=[common])
     w.add_argument("number", type=int)
     w.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
-    w.add_argument("--run", help="the build run the PR belongs to: its files must stay within the `allowed_paths` of its plan's tickets (and the change's own files)")
+    w.add_argument("--run", help="the build run the PR belongs to: its files must stay within the `allowed_paths` of its plan's tickets (and the change's own files, and test files)")
     p = sub.add_parser("change", help="a change (changes/<ID>/): ids, the open ones, base fingerprints, the merge into the wiki, the tickets to launch, the verified record")
     cs = p.add_subparsers(dest="change_cmd", required=True)
     cs.add_parser("next-id", parents=[common], help="the next free CHG id, never one git ever had")

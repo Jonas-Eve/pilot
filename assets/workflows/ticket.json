@@ -91,7 +91,7 @@
     ],
     [
      "CODE",
-     "Change within `allowed_paths`, after its tests"
+     "Change within `allowed_paths` (and any test file, for a code ticket), after its tests"
     ],
     [
      "TEXT",
@@ -209,7 +209,7 @@
    "out": [
     [
      "REPORT",
-     "Project commands and the ticket's `check` green, diff inside `allowed_paths`, a test per scenario `BY test`, rules, no unexplained literal"
+     "Project commands and the ticket's `check` green, diff inside `allowed_paths` (or a test file, for a code ticket), a test per scenario `BY test`, rules, no unexplained literal"
     ]
    ]
   },
