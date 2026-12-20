@@ -1753,6 +1753,7 @@ def persona_block_problems(b):
 def persona_problems(doc):
     """`wiki/personas.md`: `### Persona: P<n> <name>` blocks with ROLE, CONSTRAINTS, FRICTIONS (TEST optional); no scenario, no BY."""
     out, seen = [], set()
+    out += [problem("missing-frontmatter", key=k) for k in ("id", "title", "description") if not doc["front"].get(k)]
     for section in doc["sections"]:
         for b in section["blocks"]:
             if b["type"] != "Persona":
