@@ -5,8 +5,8 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end [--dashboard pushed|failed]|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
-  # a run command that returns an `event` also returns `dashboard` (what to push to the cockpit) when the project has one; `run end --dashboard pushed|failed` acknowledges how the earlier pushes went (else `dashboard_unreported`)
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  # a run command that returns an `event` also returns `dashboard` (what to push to the cockpit) when the project has one; `--dashboard pushed|failed` on advance|answer|park|resume|reply|end acknowledges how the earlier pushes went (a count of the unacknowledged ones is `dashboard.owed`; `run end` without it: `dashboard_unreported`)
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
