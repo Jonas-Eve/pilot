@@ -253,9 +253,11 @@
    "wiki_entry_words": 1500,
    "guideline_entry_words": 1200
   },
+  "tautological_tests": ["expect\\(\\s*(true|1|\"[^\"]*\"|'[^']*')\\s*\\)\\.(toBe|toEqual)\\(\\s*\\1\\s*\\)", "^assert\\s*\\(?\\s*(True|true|1)\\s*\\)?\\s*;?$", "\\bassert(True|Equal)\\(\\s*(True|1)\\s*(,\\s*(True|1)\\s*)?\\)"],
   "filler": {
    "doc": "Text that says nothing, refused in what is written or changed now, not in a block the run left as it was: a scenario's name or WHEN, a runbook step's `expect`.",
    "scenario": ["the feature is used"],
+   "then": ["it works", "it works correctly", "it works as expected", "everything works", "it is correct", "the result is correct", "the feature works", "ça marche", "ça fonctionne", "le résultat est correct"],
    "expect": ["the step completes without error", "the step completes", "the step completes successfully", "it works"]
   }
  },
@@ -281,6 +283,8 @@
   "scenario-without-by": "End the scenario with the bullet `- **BY** <test|e2e|human|judgment>`.",
   "bad-by": "BY takes one value of `spec.by`: e2e, test, human or judgment.",
   "ambiguous-word": "Replace the word (see the `ambiguous` list) by a number, a visible text or a state.",
+  "generic-result": "Say what the user sees or what state results in the THEN (a text, a number, an element), not `it works`.",
+  "tautological-test": "The test asserts something true whatever the code does (`expect(true).toBe(true)`, `assert True`): make it assert the scenario's result on the code under test.",
   "generic-scenario": "Name the case itself in the scenario's name and WHEN, not a filler such as `the feature is used`.",
   "flow-without-capabilities": "List the capabilities the flow crosses in the frontmatter `capabilities`.",
   "persona-not-found": "Cite a persona id that exists in `wiki/personas.md`.",

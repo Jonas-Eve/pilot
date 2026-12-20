@@ -174,6 +174,8 @@ def filler_scenario_problems(req):
         whens = [v for k, v in scenario_lines(sc) if k == "WHEN"]
         if any(_norm(x) in filler for x in [sc["name"]] + whens):
             out.append(problem("generic-scenario", requirement=req["id"], scenario=sc["id"]))
+        if any(_norm(v) in spec_formats()["filler"]["then"] for k, v in lines if k == "THEN"):
+            out.append(problem("generic-result", requirement=req["id"], scenario=sc["id"]))
     return out
 
 

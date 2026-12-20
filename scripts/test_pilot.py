@@ -2640,13 +2640,14 @@ class SeededDefectsTests(unittest.TestCase):
         self.assertEqual(rows["a scenario with no test"], ["scenario-without-test"])
         self.assertIn("outside-allowed-paths", rows["a file changed outside the ticket's allowed paths"])
         self.assertEqual(rows["a ticket whose dependency is open"], ["depends-on-open"])
-        self.assertEqual(rows["a test that passes whatever the code does"], [])  # only a judge or a reviewer sees it
+        self.assertEqual(rows["a test that passes whatever the code does"], ["tautological-test"])
+        self.assertEqual(rows["a scenario whose result names nothing the user sees"], ["generic-result"])
         self.assertEqual(rows["a requirement that states no obligation (no SHALL or MUST)"], ["requirement-without-shall"])
         self.assertEqual(rows["a scenario with no BY"], ["scenario-without-by"])
         self.assertEqual(rows["a scenario no ticket covers"], ["scenario-not-covered"])
         self.assertEqual(rows["a scenario result that uses a vague word"], ["ambiguous-word"])
         self.assertEqual(rows["a ticket covering a scenario no capability states"], ["unknown-ref"])
-        self.assertEqual(sum(1 for codes in rows.values() if codes), 16)  # 4 of 20 are left to the judge and the reviewers: a lower number is a check that regressed
+        self.assertEqual(sum(1 for codes in rows.values() if codes), 18)  # 2 of 20 are left to the judge and the reviewers: a lower number is a check that regressed
 
 
 DOSSIER = ("**Change**: the CLI prints at most N places.\n**Criteria**: FEAT-009#AC1 covered by test_limit.\n## Checks\nTests, rules and CI green.\n"

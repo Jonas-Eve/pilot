@@ -8,7 +8,7 @@ import subprocess
 import unicodedata
 from .core import problem
 from .lexical import glob_prefix
-from .grammar import bullet_value, read_spec, spec_blocks
+from .grammar import bullet_value, read_spec, spec_blocks, spec_formats
 from .plan import plan_tickets
 from .cycle import change_folder, gate_verdict, record_reasons
 from .source import TRIVIAL_NUMBERS, is_test_path, spec_numbers
@@ -433,6 +433,16 @@ def git_diff_paths(root, base):
         return out.stdout.splitlines() if out.returncode == 0 else None
     parts = [git("diff", "--name-only", f"{base}...HEAD"), git("diff", "--name-only", "HEAD"), git("ls-files", "--others", "--exclude-standard")]
     return None if parts[0] is None else sorted({p for part in parts for p in (part or [])})
+
+
+def tautological_lines(root, path):
+    """[line number] of the lines of a test file that assert what is true whatever the code does (`spec.tautological_tests`: `expect(true).toBe(true)`, `assert True`); an unreadable file has none."""
+    full = os.path.realpath(os.path.join(root, path))
+    if not (full.startswith(os.path.realpath(root) + os.sep) and os.path.isfile(full)):
+        return []
+    patterns = [re.compile(p) for p in spec_formats()["tautological_tests"]]
+    with open(full, encoding="utf-8", errors="replace") as handle:
+        return [n for n, line in enumerate(handle, 1) if any(p.search(line.strip()) for p in patterns)]
 
 
 def test_ref_problem(root, ref):
