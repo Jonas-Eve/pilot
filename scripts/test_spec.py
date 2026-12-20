@@ -782,6 +782,20 @@ class ChangeMechanicsTests(unittest.TestCase):
         self.assertEqual(pc.capability_problems(pc.parse_spec(text), "recherche", personas={"P1", "P2"}), [])
         self.assertIn("P2 Senior", pathlib.Path(self.root, "wiki/personas.md").read_text())
 
+    def test_the_first_personas_are_created_by_a_change_and_need_their_front_matter(self):
+        os.remove(os.path.join(self.root, "wiki/personas.md"))
+        self.write("changes/CHG-012/specs/personas.md", "---\nid: personas\ntitle: Personas\ndescription: Qui\n---\n## ADDED Personas\n\n### Persona: P1 Marie\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n")
+        pc.change_stamp(self.root, "CHG-012")
+        out = pc.change_merge(self.root, "CHG-012")
+        self.assertTrue(out["ok"], out)
+        text = pathlib.Path(self.root, "wiki/personas.md").read_text()
+        self.assertIn("P1 Marie", text)
+        self.assertEqual(pc.persona_problems(pc.parse_spec(text)), [])
+        bare = "## ADDED Personas\n\n### Persona: P1 Marie\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n"
+        self.assertEqual(sorted(p["key"] for p in pc.delta_problems(pc.parse_spec(bare), None, kind="Persona")), ["description", "id", "title"])
+        modifying = bare.replace("ADDED", "MODIFIED")
+        self.assertIn("capability-not-found", codes(pc.delta_problems(pc.parse_spec(modifying), None, kind="Persona")))
+
     def test_merge_is_refused_without_writing_when_the_wiki_moved(self):
         pc.change_stamp(self.root, "CHG-012")
         self.write("wiki/recherche.md", CAP.replace("shortest", "longest"))
