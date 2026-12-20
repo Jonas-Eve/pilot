@@ -279,7 +279,13 @@ Prose.
   - the test passes
 """
 DELTA_E2E = DELTA.split("## MODIFIED")[0].replace("**BY** test", "**BY** e2e")
-CHANGE = "---\nid: CHG-012\nstatus: approved\ntargets: [recherche]\n---\n## Intent\nFilter by price.\n"
+CHANGE = "---\nid: CHG-012\nstatus: approved\n---\n## Intent\nFilter by price.\n"
+
+
+class PersonaFrontmatterTests(unittest.TestCase):
+    def test_a_personas_file_needs_id_title_and_description(self):
+        text = "---\nid: personas\ntitle: P\n---\n## Personas\n\n### Persona: P1 Someone\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n"
+        self.assertEqual([(p["code"], p["key"]) for p in pc.persona_problems(pc.parse_spec(text))], [("missing-frontmatter", "description")])
 
 
 class ChangeTests(unittest.TestCase):
@@ -291,16 +297,14 @@ class ChangeTests(unittest.TestCase):
 
     def test_spec_file_rules(self):
         change = pc.parse_spec(CHANGE)
-        self.assertIn("spec-missing", codes(pc.change_problems(change, "CHG-012", {}, self.wiki)))
-        extra = {"recherche": pc.parse_spec(DELTA), "favoris": pc.parse_spec(DELTA)}
-        self.assertIn("spec-not-targeted", codes(pc.change_problems(change, "CHG-012", extra, self.wiki)))
+        self.assertIn("change-without-delta", codes(pc.change_problems(change, "CHG-012", {}, self.wiki)))
         self.assertIn("id-not-folder", codes(pc.change_problems(change, "CHG-013", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
         self.assertIn("bad-status", codes(pc.change_problems(pc.parse_spec(CHANGE.replace("approved", "merged")), "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
         self.assertIn("missing-intent", codes(pc.change_problems(pc.parse_spec(CHANGE.replace("Filter by price.", "")), "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
 
-    def test_vision_target(self):
-        change = pc.parse_spec(CHANGE.replace("[recherche]", "[recherche, VISION]"))
-        self.assertIn("vision-file-missing", codes(pc.change_problems(change, "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki)))
+    def test_what_a_change_touches_is_what_its_folder_holds(self):
+        change = pc.parse_spec(CHANGE)
+        self.assertEqual(codes(pc.change_problems(change, "CHG-012", {}, self.wiki, ["VISION.md"])), [])  # the vision alone is a delta
         self.assertEqual(codes(pc.change_problems(change, "CHG-012", {"recherche": pc.parse_spec(DELTA)}, self.wiki, ["VISION.md"])), [])
 
 
@@ -370,7 +374,7 @@ class PlanTests(unittest.TestCase):
     def test_a_change_with_no_delta_of_the_wiki(self):
         tech_plan = "---\nid: CHG-012\ntitle: t\ndescription: d\n---\n## Tickets\n### TCK-01 Upgrade\n- layer: api\n- covers: recherche#R2\n- allowed_paths: src/**\n- check: c\n- do:\n  - x\n- exit:\n  - y\n"
         skip = pc.parse_spec("---\nid: CHG-012\nstatus: approved\nskip_specs: true\n---\n## Intent\nUpgrade.\n")
-        plain = pc.parse_spec("---\nid: CHG-012\nstatus: approved\ntargets: [recherche]\n---\n## Intent\nUpgrade.\n")
+        plain = pc.parse_spec("---\nid: CHG-012\nstatus: approved\n---\n## Intent\nUpgrade.\n")
         plan = lambda change, **kw: codes(pc.plan_problems(pc.parse_spec(tech_plan), "CHG-012", change, self.wiki, **kw))
         self.assertEqual(plan(skip), [])
         self.assertIn("delta-in-skip-specs-change", plan(skip, deltas=self.deltas))
@@ -379,15 +383,15 @@ class PlanTests(unittest.TestCase):
         e2e = tech_plan.replace("recherche#R2", "recherche#R1")
         self.assertIn("e2e-ticket-count", codes(pc.plan_problems(pc.parse_spec(e2e), "CHG-012", skip, self.wiki)))  # R1.1 is BY e2e: covering it needs the e2e ticket
 
-    def test_skip_specs_excludes_targets_and_specs_and_is_otherwise_required_to_target(self):
+    def test_skip_specs_excludes_specs_and_is_otherwise_required_to_hold_a_delta(self):
         def change(front):
             return pc.parse_spec("---\nid: CHG-012\nstatus: draft\n" + front + "---\n## Intent\nI.\n")
         run = lambda front, specs=None: codes(pc.change_problems(change(front), "CHG-012", specs or {}, self.wiki))
         self.assertEqual(run("skip_specs: true\n"), [])
-        self.assertIn("skip-specs-with-targets", run("skip_specs: true\ntargets: [recherche]\n"))
         self.assertIn("skip-specs-with-specs", run("skip_specs: true\n", {"recherche": self.deltas["recherche"]}))
+        self.assertIn("skip-specs-with-specs", codes(pc.change_problems(change("skip_specs: true\n"), "CHG-012", {}, self.wiki, ["VISION.md"])))
         self.assertIn("bad-skip-specs", run("skip_specs: yes\n"))
-        self.assertIn("missing-frontmatter", run(""))  # no target and no `skip_specs`: a forgotten delta
+        self.assertIn("change-without-delta", run(""))  # no delta and no `skip_specs`: a forgotten delta
 
     def test_corrections_and_fingerprint(self):
         corr = PLAN + "## Corrections\n### TCK-03 Fix\n- layer: api\n- source: review\n- covers: recherche#R3\n- allowed_paths: src/api/**\n- check: c\n- depends_on: TCK-01\n- do:\n  - x\n- exit:\n  - y\n"
@@ -694,7 +698,7 @@ class ChangeMechanicsTests(unittest.TestCase):
         git(self.root, "config", "user.name", "t")
         self.write("wiki/recherche.md", CAP)
         self.write("wiki/personas.md", PERSONAS)
-        self.write("changes/CHG-012/change.md", CHANGE.replace("targets: [recherche]", "targets: [recherche, personas, VISION]"))
+        self.write("changes/CHG-012/change.md", CHANGE)
         self.write("changes/CHG-012/specs/recherche.md", DELTA)
         self.write("changes/CHG-012/specs/personas.md", "## ADDED Personas\n\n### Persona: P2 Senior\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n")
         self.write("changes/CHG-012/VISION.md", "---\nid: VISION\ntitle: v\ndescription: d\n---\n## Problem\np\n## Value\nv\n## Non-goals\nn\n")

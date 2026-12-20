@@ -271,9 +271,9 @@ def plan_text(cid, rfc, rfc_id, tickets, caps, mapping, apps, check, branches):
 
 
 def change_text(cid, targets, intent):
-    """`change.md` of a migrated change: `targets` empty means a change with no delta of the wiki (`skip_specs`)."""
-    marker = f"targets: [{', '.join(targets)}]" if targets else "skip_specs: true"
-    return f"---\nid: {cid}\nstatus: approved\n{marker}\n---\n\n## Intent\n{oneline(intent)}\n"
+    """`change.md` of a migrated change: `targets` (the capabilities it touches; the folder's `specs/` files say so) empty means no delta of the wiki: the marker is `skip_specs: true`."""
+    marker = "" if targets else "skip_specs: true\n"
+    return f"---\nid: {cid}\nstatus: approved\n{marker}---\n\n## Intent\n{oneline(intent)}\n"
 
 
 def plan(project, version=None):

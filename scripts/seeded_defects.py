@@ -34,7 +34,7 @@ The system SHALL show only step-free places when the filter is ticked.
 - **THEN** I see only step-free places
 - **BY** test
 """
-CHANGE = "---\nid: CHG-001\nstatus: draft\ntargets: [filter]\n---\n## Intent\nSort the places.\n"
+CHANGE = "---\nid: CHG-001\nstatus: draft\n---\n## Intent\nSort the places.\n"
 DELTA = """## ADDED Requirements
 
 ### Requirement: R2 Sort

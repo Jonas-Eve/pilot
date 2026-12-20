@@ -98,7 +98,7 @@
   "write_out": [
    [
     "WIKI",
-    "`changes/<ID>/change.md` at `draft` and one `specs/<capability>.md` per target, in the grammar (`## ADDED|MODIFIED|REMOVED Requirements`); ids from `pilot.py change next-req`"
+    "`changes/<ID>/change.md` at `draft` and one `specs/<capability>.md` per capability touched, in the grammar (`## ADDED|MODIFIED|REMOVED Requirements`); ids from `pilot.py change next-req`"
    ],
    [
     "TEXT",
@@ -129,7 +129,7 @@
   "check_out": [
    [
     "REPORT",
-    "Grammar of every block, ADDED ids absent and MODIFIED or REMOVED ids present in the wiki, one spec file per target, status `draft`, ambiguous words, each parcours of the accepted prototype named in a scenario, no number or quote the need does not state"
+    "Grammar of every block, ADDED ids absent and MODIFIED or REMOVED ids present in the wiki, one spec file per capability touched, status `draft`, ambiguous words, each parcours of the accepted prototype named in a scenario, no number or quote the need does not state"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
