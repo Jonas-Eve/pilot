@@ -78,7 +78,7 @@ The system SHALL sort the journeys.
 - **THEN** the shortest comes first
 - **BY** test
 """
-CHANGE = "---\nid: CHG-001\nstatus: {status}\ntargets: [filter]\n---\n## Intent\nSort journeys.\n"
+CHANGE = "---\nid: CHG-001\nstatus: {status}\n---\n## Intent\nSort journeys.\n"
 PLAN_HEAD = """---
 id: CHG-001
 title: "Sort"
@@ -2188,6 +2188,14 @@ class CliTests(unittest.TestCase):
         source = (here / "pilot_checks.py").read_text() + (here / "pilot.py").read_text()
         self.assertEqual([c for c in pilot_checks.formats()["hints"] if '"%s"' % c not in source], [])
 
+    def test_a_changes_targets_are_what_its_folder_holds(self):
+        Project(self, remote=False)
+        write("changes/CHG-007/change.md", "---\nid: CHG-007\nstatus: approved\ntargets: [stale]\n---\n## Intent\nI.\n")  # a retired key is ignored
+        write("changes/CHG-007/specs/filter.md", "## ADDED Requirements\n\n### Requirement: R9 Sort\nThe system SHALL sort.\n\n#### Scenario: R9.1 Sorted\n- **WHEN** I sort\n- **THEN** the nearest comes first\n- **BY** test\n")
+        write("changes/CHG-007/VISION.md", "---\nid: VISION\ntitle: V\ndescription: d\n---\n## Problem\np\n")
+        row = next(c for c in cli("change", "list")[1]["changes"] if c["id"] == "CHG-007")
+        self.assertEqual(sorted(row["targets"]), ["VISION", "filter"])
+
     def test_the_wiki_and_architecture_commands(self):
         Project(self, remote=False)
         self.assertEqual(cli("wiki", "index", "--type", "capability")[1]["total"], 1)
@@ -2380,7 +2388,7 @@ class BootstrapTests(unittest.TestCase):
         cid = by_from["RFC-001"]["id"]
         self.assertEqual(by_from["RFC-001"]["targets"], ["sort-results"])
         change = pilot_checks.read_spec(os.path.join(root, "changes", cid, "change.md"))
-        self.assertEqual((change["front"]["status"], change["front"]["targets"]), ("approved", "[sort-results]"))
+        self.assertEqual((change["front"]["status"], "targets" in change["front"]), ("approved", False))
         self.assertIn("## ADDED Requirements", self.read(root, f"changes/{cid}/specs/sort-results.md"))
         plan = self.read(root, f"changes/{cid}/plan.md")
         self.assertIn("### D1 Sort on the server", plan)

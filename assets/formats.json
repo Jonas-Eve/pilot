@@ -275,6 +275,7 @@
   "requirement-without-scenario": "Add at least one `#### Scenario: R<n>.<m> <name>` under the requirement.",
   "bad-scenario-id": "A scenario id is `R<n>.<m>` where n is its requirement's number.",
   "duplicate-scenario-id": "Give the scenario the next free R<n>.<m>.",
+  "change-without-delta": "A change holds at least one `specs/<capability>.md` or a `VISION.md`, unless `change.md` says `skip_specs: true`.",
   "scenario-shape": "Write the scenario as bullets, in this order: `- **GIVEN** …` (optional), `- **WHEN** …`, `- **THEN** …`, `- **AND** …` (continues the previous line), then `- **BY** test|e2e|human|judgment`.",
   "scenario-several-when": "A capability scenario has one WHEN: split the case in several scenarios (only a flow chains WHEN/THEN pairs).",
   "scenario-without-by": "End the scenario with the bullet `- **BY** <test|e2e|human|judgment>`.",
@@ -405,7 +406,6 @@
      "status"
     ],
     "optional": [
-     "targets",
      "depends_on",
      "from",
      "skip_specs"
@@ -424,10 +424,10 @@
     "Intent"
    ],
    "files": {
-    "specs/<capability>.md": "a delta, one per target capability (`specs/personas.md` for the personas)",
-    "VISION.md": "the whole vision, when `targets` names VISION"
+    "specs/<capability>.md": "a delta, one per capability the change touches (`specs/personas.md` for the personas)",
+    "VISION.md": "the whole vision, when the change modifies it"
    },
-   "example": "---\nid: CHG-001\nstatus: draft\ntargets: [filter]\n---\n## Intent\nSort the places.\n"
+   "example": "---\nid: CHG-001\nstatus: draft\n---\n## Intent\nSort the places.\n"
   },
   "delta": {
    "where": "changes/<CHG-nnn>/specs/<capability>.md",

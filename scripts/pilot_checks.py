@@ -1908,12 +1908,11 @@ def apply_delta(wiki_text, delta_text, kind="Requirement"):
 # -- the change and its plan -------------------------------------------------------------------------------
 CHG_ID = re.compile(r"CHG-\d{3,}")
 TCK_ID = re.compile(r"TCK-\d+")
-SPECIAL_TARGETS = ("VISION", "personas")
 
 
 def change_problems(doc, folder, spec_files=None, wiki=None, extra_files=()):
     """`changes/<ID>/change.md`: `folder` is the directory name, `spec_files` {capability: parsed delta} of `specs/`, `wiki` {capability: parsed wiki file}, `extra_files` the names present
-    besides (`VISION.md`). One spec file per capability target and no other; every delta valid against its wiki file."""
+    besides (`VISION.md`). What the change touches is what its folder holds: one delta per capability (`specs/personas.md` for the personas), `VISION.md`; every delta valid against its wiki file."""
     out, front = [], doc["front"]
     spec_files, wiki = spec_files or {}, wiki or {}
     if not CHG_ID.fullmatch(front.get("id", "")):
@@ -1925,27 +1924,17 @@ def change_problems(doc, folder, spec_files=None, wiki=None, extra_files=()):
     dep = front.get("depends_on", "")
     if dep and not CHG_ID.fullmatch(dep):
         out.append(problem("bad-depends-on", value=dep))
-    targets = as_list(front.get("targets"))
     skip = front.get("skip_specs")
     if skip not in (None, "", "true"):
         out.append(problem("bad-skip-specs", value=skip))
-    if skip == "true":  # a change with no delta of the wiki: nothing to target, nothing under specs/
-        out += [problem("skip-specs-with-targets", targets=targets)] if targets else []
+    if skip == "true":  # a change with no delta of the wiki: nothing under specs/, no VISION.md
         out += [problem("skip-specs-with-specs", capability=c) for c in sorted(spec_files)]
-    elif not targets:
-        out.append(problem("missing-frontmatter", key="targets"))
+        out += [problem("skip-specs-with-specs", capability="VISION")] if "VISION.md" in extra_files else []
+    elif not spec_files and "VISION.md" not in extra_files:
+        out.append(problem("change-without-delta"))
     intent = spec_section(doc, "Intent")
     if intent is None or not intent["prose"].strip():
         out.append(problem("missing-intent"))
-    caps = [t for t in targets if t not in SPECIAL_TARGETS]
-    out += [problem("spec-missing", capability=c) for c in caps if c not in spec_files]
-    out += [problem("spec-not-targeted", capability=c) for c in spec_files if c not in caps and c != "personas"]
-    if "VISION" in targets and "VISION.md" not in extra_files:
-        out.append(problem("vision-file-missing"))
-    if "VISION.md" in extra_files and "VISION" not in targets:
-        out.append(problem("vision-not-targeted"))
-    if "personas" in targets and "personas" not in spec_files:
-        out.append(problem("spec-missing", capability="personas"))
     for cap, delta in spec_files.items():
         if cap == "personas":
             out += [dict(p, capability=cap) for p in delta_problems(delta, wiki.get("personas"), kind="Persona")]
@@ -2519,14 +2508,17 @@ def change_summary(root, cid):
     row = {"id": cid, "kind": "functional", "status": None, "title": "", "targets": [], "has_plan": os.path.isfile(os.path.join(folder, "plan.md")), "touched": []}
     if os.path.isfile(os.path.join(folder, "change.md")):
         doc = read_spec(os.path.join(folder, "change.md"))
-        row.update(status=doc["front"].get("status"), targets=as_list(doc["front"].get("targets")), depends_on=doc["front"].get("depends_on") or None,
+        row.update(status=doc["front"].get("status"), depends_on=doc["front"].get("depends_on") or None,
                    kind="technical" if doc["front"].get("skip_specs") == "true" else "functional")
         if doc["front"].get("from"):
             row["from"] = doc["front"]["from"]
+        if os.path.isfile(os.path.join(folder, "VISION.md")):
+            row["targets"].append("VISION")
         intent = spec_section(doc, "Intent")
         row["title"] = ((intent or {}).get("prose") or "").strip().splitlines()[0][:120] if intent and intent["prose"].strip() else ""
         for path in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))):
             cap = os.path.basename(path)[:-3]
+            row["targets"].append(cap)
             ops = delta_operations(read_spec(path))
             row["touched"] += [f"{cap}#{b['id']}" for op in ops for b in ops[op]]
     if row["has_plan"]:
