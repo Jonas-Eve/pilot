@@ -858,7 +858,7 @@ class PoolTests(unittest.TestCase):
 
     def test_a_wait_the_wake_and_the_build_scope_fetch_the_coordination_refs_first(self):
         calls = []
-        with unittest.mock.patch("pilot_lib.engine.machine.fetch_coordination_refs", lambda: calls.append(1)):
+        with unittest.mock.patch("pilot_lib.engine.shell.fetch_coordination_refs", lambda: calls.append(1)):
             run = self.m.run_start("ticket", "CHG-001/TCK-02")["run"]
             record = self.m._load(run)
             self.m._wait_condition({"condition": "ticket.deps-merged"}, run, record)
