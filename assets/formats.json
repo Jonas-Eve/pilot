@@ -258,5 +258,48 @@
    "scenario": ["the feature is used"],
    "expect": ["the step completes without error", "the step completes", "the step completes successfully", "it works"]
   }
+ },
+ "hints": {
+  "missing-frontmatter": "Add the key to the file's `---` frontmatter block (a wiki or architecture entry needs `id`, `title`, `description`).",
+  "id-not-file-name": "Set the frontmatter `id` to the file name without `.md`.",
+  "bad-id": "An id is kebab-case: lowercase letters and digits, words joined by `-`.",
+  "bad-kind": "Set the frontmatter `kind` to a value of `spec.capability_kinds` (capability, flow).",
+  "missing-purpose": "Add a `## Purpose` section with one non-empty paragraph.",
+  "missing-section": "Add the section as a `## <Name>` heading (a capability needs `## Purpose` and `## Requirements`).",
+  "empty-section": "Fill the section: a heading alone is refused.",
+  "unknown-block": "Only `### Requirement: R<n> <name>` blocks go under `## Requirements`, and only `#### Scenario: R<n>.<m> <name>` under a requirement.",
+  "bad-requirement-id": "Name the block `### Requirement: R<n> <name>`, with n a number (R1, R2, …).",
+  "requirement-without-name": "Write a name after the id: `### Requirement: R1 <name>`.",
+  "duplicate-requirement-id": "A requirement id is never reused or renumbered: give the block the next free R<n>.",
+  "requirement-without-shall": "The line under the heading states the requirement in one sentence containing SHALL or MUST.",
+  "requirement-without-scenario": "Add at least one `#### Scenario: R<n>.<m> <name>` under the requirement.",
+  "bad-scenario-id": "A scenario id is `R<n>.<m>` where n is its requirement's number.",
+  "duplicate-scenario-id": "Give the scenario the next free R<n>.<m>.",
+  "scenario-shape": "Write the scenario as bullets, in this order: `- **GIVEN** …` (optional), `- **WHEN** …`, `- **THEN** …`, `- **AND** …` (continues the previous line), then `- **BY** test|e2e|human|judgment`.",
+  "scenario-several-when": "A capability scenario has one WHEN: split the case in several scenarios (only a flow chains WHEN/THEN pairs).",
+  "scenario-without-by": "End the scenario with the bullet `- **BY** <test|e2e|human|judgment>`.",
+  "bad-by": "BY takes one value of `spec.by`: e2e, test, human or judgment.",
+  "ambiguous-word": "Replace the word (see the `ambiguous` list) by a number, a visible text or a state.",
+  "generic-scenario": "Name the case itself in the scenario's name and WHEN, not a filler such as `the feature is used`.",
+  "flow-without-capabilities": "List the capabilities the flow crosses in the frontmatter `capabilities`.",
+  "persona-not-found": "Cite a persona id that exists in `wiki/personas.md`.",
+  "capability-not-found": "Cite a capability id that exists in `wiki/`.",
+  "entry-too-long": "Shorten the entry under the ceiling of `spec.limits`, or split it in two entries.",
+  "step-too-long": "Shorten the step under `spec.limits.step_words`, or split it.",
+  "duplicate-entry-id": "Two entries carry the same `id`: rename one.",
+  "duplicate-id": "Two blocks carry the same id: rename one.",
+  "bad-block-id": "Use an id of the form the block's heading names (`### Decision: D1 …`, `R<n>`, …).",
+  "missing-field": "Add the missing `| key: value` field to the line.",
+  "unknown-field": "Remove the field, or fix its name: the format lists the fields it accepts.",
+  "decision-without-why": "Give the decision its `why`.",
+  "rejected-without-why": "Give the rejected option its reason.",
+  "rule-without-by": "End the rule with `by: rule` or `by: judgment`.",
+  "history-reference": "Remove the `#<number>`: who changed the rule and when is in git, not in the rule.",
+  "filler-expect": "Say what the step produces (`expect`), not `it works`.",
+  "not-json": "The file is not valid JSON."
+ },
+ "example": {
+  "doc": "A minimal capability that passes `wiki lint`; a test keeps it valid.",
+  "wiki/<capability>.md": "---\nid: search\ntitle: Search\ndescription: Find a product by its name\nkind: capability\n---\n\n## Purpose\n\nLet a visitor find a product from a few letters.\n\n## Requirements\n\n### Requirement: R1 Search by name\n\nThe system SHALL list the products whose name contains the typed letters.\n\n#### Scenario: R1.1 Letters match one product\n\n- **GIVEN** a catalogue holding \"Pilot pen\" and \"Notebook\"\n- **WHEN** the visitor types \"pen\"\n- **THEN** one result is listed: \"Pilot pen\"\n- **BY** test\n"
  }
 }

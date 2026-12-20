@@ -17,10 +17,12 @@ It lists their numbers: code merged outside the workflow is not covered by the c
 ## Measurement: seeded defects
 
 `python3 scripts/seeded_defects.py` (maintainers only, never copied; tested in `scripts/test_pilot.py`) builds each seeded defect as a fixture in a temp directory, runs the deterministic checks on it and prints
-defect → the check and problem code that caught it, or `none: needs agent/judge`. Seeded: a rule violation (stub `commands.rules`), a file outside the scope, a criterion with no test, a cited test file that does not exist,
-a `Need` sentence without criterion, a plan whose scope meets a guideline no decision cites, an ADR waiver without reason, a surviving mutant (stub `commands.mutation`), added code no test executes (stub `commands.coverage`), a log reason or a discarded alternative that restates the decision, a persona that copies another or prescribes a behavior, a screen no parcours crosses, a sentence of the intent no Source sentence carries, a Source sentence no statement cites, a component that duplicates another, a component state with no capture, plus two that code cannot see
-(behavior added inside the scope but outside the criteria; a test that passes whatever the code does). It measures the share of seeded defects code alone catches (18/20 today): a lower number after a change means a check regressed;
-a defect to add is one a real build let through.
+defect → the check and problem code that caught it, or `none: needs agent/judge`. Seeded, with the check that catches each (`ticket.check`, `need.check`, `build.plan-check`, `ticket.deps-merged`):
+a rule violation (stub `commands.rules`), a file outside the ticket's allowed paths, a scenario with no test, a cited test file that does not exist, a failing test (stub `commands.test`), a surviving mutant (stub `commands.mutation`),
+added code no test executes (stub `commands.coverage`), a requirement with no SHALL or MUST, a scenario with no BY, a vague word in a result, a filler WHEN, a requirement added under an id the wiki holds,
+a ticket covering a scenario no capability states, a scenario no ticket covers, a ticket with no allowed path, a ticket whose dependency is open; plus four that code cannot see:
+behavior added inside the allowed paths but outside the scenarios, a test that passes whatever the code does, a scenario whose result names nothing the user sees, two scenarios that cannot both hold.
+It measures the share of seeded defects code alone catches (16/20 today): a lower number after a change means a check regressed; a defect to add is one a real build let through. The version 13 defects (a `Need` sentence without criterion, a guideline no decision cites, a persona that copies another, a screen no parcours crosses, …) are no longer seeded: their checks went with the version 13 formats.
 
 Measuring the AI layers is a manual protocol, not automated: take a ready ticket, inject the same defects (especially the two the code lets through) into the implementer's output of a real build, run the workflow to the end,
 and count, per defect, which layer stopped it (code check, judge, validator, architect/PM/designer reviewer, human gate) or that none did. Repeat over several tickets and report catches per layer; a defect no layer stops is the gap to close

@@ -28,6 +28,12 @@ def problem(code, **extra):
     return {"code": code, **extra}
 
 
+def with_hints(problems):
+    """The problems, each with the `hint` of `.pilot/formats.json` for its code (what to write instead) when it has one and none of its own."""
+    hints = formats().get("hints", {})
+    return [dict(p, hint=hints[p["code"]]) if p.get("code") in hints and "hint" not in p else p for p in problems]
+
+
 # ---- formats -------------------------------------------------------------------------------------------
 _FORMATS = {}
 

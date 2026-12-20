@@ -2173,6 +2173,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual(cli("run", "end", "ticket/CHG-001/TCK-01", "--result", "ok")[0], 0)
         self.assertEqual(cli("run", "show", "ticket/CHG-404/TCK-01")[1]["reason"], "no-run")
 
+    def test_the_format_example_passes_and_a_problem_carries_its_hint(self):
+        Project(self, remote=False)
+        write("wiki/search.md", pilot_checks.formats()["example"]["wiki/<capability>.md"])
+        self.assertTrue(cli("wiki", "lint")[1]["ok"])
+        write("wiki/search.md", pilot_checks.formats()["example"]["wiki/<capability>.md"].replace("- **BY** test\n", "").replace('- **WHEN** the visitor types "pen"\n', ""))
+        problems = cli("wiki", "lint")[1]["problems"]
+        self.assertEqual({p["code"] for p in problems}, {"scenario-shape", "scenario-without-by"})
+        self.assertTrue(all("`- **" in p["hint"] for p in problems))
+
+    def test_every_hint_names_a_code_a_check_can_raise(self):
+        here = pathlib.Path(pilot.__file__).parent
+        source = (here / "pilot_checks.py").read_text() + (here / "pilot.py").read_text()
+        self.assertEqual([c for c in pilot_checks.formats()["hints"] if '"%s"' % c not in source], [])
+
     def test_the_wiki_and_architecture_commands(self):
         Project(self, remote=False)
         self.assertEqual(cli("wiki", "index", "--type", "capability")[1]["total"], 1)
@@ -2464,7 +2478,12 @@ class SeededDefectsTests(unittest.TestCase):
         self.assertIn("outside-allowed-paths", rows["a file changed outside the ticket's allowed paths"])
         self.assertEqual(rows["a ticket whose dependency is open"], ["depends-on-open"])
         self.assertEqual(rows["a test that passes whatever the code does"], [])  # only a judge or a reviewer sees it
-        self.assertGreaterEqual(sum(1 for codes in rows.values() if codes), 9)
+        self.assertEqual(rows["a requirement that states no obligation (no SHALL or MUST)"], ["requirement-without-shall"])
+        self.assertEqual(rows["a scenario with no BY"], ["scenario-without-by"])
+        self.assertEqual(rows["a scenario no ticket covers"], ["scenario-not-covered"])
+        self.assertEqual(rows["a scenario result that uses a vague word"], ["ambiguous-word"])
+        self.assertEqual(rows["a ticket covering a scenario no capability states"], ["unknown-ref"])
+        self.assertEqual(sum(1 for codes in rows.values() if codes), 16)  # 4 of 20 are left to the judge and the reviewers: a lower number is a check that regressed
 
 
 DOSSIER = ("**Change**: the CLI prints at most N places.\n**Criteria**: FEAT-009#AC1 covered by test_limit.\n## Checks\nTests, rules and CI green.\n"
