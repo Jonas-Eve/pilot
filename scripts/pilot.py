@@ -5,7 +5,8 @@
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
   pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
-  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|answer|relay|told|archivable|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end [--dashboard pushed|failed]|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
+  # a run command that returns an `event` also returns `dashboard` (what to push to the cockpit) when the project has one; `run end --dashboard pushed|failed` acknowledges how the earlier pushes went (else `dashboard_unreported`)
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
@@ -2804,6 +2805,7 @@ def build_parser():
     w.add_argument("run")
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
     w.add_argument("--record", help="a JSON file kept in the run's record (a Recette's record)")
+    w.add_argument("--dashboard", choices=("pushed", "failed"), help="how the run's pushes before its end to the project's dashboard went (`pilot-link-dashboard.md`)")
     p = sub.add_parser("pr", help="open a PR, read its CI verdict, merge it once the CI is green")
     ps = p.add_subparsers(dest="pr_cmd", required=True)
     w = ps.add_parser("open", parents=[common])
@@ -2922,7 +2924,29 @@ def run_bundle(args, gh):
     raise Refused({"ok": False, "reason": "unknown-command", "command": cmd})
 
 
+def dashboard_push(out, cmd, reported):
+    """What the session owes the dashboard after a run command: the `event` it returns is a document of the cockpit's database (`pilot-link-dashboard.md`), and a snapshot
+    when the run waits for a human or ends. Added only when the project has a `dashboardUrl` and does not turn the module off; `run end` also says when the session
+    never reported how the earlier pushes went (`--dashboard`: an acknowledgement, nothing is stored; the end's own push is the session's last)."""
+    state = read_state()
+    url = state.get("dashboardUrl")
+    if not url or (state.get("modules") or {}).get("dashboard") is False or not isinstance(out, dict) or not out.get("event"):
+        return out
+    event = out["event"]
+    snapshot = event["state"] in ("waiting-human", "waiting") or event["action"] == "end"
+    out["dashboard"] = {"url": url, "push": ["event", "snapshot"] if snapshot else ["event"]}
+    if cmd == "end" and reported is None:
+        out["dashboard_unreported"] = True
+        out["hint"] = (out.get("hint", "") + " " if out.get("hint") else "") + "`--dashboard pushed|failed` was not passed: push this end event and snapshot, and say in the final report whether the cockpit is up to date"
+    return out
+
+
 def run_runs(args, gh):
+    out = _run_runs(args, gh)
+    return dashboard_push(out, args.run_cmd, getattr(args, "dashboard", None))  # any run command that returns an `event`
+
+
+def _run_runs(args, gh):
     machine = Machine(gh)
     cmd = args.run_cmd
     if cmd == "session":  # what the adapter records as `session` for this process: the id a `--resume` compares with the run's

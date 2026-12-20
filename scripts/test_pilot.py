@@ -289,6 +289,69 @@ def cli(*argv):
     return code, json.loads(out.getvalue())
 
 
+class DashboardPushTests(unittest.TestCase):
+    """The engine cannot write to the cockpit's database; it tells the session what it owes after each run command."""
+    def setUp(self):
+        self.p = Project(self)
+
+    def state(self, **fields):
+        path = pathlib.Path(".pilot/state.json")
+        data = json.loads(path.read_text())
+        data.update(fields)
+        path.write_text(json.dumps(data))
+
+    def test_a_run_command_names_the_push_when_the_project_has_a_dashboard(self):
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        self.assertNotIn("dashboard", out)
+        run = out["run"]
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        _, out = cli("run", "advance", run, "--result", "ok")
+        self.assertEqual(out["dashboard"], {"url": "https://claude.ai/artifact/x", "push": ["event"]})
+
+    def test_a_wait_and_an_end_also_owe_a_snapshot_and_the_end_needs_the_report(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        run = out["run"]
+        _, ended = cli("run", "end", run, "--result", "abandoned")
+        self.assertEqual(ended["dashboard"]["push"], ["event", "snapshot"])
+        self.assertTrue(ended["dashboard_unreported"])
+        self.assertIn("--dashboard", ended["hint"])
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-02")
+        _, ended = cli("run", "end", out["run"], "--result", "abandoned", "--dashboard", "pushed")
+        self.assertNotIn("dashboard_unreported", ended)
+
+    def test_a_wait_owes_a_snapshot(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        for state in ("waiting-human", "waiting"):
+            out = pilot.dashboard_push({"event": {"state": state, "action": "advance:ok"}}, "advance", None)
+            self.assertEqual(out["dashboard"]["push"], ["event", "snapshot"])
+        out = pilot.dashboard_push({"event": {"state": "running", "action": "advance:ok"}}, "advance", None)
+        self.assertEqual(out["dashboard"]["push"], ["event"])
+
+    def test_every_run_command_that_returns_an_event_names_the_push(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        run = out["run"]
+        for cmd in (("park", run), ("resume", run), ("advance", run, "--result", "ok")):
+            _, res = cli("run", *cmd)
+            self.assertIn("dashboard", res, cmd)
+        self.state(dashboardUrl="https://claude.ai/artifact/x", modules={"wiki": True, "dashboard": False})
+        _, res = cli("run", "advance", run, "--result", "ok")
+        self.assertNotIn("dashboard", res)
+
+    def test_a_dashboard_report_other_than_pushed_or_failed_is_refused(self):
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli("run", "end", out["run"], "--result", "abandoned", "--dashboard", "skipped")
+
+    def test_a_project_without_the_module_is_never_asked(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x", modules={"wiki": True, "dashboard": False})
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        _, ended = cli("run", "end", out["run"], "--result", "abandoned")
+        self.assertNotIn("dashboard", ended)
+        self.assertNotIn("dashboard_unreported", ended)
+
+
 class DashboardTemplateTests(unittest.TestCase):
     """The dashboard page keeps a copy of what the workflow data says (contracts, workflows, personas): it must equal it."""
     TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "assets" / "templates" / "pilot-dashboard.html.tmpl"
