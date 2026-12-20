@@ -1,6 +1,6 @@
 {
  "version": 1,
- "doc": "The formats PILOT's checks validate. A markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), re:<regex> (the whole value matches it; a regex never ends with `?`), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
+ "doc": "The formats PILOT's checks validate. The v14 documents (wiki, changes, plans, guidelines, overview) are declared under `documents`; the formats below (`design-entry`, `recipe-plan`, `recipe-record`) are the only ones in the older line form. A line-form markdown format is frontmatter keys plus sections of lines `- <ID> | key: value | key: value`; a field type ending with `?` is optional; field types: text (non-empty), date (YYYY-MM-DD), enum:a,b, ref:<Section> (an id of that section of the same document), xref (<entry>#<ID> of another document), scope (a term of the vocabulary), re:<regex> (the whole value matches it; a regex never ends with `?`), list:<type> (comma separated). A json format is checked against `json` (type, required, enum, items, pattern).",
  "ambiguous": [
   "rapidement",
   "facilement",
@@ -298,8 +298,343 @@
   "filler-expect": "Say what the step produces (`expect`), not `it works`.",
   "not-json": "The file is not valid JSON."
  },
- "example": {
-  "doc": "A minimal capability that passes `wiki lint`; a test keeps it valid.",
-  "wiki/<capability>.md": "---\nid: search\ntitle: Search\ndescription: Find a product by its name\nkind: capability\n---\n\n## Purpose\n\nLet a visitor find a product from a few letters.\n\n## Requirements\n\n### Requirement: R1 Search by name\n\nThe system SHALL list the products whose name contains the typed letters.\n\n#### Scenario: R1.1 Letters match one product\n\n- **GIVEN** a catalogue holding \"Pilot pen\" and \"Notebook\"\n- **WHEN** the visitor types \"pen\"\n- **THEN** one result is listed: \"Pilot pen\"\n- **BY** test\n"
+ "documents": {
+  "doc": "The v14 documents the checks validate, as data; `scripts/test_pilot.py` (`DocumentFormatTests`) keeps each declaration and its `example` equal to what `pilot_checks.py` accepts. A document is frontmatter, `## ` sections, and `###`/`####` blocks `<Type>: <ID> <name>`; a block's lines are one of two dialects: `keyword` `- **KEY** value` (the words of a grammar: GIVEN, WHEN, THEN, AND, BY, REASON, a persona's ROLE) or `field` `- key: value` (with `  - item` lines under a list field). Frontmatter `required` keys must be non-empty; a field marked `required` must be non-empty on every block of its type.",
+  "capability": {
+   "where": "wiki/<capability>.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description",
+     "kind"
+    ],
+    "optional": [
+     "personas",
+     "capabilities"
+    ],
+    "enum": {
+     "kind": [
+      "capability",
+      "flow"
+     ]
+    }
+   },
+   "sections": [
+    "Purpose",
+    "Requirements"
+   ],
+   "blocks": {
+    "Requirement": {
+     "in": "Requirements",
+     "heading": "### Requirement: R<n> <name>",
+     "prose": "one sentence with SHALL or MUST",
+     "children": {
+      "Scenario": {
+       "heading": "#### Scenario: R<n>.<m> <name>",
+       "dialect": "keyword",
+       "keys": {
+        "GIVEN": "optional",
+        "WHEN": "required",
+        "THEN": "required",
+        "AND": "optional",
+        "BY": "required"
+       }
+      }
+     }
+    }
+   },
+   "example": "---\nid: filter\ntitle: Filter\ndescription: d\nkind: capability\npersonas: [P1]\n---\n## Purpose\nFilter the places by access.\n\n## Requirements\n\n### Requirement: R1 Step-free filter\nThe system SHALL show only step-free places when the filter is ticked.\n\n#### Scenario: R1.1 Ticked\n- **WHEN** I tick the filter\n- **THEN** I see only step-free places\n- **BY** test\n"
+  },
+  "persona": {
+   "where": "wiki/personas.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description"
+    ]
+   },
+   "sections": [
+    "Personas"
+   ],
+   "blocks": {
+    "Persona": {
+     "in": "Personas",
+     "heading": "### Persona: P<n> <name>",
+     "dialect": "keyword",
+     "keys": {
+      "ROLE": "required",
+      "CONSTRAINTS": "required",
+      "FRICTIONS": "required",
+      "TEST": "optional"
+     }
+    }
+   },
+   "example": "---\nid: personas\ntitle: Personas\ndescription: Who uses the product\n---\n## Personas\n\n### Persona: P1 Someone\n- **ROLE** a traveller\n- **CONSTRAINTS** uses a wheelchair\n- **FRICTIONS** stairs without warning\n"
+  },
+  "vision": {
+   "where": "wiki/VISION.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description"
+    ]
+   },
+   "sections": [
+    "Problem",
+    "Value",
+    "Non-goals",
+    "Principles"
+   ],
+   "blocks": {
+    "Principle": {
+     "in": "Principles",
+     "heading": "### Principle: G<n> <name>",
+     "prose": "the principle every capability respects"
+    }
+   },
+   "example": "---\nid: VISION\ntitle: Vision\ndescription: Why the product exists\n---\n## Problem\nPlaces hide their access conditions.\n\n## Value\nA traveller knows before leaving.\n\n## Non-goals\nBooking.\n\n## Principles\n\n### Principle: G1 Say what is true\nA place shows only verified access information.\n"
+  },
+  "change": {
+   "where": "changes/<CHG-nnn>/change.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "status"
+    ],
+    "optional": [
+     "targets",
+     "depends_on",
+     "from",
+     "skip_specs"
+    ],
+    "enum": {
+     "status": [
+      "draft",
+      "approved"
+     ],
+     "skip_specs": [
+      "true"
+     ]
+    }
+   },
+   "sections": [
+    "Intent"
+   ],
+   "files": {
+    "specs/<capability>.md": "a delta, one per target capability (`specs/personas.md` for the personas)",
+    "VISION.md": "the whole vision, when `targets` names VISION"
+   },
+   "example": "---\nid: CHG-001\nstatus: draft\ntargets: [filter]\n---\n## Intent\nSort the places.\n"
+  },
+  "delta": {
+   "where": "changes/<CHG-nnn>/specs/<capability>.md",
+   "frontmatter": {
+    "required": [],
+    "note": "the capability's id, title, description, kind only for a new capability"
+   },
+   "sections": [
+    "ADDED Requirements",
+    "MODIFIED Requirements",
+    "REMOVED Requirements"
+   ],
+   "blocks": {
+    "Requirement": {
+     "in": "ADDED Requirements",
+     "heading": "### Requirement: R<n> <name>",
+     "prose": "as in a capability; a MODIFIED block is the whole block as it should read; a REMOVED block is its heading and `- **REASON** why`; `base` is stamped by `pilot.py`"
+    }
+   },
+   "example": "## ADDED Requirements\n\n### Requirement: R2 Sort\nThe system SHALL sort the places by distance.\n\n#### Scenario: R2.1 Sorted\n- **WHEN** I sort\n- **THEN** the nearest place comes first\n- **BY** test\n"
+  },
+  "plan": {
+   "where": "changes/<CHG-nnn>/plan.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description"
+    ]
+   },
+   "sections": [
+    "Technical Decisions",
+    "Tickets",
+    "Corrections"
+   ],
+   "blocks": {
+    "Decision": {
+     "in": "Technical Decisions",
+     "heading": "### D<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "why": "required",
+      "rejected": "optional"
+     }
+    },
+    "Ticket": {
+     "in": "Tickets",
+     "heading": "### TCK-<nn> <name>",
+     "dialect": "field",
+     "fields": {
+      "layer": "required unless scope",
+      "scope": "required unless layer",
+      "kind": "optional",
+      "covers": "required",
+      "decisions": "optional",
+      "depends_on": "optional",
+      "allowed_paths": "required",
+      "locks": "optional",
+      "context": "optional",
+      "check": "required",
+      "design": "optional",
+      "gate": "optional",
+      "done": "optional",
+      "from": "optional",
+      "do": "required (list)",
+      "exit": "required (list)"
+     }
+    },
+    "Correction": {
+     "in": "Corrections",
+     "heading": "### TCK-<nn> <name>",
+     "dialect": "field",
+     "fields": {
+      "source": "required: review, ci or gate"
+     },
+     "note": "same fields as a ticket, appended by script"
+    }
+   },
+   "example": "---\nid: CHG-001\ntitle: Sort\ndescription: d\n---\n## Technical Decisions\n### D1 Sort on the API\n- why: less data\n## Tickets\n### TCK-01 Web\n- layer: web\n- kind: code\n- covers: filter#R2.1\n- decisions: D1\n- depends_on: \n- allowed_paths: web/**, t.js\n- check: true\n- do:\n  - add the sort\n- exit:\n  - places are sorted\n### TCK-02 Api\n- layer: api\n- kind: code\n- covers: filter#R2\n- depends_on:\n- allowed_paths: api/**\n- check: true\n- do:\n  - add the endpoint\n- exit:\n  - the endpoint answers\n"
+  },
+  "guideline": {
+   "where": "architecture/guidelines/<topic>.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description",
+     "kind",
+     "applies_to"
+    ],
+    "enum": {
+     "kind": [
+      "guideline",
+      "runbook"
+     ]
+    }
+   },
+   "sections": [
+    "Decisions",
+    "Rules",
+    "Rejected"
+   ],
+   "blocks": {
+    "Decision": {
+     "in": "Decisions",
+     "heading": "### Decision: D<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "why": "required"
+     }
+    },
+    "Rule": {
+     "in": "Rules",
+     "heading": "### Rule: R<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "by": "required: rule or judgment"
+     }
+    },
+    "Rejected": {
+     "in": "Rejected",
+     "heading": "### Rejected: A<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "why": "required"
+     }
+    }
+   },
+   "example": "---\nid: api-errors\ntitle: API errors\ndescription: How the API reports a failure\nkind: guideline\napplies_to: [api/**]\n---\n## Decisions\n\n### Decision: D1 One error shape\n- why: clients parse one body\n\n## Rules\n\n### Rule: R1 Errors carry a code\n- by: judgment\n\n## Rejected\n\n### Rejected: A1 Plain text errors\n- why: clients cannot parse them\n"
+  },
+  "runbook": {
+   "where": "architecture/guidelines/<topic>.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description",
+     "kind"
+    ],
+    "enum": {
+     "kind": [
+      "guideline",
+      "runbook"
+     ]
+    }
+   },
+   "sections": [
+    "Steps",
+    "Rollback"
+   ],
+   "blocks": {
+    "Step": {
+     "in": "Steps",
+     "heading": "### Step: S<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "do": "required",
+      "expect": "optional"
+     }
+    },
+    "Rollback": {
+     "in": "Rollback",
+     "heading": "### Rollback: B<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "do": "required"
+     }
+    }
+   },
+   "example": "---\nid: release\ntitle: Release\ndescription: How a release is cut\nkind: runbook\n---\n## Steps\n\n### Step: S1 Tag\n- do: tag the commit v<version>\n- expect: the tag is on origin\n\n## Rollback\n\n### Rollback: B1 Delete the tag\n- do: delete the tag on origin\n"
+  },
+  "overview": {
+   "where": "architecture/OVERVIEW.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description"
+    ]
+   },
+   "sections": [
+    "Apps",
+    "Links"
+   ],
+   "blocks": {
+    "App": {
+     "in": "Apps",
+     "heading": "### App: <kebab-id>",
+     "dialect": "field",
+     "fields": {
+      "purpose": "required",
+      "stack": "required",
+      "path": "required"
+     }
+    },
+    "Link": {
+     "in": "Links",
+     "heading": "### Link: <id>",
+     "dialect": "field",
+     "fields": {
+      "from": "required: an app id",
+      "to": "required: an app id",
+      "how": "required"
+     }
+    }
+   },
+   "example": "---\nid: OVERVIEW\ntitle: Overview\ndescription: The apps and how they talk\n---\n## Apps\n\n### App: web\n- purpose: the traveller's screens\n- stack: react\n- path: web\n\n### App: api\n- purpose: the data\n- stack: python\n- path: api\n\n## Links\n\n### Link: web-api\n- from: web\n- to: api\n- how: HTTPS JSON\n"
+  }
  }
 }

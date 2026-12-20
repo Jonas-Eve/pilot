@@ -2175,9 +2175,10 @@ class CliTests(unittest.TestCase):
 
     def test_the_format_example_passes_and_a_problem_carries_its_hint(self):
         Project(self, remote=False)
-        write("wiki/search.md", pilot_checks.formats()["example"]["wiki/<capability>.md"])
+        write("wiki/filter.md", pilot_checks.formats()["documents"]["capability"]["example"])
         self.assertTrue(cli("wiki", "lint")[1]["ok"])
-        write("wiki/search.md", pilot_checks.formats()["example"]["wiki/<capability>.md"].replace("- **BY** test\n", "").replace('- **WHEN** the visitor types "pen"\n', ""))
+        broken = re.sub(r"(?m)^- \*\*(BY|WHEN)\*\*.*\n", "", pilot_checks.formats()["documents"]["capability"]["example"])
+        write("wiki/filter.md", broken)
         problems = cli("wiki", "lint")[1]["problems"]
         self.assertEqual({p["code"] for p in problems}, {"scenario-shape", "scenario-without-by"})
         self.assertTrue(all("`- **" in p["hint"] for p in problems))
@@ -2468,6 +2469,82 @@ class WorkflowPagesTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             names = set(pilot.load_workflows()) | {"document", "overview"}
             self.assertEqual({n[:-5] for n in os.listdir(out) if n.endswith(".html")} & names, names)
+
+
+class DocumentFormatTests(unittest.TestCase):
+    """`formats.json` `documents` says what each v14 document is: its example passes the checks, and each key or field it calls required is refused when missing."""
+
+    def setUp(self):
+        self.docs = pilot_checks.formats()["documents"]
+        P = pilot_checks.parse_spec
+        ex = lambda name: self.docs[name]["example"]  # noqa: E731
+        self.texts = {k: v["example"] for k, v in self.docs.items() if isinstance(v, dict) and "example" in v}
+        cap, delta, change = P(ex("capability")), P(ex("delta")), P(ex("change"))
+        self.check = {
+            "capability": lambda t: pilot_checks.capability_problems(P(t), stem="filter"),
+            "persona": lambda t: pilot_checks.persona_problems(P(t)),
+            "vision": lambda t: pilot_checks.vision_problems(P(t)),
+            "overview": lambda t: pilot_checks.overview_problems(P(t)),
+            "guideline": lambda t: pilot_checks.guideline_problems(P(t), stem="api-errors"),
+            "runbook": lambda t: pilot_checks.guideline_problems(P(t), stem="release"),
+            "delta": lambda t: pilot_checks.delta_problems(P(t), cap),
+            "change": lambda t: pilot_checks.change_problems(P(t), "CHG-001", spec_files={"filter": delta}, wiki={"filter": cap}),
+            "plan": lambda t: pilot_checks.plan_problems(P(t), "CHG-001", change=change, wiki={"filter": cap}, deltas={"filter": delta}, apps={"web", "api"}),
+        }
+
+    @staticmethod
+    def without_line(text, pattern):
+        """The text with every line matching the pattern and the indented list items under it removed."""
+        out, skipping = [], False
+        for line in text.split("\n"):
+            if re.match(pattern, line):
+                skipping = True
+                continue
+            if skipping and re.match(r"^\s+- ", line):
+                continue
+            skipping = False
+            out.append(line)
+        return "\n".join(out)
+
+    def test_every_declared_document_has_a_check_and_its_example_passes(self):
+        self.assertEqual(set(self.texts), set(self.check))
+        for name, check in self.check.items():
+            self.assertEqual(check(self.texts[name]), [], name)
+
+    def test_a_missing_required_frontmatter_key_is_refused(self):
+        for name, spec in self.docs.items():
+            if name not in self.check:
+                continue
+            for key in spec["frontmatter"]["required"]:
+                broken = self.without_line(self.texts[name], r"^%s:" % key)
+                self.assertTrue(self.check[name](broken), "%s without %s" % (name, key))
+            for key, values in spec["frontmatter"].get("enum", {}).items():
+                if not re.search(r"(?m)^%s:" % key, self.texts[name]):
+                    continue
+                broken = re.sub(r"(?m)^%s:.*$" % key, "%s: zzz" % key, self.texts[name], count=1)
+                self.assertTrue(self.check[name](broken), "%s with %s: zzz" % (name, key))
+
+    def test_a_missing_required_field_is_refused(self):
+        for name, spec in self.docs.items():
+            if name not in self.check:
+                continue
+            for btype, block in spec.get("blocks", {}).items():
+                fields = block.get("fields") or block.get("keys") or {}
+                for key, need in fields.items():
+                    if name == "plan" and btype == "Correction":
+                        continue
+                    if need != "required" and not (need.startswith("required") and "unless" not in need):
+                        continue
+                    pattern = r"^- \*\*%s\*\*" % key if block["dialect"] == "keyword" else r"^- %s:" % key
+                    broken = self.without_line(self.texts[name], pattern)
+                    self.assertTrue(self.check[name](broken), "%s %s without %s" % (name, btype, key))
+
+    def test_the_declared_ticket_fields_are_the_ones_the_plan_reads(self):
+        declared = set(self.docs["plan"]["blocks"]["Ticket"]["fields"])
+        read = {"layer", "scope", "kind", "covers", "decisions", "depends_on", "allowed_paths", "context", "check", "design", "locks", "gate", "done", "from", "do", "exit", "source"}
+        self.assertEqual(declared | {"source"}, read)
+        view = pilot_checks.ticket_view(pilot_checks.parse_spec(self.texts["plan"])["sections"][1]["blocks"][0])
+        self.assertEqual({"id", "title", "line", "paths"} | declared | {"source"}, set(view) | {"allowed_paths"})
 
 
 class SeededDefectsTests(unittest.TestCase):
