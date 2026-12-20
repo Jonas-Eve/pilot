@@ -12,7 +12,7 @@ from .docs import rule_refs
 from .changemech import critical_paths_of, git_ticket_states
 from .cycle import gate_verdict, read_state, record_reasons
 from .source import added_source_lines, is_test_path, unexplained_entry_points, unexplained_literals
-from .frame import command_problems, command_targets, git_diff_paths, is_generated_index, jsonarg, project_command, run_project_command, test_ref_problem
+from .frame import command_problems, command_targets, git_diff_paths, is_generated_index, jsonarg, project_command, run_project_command, tautological_lines, test_ref_problem
 from .tickets import _remote, applicable_guidelines, ticket_context, ticket_scenarios
 
 
@@ -150,6 +150,7 @@ def ticket_check(ctx):
             if not refs.get(sid):
                 problems.append(problem("scenario-without-test", id=sid))
             problems += [problem(code, id=sid, ref=ref) for ref in refs.get(sid) or [] for code in [test_ref_problem(ctx.root, ref)] if code]
+            problems += [problem("tautological-test", id=sid, path=path, line=n) for path in sorted({str(r).partition("::")[0] for r in refs.get(sid) or []}) for n in tautological_lines(ctx.root, path)]
         if by == "e2e" and ticket["kind"] == "e2e":
             if not e2e_refs.get(sid):
                 problems.append(problem("scenario-without-e2e", id=sid))

@@ -165,6 +165,21 @@ class DeltaTests(unittest.TestCase):
     def test_valid_delta(self):
         self.assertEqual(pc.delta_problems(pc.parse_spec(DELTA), self.wiki), [])
 
+    def test_a_result_that_names_nothing_is_refused_and_a_tautological_test_is_seen(self):
+        vague = DELTA.replace("- **THEN** only cheaper journeys remain", "- **THEN** it works.")
+        self.assertEqual(sorted(p["scenario"] for p in pc.delta_problems(pc.parse_spec(vague), self.wiki) if p["code"] == "generic-result"), ["R3.1"])
+        self.assertNotIn("generic-result", codes(pc.delta_problems(pc.parse_spec(DELTA), self.wiki)))
+        with tempfile.TemporaryDirectory() as root:
+            pathlib.Path(root, "t.py").write_text("def test_a():\n    assert True\n\ndef test_b():\n    assert compute() == 3\n")
+            pathlib.Path(root, "t.js").write_text("test('a', () => { expect(true).toBe(true) })\ntest('b', () => { expect(f()).toBe(3) })\nexpect(2).toBe(3)\n")
+            self.assertEqual(pc.tautological_lines(root, "t.py"), [2])
+            self.assertEqual(pc.tautological_lines(root, "t.js"), [1])
+            self.assertEqual(pc.tautological_lines(root, "missing.py"), [])
+            pathlib.Path(root, "c.py").write_text("# the handler must assert True\nx = 1  # assert True\nself.assertTrue(True)\n")
+            pathlib.Path(root, "c.js").write_text("// we must assert true\nawait expect(true).toBe(true)\n")
+            self.assertEqual(pc.tautological_lines(root, "c.py"), [3])  # a comment is not an assertion
+            self.assertEqual(pc.tautological_lines(root, "c.js"), [2])
+
     def test_generic_scenario_is_refused_in_what_is_written_now(self):
         generic = DELTA.replace("#### Scenario: R3.1 Cheap\n- **WHEN** the traveller sets a ceiling", "#### Scenario: R3.1 The feature is used\n- **WHEN** the feature is used.")
         self.assertEqual(sorted(p["scenario"] for p in pc.delta_problems(pc.parse_spec(generic), self.wiki) if p["code"] == "generic-scenario"), ["R3.1"])
