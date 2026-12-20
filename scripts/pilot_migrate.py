@@ -12,7 +12,7 @@ import re
 import subprocess
 import unicodedata
 
-import pilot_checks as pc
+from pilot_lib import checks as pc
 
 KIND_PREFIX = re.compile(r"^(FEAT|UF|PERSONA|RFC|ADR|RUNBOOK|TICKET|BUG)-\d+-?")
 PENDING = ("specified", "in_build")

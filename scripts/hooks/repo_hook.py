@@ -23,10 +23,10 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 OWNED = (".pilot/",)
-LINTED = (".claude/skills/", ".claude/agents/", "assets/docs/", "assets/templates/", "scripts/pilot.py", "scripts/pilot_checks.py", "assets/workflows/", "assets/formats.json", "CLAUDE.md")
+LINTED = (".claude/skills/", ".claude/agents/", "assets/docs/", "assets/templates/", "scripts/pilot.py", "scripts/pilot_lib/", "assets/workflows/", "assets/formats.json", "CLAUDE.md")
 
 
-REVIEWED = (".claude/skills/", ".claude/agents/", "assets/", "scripts/pilot.py", "scripts/pilot_checks.py",
+REVIEWED = (".claude/skills/", ".claude/agents/", "assets/", "scripts/pilot.py", "scripts/pilot_lib/",
             "VERSION")  # what projects copy: what a PR must have had reviewed
 REVIEW_DOC = "docs/maintainer-review.md"
 

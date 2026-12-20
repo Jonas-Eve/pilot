@@ -238,7 +238,7 @@
   }
  },
  "spec": {
-  "doc": "The v14 spec grammar: keywords are fixed English; pilot_checks.py reads these lists.",
+  "doc": "The v14 spec grammar: keywords are fixed English; `pilot_lib/checks` reads these lists.",
   "by": ["e2e", "test", "human", "judgment"],
   "by_needs_reason": ["judgment"],
   "capability_kinds": ["capability", "flow"],
@@ -300,7 +300,7 @@
   "not-json": "The file is not valid JSON."
  },
  "documents": {
-  "doc": "The v14 documents the checks validate, as data; `scripts/test_pilot.py` (`DocumentFormatTests`) keeps each declaration and its `example` equal to what `pilot_checks.py` accepts. A document is frontmatter, `## ` sections, and `###`/`####` blocks `<Type>: <ID> <name>`; a block's lines are one of two dialects: `keyword` `- **KEY** value` (the words of a grammar: GIVEN, WHEN, THEN, AND, BY, REASON, a persona's ROLE) or `field` `- key: value` (with `  - item` lines under a list field). Frontmatter `required` keys must be non-empty; a field marked `required` must be non-empty on every block of its type.",
+  "doc": "The v14 documents the checks validate, as data; `scripts/test_pilot.py` (`DocumentFormatTests`) keeps each declaration and its `example` equal to what `pilot_lib/checks` accepts. A document is frontmatter, `## ` sections, and `###`/`####` blocks `<Type>: <ID> <name>`; a block's lines are one of two dialects: `keyword` `- **KEY** value` (the words of a grammar: GIVEN, WHEN, THEN, AND, BY, REASON, a persona's ROLE) or `field` `- key: value` (with `  - item` lines under a list field). Frontmatter `required` keys must be non-empty; a field marked `required` must be non-empty on every block of its type.",
   "capability": {
    "where": "wiki/<capability>.md",
    "frontmatter": {
