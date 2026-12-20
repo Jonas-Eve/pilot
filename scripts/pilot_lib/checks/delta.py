@@ -32,6 +32,10 @@ def delta_problems(delta, wiki=None, flow=False, require_base=False, kind="Requi
     existing = wiki_requirements(wiki, kind) if wiki else {}
     if wiki is None and kind == "Requirement":  # a new capability: the delta carries its front matter and Purpose, and adds only
         out += [p for p in capability_problems({"front": delta["front"], "sections": [s for s in delta["sections"] if s["name"] == "Purpose"]}) if p["code"] in ("missing-frontmatter", "bad-id", "bad-kind", "missing-purpose")]
+    if wiki is None and kind == "Persona":  # `wiki/personas.md` does not exist yet: the delta carries its front matter and adds only
+        out += [problem("missing-frontmatter", key=k) for k in ("id", "title", "description") if not delta["front"].get(k)]
+        if delta["front"].get("id") not in (None, "personas"):
+            out.append(problem("id-not-file-name", id=delta["front"]["id"], file="personas"))
     seen = set()
     for op, blocks in ops.items():
         for b in blocks:
@@ -107,13 +111,20 @@ def new_capability_text(delta_text):
     return "\n".join(parts)
 
 
+def new_personas_text(delta_text):
+    """`wiki/personas.md` when none exists: the delta's front matter and its ADDED personas as `## Personas`."""
+    delta = parse_spec(delta_text)
+    front = "---\n" + delta["front_raw"].strip("\n") + "\n---\n"
+    return "\n".join([front, "## Personas\n"] + [b["text"].rstrip("\n") + "\n" for b in delta_operations(delta)["ADDED"]])
+
+
 def apply_delta(wiki_text, delta_text, kind="Requirement"):
     """(new wiki text, problems): ADDED blocks appended to `## Requirements`, MODIFIED replaced, REMOVED deleted, the `base` fingerprints checked against `wiki_text` (`base-changed`
-    refuses the merge). `wiki_text` None is a new capability: `new_capability_text`."""
+    refuses the merge). `wiki_text` None is a new capability (`new_capability_text`) or the first personas (`new_personas_text`)."""
     delta = parse_spec(delta_text)
     if wiki_text is None:
-        problems = delta_problems(delta, None, kind=kind) if kind == "Requirement" else [problem("capability-not-found")]
-        return (new_capability_text(delta_text) if not problems else None), problems
+        problems = delta_problems(delta, None, kind=kind)
+        return ((new_capability_text if kind == "Requirement" else new_personas_text)(delta_text) if not problems else None), problems
     wiki = parse_spec(wiki_text)
     flow = wiki["front"].get("kind") == "flow"
     problems = delta_problems(delta, wiki, flow=flow, require_base=True, kind=kind)
