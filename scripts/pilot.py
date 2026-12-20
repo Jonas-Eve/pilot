@@ -2415,7 +2415,7 @@ class Bundle:
             if e["id"] in ids:
                 problems.append({"code": "duplicate-entry-id", "entry": e["path"], "id": e["id"], "other": ids[e["id"]]})
             ids[e["id"]] = e["path"]
-        return {"ok": not problems, "total": len(entries), "problems": problems}
+        return {"ok": not problems, "total": len(entries), "problems": pilot_checks.with_hints(problems)}
 
     def _debt(self, e):
         return []
@@ -2684,7 +2684,7 @@ def run_check(args, gh):
     failing = [p for p in problems if not p.get("info")]
     if machine and args.run:
         machine.run_outcome(args.run, args.id, not failing, [p["code"] for p in failing])
-    return {"ok": not failing, "check": args.id, "problems": problems}
+    return {"ok": not failing, "check": args.id, "problems": pilot_checks.with_hints(problems)}
 
 
 def run_module(args):

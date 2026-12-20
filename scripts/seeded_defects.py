@@ -92,13 +92,16 @@ def run(root, cid, **args):
     return [p["code"] for p in pilot_checks.CHECKS[cid](pilot_checks.Ctx(args, root)) if not p.get("info")]
 
 
-def project(root, extra="", deps="", paths="web/**, t.js"):
+def project(root, extra="", deps="", paths="web/**, t.js", delta=None, plan_edit=None):
     write(root, "wiki/filter.md", CAP)
     write(root, "wiki/personas.md", "---\nid: personas\ntitle: P\ndescription: d\n---\n## Personas\n\n### Persona: P1 Someone\n- **ROLE** r\n- **CONSTRAINTS** c\n- **FRICTIONS** f\n")
     write(root, "architecture/OVERVIEW.md", "---\nid: OVERVIEW\ntitle: O\ndescription: d\n---\n## Apps\n### App: web\n- purpose: p\n- stack: s\n- path: web\n### App: api\n- purpose: p\n- stack: s\n- path: api\n")
     write(root, "changes/CHG-001/change.md", CHANGE)
-    write(root, "changes/CHG-001/specs/filter.md", DELTA.format(extra=extra))
-    write(root, "changes/CHG-001/plan.md", PLAN.format(deps=deps, paths=paths))
+    write(root, "changes/CHG-001/specs/filter.md", (delta or DELTA).format(extra=extra))
+    text = PLAN.format(deps=deps, paths=paths)
+    for old, new in (plan_edit if plan_edit and isinstance(plan_edit[0], tuple) else [plan_edit] if plan_edit else []):
+        text = text.replace(old, new)
+    write(root, "changes/CHG-001/plan.md", text)
 
 
 def build(root, results=None, commands=None, files=None):
@@ -111,12 +114,13 @@ def build(root, results=None, commands=None, files=None):
     return "ticket.check", run(root, "ticket.check", ticket="CHG-001/TCK-01", results="r.json", base="no-such-ref")
 
 
-def need(root, extra):
-    project(root, extra=extra)
+def need(root, extra="", edit=None):
+    project(root, extra=extra, delta=DELTA.replace(*edit) if edit else None)
     return "need.check", run(root, "need.check", change="CHG-001")
 
 
-def plan(root, **kw):
+def plan(root, edit=None, **kw):
+    kw["plan_edit"] = edit
     project(root, **kw)
     return "build.plan-check", run(root, "build.plan-check", change="CHG-001")
 
@@ -139,6 +143,13 @@ DEFECTS = (
     ("a test that passes whatever the code does", lambda r: build(r, files={"t.js": "test('filter#R2.1 sorts the places', () => { expect(true).toBe(true) })"})),
     ("a scenario whose result names nothing the user sees", lambda r: need(r, "- **THEN** it works\n")),
     ("two scenarios that cannot both hold", lambda r: need(r, "- **THEN** I see every place\n")),
+    ("a requirement that states no obligation (no SHALL or MUST)", lambda r: need(r, edit=("The system SHALL sort", "The system sorts"))),
+    ("a scenario with no BY", lambda r: need(r, edit=("- **BY** test\n", ""))),
+    ("a scenario result that uses a vague word", lambda r: need(r, edit=("the nearest place comes first", "the nearest place comes quickly"))),
+    ("a scenario whose WHEN is a filler sentence", lambda r: need(r, edit=("- **WHEN** I sort", "- **WHEN** the feature is used"))),
+    ("a requirement added under an id the wiki already holds", lambda r: need(r, edit=("Requirement: R2 Sort", "Requirement: R1 Sort"))),
+    ("a ticket covering a scenario no capability states", lambda r: plan(r, edit=("covers: filter#R2.1", "covers: filter#R9.1"))),
+    ("a scenario no ticket covers", lambda r: plan(r, edit=[("covers: filter#R2.1", "covers: filter#R1.1"), ("covers: filter#R2\n", "covers: filter#R1\n")])),
     ("a ticket with no allowed path", lambda r: plan(r, paths="")),
     ("a ticket whose dependency is open", lambda r: claim(r, "TCK-02")),
 )
