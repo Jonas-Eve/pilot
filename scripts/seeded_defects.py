@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pilot_checks  # noqa: E402
+from pilot_lib import checks as pilot_checks  # noqa: E402
 
 CAP = """---
 id: filter

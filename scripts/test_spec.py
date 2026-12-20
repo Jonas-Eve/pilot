@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline tests for the v14 spec grammar of scripts/pilot_checks.py. Run: python3 -m unittest scripts/test_spec.py"""
+"""Offline tests for the v14 spec grammar of scripts/pilot_lib/checks/. Run: python3 -m unittest scripts/test_spec.py"""
 import json
 import os
 import pathlib
@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-import pilot_checks as pc  # noqa: E402
+from pilot_lib import checks as pc  # noqa: E402
 
 CAP = """---
 id: recherche

@@ -29,8 +29,8 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
   `assets/docs/pilot-task-<duty>.md`, injected by the runner into the agent call.
 - **Docs** (`assets/docs/`): `pilot-process.md` (generic), `pilot-link-<topic>.md` (read by two or more
   skills; `agent-contract` goes into every agent call), `pilot-task-<duty>.md` (one persona, one duty).
-- **Scripts** (`scripts/`): `pilot.py` and `pilot_checks.py`, the deterministic mechanics and code checks
-  as a CLI (copied as `.pilot/pilot.py`, `.pilot/pilot_checks.py`).
+- **Scripts** (`scripts/`): `pilot.py` and `pilot_lib/` (`engine/`: the commands and the run machine; `checks/`: the code checks and
+  the document validators), the deterministic mechanics as a CLI (copied as `.pilot/pilot.py`, `.pilot/pilot_lib/`).
 - **Templates** (`assets/templates/`) and **GitHub** (`assets/github/`: the PR template and the cockpit's snapshot workflow).
 
 ## Installing in a project

@@ -30,9 +30,19 @@ MARKER_RE = re.compile(r"<!-- PILOT:([A-Z_]+):(START|END) -->")
 
 
 def load_pilot(root):
-    spec = importlib.util.spec_from_file_location("pilot_engine", root / "scripts" / "pilot.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    """The engine of `root` (its `scripts/pilot.py` and the `pilot_lib` next to it), whichever copy of the package is already loaded: this one is kept apart, the loaded ones are put back."""
+    own = lambda name: name == "pilot_lib" or name.startswith("pilot_lib.")  # noqa: E731
+    kept = {name: m for name, m in sys.modules.items() if own(name)}
+    for name in kept:
+        del sys.modules[name]
+    try:
+        spec = importlib.util.spec_from_file_location("pilot_engine", root / "scripts" / "pilot.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    finally:
+        for name in [n for n in sys.modules if own(n)]:
+            del sys.modules[name]
+        sys.modules.update(kept)
     return mod
 
 
@@ -295,15 +305,16 @@ class Linter:
     SESSION_KIND_READ = re.compile(r"\b(session|info|got|held|fresh|mine|sess)\w*(\[\"kind\"\]|\.get\(\"kind\"\))")
 
     def check_engine_is_mode_independent(self):
-        """Only the execution-environment adapter of `pilot.py` (between its ADAPTER markers) may read a session's `kind`."""
-        path = self.root / "scripts/pilot.py"
-        text = path.read_text() if path.exists() else ""
-        outside = re.sub(r"# ---- ADAPTER:START.*?# ---- ADAPTER:END[^\n]*\n", "", text, flags=re.S)
-        if outside == text:
-            self.add("error", "adapter", path, "the session adapter block (ADAPTER:START ... ADAPTER:END) is missing")
-        for n, line in enumerate(outside.splitlines(), 1):
-            if self.SESSION_KIND_READ.search(line):
-                self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
+        """Only the execution-environment adapter (`scripts/pilot_lib/engine/adapter.py`) may read a session's `kind`."""
+        engine = self.root / "scripts/pilot_lib/engine"
+        if not (engine / "adapter.py").exists():
+            self.add("error", "adapter", engine, "the session adapter module (adapter.py) is missing")
+        for path in sorted(engine.glob("*.py")) + [self.root / "scripts/pilot.py"]:
+            if path.name == "adapter.py" or not path.exists():
+                continue
+            for n, line in enumerate(path.read_text().splitlines(), 1):
+                if self.SESSION_KIND_READ.search(line):
+                    self.add("error", "adapter", path, f"outside the adapter, near line {n}: the engine reads a session's kind: {line.strip()[:80]}")
 
     def check_workflow_graph(self):
         for wid, step, code, msg in graph_problems(load_pilot(self.root).load_workflows()):
@@ -361,7 +372,7 @@ class Linter:
         mod = load_pilot(self.root)
         parser = mod.build_parser()
         known = set(next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices)
-        for p in files + [self.root / "scripts" / "pilot.py"]:
+        for p in files + [self.root / "scripts" / "pilot.py"] + sorted((self.root / "scripts/pilot_lib/engine").glob("*.py")):
             for cmd in sorted(set(COMMAND_RE.findall(p.read_text()))):
                 if cmd not in known:
                     self.add("error", "command", p, f"`pilot.py {cmd}` is not a command of scripts/pilot.py")

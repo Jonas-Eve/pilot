@@ -15,7 +15,7 @@ import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import pilot  # noqa: E402
-import pilot_checks  # noqa: E402
+from pilot_lib import checks as pilot_checks  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 _CWD, _TMP, _ENV = None, None, {}
@@ -402,7 +402,7 @@ class VersionBumpTests(unittest.TestCase):
     """A change to what projects copy must raise VERSION (CLAUDE.md §4). Compares with origin/main;
     skipped where that ref or git is not available."""
 
-    SHIPPED = (".claude/skills/", ".claude/agents/", "assets/", "scripts/pilot.py", "scripts/pilot_checks.py")
+    SHIPPED = (".claude/skills/", ".claude/agents/", "assets/", "scripts/pilot.py", "scripts/pilot_lib/")
 
     def git(self, *args):
         out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
@@ -636,7 +636,7 @@ class BundleTests(unittest.TestCase):
         Project(self, remote=False)
         doc = pilot.Wiki().snapshot(unittest.mock.Mock(repo="o/r"))
         self.assertEqual(doc["repo"], "o/r")  # the page ignores a document without its repo
-        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", 700):
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch("pilot_lib.engine.snapshot.SNAPSHOT_MAX_BYTES", 700):
             answer = pilot.write_snapshot_files(doc, out)
             self.assertGreater(answer["parts"], 1)
             parts = []
@@ -698,19 +698,19 @@ class BundleTests(unittest.TestCase):
             code, answer = cli("--repo", "o/r", "sync", "--out-dir", out, "--have", bad)
             self.assertEqual((code, answer["reason"]), (1, "bad-have"))
             self.assertEqual(cli("--repo", "o/r", "sync", "--out-dir", out, "--have", os.path.join(out, "absent.json"))[1]["reason"], "bad-have")
-            with unittest.mock.patch.object(pilot, "SNAPSHOT_MAX_BYTES", 50), self.assertRaises(pilot.Refused) as refused:
+            with unittest.mock.patch("pilot_lib.engine.snapshot.SNAPSHOT_MAX_BYTES", 50), self.assertRaises(pilot.Refused) as refused:
                 pilot.sync_plan("o/r", None, out)
             self.assertEqual(refused.exception.payload["reason"], "sync-too-large")
 
 
     def test_a_sync_cuts_its_writes_into_batches_a_database_call_holds(self):
         Project(self, remote=False)
-        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SYNC_BATCH_OPS", 3):
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch("pilot_lib.engine.snapshot.SYNC_BATCH_OPS", 3):
             answer = pilot.sync_plan("o/r", None, out)
             self.assertGreater(len(answer["batches"]), 1)
             self.assertTrue(all(b["ops"] <= 3 for b in answer["batches"]))
             self.assertEqual(sum(b["ops"] for b in answer["batches"]), answer["total"])
-        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot, "SYNC_BATCH_BYTES", 1):
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch("pilot_lib.engine.snapshot.SYNC_BATCH_BYTES", 1):
             answer = pilot.sync_plan("o/r", None, out)
             self.assertTrue(all(b["ops"] == 1 for b in answer["batches"]))  # an entry never splits
 
@@ -858,7 +858,7 @@ class PoolTests(unittest.TestCase):
 
     def test_a_wait_the_wake_and_the_build_scope_fetch_the_coordination_refs_first(self):
         calls = []
-        with unittest.mock.patch.object(pilot, "fetch_coordination_refs", lambda: calls.append(1)):
+        with unittest.mock.patch("pilot_lib.engine.machine.fetch_coordination_refs", lambda: calls.append(1)):
             run = self.m.run_start("ticket", "CHG-001/TCK-02")["run"]
             record = self.m._load(run)
             self.m._wait_condition({"condition": "ticket.deps-merged"}, run, record)
@@ -2050,7 +2050,7 @@ applies_to: ["web/**"]
     def test_the_pr_ci_check_reads_the_run_data_and_waits_no_longer_than_asked(self):
         gh = FakeGh(checks=[{"name": "t", "status": "in_progress", "conclusion": None}])
         m = pilot.Machine(gh)
-        with unittest.mock.patch.object(pilot_checks, "_sleep", lambda s: None):
+        with unittest.mock.patch("pilot_lib.checks.checks_source._sleep", lambda s: None):
             out = pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({"wait": "30"}, ".", {"pr": 5}, m))
         self.assertEqual(out[0]["code"], "ci-timeout")
         self.assertEqual(pilot_checks.CHECKS["build.pr-ci"](pilot_checks.Ctx({}, ".", {}, m))[0]["code"], "ci-no-pr")
@@ -2248,7 +2248,7 @@ class CliTests(unittest.TestCase):
 
     def test_every_hint_names_a_code_a_check_can_raise(self):
         here = pathlib.Path(pilot.__file__).parent
-        source = (here / "pilot_checks.py").read_text() + (here / "pilot.py").read_text()
+        source = "".join(p.read_text() for p in sorted(here.rglob("*.py")) if "test_" not in p.name)
         self.assertEqual([c for c in pilot_checks.formats()["hints"] if '"%s"' % c not in source], [])
 
     def test_a_changes_targets_are_what_its_folder_holds(self):
@@ -2346,6 +2346,20 @@ class BootstrapTests(unittest.TestCase):
             write(os.path.join(root, rel), text)
         return root
 
+    def test_the_engine_library_is_copied_whole_and_the_old_checks_file_is_retired(self):
+        import pilot_bootstrap
+        wanted = pilot_bootstrap.wanted_files(str(ROOT))
+        lib = sorted(k for k in wanted if k.startswith(".pilot/pilot_lib/"))
+        self.assertIn(".pilot/pilot_lib/engine/machine.py", lib)
+        self.assertIn(".pilot/pilot_lib/checks/plan.py", lib)
+        self.assertEqual(len(lib), len([p for p in (ROOT / "scripts/pilot_lib").rglob("*.py")]))
+        self.assertNotIn(".pilot/pilot_checks.py", wanted)
+        self.assertIn(".pilot/pilot_checks.py", pilot_bootstrap.OBSOLETE_FILES)
+
+    def test_the_bootstrap_command_is_the_same_in_the_entry_point_and_the_engine(self):
+        from pilot_lib.engine import constants
+        self.assertEqual(pilot.BOOTSTRAP_COMMAND, constants.BOOTSTRAP_COMMAND)
+
     def test_an_rfc_with_no_pending_feature_becomes_a_skip_specs_change_with_its_plan(self):
         root = self.project()
         rfc = os.path.join(root, "architecture/rfc/RFC-001-sort.md")
@@ -2391,7 +2405,7 @@ class BootstrapTests(unittest.TestCase):
 
     def test_the_cockpit_workflow_names_the_run_and_claim_branches_the_engine_uses(self):
         text = (ROOT / "assets/github/pilot-cockpit.yml").read_text(encoding="utf-8")
-        source = (ROOT / "scripts/pilot.py").read_text(encoding="utf-8")
+        source = "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "scripts/pilot_lib/engine").glob("*.py")))
         page = (ROOT / "assets/templates/pilot-dashboard.html.tmpl").read_text(encoding="utf-8")
         for prefix in ("pilot-run/", "pilot-claim/"):
             self.assertIn(f'f"{prefix}', source)
@@ -2448,6 +2462,7 @@ class BootstrapTests(unittest.TestCase):
         out = self.boot(root)
         by_from = {c["from"]: c for c in out["steps"]["content"]["changes"]}
         self.assertEqual(sorted(by_from), ["FEAT-003", "RFC-001"])
+        self.assertIn(".pilot/**/__pycache__/", self.read(root, ".gitignore").split())  # the library has its own __pycache__ folders
         cid = by_from["RFC-001"]["id"]
         self.assertEqual(by_from["RFC-001"]["targets"], ["sort-results"])
         change = pilot_checks.read_spec(os.path.join(root, "changes", cid, "change.md"))

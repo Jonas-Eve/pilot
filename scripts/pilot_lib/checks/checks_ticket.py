@@ -1,0 +1,207 @@
+"""The code checks of the ticket workflow (a child run)."""
+import os
+import shutil
+import subprocess
+import tempfile
+from .core import problem
+from .lexical import globs_overlap
+from .registry import check, condition
+from .grammar import bullet_value, scenario_lines, spec_blocks
+from .plan import critical_tickets, depends_closure, plan_tickets
+from .docs import rule_refs
+from .changemech import critical_paths_of, git_ticket_states
+from .cycle import gate_verdict, read_state, record_reasons
+from .source import added_source_lines, is_test_path, unexplained_entry_points, unexplained_literals
+from .frame import command_problems, command_targets, git_diff_paths, is_generated_index, jsonarg, project_command, run_project_command, test_ref_problem
+from .tickets import _remote, applicable_guidelines, ticket_context, ticket_scenarios
+
+
+@check("ticket.claim")
+def ticket_claim(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: the ticket is in the plan, not done, its dependencies are merged on the change branch (`depends-on-open`: the run waits), and no ticket another child claimed overlaps its
+    `allowed_paths` without a dependency or a shared lock (`claim-overlap`)."""
+    cid, tid, ticket, plan, _wiki, _deltas = ticket_context(ctx)
+    tickets = plan_tickets(plan)
+    done, claimed = git_ticket_states(ctx.root, cid, tickets)
+    out = []
+    if ticket["done"] == "legacy" or tid in done:
+        out.append(problem("already-done", ticket=tid))
+    out += [problem("depends-on-open", ticket=d) for d in ticket["depends_on"] if d not in done and not next((t for t in tickets if t["id"] == d and t["done"] == "legacy"), None)]
+    closure = depends_closure(tickets)
+    for other in tickets:
+        if other["id"] in claimed and other["id"] != tid and other["id"] not in closure.get(tid, ()) and tid not in closure.get(other["id"], ()) and not set(other["locks"]) & set(ticket["locks"]):
+            if any(globs_overlap(a, b) for a in ticket["paths"] for b in other["paths"]):
+                out.append(problem("claim-overlap", ticket=other["id"]))
+    return out
+
+
+@check("build.branch")
+def build_branch(ctx):
+    """--arg change=<CHG id>: an action, after the plan gate. Creates `change/<ID>` from the default branch when it does not exist (resume: it is kept) with `changes/<ID>/plan.md` committed on it, and pushes it
+    (the tickets' children start from it)."""
+    cid = ctx.need("change")
+    root, remote = ctx.root, _remote(ctx.root)
+    plan = os.path.join(root, "changes", cid, "plan.md")
+    if remote:
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=root, capture_output=True)
+    have = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/change/{cid}" if remote else f"refs/heads/change/{cid}"], cwd=root, capture_output=True).returncode == 0
+    if have:
+        return [problem("branch-exists", info=True, branch=f"change/{cid}")]
+    if not os.path.isfile(plan):
+        return [problem("plan-missing", change=cid)]
+    base = next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
+    if base is None:
+        return [problem("no-default-branch")]
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, "tree")
+        made = subprocess.run(["git", "worktree", "add", "-q", "-B", f"change/{cid}", tree, base], cwd=root, capture_output=True, text=True)
+        if made.returncode:
+            return [problem("git-failed", detail=made.stderr.strip()[-200:])]
+        try:
+            os.makedirs(os.path.join(tree, "changes", cid), exist_ok=True)
+            shutil.copy(plan, os.path.join(tree, "changes", cid, "plan.md"))
+            env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
+            subprocess.run(["git", "add", "-A", "--", f"changes/{cid}/plan.md"], cwd=tree, capture_output=True, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", f"chore(pilot): the plan of {cid}"], cwd=tree, capture_output=True, env=env)
+            if remote:
+                pushed = subprocess.run(["git", "push", "-q", "origin", f"change/{cid}"], cwd=tree, capture_output=True, text=True)
+                if pushed.returncode:
+                    return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
+    return [problem("branch-created", info=True, branch=f"change/{cid}")]
+
+
+@check("build.rebase")
+def build_rebase(ctx):
+    """--arg change=<CHG id>: an action. Rebases `change/<ID>` onto origin/main (a conflict is `rebase-conflict`: the run parks for the human), pushes it (`--force-with-lease`)
+    and leaves the working tree on it (detached, safe to run again), so the wiki update and the run's PR carry the tickets' code. A tree that cannot move there is `checkout-failed`."""
+    root, remote, cid = ctx.root, _remote(ctx.root), ctx.need("change")
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=root, capture_output=True).returncode != 0:
+        return [problem("fetch-failed", branch="main")]
+    base = "origin/main" if remote else "main"
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", f"+refs/heads/change/{cid}:refs/remotes/origin/change/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        listed = subprocess.run(["git", "ls-remote", "--heads", "origin", f"change/{cid}"], cwd=root, capture_output=True, text=True)
+        if listed.returncode != 0 or listed.stdout.strip():
+            return [problem("fetch-failed", branch=f"change/{cid}")]
+    source = f"origin/change/{cid}" if remote else f"change/{cid}"
+    tip = subprocess.run(["git", "rev-parse", "--verify", "-q", source], cwd=root, capture_output=True, text=True).stdout.strip()
+    if not tip:
+        return [problem("change-branch-missing", branch=f"change/{cid}")]
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, "tree")
+        if subprocess.run(["git", "worktree", "add", "-q", "--detach", tree, tip], cwd=root, capture_output=True).returncode != 0:
+            return [problem("rebase-failed", detail="worktree")]
+        try:
+            if subprocess.run(["git", "rebase", base], cwd=tree, capture_output=True, text=True).returncode != 0:
+                subprocess.run(["git", "rebase", "--abort"], cwd=tree, capture_output=True)
+                return [problem("rebase-conflict", base=base)]
+            new = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True).stdout.strip()
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
+    if remote and new != tip:
+        pushed = subprocess.run(["git", "push", "-q", f"--force-with-lease=refs/heads/change/{cid}:{tip}", "origin", f"{new}:refs/heads/change/{cid}"], cwd=root, capture_output=True, text=True)
+        if pushed.returncode != 0:
+            return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+    if subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip() != new:
+        moved = subprocess.run(["git", "checkout", "-q", "--detach", new], cwd=root, capture_output=True, text=True)  # detached: a second pass (the retry of merge-delta) starts from the branch's own tip
+        if moved.returncode != 0:
+            return [problem("checkout-failed", branch=f"change/{cid}", detail=moved.stderr.strip()[-200:])]
+    subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", new], cwd=root, check=True)
+    return []
+
+
+@check("ticket.check")
+def ticket_check(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn> --arg results=<json: test_refs {`cap#R1.1`: [path::name]}, e2e_refs, assumptions_declared> [--arg base=origin/change/<ID>]
+    The project's `test`, `rules`, `mutation`, `coverage` commands (and the ticket's own `check` command) run here; the diff stays within the ticket's `allowed_paths`; each covered scenario `BY test` has a test
+    reference naming an existing file (and its name), each `BY e2e` one an e2e reference carrying the scenario id; a rule `by: rule` of an applicable guideline with no `commands.rules` is `rule-unconfigured`;
+    a literal or entry point no scenario, decision or declared assumption states is `literal-unexplained` (the judge reads the entry points)."""
+    from fnmatch import fnmatch
+    cid, tid, ticket, plan, wiki, deltas = ticket_context(ctx)
+    res = jsonarg(ctx, "results", {}) or {}
+    specs = (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered"))
+    if ticket["kind"] == "e2e":
+        specs = (("e2e", "e2e-failing"),)
+    problems, ran = command_problems(ctx, specs, ticket["paths"])
+    if ticket["check"].strip():
+        ok, status, tail = run_project_command(ctx.root, ticket["check"])
+        if not ok:
+            problems.append(problem("ticket-check-failing", detail=f"exit {status}: {tail}" if tail else f"exit {status}"))
+    rules = {gid: rule_refs(doc) for gid, doc in applicable_guidelines(ctx.root, ticket["paths"]).items()}
+    if any(rules.values()) and not any(project_command(ctx.root, "rules", a) for a in command_targets(ctx.root, ticket["paths"])):
+        problems.append(problem("rule-unconfigured", rules=sorted(r for v in rules.values() for r in v)))
+    judged = [f"{gid}#{b['id']}" for gid, doc in applicable_guidelines(ctx.root, ticket["paths"]).items() for b in spec_blocks(doc, "Rules", "Rule") if bullet_value(b, "by") == "judgment"]
+    if judged:
+        problems.append(problem("rules-to-judge", info=True, rules=judged))
+    base = ctx.args.get("base", f"origin/change/{cid}")
+    diff = git_diff_paths(ctx.root, base)
+    if diff is None:
+        diff = res.get("diff_paths", [])
+        problems.append(problem("diff-from-supplied-paths", info=True))
+    diff = [p for p in diff if not p.startswith(".pilot/") and not is_generated_index(p)]
+    problems += [problem("outside-allowed-paths", path=p) for p in diff if not (ticket["kind"] == "code" and is_test_path(p)) and not any(fnmatch(p, g) or (g.endswith("/**") and p.startswith(g[:-2])) for g in ticket["paths"])]
+    scenarios = ticket_scenarios(ticket, wiki, deltas)
+    refs, e2e_refs = res.get("test_refs", {}), res.get("e2e_refs", {})
+    for sid, info in scenarios.items():
+        by = (info["by"] or ["test"])[0]
+        if by == "test" and ticket["kind"] == "code":
+            if not refs.get(sid):
+                problems.append(problem("scenario-without-test", id=sid))
+            problems += [problem(code, id=sid, ref=ref) for ref in refs.get(sid) or [] for code in [test_ref_problem(ctx.root, ref)] if code]
+        if by == "e2e" and ticket["kind"] == "e2e":
+            if not e2e_refs.get(sid):
+                problems.append(problem("scenario-without-e2e", id=sid))
+            problems += [problem("e2e-test-without-scenario-id", id=sid, ref=ref) for ref in e2e_refs.get(sid) or []
+                         if "::" not in str(ref) or sid not in str(ref).split("::", 1)[1]]
+    if not res.get("assumptions_declared", True):
+        problems.append(problem("assumptions-undeclared"))
+    added = added_source_lines(ctx.root, base) if ticket["kind"] == "code" else []
+    if added is None:
+        problems.append(problem("source-scan-skipped", info=True, reason="git cannot diff against the base"))
+    elif added:
+        text = [d["name"] + " " + d["prose"] for d in spec_blocks(plan, "Technical Decisions")] + [" ".join(t["do"] + t["exit"]) for t in plan_tickets(plan)]
+        for info in scenarios.values():
+            text += [v for _k, v in scenario_lines(info["block"])] if info["block"] else []
+        spec = "\n".join(text + [str(a) for a in (ctx.record.get("assumptions") or [])]).lower()
+        problems += [problem("literal-unexplained", path=p, line=ln, value=v, hint="state it in a scenario or a decision, or declare it: `run note --assumption`") for p, ln, v in unexplained_literals(added, spec)]
+        problems += [problem("entry-point-unexplained", info=True, path=p, name=n) for p, n in unexplained_entry_points(added, spec)]
+    return problems
+
+
+@condition("ticket.gate-required")
+@check("ticket.gate-required")
+def ticket_gate_required(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: the ticket gate (only a sensitive ticket: `gate: human` or a path in `critical_paths`, imposed by code). `always` opens for a sensitive ticket; `smart` also for an assumption or a rework."""
+    _cid, _tid, ticket, _plan, _wiki, _deltas = ticket_context(ctx)
+    sensitive = ticket["gate"] == "human" or bool(critical_tickets([ticket], critical_paths_of(read_state(ctx.root))))
+    return gate_verdict(ctx, "ticket", lambda: (["sensitive"] if sensitive else []) + record_reasons(ctx), always=sensitive)
+
+
+@check("ticket.merge")
+def ticket_merge(ctx):
+    """--arg ticket=<CHG-nnn/TCK-nn>: an action, serialized by the push. Rebases the ticket branch onto `change/<ID>` (a conflict is `rebase-conflict`: a plan defect, never resolved automatically), runs the ticket's
+    `check` command again (the base moved under the code), then fast-forwards `change/<ID>` to it (`push-rejected` when another ticket merged first: run again)."""
+    cid, tid, ticket, _plan, _wiki, _deltas = ticket_context(ctx)
+    root, remote = ctx.root, _remote(ctx.root)
+    base = f"origin/change/{cid}" if remote else f"change/{cid}"
+    if remote and subprocess.run(["git", "fetch", "-q", "origin", f"change/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        return [problem("fetch-failed", branch=f"change/{cid}")]
+    if subprocess.run(["git", "rebase", base], cwd=root, capture_output=True, text=True).returncode != 0:
+        subprocess.run(["git", "rebase", "--abort"], cwd=root, capture_output=True)
+        return [problem("rebase-conflict", base=base)]
+    if ticket["check"].strip():
+        ok, status, tail = run_project_command(root, ticket["check"])
+        if not ok:
+            return [problem("ticket-check-failing", after="rebase", detail=f"exit {status}: {tail}" if tail else f"exit {status}")]
+    if remote:
+        pushed = subprocess.run(["git", "push", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=root, capture_output=True, text=True)
+        if pushed.returncode != 0:
+            return [problem("push-rejected", detail=pushed.stderr.strip()[-200:])]
+        subprocess.run(["git", "push", "-q", "--force-with-lease", "origin", f"HEAD:refs/heads/ticket/{cid}/{tid}"], cwd=root, capture_output=True)
+    else:
+        if subprocess.run(["git", "merge-base", "--is-ancestor", f"change/{cid}", "HEAD"], cwd=root).returncode != 0:
+            return [problem("push-rejected", detail="not a fast-forward")]
+        subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", "HEAD"], cwd=root, check=True)
+    return []

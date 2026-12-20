@@ -20,13 +20,13 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pilot_checks  # noqa: E402
+from pilot_lib import checks as pilot_checks  # noqa: E402
 import pilot_migrate  # noqa: E402
 
 BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
 COCKPIT_WORKFLOW = ".github/workflows/pilot-cockpit.yml"  # keeps the branch `pilot-cockpit` current: the snapshot the page reads
-OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml",)  # the merge is the workflow's now (`pr merge`, `reconcile`)
+OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml", ".pilot/pilot_checks.py")  # the merge is the workflow's now (`pr merge`, `reconcile`)
 SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-build", "pilot-plan": "/pilot-build (its plan phase)", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
               "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
               "pilot-flow": "/pilot-need", "pilot-functional-frame": "/pilot-need", "pilot-user-flow": "/pilot-need", "pilot-persona": "/pilot-need",
@@ -77,8 +77,13 @@ def wanted_files(src):
     for f in sorted(os.listdir(agents)):
         if f.startswith("pilot-") and f.endswith(".md"):
             out[f".claude/agents/{f}"] = os.path.join(agents, f)
-    for f in ("pilot.py", "pilot_checks.py"):
-        out[f".pilot/{f}"] = os.path.join(src, "scripts", f)
+    out[".pilot/pilot.py"] = os.path.join(src, "scripts", "pilot.py")
+    lib = os.path.join(src, "scripts", "pilot_lib")
+    for base, dirs, files in os.walk(lib):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for f in sorted(files):
+            if f.endswith(".py"):
+                out[".pilot/pilot_lib/" + os.path.relpath(os.path.join(base, f), lib).replace(os.sep, "/")] = os.path.join(base, f)
     out[".pilot/formats.json"] = os.path.join(src, "assets", "formats.json")
     out[COCKPIT_WORKFLOW] = os.path.join(src, "assets", "github", "pilot-cockpit.yml")
     for kind, ext, target in (("workflows", ".json", ".pilot/workflows/"), ("docs", ".md", ".pilot/")):
@@ -97,6 +102,9 @@ def present_owned(project):
             dirs[:] = [d for d in dirs if d.startswith("pilot-")]
         dirs[:] = [d for d in dirs if d != "__pycache__"]
         found |= {os.path.relpath(os.path.join(base, f), project).replace(os.sep, "/") for f in files}
+    for base, dirs, files in os.walk(os.path.join(project, ".pilot", "pilot_lib")):
+        dirs[:] = [d for d in dirs if d != "__pycache__"]
+        found |= {os.path.relpath(os.path.join(base, f), project).replace(os.sep, "/") for f in files if f.endswith(".py")}
     for folder, ok in ((".claude/agents", lambda f: f.startswith("pilot-") and f.endswith(".md")), (".pilot/workflows", lambda f: f.endswith(".json")),
                        (".pilot", lambda f: f.startswith("pilot-") and f.endswith(".md"))):
         path = os.path.join(project, folder)
@@ -157,7 +165,7 @@ def apply_files(project, wanted, plan):
             folder = os.path.dirname(folder)
     ignore = os.path.join(project, ".gitignore")
     text = pathlib.Path(ignore).read_text(encoding="utf-8") if os.path.isfile(ignore) else ""
-    for line in (".pilot/__pycache__/", ".pilot/runs/"):  # the runs' records are committed on their own branches only
+    for line in (".pilot/**/__pycache__/", ".pilot/runs/"):  # `**`: pilot_lib has its own __pycache__ folders; the runs' records are committed on their own branches only
         if line not in text.split():
             text += ("" if not text or text.endswith("\n") else "\n") + line + "\n"
     with open(ignore, "w", encoding="utf-8") as handle:
