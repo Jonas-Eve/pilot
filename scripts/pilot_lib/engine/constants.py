@@ -38,4 +38,5 @@ MODULES = {
 }
 RUN_TEXT_MAX = 300  # a text of a run row in the snapshot (question, branch, reason)
 CARD_DOC_MAX, CARD_DOCS = 12000, 8  # what a gate card carries of a document to validate: characters of each, how many documents
+CARD_TOUCH_MAX, CARD_TOUCHES = 300, 40  # a line saying what a ticket touches, and how many tickets are listed
 CARD_ITEM_MAX, CARD_ITEMS, CARD_FILES = 160, 8, 12  # a line of a gate card (an assumption, a problem, a need), how many of them, and how many changed files

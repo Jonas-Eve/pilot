@@ -142,6 +142,7 @@ const STUB = (docs) => `
   await page.close();
   page = await open({ me: 'alice' });
   check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="resume"]')).length === 1);
+  check('a plan to validate says what each ticket touches', (await text(page, '[data-decide="build/CHG-002"]')).indexOf('TCK-01: api (src/**, tests/**)') > -1, await text(page, '[data-decide="build/CHG-002"]'));
   check('someone else’s run: "Reprendre" alone', (await page.$$('[data-decide="build/CHG-002"] [data-act="open-session"]')).length === 0 && (await page.$$('[data-decide="build/CHG-002"] [data-act="resume"]')).length === 1);
   check('“Mes runs” is off at first and not kept', (await page.$eval('[data-mine]', (b) => !b.disabled && b.getAttribute('aria-pressed'))) === 'false');
   await page.click('[data-mine]');

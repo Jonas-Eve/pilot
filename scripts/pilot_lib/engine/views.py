@@ -2,7 +2,7 @@
 import os
 import re
 from pilot_lib import checks as pilot_checks
-from .constants import CARD_DOCS, CARD_DOC_MAX, CARD_FILES, CARD_ITEMS, CARD_ITEM_MAX, RUN_TEXT_MAX
+from .constants import CARD_DOCS, CARD_DOC_MAX, CARD_FILES, CARD_ITEMS, CARD_ITEM_MAX, CARD_TOUCHES, CARD_TOUCH_MAX, RUN_TEXT_MAX
 from .shell import Refused, git, git_out
 
 
@@ -73,9 +73,31 @@ class ViewsMixin:
         return {"total": len(rows), "files": files, "branch": record.get("branch")} if rows else None
 
     @staticmethod
+    def plan_touches(text, commit=None):
+        """One line per ticket of a plan: its `allowed_paths`, as written, grouped under the apps of the overview (read from `commit` when given), the app's path
+        left out. A pattern not inside one app's folder is the project's."""
+        overview = "architecture/OVERVIEW.md"
+        if commit:
+            shown = git("show", f"{commit}:{overview}")
+            apps = pilot_checks.overview_apps_of(pilot_checks.parse_spec(shown.stdout)) if not shown.returncode else {}
+        else:
+            apps = pilot_checks.overview_apps(".")
+        out = []
+        for t in pilot_checks.plan_tickets(pilot_checks.parse_spec(text)):
+            seen = {}
+            for raw in t["paths"]:
+                path = re.sub(r"^(\./)+", "", raw.strip().strip("`"))
+                inside = [a for a, p in apps.items() if path.startswith(p + "/")]
+                app = max(inside, key=lambda a: len(apps[a])) if inside else "project"
+                seen.setdefault(app, []).append(path[len(apps[app]) + 1:] if inside else path)
+            line = f"{t['id']}: " + ("; ".join(f"{a} ({', '.join(f)})" for a, f in sorted(seen.items())) or "no allowed_paths")
+            out.append(line if len(line) <= CARD_TOUCH_MAX else line[:CARD_TOUCH_MAX - 1] + "…")
+        return out if len(out) <= CARD_TOUCHES else out[:CARD_TOUCHES] + [f"+{len(out) - CARD_TOUCHES} tickets"]
+
+    @staticmethod
     def gate_documents(record, step):
         """The documents a human validates at a gate, read by code from the run's last saved commit (else the working tree), verbatim: the change and its deltas
-        where the step takes a WIKI, the plan where it takes a PLAN. [{path, text, truncated}] bounded by CARD_DOC_MAX and CARD_DOCS."""
+        where the step takes a WIKI, the plan where it takes a PLAN. [{path, text, truncated, touches?}] (`touches` on the plan only, `plan_touches`) bounded by CARD_DOC_MAX and CARD_DOCS."""
         kinds = {kind for kind, _what in step.get("in") or []}
         if not kinds & {"WIKI", "PLAN"}:
             return []
@@ -111,18 +133,25 @@ class ViewsMixin:
                 else:
                     with open(path, encoding="utf-8") as handle:
                         text = handle.read()
-                out.append({"path": path, "text": text[:CARD_DOC_MAX], "truncated": len(text) > CARD_DOC_MAX})
+                entry = {"path": path, "text": text[:CARD_DOC_MAX], "truncated": len(text) > CARD_DOC_MAX}
+                if name == "plan.md":
+                    touches = ViewsMixin.plan_touches(text, commit)  # from the whole plan, so a truncated document still says what every ticket touches
+                    if touches:
+                        entry["touches"] = touches
+                out.append(entry)
         return out
 
     @staticmethod
     def gate_display(card):
-        """The gate as the human reads it, in markdown, to print verbatim: the title, why a human decides, the documents to validate in full, the assumptions."""
+        """The gate as the human reads it, in markdown, to print verbatim: the title, why a human decides, what each ticket touches, the documents to validate in full, the assumptions."""
         if card.get("kind") != "gate":
             return None
         out = [f"## {card.get('title') or 'Gate'}"]
         if card.get("why"):
             out += ["", "**Why a human decides**"] + [f"- {t}" for t in card["why"]]
         for doc in card.get("documents") or []:
+            if doc.get("touches"):
+                out += ["", "**What each ticket touches**"] + [f"- `{t}`" for t in doc["touches"]]
             out += ["", f"### {doc['path']}" + (" (truncated)" if doc.get("truncated") else ""), "", "````markdown", doc["text"].rstrip("\n"), "````"]
         if card.get("assumptions"):
             out += ["", "**Assumptions**"] + [f"- {a}" for a in card["assumptions"]]

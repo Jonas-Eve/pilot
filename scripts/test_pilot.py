@@ -2870,6 +2870,18 @@ class GateCardTests(unittest.TestCase):
         write(os.path.join(self.p.root, "changes/CHG-009/specs/cap.md"), "## ADDED Requirements\n")
         self.assertEqual(sorted(docs(need)), ["changes/CHG-009/change.md", "changes/CHG-009/specs/cap.md"])
 
+    def test_a_plan_gate_says_which_apps_and_folders_each_ticket_touches(self):
+        write(os.path.join(self.p.root, "architecture/OVERVIEW.md"),
+              "---\nid: OVERVIEW\ntitle: t\ndescription: d\n---\n## Apps\n### App: web\n- path: apps/web\n")
+        plan = os.path.join(self.p.root, "changes/CHG-001/plan.md")
+        write(plan, "## Tickets\n### TCK-01 A\n- layer: web\n- allowed_paths: ./apps/web/src/ui/**, apps/web/*.json, scripts/x.py, apps/**\n"
+                    "### TCK-02 B\n- layer: web\n- allowed_paths:\n")
+        card = pilot.Machine.gate_card({"workflow": "build", "state": "waiting-human", "target": ["CHG-001"], "step": "gate", "awaiting": {"kind": "gate", "step": "gate"}, "data": {}},
+                                       [{"id": "gate", "title": "Gate", "kind": "human-gate", "in": [["PLAN", "the split"]]}])
+        expected = ["TCK-01: project (scripts/x.py, apps/**); web (src/ui/**, *.json)", "TCK-02: no allowed_paths"]
+        self.assertEqual(card["documents"][0]["touches"], expected)
+        self.assertIn("**What each ticket touches**\n- `" + expected[0] + "`", pilot.Machine.gate_display(card))  # code: `**` is not markdown bold
+
     def test_a_gate_card_says_why_a_human_decides(self):
         record = self.m.run_show(self.run)
         record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
