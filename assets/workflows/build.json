@@ -30,7 +30,7 @@
   "start_out": [
    [
     "TEXT",
-    "The direction, or the human's statement that none is needed. Recorded with `pilot.py run note <run> --data '{\"direction\": TEXT}'`"
+    "The direction: the technical framing in the human's words (the approach wanted, the constraints, what must not happen, the code or modules to reuse), or the human's statement that they leave it to the tech lead. Recorded with `pilot.py run note <run> --data '{\"direction\": TEXT}'`"
    ]
   ],
   "lead": "techlead",
@@ -55,7 +55,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: constraint no guideline covers, conflict with a guideline, hole in the change. Empty if nothing to report"
+    "Delta: where the direction contradicts a guideline or the code, constraint no guideline covers, hole in the direction or the change (what it leaves for the plan to guess), then `existing` lines: how the code and the guidelines work today where the direction applies. Empty delta if nothing to report"
    ],
    [
     "REPORT",
