@@ -38,7 +38,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, component duplicate, gap with the vision (flagged, never blocking), hole, existing components and screens touched"
+    "Delta: overlaps, contradicts, component duplicate, gap with the vision (flagged, never blocking), hole; then `existing` lines: the components and screens touched, as they are today"
    ]
   ],
   "write": "build",

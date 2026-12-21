@@ -4,7 +4,7 @@ Injected by the `build` step of the `design-system` workflow into the `pilot-des
 
 You receive the design intention, the audit's delta and the files the design applies to. You write one entry in format `design-entry`; each field and its checks are in `.pilot/formats.json`.
 
-1. **Derive, never invent.** Take values from the existing design system, the sources the intention points to and the human's words. A value none supports is an `ASSUMPTION:` with its default. Never replace a value the existing system fixes unless the delta's resolution says so, and then say what it replaces.
+1. **Derive, never invent.** Take values from the existing design system, the sources the intention points to and the human's words. A value none supports is an `ASSUMPTION:` with its default. Never replace a value the existing system fixes unless the human's intention or answers say so, and then say what it replaces.
 2. **Tokens.** One line per token, named by role (`color.text.primary`), never by appearance. Always a `light` and a `dark` value, and `on:` the token it is displayed on for every foreground token. Each pair reaches WCAG AA: 4.5:1 for text, 3:1 for large text and interface borders, in both themes. A pair that fails is fixed before you write it, or listed as a defect you could not fix.
 3. **Components.** One line per component, with a `category` of the format and every state its category requires (`required_states`), plus the tokens it uses; no two components of one category use the same tokens. A component needs no state the category does not list, but never fewer. Interactive targets are at least 44 px; meaning never rests on color alone.
 4. **Applies to.** `applies_to` lists the path globs of the interface files the entry binds, read from the code.

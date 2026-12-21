@@ -36,7 +36,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, replaces, hole. Three fields per line: entry, consequence, proposed resolution. Empty if nothing to report"
+    "Delta: overlaps, contradicts, replaces, hole. Three fields per line: kind, entry, consequence; then `existing` lines: how the existing works today. Empty if nothing to report"
    ]
   ],
   "write_task": "write-technical-frame",

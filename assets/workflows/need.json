@@ -33,7 +33,7 @@
    ],
    [
     "TEXT",
-    "Need: who, problem, why, non-goals"
+    "Need: who, problem, why, non-goals, and the behaviors expected, in the human's words: what the writer transcribes"
    ]
   ],
   "lead": "pm",
@@ -58,7 +58,7 @@
    ],
    [
     "REPORT",
-    "Proposal: each capability to create or modify, each requirement to add, modify or remove (with its id), the personas and the vision's change if any"
+    "Existing: the behavior the need depends on, as the wiki states it today (one line per entry, with its source)"
    ]
   ],
   "challenge_out": [
@@ -84,7 +84,7 @@
    ],
    [
     "REPORT",
-    "Delta and proposal"
+    "Delta and existing behavior"
    ],
    [
     "PROTO",
