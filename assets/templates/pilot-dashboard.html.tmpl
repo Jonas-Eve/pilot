@@ -1007,7 +1007,7 @@ function changesView(c){
     h('ul',{},c.files.map(function(f){var name=f.title||f.path; return h('li',{},h('code',{},f.status),' ',f.status!=='D'&&br?h('a',{href:blob(f),target:'_blank',rel:'noopener'},name):name,f.title?h('span',{class:'note'},' '+f.path):null);})),
     c.total>c.files.length?h('p',{class:'note'},'… +'+(c.total-c.files.length)):null);
 }
-function documentsView(c){return c.documents&&c.documents.length?h('div',{class:'dlist'},h('strong',{},L('À valider (texte exact)','To validate (exact text)')),c.documents.map(function(d){return h('details',{class:'dossier',open:'open'},h('summary',{},d.path+(d.truncated?L(' (tronqué)',' (truncated)'):'')),h('pre',{class:'doc'},d.text));})):null;}
+function documentsView(c){return c.documents&&c.documents.length?h('div',{class:'dlist'},h('strong',{},L('À valider (texte exact)','To validate (exact text)')),c.documents.map(function(d){return h('details',{class:'dossier',open:'open'},h('summary',{},d.path+(d.truncated?L(' (tronqué)',' (truncated)'):'')),d.touches&&d.touches.length?listView(L('Ce que touche chaque ticket','What each ticket touches'),d.touches):null,h('pre',{class:'doc'},d.text));})):null;}
 function listView(label,items){return items&&items.length?h('div',{class:'dlist'},h('strong',{},label),h('ul',{},items.map(function(x){return h('li',{},String(x));}))):null;}
 function decideCard(r){
   var a=awOf(r), c=r.card||{}, d=dDraft(r), ch=decideChoices(r), open=a.kind==='question'&&!ch.length, tg=ids(r.target), ready=replyReady(r,d), esc=c.escalated||(c.kind==='escalation'?c:null);

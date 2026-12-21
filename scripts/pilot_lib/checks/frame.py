@@ -291,9 +291,12 @@ def overview_apps(root):
 
 def overview_apps_at(path):
     """`overview_apps` of the (v14) overview file at `path`: its `### App:` blocks."""
-    if not os.path.isfile(path):
-        return {}
-    paths = {b["id"]: (bullet_value(b, "path") or "").strip().strip("`").strip() for b in spec_blocks(read_spec(path), "Apps", "App")}
+    return overview_apps_of(read_spec(path)) if os.path.isfile(path) else {}
+
+
+def overview_apps_of(doc):
+    """`overview_apps` of the parsed (v14) overview."""
+    paths = {b["id"]: (bullet_value(b, "path") or "").strip().strip("`").strip() for b in spec_blocks(doc, "Apps", "App")}
     return {name: re.sub(r"^\./|/+$", "", where) for name, where in paths.items() if where and where not in (".", "./")}
 
 
