@@ -344,6 +344,41 @@ class DashboardPushTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli("run", "end", out["run"], "--result", "abandoned", "--dashboard", "skipped")
 
+    def test_the_dashboard_field_comes_first_and_counts_what_no_one_reported(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        run = out["run"]
+        self.assertEqual(next(iter(out)), "dashboard")
+        _, second = cli("run", "park", run)
+        self.assertEqual(second["dashboard"]["owed"], 1)  # the start's event was never reported
+        _, third = cli("run", "resume", run)
+        self.assertEqual(third["dashboard"]["owed"], 2)
+        _, fourth = cli("run", "advance", run, "--result", "ok", "--dashboard", "pushed")
+        self.assertNotIn("owed", fourth["dashboard"])
+        _, fifth = cli("run", "advance", run, "--result", "ok")
+        self.assertEqual(fifth["dashboard"]["owed"], 1)
+
+    def test_the_ledger_is_per_run_and_every_run_command_that_can_report_takes_the_flag(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        _, a = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        _, b = cli("run", "start", "ticket", "--target", "CHG-001/TCK-02")
+        _, a2 = cli("run", "park", a["run"])
+        self.assertEqual(a2["dashboard"]["owed"], 1)
+        _, b2 = cli("run", "park", b["run"], "--dashboard", "failed")  # run B's report leaves A alone
+        self.assertNotIn("owed", b2["dashboard"])
+        _, a3 = cli("run", "park", a["run"])
+        self.assertEqual(a3["dashboard"]["owed"], 2)
+        for cmd in ("answer", "reply"):  # the flag is parsed (a refusal of the run is not a refusal of the flag)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                try:
+                    cli("run", cmd, a["run"], *(["--text", "x"] if cmd == "answer" else ["--step", "s", "--wait-id", "1", "--choice", "ok"]), "--dashboard", "pushed")
+                except SystemExit:
+                    pass
+            self.assertNotIn("unrecognized arguments", err.getvalue())
+        _, ended = cli("run", "end", b["run"], "--result", "abandoned")
+        self.assertEqual(next(iter(ended)), "dashboard")
+        self.assertTrue(ended["dashboard_unreported"])
+
     def test_a_project_without_the_module_is_never_asked(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x", modules={"wiki": True, "dashboard": False})
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")

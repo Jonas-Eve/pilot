@@ -13,6 +13,7 @@ from .adapter import session_info
 from .bundles import Architecture, Wiki
 from .snapshot import sync_plan, write_snapshot, write_snapshot_files
 from .machine import Machine
+from .shell import git_out
 
 
 def repo_from_remote(url):
@@ -150,6 +151,8 @@ def run_module(args):
 def build_parser():
     parser = argparse.ArgumentParser(prog="pilot.py", description=__doc__.split("\n")[0])
     parser.add_argument("--repo", help="owner/repo (default: git remote of the current directory)")
+    dash = argparse.ArgumentParser(add_help=False)
+    dash.add_argument("--dashboard", choices=("pushed", "failed"), help="how the pushes owed so far to the project's dashboard went (`pilot-link-dashboard.md`); clears what `dashboard.owed` counts")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repo", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -218,14 +221,14 @@ def build_parser():
     w.add_argument("run")
     w.add_argument("--assumption", action="append", help="repeatable: every one is kept, in order")
     w.add_argument("--data", help="JSON object merged into the run's data (build's `report` step: {\"dossier\": TEXT}, checked, `bad-dossier`)")
-    w = rs.add_parser("advance", parents=[common], help="the next step, decided by the workflow's data")
+    w = rs.add_parser("advance", parents=[common, dash], help="the next step, decided by the workflow's data")
     w.add_argument("run")
     w.add_argument("--result", required=True, help="ok | skip | loop | fail | blocked | reject:<label>")
     w.add_argument("--note")
     w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
     w.add_argument("--question", help="with --result blocked: the QUESTION card from its QUESTION line on (pilot-link-agent-contract.md; only a step that carries `ask`); refused `bad-question` up to twice, then kept as an open question")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
-    w = rs.add_parser("answer", parents=[common], help="the human's answer to the run's open question; the run continues")
+    w = rs.add_parser("answer", parents=[common, dash], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
     w.add_argument("--text", required=True)
     w = rs.add_parser("relay", parents=[common], help="where a child run's open question goes first: its parent run, with what the change already knows (plan decisions, earlier answers)")
@@ -234,17 +237,17 @@ def build_parser():
     w.add_argument("run")
     w = rs.add_parser("archivable", parents=[common], help="the session of an ended child run that its parent may archive (refused: why it must not)")
     w.add_argument("run")
-    w = rs.add_parser("reply", parents=[common], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
+    w = rs.add_parser("reply", parents=[common, dash], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
     w.add_argument("run")
     w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
     w.add_argument("--wait-id", required=True, help="the `wait_id` of the wait the human saw (`stale-reply` when the run waits again at the same step)")
     w.add_argument("--choice", required=True, help="question: an option's label, `other` or `answer` (open); gate: `ok` or `reject:<label>`")
     w.add_argument("--text", help="the free answer (`other`, `answer`) or the remark (a gate's `reject`, an option's addition)")
-    w = rs.add_parser("park", parents=[common], help="commit the run's working tree on pilot-run/<run> and push it")
+    w = rs.add_parser("park", parents=[common, dash], help="commit the run's working tree on pilot-run/<run> and push it")
     w.add_argument("run")
     w = rs.add_parser("restore", parents=[common], help="bring the saved branch back onto the current branch")
     w.add_argument("run")
-    w = rs.add_parser("resume", parents=[common])
+    w = rs.add_parser("resume", parents=[common, dash])
     w.add_argument("run")
     w.add_argument("--session-id", help="overrides the id the environment gives the session")
     w.add_argument("--session-url", help="overrides the URL the environment gives the session")
@@ -252,11 +255,10 @@ def build_parser():
     w = rs.add_parser("prune", parents=[common], help="the branches a merged change left on origin (change, ticket, claim, run); --apply deletes them")
     w.add_argument("--apply", action="store_true")
     w.add_argument("--change", help="only this change")
-    w = rs.add_parser("end", parents=[common])
+    w = rs.add_parser("end", parents=[common, dash])
     w.add_argument("run")
     w.add_argument("--result", help="e.g. accepted, rejected, ok, ko")
     w.add_argument("--record", help="a JSON file kept in the run's record (a Recette's record)")
-    w.add_argument("--dashboard", choices=("pushed", "failed"), help="how the run's pushes before its end to the project's dashboard went (`pilot-link-dashboard.md`)")
     p = sub.add_parser("pr", help="open a PR, read its CI verdict, merge it once the CI is green")
     ps = p.add_subparsers(dest="pr_cmd", required=True)
     w = ps.add_parser("open", parents=[common])
@@ -375,17 +377,48 @@ def run_bundle(args, gh):
     raise Refused({"ok": False, "reason": "unknown-command", "command": cmd})
 
 
+def _owed_file():
+    git_dir = git_out("rev-parse", "--git-dir")
+    return os.path.join(git_dir, "pilot-dashboard-owed.json") if git_dir else None
+
+
+def _owed(run, reported):
+    """The ledger of this checkout (inside `.git`, never committed): how many events of `run` the session has not yet said it pushed.
+    Returns what was owed before this command, then counts this one; `reported` clears the earlier ones."""
+    path = _owed_file()
+    if not path:
+        return 0
+    try:
+        with open(path) as f:
+            ledger = json.load(f)
+    except (OSError, ValueError):
+        ledger = {}
+    before = 0 if reported else ledger.get(run, 0)
+    ledger[run] = before + 1
+    try:
+        with open(path, "w") as f:
+            json.dump(ledger, f)
+    except OSError:
+        pass
+    return before
+
+
 def dashboard_push(out, cmd, reported):
     """What the session owes the dashboard after a run command: the `event` it returns is a document of the cockpit's database (`pilot-link-dashboard.md`), and a snapshot
-    when the run waits for a human or ends. Added only when the project has a `dashboardUrl` and does not turn the module off; `run end` also says when the session
-    never reported how the earlier pushes went (`--dashboard`: an acknowledgement, nothing is stored; the end's own push is the session's last)."""
+    when the run waits for a human or ends. Added only when the project has a `dashboardUrl` and does not turn the module off, as the first key (a session that cuts the
+    output still sees it). `owed` counts the earlier commands of the run (in this checkout) whose pushes no `--dashboard` reported; `run end` also says so when none was."""
     state = read_state()
     url = state.get("dashboardUrl")
     if not url or (state.get("modules") or {}).get("dashboard") is False or not isinstance(out, dict) or not out.get("event"):
         return out
     event = out["event"]
     snapshot = event["state"] in ("waiting-human", "waiting") or event["action"] == "end"
-    out["dashboard"] = {"url": url, "push": ["event", "snapshot"] if snapshot else ["event"]}
+    dash = {"url": url, "push": ["event", "snapshot"] if snapshot else ["event"]}
+    owed = _owed(event.get("run", ""), reported)
+    if owed:
+        dash["owed"] = owed
+        dash["hint"] = f"{owed} earlier event(s) of this run were never reported as pushed: say how they went with `--dashboard pushed|failed` on a run command (never push an event twice)"
+    out = {"dashboard": dash, **out}
     if cmd == "end" and reported is None:
         out["dashboard_unreported"] = True
         out["hint"] = (out.get("hint", "") + " " if out.get("hint") else "") + "`--dashboard pushed|failed` was not passed: push this end event and snapshot, and say in the final report whether the cockpit is up to date"

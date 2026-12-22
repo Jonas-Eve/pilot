@@ -30,7 +30,7 @@ step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`
 | `human-optional` | `delta-not-empty` (the audit's delta, findings and `existing` lines, is not empty): open it, else `skip`; `delta-not-empty-or-overcost` (the plan's audit): the same, and also open it when the audit names an extra cost or an impossible scenario. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
 | `human-gate` | print the `display` of `pilot.py run show` (the card with its documents in full) word for word, show the documents of `in`, the recorded assumptions and `overrides` and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject`, with the human's remark as `--note`: the step it returns to receives it |
 | `wait` | the engine evaluates its `condition`: `run advance` and `run resume` answer `waiting` with the `reason` until it is met, then go on; park the run and say what is missing | `ok` |
-| `end` | write what `out` says; `pilot.py run end <run> --result … [--dashboard pushed/failed]`, then, after a successful end, offer the human its `next` (each entry: `command`, and `waits_on` for a ticket that will wait): to start each in a new session, as many in parallel as there are entries. A run with a parent (`run end` returns `tell_parent`): send its `message` to its `session_id` as *Telling a session* says, then `pilot.py run told <run>`; the run is not finished before. A parent that launches children (`build`: one session per ticket) follows its own skill | — |
+| `end` | write what `out` says; `pilot.py run end <run> --result …`, then, after a successful end, offer the human its `next` (each entry: `command`, and `waits_on` for a ticket that will wait): to start each in a new session, as many in parallel as there are entries. A run with a parent (`run end` returns `tell_parent`): send its `message` to its `session_id` as *Telling a session* says, then `pilot.py run told <run>`; the run is not finished before. A parent that launches children (`build`: one session per ticket) follows its own skill | — |
 
 An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipped. A challenge is a loop: each turn gives the auditor the delta and the messages since its last turn.
 
@@ -49,7 +49,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 
 ## Finish
 
-`pilot.py run end` (it releases the claims; `--dashboard` says how the pushes went, `pilot-link-dashboard.md`), then the end-of-run push to the cockpit (`pilot-link-dashboard.md`). Report the outcome, what is unverified, and what only a human can do.
+`pilot.py run end` (it releases the claims), then the end-of-run push to the cockpit (`pilot-link-dashboard.md`). Report the outcome, what is unverified, and what only a human can do.
 
 ## Project commands
 
