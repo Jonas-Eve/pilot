@@ -1,6 +1,6 @@
 ---
 name: pilot-technical-frame
-description: "Creates or changes an entry of the project's technical frame, kept in architecture/: a guideline (transverse decisions and their rules), a runbook (how to operate the product) or the overview. \"<concern>\" creates; --edit <id> \"<change>\" changes entry <id>. Runs the `technical-frame` workflow (architect leads the discussion, code checks, judge, validator, a first gate on the entry, then the implementation of its `by: rule` rules and a second gate only if there are any, both ruled by the mode `gate`, one PR). Works no ticket; a decision that belongs to one change is in its plan (/pilot-build)."
+description: "Creates or changes an entry of the project's technical frame, kept in architecture/: a guideline (transverse decisions and their rules), a component (how to create a type of building block), a runbook (how to operate the product) or the overview. \"<concern>\" creates; --edit <id> \"<change>\" changes entry <id>. Runs the `technical-frame` workflow (architect leads the discussion, code checks, judge, validator, a first gate on the entry, then the implementation of its `by: rule` rules and a second gate only if there are any, both ruled by the mode `gate`, one PR). Works no ticket; a decision that belongs to one change is in its plan (/pilot-build)."
 argument-hint: "\"<concern>\" | --edit <id> \"<change>\" | --resume <run id> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
 disable-model-invocation: true
 ---

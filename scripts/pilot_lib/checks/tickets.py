@@ -42,11 +42,11 @@ def ticket_scenarios(ticket, wiki, deltas):
 
 
 def applicable_guidelines(root, paths):
-    """{id: parsed} of the guidelines (`architecture/guidelines/*.md` and an app's) whose `applies_to` globs overlap `paths`."""
+    """{id: parsed} of the guidelines and components (`architecture/guidelines/*.md` and an app's) whose `applies_to` globs overlap `paths`."""
     found = {}
     for path in sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md")) + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md"))):
         doc = read_spec(path)
-        if doc["front"].get("kind") == "guideline" and any(globs_overlap(g, p) for g in as_list(doc["front"].get("applies_to")) for p in paths):
+        if doc["front"].get("kind") in ("guideline", "component") and any(globs_overlap(g, p) for g in as_list(doc["front"].get("applies_to")) for p in paths):
             found[doc["front"].get("id", os.path.basename(path)[:-3])] = doc
     return found
 

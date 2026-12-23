@@ -13,7 +13,8 @@
    "_Not yet defined — run `/pilot-init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
    "_Not yet defined — run `/pilot:init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
    "_Not yet defined — run `/init-archi` to describe this monorepo's apps and technologies. That will generate this section and scaffold each app's skeleton._",
-   "The apps, their technical guidelines and the decisions behind them live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-technical-frame` changes it, `/pilot-architecture` answers a question from it)."
+   "The apps, their technical guidelines and the decisions behind them live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-technical-frame` changes it, `/pilot-architecture` answers a question from it).",
+   "The apps, their technical guidelines and the runbooks live in [`architecture/`](./architecture/) once the `architecture` PILOT module is enabled (`/pilot-technical-frame` changes it)."
   ]
  },
  "COMMANDS": {

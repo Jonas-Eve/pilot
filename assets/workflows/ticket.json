@@ -77,7 +77,7 @@
     ],
     [
      "GUIDELINE",
-     "The guidelines whose `applies_to` meets its `allowed_paths`, and its `context` files. Selected by script"
+     "The guidelines and components whose `applies_to` meets its `allowed_paths`, and its `context` files. Selected by script"
     ],
     [
      "CODE",
@@ -223,7 +223,7 @@
    "judge": "ticket.judge",
    "questions": [
     {
-     "q": "Does the diff add an entry point (route, command, handler, exported API) that no scenario or decision of the ticket states?",
+     "q": "Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario or decision of the ticket states?",
      "fail_on": "yes"
     }
    ],
@@ -270,6 +270,10 @@
     "then": "wait"
    },
    "in": [
+    [
+     "GUIDELINE",
+     "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"
+    ],
     [
      "CODE",
      "Diff"

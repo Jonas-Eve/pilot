@@ -8,7 +8,7 @@ import subprocess
 import unicodedata
 from .core import problem
 from .lexical import glob_prefix
-from .grammar import bullet_value, read_spec, spec_blocks, spec_formats
+from .grammar import bullet_value, read_spec, spec_blocks, spec_formats, spec_section
 from .plan import plan_tickets
 from .cycle import change_folder, gate_verdict, record_reasons
 from .source import TRIVIAL_NUMBERS, is_test_path, spec_numbers
@@ -111,12 +111,13 @@ def guideline_paths(root):
 
 
 def decision_text(doc):
-    """The text of the decisions and rules of a guideline: name, prose and every bullet."""
-    return " ".join(" ".join([b["name"], b["prose"]] + [str(x["value"]) for x in b["bullets"]]) for sec in ("Decisions", "Rules") for b in spec_blocks(doc, sec))
+    """The text of the decisions and rules of a guideline or a component (name, prose and every bullet) and a component's `Use when`; not its steps, whose paths and commands come from the code (the judge reads them)."""
+    when = spec_section(doc, "Use when")
+    return (when["prose"] + " " if when else "") + " ".join(" ".join([b["name"], b["prose"]] + [str(x["value"]) for x in b["bullets"]]) for sec in ("Decisions", "Rules") for b in spec_blocks(doc, sec))
 
 
 def frame_rules(ctx):
-    """{`<guideline>#R<n>`: by} of the rules of the `entries` guidelines."""
+    """{`<id>#R<n>`: by} of the rules of the `entries` guidelines and components."""
     out = {}
     for _rel, doc in frame_entries(ctx):
         gid = doc["front"].get("id", "")

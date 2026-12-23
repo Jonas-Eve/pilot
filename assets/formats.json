@@ -243,7 +243,7 @@
   "by_needs_reason": ["judgment"],
   "capability_kinds": ["capability", "flow"],
   "ticket_kinds": ["code", "e2e"],
-  "guideline_kinds": ["guideline", "runbook"],
+  "guideline_kinds": ["guideline", "runbook", "component"],
   "rule_by": ["rule", "judgment"],
   "operations": ["ADDED", "MODIFIED", "REMOVED"],
   "executors": ["ai", "human", "legacy"],
@@ -490,6 +490,7 @@
       "depends_on": "optional",
       "allowed_paths": "required",
       "locks": "optional",
+      "components": "optional",
       "context": "optional",
       "check": "required",
       "design": "optional",
@@ -561,6 +562,47 @@
     }
    },
    "example": "---\nid: api-errors\ntitle: API errors\ndescription: How the API reports a failure\nkind: guideline\napplies_to: [api/**]\n---\n## Decisions\n\n### Decision: D1 One error shape\n- why: clients parse one body\n\n## Rules\n\n### Rule: R1 Errors carry a code\n- by: judgment\n\n## Rejected\n\n### Rejected: A1 Plain text errors\n- why: clients cannot parse them\n"
+  },
+  "component": {
+   "where": "architecture/guidelines/<component>.md",
+   "frontmatter": {
+    "required": [
+     "id",
+     "title",
+     "description",
+     "kind",
+     "applies_to"
+    ],
+    "enum": {
+     "kind": [
+      "component"
+     ]
+    }
+   },
+   "sections": [
+    "Use when",
+    "Steps",
+    "Rules"
+   ],
+   "blocks": {
+    "Step": {
+     "in": "Steps",
+     "heading": "### Step: S<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "do": "required"
+     }
+    },
+    "Rule": {
+     "in": "Rules",
+     "heading": "### Rule: R<n> <name>",
+     "dialect": "field",
+     "fields": {
+      "by": "required: rule or judgment"
+     }
+    }
+   },
+   "example": "---\nid: api-route\ntitle: API route\ndescription: How to add a route\nkind: component\napplies_to: [api/**]\n---\n## Use when\n\nThe clients need data no route returns.\n\n## Steps\n\n### Step: S1 Register the route\n- do: add the route file to the router and test it through the API\n\n## Rules\n\n### Rule: R1 A route validates its body\n- by: judgment\n"
   },
   "runbook": {
    "where": "architecture/guidelines/<topic>.md",

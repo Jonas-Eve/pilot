@@ -41,7 +41,7 @@
    ],
    [
     "GUIDELINE",
-    "The guidelines whose `applies_to` meets the likely paths, and the overview. Selected by script, index first"
+    "The guidelines and components whose `applies_to` meets the likely paths, and the overview. Selected by script, index first"
    ],
    [
     "TEXT",
@@ -55,7 +55,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: where the direction contradicts a guideline or the code, constraint no guideline covers, hole in the direction or the change (what it leaves for the plan to guess), then `existing` lines: how the code and the guidelines work today where the direction applies. Empty delta if nothing to report"
+    "Delta: where the direction contradicts a guideline, a component or the code, constraint no guideline or component covers, hole in the direction or the change (what it leaves for the plan to guess), then `existing` lines: how the code, the components and the guidelines work today where the direction applies. Empty delta if nothing to report"
    ],
    [
     "REPORT",
@@ -80,6 +80,10 @@
   "ask": "ask",
   "write_in": [
    [
+    "CODE",
+    "The files of `templates/<id>/` of the applicable components"
+   ],
+   [
     "WIKI",
     "The change"
    ],
@@ -93,7 +97,7 @@
    ],
    [
     "GUIDELINE",
-    "The applicable guidelines"
+    "The applicable guidelines and components"
    ],
    [
     "TEXT",
@@ -116,6 +120,10 @@
   ],
   "validator": "architect",
   "validate_in": [
+     [
+      "GUIDELINE",
+      "The applicable guidelines and components"
+     ],
    [
     "WIKI",
     "The change"
@@ -148,7 +156,7 @@
     "fail_on": "yes"
    },
    {
-    "q": "Is there a decision that contradicts an applicable guideline?",
+    "q": "Is there a decision that contradicts an applicable guideline or component?",
     "fail_on": "yes"
    },
    {
@@ -167,7 +175,7 @@
    ],
    [
     "GUIDELINE",
-    "The applicable guidelines"
+    "The applicable guidelines and components"
    ],
    [
     "WIKI",
@@ -424,6 +432,10 @@
    "task": "review-diff",
    "in": [
     [
+     "GUIDELINE",
+     "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"
+    ],
+    [
      "CODE",
      "The whole diff"
     ],
@@ -559,6 +571,18 @@
    "task": "review-diff",
    "jump_only": true,
    "in": [
+    [
+     "GUIDELINE",
+     "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"
+    ],
+    [
+     "WIKI",
+     "The change"
+    ],
+    [
+     "PLAN",
+     "The plan"
+    ],
     [
      "CODE",
      "The diff"

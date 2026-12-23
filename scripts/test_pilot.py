@@ -1965,6 +1965,13 @@ applies_to: ["web/**"]
         self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
         self.assertEqual(self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args), [])
 
+    def test_a_value_of_a_component_the_intent_does_not_state_is_flagged(self):
+        write("architecture/guidelines/api-route.md", pilot_checks.formats()["documents"]["component"]["example"]
+              .replace("The clients need data no route returns.", "The clients need more than 40 rows.")
+              .replace("add the route file to the router", "add the route file with a timeout of 90 seconds"))
+        out = self.run_check("technical-frame.check", entries="architecture/guidelines/api-route.md", intent="add a route component")
+        self.assertEqual({p["value"] for p in out if p["code"] == "value-not-in-intent"}, {"40"})
+
     def test_the_frame_rules_are_implemented_one_for_one_and_the_gates_follow_the_mode(self):
         args = self.frame()
         self.assertEqual(self.codes("technical-frame.rules-required", **args), [])
@@ -2044,6 +2051,16 @@ applies_to: ["web/**"]
         self.assertEqual([(p["code"], p["value"]) for p in out if p["code"] == "literal-unexplained"], [("literal-unexplained", "7777")])
         ctx = pilot_checks.Ctx({"ticket": "CHG-001/TCK-01", "results": results, "base": "HEAD"}, ".", {}, None, {"assumptions": ["the page size is 7777"]})
         self.assertNotIn("literal-unexplained", [p["code"] for p in pilot_checks.CHECKS["ticket.check"](ctx)])
+
+    def test_the_ticket_check_does_not_ask_to_explain_what_a_component_template_wrote(self):
+        write("templates/web-filter/web/{{name}}.js.tmpl", "export const {{name}}Limit = 4321;\n")
+        plan = pathlib.Path("changes/CHG-001/plan.md")
+        plan.write_text(plan.read_text().replace("- kind: code", "- kind: code\n- components: web-filter a", 1))
+        write("web/a.js", "export const aLimit = 4321;\nexport const other = 7777;\n")
+        write("web/a.test.js", "test('filter#R2 sorts', () => {})\n")
+        results = json.dumps({"tests_ok": True, "rules_ok": True, "assumptions_declared": True, "test_refs": {"filter#R2.1": ["web/a.test.js::filter#R2"]}})
+        out = self.run_check("ticket.check", ticket="CHG-001/TCK-01", results=results, base="HEAD")
+        self.assertEqual([p["value"] for p in out if p["code"] == "literal-unexplained"], ["7777"])
 
     def test_a_docstring_or_block_comment_edit_is_not_code_and_an_unreadable_base_is_said(self):
         write("web/a.py", '"""Doc.\n\nRetries up to 5 times.\n"""\nx = 1\n/* c */\n')
@@ -2592,6 +2609,75 @@ class WorkflowPagesTests(unittest.TestCase):
             self.assertEqual({n[:-5] for n in os.listdir(out) if n.endswith(".html")} & names, names)
 
 
+class ScaffoldTests(unittest.TestCase):
+    def project(self, root):
+        for path, text in {"architecture/guidelines/api-route.md": pilot_checks.formats()["documents"]["component"]["example"],
+                           "templates/api-route/api/{{name}}.py.tmpl": "class {{Name}}:\n    log = __name__\n",
+                           "templates/api-route/tests/test_{{name}}.py.tmpl": "from api.{{name}} import {{Name}}\n"}.items():
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            with open(os.path.join(root, path), "w", encoding="utf-8") as handle:
+                handle.write(text)
+
+    def scaffold(self, root, *args):
+        done = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pilot.py"), "arch", "scaffold", *args], cwd=root, capture_output=True, text=True)
+        return json.loads(done.stdout)
+
+    def test_a_component_is_created_from_its_template_with_its_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.project(root)
+            self.assertEqual(self.scaffold(root, "api-route", "--name", "get_user")["files"], ["api/get_user.py", "tests/test_get_user.py"])
+            with open(os.path.join(root, "api", "get_user.py"), encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), "class GetUser:\n    log = __name__\n")
+
+    def test_a_binary_template_is_refused_with_a_reason(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.project(root)
+            with open(os.path.join(root, "templates", "api-route", "icon.png.tmpl"), "wb") as handle:
+                handle.write(b"\x89PNG\xff")
+            self.assertEqual(self.scaffold(root, "api-route", "--name", "get_user")["reason"], "template-not-text")
+
+    def test_an_existing_file_an_unknown_component_or_a_bad_name_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.project(root)
+            os.makedirs(os.path.join(root, "tests"))
+            open(os.path.join(root, "tests", "test_get_user.py"), "w").close()
+            refused = self.scaffold(root, "api-route", "--name", "get_user")
+            self.assertEqual((refused["reason"], refused["missing"]), ("file-exists", ["api/get_user.py"]))
+            self.assertEqual(self.scaffold(root, "api-tool", "--name", "x")["reason"], "unknown-component")
+            self.assertEqual(self.scaffold(root, "api-route", "--name", "../x")["reason"], "bad-name")
+            self.assertFalse(os.path.exists(os.path.join(root, "api")))
+
+
+class ComponentRuleTests(unittest.TestCase):
+    def test_a_snapshot_keeps_the_prose_of_a_section_without_blocks(self):
+        doc = pilot_checks.parse_spec(pilot_checks.formats()["documents"]["component"]["example"])
+        rows = pilot.Architecture._sections({"doc": doc})["Use when"]
+        self.assertEqual([sorted(r) for r in rows], [["prose"]])
+
+    def test_a_component_rule_with_an_ambiguous_word_is_refused(self):
+        text = pilot_checks.formats()["documents"]["component"]["example"].replace("A route validates its body", "A route answers quickly")
+        self.assertIn("ambiguous-word", [p["code"] for p in pilot_checks.guideline_problems(pilot_checks.parse_spec(text), stem="api-route")])
+
+    def test_a_component_with_an_empty_use_when_is_refused(self):
+        text = pilot_checks.formats()["documents"]["component"]["example"].replace("The clients need data no route returns.", "")
+        self.assertIn("missing-section", [p["code"] for p in pilot_checks.guideline_problems(pilot_checks.parse_spec(text), stem="api-route")])
+
+    def test_a_component_binds_globs_not_a_scope_word(self):
+        text = pilot_checks.formats()["documents"]["component"]["example"].replace("applies_to: [api/**]", "applies_to: [project]")
+        self.assertIn("applies-to-not-a-glob", [p["code"] for p in pilot_checks.guideline_problems(pilot_checks.parse_spec(text), stem="api-route")])
+
+    def test_the_lines_a_template_wrote_are_not_scanned_for_literals(self):
+        added = {"api/a.py": ["TIMEOUT = 30", "LIMIT = 45"], "api/b.py": ["TIMEOUT = 30"]}
+        self.assertEqual(pilot_checks.without_template_lines(added, {"api/a.py": "TIMEOUT = 30\n"}), {"api/a.py": ["LIMIT = 45"], "api/b.py": ["TIMEOUT = 30"]})
+
+    def test_the_rules_of_a_component_bind_its_paths_like_a_guideline_s(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "architecture", "guidelines"))
+            with open(os.path.join(root, "architecture", "guidelines", "api-route.md"), "w", encoding="utf-8") as handle:
+                handle.write(pilot_checks.formats()["documents"]["component"]["example"])
+            self.assertEqual(list(pilot_checks.applicable_guidelines(root, ["api/users.py"])), ["api-route"])
+
+
 class DocumentFormatTests(unittest.TestCase):
     """`formats.json` `documents` says what each v14 document is: its example passes the checks, and each key or field it calls required is refused when missing."""
 
@@ -2608,6 +2694,7 @@ class DocumentFormatTests(unittest.TestCase):
             "overview": lambda t: pilot_checks.overview_problems(P(t)),
             "guideline": lambda t: pilot_checks.guideline_problems(P(t), stem="api-errors"),
             "runbook": lambda t: pilot_checks.guideline_problems(P(t), stem="release"),
+            "component": lambda t: pilot_checks.guideline_problems(P(t), stem="api-route"),
             "delta": lambda t: pilot_checks.delta_problems(P(t), cap),
             "change": lambda t: pilot_checks.change_problems(P(t), "CHG-001", spec_files={"filter": delta}, wiki={"filter": cap}),
             "plan": lambda t: pilot_checks.plan_problems(P(t), "CHG-001", change=change, wiki={"filter": cap}, deltas={"filter": delta}, apps={"web", "api"}),
@@ -2662,7 +2749,7 @@ class DocumentFormatTests(unittest.TestCase):
 
     def test_the_declared_ticket_fields_are_the_ones_the_plan_reads(self):
         declared = set(self.docs["plan"]["blocks"]["Ticket"]["fields"])
-        read = {"layer", "scope", "kind", "covers", "decisions", "depends_on", "allowed_paths", "context", "check", "design", "locks", "gate", "done", "from", "do", "exit", "source"}
+        read = {"layer", "scope", "kind", "covers", "decisions", "depends_on", "allowed_paths", "context", "check", "design", "locks", "components", "gate", "done", "from", "do", "exit", "source"}
         self.assertEqual(declared | {"source"}, read)
         view = pilot_checks.ticket_view(pilot_checks.parse_spec(self.texts["plan"])["sections"][1]["blocks"][0])
         self.assertEqual({"id", "title", "line", "paths"} | declared | {"source"}, set(view) | {"allowed_paths"})

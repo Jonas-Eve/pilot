@@ -2,10 +2,11 @@
 import glob
 import os
 import subprocess
-from .validators import read_doc
+from .validators import read_doc, split_front
 from .context import BadArg
-from .grammar import bullet_value, parse_spec, read_spec, spec_blocks
+from .grammar import as_list, bullet_value, front_dict, parse_spec, read_spec, spec_blocks
 from .delta import wiki_requirements
+from .lexical import fill_name
 from .plan import CHG_ID, plan_tickets
 
 
@@ -42,6 +43,39 @@ def design_ids(root):
         return None
     doc = read_doc(path)
     return {x["id"] for sec in ("Tokens", "Components") for x in doc["sections"].get(sec, [])}
+
+
+def template_files(root, component):
+    """The paths, relative to the project, that the `*.tmpl` files of `templates/<component>/` create (the suffix removed, `{{name}}` not yet replaced)."""
+    base = os.path.join(root, "templates", component)
+    return sorted(os.path.relpath(os.path.join(d, f), base).replace(os.sep, "/")[:-len(".tmpl")] for d, _dirs, files in os.walk(base) for f in files if f.endswith(".tmpl"))
+
+
+def rendered_templates(root, components):
+    """{path: text} of the template files of `components` ([component id, name] pairs), `{{name}}` replaced."""
+    out = {}
+    for words in components:
+        if len(words) == 2:
+            for source in template_files(root, words[0]):
+                try:
+                    with open(os.path.join(root, "templates", words[0], source + ".tmpl"), encoding="utf-8") as handle:
+                        out[fill_name(source, words[1])] = fill_name(handle.read(), words[1])
+                except UnicodeDecodeError:
+                    continue
+    return out
+
+
+def component_entries(root):
+    """{id: {"applies_to": globs, "files": paths of templates/<id>/}} of the `kind: component` entries of the architecture."""
+    out = {}
+    for pattern in ("guidelines", os.path.join("apps", "*", "guidelines")):
+        for path in glob.glob(os.path.join(root, "architecture", pattern, "*.md")):
+            with open(path, encoding="utf-8") as handle:
+                front = front_dict(split_front(handle.read())[0])
+            if front.get("kind") == "component":
+                cid = os.path.basename(path)[:-3]
+                out[cid] = {"applies_to": as_list(front.get("applies_to")), "files": template_files(root, cid)}
+    return out
 
 
 def change_folder_on_main(root, cid):

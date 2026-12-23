@@ -11,7 +11,7 @@ Read by every agent a workflow step gives a knowledge bundle to, when the `wiki`
 
 **What you read.** Where the bundle is silent, say it is not covered; do not fill the gap from the code, and cite the path of what you rely on. When the bundle and the code disagree, the bundle is right and a human arbitrates, except the overview of `architecture/` (it states what the code is, so either may be wrong, and a human arbitrates the same way). A requirement not in `wiki/verified.json` is a promise, not behavior.
 
-**What binds, and what to check.** Binding: the wiki's requirements and scenarios (the vision's principles and the personas state no behavior) and the guidelines whose `applies_to` meet the work. Check only
+**What binds, and what to check.** Binding: the wiki's requirements and scenarios (the vision's principles and the personas state no behavior) and the guidelines and components whose `applies_to` meet the work. Check only
 when needed and only what bears on the work: the module is on, the work touches something documented, and the entries come from `search` or `index` on the work's own words — never a scan of the bundle.
 Stop when no entry bears on it, and say nothing about the ones you did not need. A **contradiction** — a ticket, a plan, an approach or code that would break a binding entry — is never decided by an agent:
 put it to the human when one is live, else where the step can ask return an open `QUESTION`, otherwise record an `ASSUMPTION:`, quoting the entry and the contradicting point. Never a silent deviation, never one an agent justifies alone. A deviation the human
@@ -22,4 +22,4 @@ authorizes changes the document in the same flow (`/pilot-technical-frame --edit
 write its terms in the project's language whatever language the task is in, and when it returns nothing fall back to `index`.
 
 **Shapes you can rely on.** `index` and `search` rows carry `id`, `type`, `title`, `description`, `path` (`kind` when the entry has one, `search` also
-`score`); `show` returns the entry's fields, its `text` and what it derives (a capability's `requirements`, a guideline's `rules`, the personas' ids). Fields may be added, never removed.
+`score`); `show` returns the entry's fields, its `text` and what it derives (a capability's `requirements`, a guideline's or a component's `rules`, the personas' ids). Fields may be added, never removed.

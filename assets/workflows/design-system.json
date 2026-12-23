@@ -164,7 +164,7 @@
     ],
     [
      "GLOBAL ARCHITECTURE",
-     "Interface guidelines and tooling: component library, token format"
+     "Interface guidelines, components and tooling: component library, token format"
     ]
    ],
    "out": [
@@ -258,6 +258,10 @@
    ],
    "task": "validate",
    "in": [
+    [
+     "GLOBAL ARCHITECTURE",
+     "Interface guidelines, components and tooling"
+    ],
     [
      "DESIGN",
      "Validated entry"

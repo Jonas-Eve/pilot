@@ -437,7 +437,7 @@ var WFS=[
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, que les exigences d’une capacité (ou une exigence) se comportent comme leurs scénarios ; une PR consigne ce qui est passé dans wiki/verified.json, un cas en échec crée un changement de correction.','Verifies on the deployed main, by a human or an AI, that the requirements of a capability (or one requirement) behave as their scenarios state; one PR records what passed in wiki/verified.json, a failed case creates a fix change.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
-  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les guidelines et leurs règles, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the guidelines (decisions and rules), the runbooks; it takes force when the PR merges.'],
+  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les guidelines et leurs règles, les composants, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the guidelines (decisions and rules), the components, the runbooks; it takes force when the PR merges.'],
   ['wiki-init','/pilot-wiki-init',1,'Wiki existant','Wiki init','Décrit le wiki d’une zone de produit existante : le PM lit le code, les tests et les docs, un humain valide ; rien n’est à construire.','Writes the wiki of an existing area of the product: the PM reads the code, tests and docs, a human validates; nothing to build.'],
 ];
 /* where each workflow's diagram lives: private claude.ai Artifacts (a page, its steps and typed documents), plus the overview and the generic page of the `document` pattern. An id with no URL gets no "i". Kept equal to the workflow data's ids (+ overview, + the patterns) by test_pilot.py */
@@ -1052,7 +1052,7 @@ function vWork(){
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
 var KINDS=[
   {key:'need',wf:'need',tabs:['travail','wiki'],roles:['produit'],label:['Besoin','Need'],prefix:'/pilot-need "',suffix:'"',hint:['Une demande devient un change : les exigences et scénarios qu’elle ajoute, modifie ou retire, validés à un gate puis fusionnés par une PR.','A request becomes a change: the requirements and scenarios it adds, modifies or removes, validated at a gate then merged by one PR.']},
-  {key:'technical-frame',wf:'technical-frame',tabs:['travail','architecture'],roles:['tech'],label:['Cadre technique','Technical frame'],prefix:'/pilot-technical-frame "',suffix:'"',hint:['Comment le code est construit : vue d’ensemble, guidelines (décisions et règles), procédures. Créer une entrée ou la modifier ; une PR.','How the code is built: overview, guidelines (decisions and rules), runbooks. Create an entry or change one; one PR.']}
+  {key:'technical-frame',wf:'technical-frame',tabs:['travail','architecture'],roles:['tech'],label:['Cadre technique','Technical frame'],prefix:'/pilot-technical-frame "',suffix:'"',hint:['Comment le code est construit : vue d’ensemble, guidelines (décisions et règles), composants, procédures. Créer une entrée ou la modifier ; une PR.','How the code is built: overview, guidelines (decisions and rules), components, runbooks. Create an entry or change one; one PR.']}
 ];
 function kindsNow(){return KINDS.filter(function(k){return wfOn(k.wf)&&k.tabs.indexOf(S.tab)>-1&&(S.role==='tous'||k.roles.indexOf(S.role)>-1||S.tab!=='travail');});}
 function kindNow(){var ks=kindsNow(); return ks.filter(function(k){return k.key===S.kind;})[0]||ks[0]||KINDS[0];}
@@ -1379,7 +1379,7 @@ function sectionsOf(e){
   return Object.keys(sec).map(function(name){
     return h('section',{class:'sec','aria-label':name},h('h3',{},name),h('ul',{},arr(sec[name]).map(function(r){
       var f=r&&r.fields||{}, keys=Object.keys(f);
-      return h('li',{},h('span',{class:'k'},str(r&&r.id,40)),str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
+      return h('li',{},r&&r.id?h('span',{class:'k'},str(r.id,40)):null,str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
     })));
   });
 }
@@ -1438,7 +1438,7 @@ function vHowPrinciples(){
   return h('div',{class:'list'},
     sec('Principes','Principles'),
     para('L’humain décide par des documents au format fixe, les agents exécutent, le code contrôle. Chaque étape est un appel d’agent isolé ; un humain n’est sollicité que là où aucun document ne tranche.','The human decides through documents in a fixed format, agents execute, code checks. Each step is an isolated agent call; a human is asked only where no document decides.'),
-    para('Rien n’est stocké dans GitHub Issues ni dans des labels : le wiki (capacités et exigences, personas) et l’architecture (guidelines, procédures) sont des fichiers du dépôt ; un change vit dans changes/ jusqu’à sa fusion ; un run vit sur une branche, une réservation sur une branche de claim.','Nothing lives in GitHub issues or labels: the wiki (capabilities and requirements, personas) and the architecture (guidelines, runbooks) are files of the repository; a change lives in changes/ until it merges; a run lives on a branch, a claim on a claim branch.'),
+    para('Rien n’est stocké dans GitHub Issues ni dans des labels : le wiki (capacités et exigences, personas) et l’architecture (guidelines, composants, procédures) sont des fichiers du dépôt ; un change vit dans changes/ jusqu’à sa fusion ; un run vit sur une branche, une réservation sur une branche de claim.','Nothing lives in GitHub issues or labels: the wiki (capabilities and requirements, personas) and the architecture (guidelines, components, runbooks) are files of the repository; a change lives in changes/ until it merges; a run lives on a branch, a claim on a claim branch.'),
     sec('Lire le tableau','Reading the board'),
     para('De gauche à droite : À planifier (change approuvé sans plan), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés.','Left to right: To plan (approved change without a plan), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets.'),
     para('Un bouton « Lancer » ouvre une session Claude Code avec la commande ; la page ne change rien elle-même. « Reprendre » rouvre un run là où il s’est arrêté.','A “Run” button opens a Claude Code session with the command; the page changes nothing itself. “Resume” reopens a run where it stopped.'),
@@ -1458,7 +1458,7 @@ function vHowEntries(){
       [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),'approved → planned → in_build → merged ; failed',L('need (approuvé), build (planifié, construit, fusionné)','need (approved), build (planned, built, merged)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
       [L('Exigence d’une capacité','Capability requirement'),L('non recettée → recettée','unverified → verified'),L('accept (verified.json)','accept (verified.json)')],
-      [L('Vision, personas, vue d’ensemble, guidelines, procédures','Vision, personas, overview, guidelines, runbooks'),L('aucun','none'),L('need (wiki), technical-frame (architecture)','need (wiki), technical-frame (architecture)')]]));
+      [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), technical-frame (architecture)','need (wiki), technical-frame (architecture)')]]));
 }
 function vHowAgents(){
   return h('div',{class:'list'},sec('Agents','Agents'),h('div',{class:'agents'},AGENTS.map(function(a){
