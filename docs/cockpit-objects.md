@@ -1,6 +1,6 @@
 # Cockpit: one document per object, no snapshot
 
-Human-only design note (no agent reads it). Status: proposal, nothing implemented.
+Human-only design note (no agent reads it). Status: implemented in 14.0.0-beta.44.
 
 ## Why
 
@@ -28,11 +28,11 @@ Dropped: `snapshots`, the `claims` list (the page never reads it), `truncated`/`
 
 ## Who writes
 
-The engine returns, in `dashboard.writes`, the exact documents (`collection`, `id`, `data`) the session must create, in order. The session relays them without judgment; `--dashboard pushed|failed` and the `owed` ledger stay as they are. Rules of the list, all in code:
+The engine returns, in `dashboard.writes`, the exact documents (`path`, and `from: "event"` or `file`) the session must create, in order. The session relays them without judgment; `--dashboard pushed|failed` and the `owed` ledger stay as they are. Rules of the list, all in code:
 
 - every run command: its event;
 - the first command after `.pilot/state.json` or the workflows changed (hash kept in the ledger): a `project` document;
-- `pilot.py backfill` (run by `/pilot-dashboard` at deploy): one `events` document per live run and one per open change (`action: "sync"`), so an object that existed before the first event is shown.
+- `pilot.py backfill --out-dir DIR` (run by `/pilot-dashboard` at deploy): the `project` document, one `events` document per live run and one per open change (`action: "sync"`), as batches of `{ops}`, so an object that existed before the first event is shown.
 
 No `snapshot` in `push`; the model is the same on every surface.
 
@@ -44,17 +44,21 @@ No `snapshot` in `push`; the model is the same on every surface.
 
 ## Cost to watch
 
-`events` grows by about 10 documents per run; the page already reads the whole collection. Past a few thousand documents, `pilot.py dashboard purge` lists the documents of runs ended more than 30 days ago, with their versions (`db_list`), for the session to delete. Not needed before it is measured.
+`events` grows by about 10 documents per run. The page reads the latest `EVENT_WINDOW` (1000) and shows a banner when the window is full. Each deploy or `--refresh` runs `backfill` (it restates every live run and open change, a run keeping its own last activity in `lastAt`), then prunes the `events` documents whose id's epoch is below the backfill's `stamp` and every `project` document but the newest. An object that is no longer live (a change merged outside PILOT, deleted by hand) thus leaves at the next deploy.
 
-## Open points
+## Decisions
 
-- `touched` on a change a `need` writes: carried by each `advance` that finishes `write`, or only at the gate? Gate only is enough for the board; the wiki tab already updates by entry.
-- `project` hash: state.json fields only, or the whole workflow set? Whole set, so a `/pilot-update` is enough.
-- A project still on the snapshot keeps working until `/pilot-update`: the page reads a snapshot if there are no `project` documents, and drops that path one version later.
+- `touched` is carried by the `change` row of a start, a wait and an end, and by `backfill`; the page keeps the last one seen for a row without it.
+- The `project` hash covers the whole configuration (modules, language, gate, workflows and their steps): a `/pilot-update` changes it.
+- The snapshot is removed outright: no compatibility path. A project republishes its page with `/pilot-dashboard` after `/pilot-update`.
+- Claims stay branches (`pilot-claim/...`), which is the only atomic lock git offers; moving them off git needs a server, a separate decision.
 
-## Steps
+- A run's own last activity travels as `lastAt` in its `sync` event, whose `at` is the backfill's time (so it sorts with the newest events); inactivity, age and order read `lastAt` first.
+- A `project` write that was never reported is not re-emitted until the configuration changes; a page published before the update refuses it (run `/pilot-dashboard`).
+
+## Steps (all in beta.44)
 
 1. Engine: `dashboard.writes`, `project` document, `backfill`; tests. Link doc updated.
-2. Page: fold events into runs and changes, inactive runs, `project`; remove the snapshot read; `test_dashboard.js` on the demo documents (`demo_snapshot.py` emits events and a `project` document).
-3. `pilot-dashboard` skill: deploy runs `backfill`; `pilot-update`: no snapshot step.
-4. Remove `pilot.py snapshot` and the snapshot compatibility path.
+2. Page: events folded into runs and changes, inactive runs, `project`; the snapshot read removed; `test_dashboard.js` on the demo documents.
+3. `pilot-dashboard` skill: deploy runs `backfill`; prune by the backfill's time.
+4. `pilot.py snapshot` removed.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Browser test of assets/templates/pilot-dashboard.html.tmpl: renders it (as /pilot-dashboard does), loads it in headless Chromium with a stubbed
- * `window.claude` (an in-memory db holding the documents of scripts/demo_snapshot.py: snapshot, run events, wiki, architecture, design, prototypes)
+ * `window.claude` (an in-memory db holding the documents of scripts/demo_snapshot.py: project, change and run events, wiki, architecture, design, prototypes)
  * and checks the board (where each change and ticket sits, what each card launches), the runs and their buttons, the wiki and
  * architecture tabs, the search, the role, the language switch and the renderer's HTML escaping.
  * Run: node scripts/test_dashboard.js   (needs `playwright` with a Chromium available, and python3) */
@@ -25,11 +25,11 @@ const FILE = render('pilot', path.join(TMP, 'page.html'));
 const DEMO = path.join(TMP, 'demo');
 execFileSync('python3', [path.resolve(__dirname, 'demo_snapshot.py'), '--dir', DEMO]);
 const load = () => {
-  const d = { snapshots: [], events: [], design: [], wiki: [], architecture: [], protos: [], protoHtml: [] };
+  const d = { project: [], events: [], design: [], wiki: [], architecture: [], protos: [], protoHtml: [] };
   for (const f of fs.readdirSync(DEMO)) {
     const x = JSON.parse(fs.readFileSync(path.join(DEMO, f)));
-    if (f === 'snapshot.json') d.snapshots.push(x); else if (f === 'design.json') d.design.push(x); else if (f === 'wiki.json') d.wiki.push(x);
-    else if (f === 'architecture.json') d.architecture.push(x); else if (f.startsWith('run-')) d.events.push(x);
+    if (f === 'project.json') d.project.push(x); else if (f === 'design.json') d.design.push(x); else if (f === 'wiki.json') d.wiki.push(x);
+    else if (f === 'architecture.json') d.architecture.push(x); else if (f.startsWith('run-') || f.startsWith('change-')) d.events.push(x);
     else if (f.startsWith('protoHtml-')) d.protoHtml.push(x); else if (f.startsWith('proto-')) d.protos.push(x);
   }
   return d;
@@ -38,9 +38,8 @@ const STUB = (docs) => `
 (() => {
   const OPTS = ${JSON.stringify(docs)};
   const data = {}; const listeners = {};
-  ['snapshots', 'events', 'design', 'wiki', 'architecture', 'protos', 'protoHtml', 'meta'].forEach((c) => { data[c] = {}; listeners[c] = []; });
-  OPTS.snapshots.forEach((d) => { data.snapshots[d.repo.replace('/', '__')] = d; });
-  ['events', 'design', 'wiki', 'architecture', 'protos'].forEach((c) => OPTS[c].forEach((d, k) => { data[c][c[0] + k] = d; }));
+  ['project', 'events', 'design', 'wiki', 'architecture', 'protos', 'protoHtml', 'meta'].forEach((c) => { data[c] = {}; listeners[c] = []; });
+  ['project', 'events', 'design', 'wiki', 'architecture', 'protos'].forEach((c) => OPTS[c].forEach((d, k) => { data[c][c[0] + k] = d; }));
   OPTS.protoHtml.forEach((d) => { data.protoHtml[d.n + '-' + d.k] = d; });
   const snap = (c) => ({ docs: Object.entries(data[c]).map(([id, d]) => ({ id, data: () => d, exists: true })) });
   const fire = (c) => listeners[c].forEach((f) => f(snap(c)));
@@ -264,8 +263,8 @@ const STUB = (docs) => `
   await page.close();
 
   // ---- no data, escaping ----
-  page = await open({}, { snapshots: [], events: [], design: [], wiki: [], architecture: [], protos: [], protoHtml: [] });
-  check('no snapshot: a banner with the command that makes one', /Aucune donnée pour Jonas-Eve\/pilot/.test(await text(page, '#banner')) && (await hrefOf(page, '#banner a.btn')) === '/pilot-dashboard --refresh');
+  page = await open({}, { project: [], events: [], design: [], wiki: [], architecture: [], protos: [], protoHtml: [] });
+  check('no data: a banner with the command that makes some', /Aucune donnée pour Jonas-Eve\/pilot/.test(await text(page, '#banner')) && (await hrefOf(page, '#banner a.btn')) === '/pilot-dashboard --refresh');
   await page.close();
   const evil = load(); evil.wiki[0].entries.push({ id: 'evil-cap', type: 'CAPABILITY', title: '<img src=x onerror="window.__xss=1">', description: '<script>window.__xss=1</script>', path: 'wiki/evil-cap.md', sections: {} });
   page = await open({}, evil);
@@ -350,22 +349,23 @@ const STUB = (docs) => `
     await pg.goto(FILE); await pg.waitForTimeout(500);
     const t = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Wiki/.test(x))[0] || ''); await pg.close(); return t;
   };
-  { // the tickets of a change follow the run events: an event newer than the snapshot gives the states of a change the snapshot has, adds one it lacks, `gone` removes it
-    const docs = load(), row = JSON.parse(JSON.stringify(docs.snapshots[0].changes.find((c) => c.id === 'CHG-005'))), n = row.tickets.length, oldTitle = row.title;
+  { // the changes are the latest event rows: an older event is ignored, the latest gives the ticket states and keeps the last `touched`, one for a new change adds it, `gone` removes it
+    const docs = load(), row = JSON.parse(JSON.stringify(docs.events.find((e) => e.kind === 'change' && e.change.id === 'CHG-005').change)), n = row.tickets.length;
     const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
     await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
     await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(500);
     const progress = () => pg.$$eval('[data-id="CHG-005"]', (c) => c.length ? c[0].textContent.match(/(\d+)\/(\d+) tickets/) : null);
-    const before = await progress();
+    const before = await progress(), chipBefore = /exigence/i.test(await pg.textContent('[data-id="CHG-005"]'));
     const ev = (change, ms) => ({ kind: 'run', run: 'ticket/CHG-005/TCK-01', workflow: 'ticket', target: ['CHG-005/TCK-01'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + ms).toISOString(), change });
-    const merged = (k) => Object.assign({}, row, { title: 'Retitled by a stale checkout', tickets: row.tickets.map((t, i) => Object.assign({}, t, { state: i < k ? 'merged' : t.state })) });
+    const merged = (k) => { const r = Object.assign({}, row, { tickets: row.tickets.map((t, i) => Object.assign({}, t, { state: i < k ? 'merged' : t.state })) }); delete r.touched; return r; };
     await pg.evaluate((e) => window.__push('events', 'chg0', e), ev(merged(1), -86400000)); await pg.waitForTimeout(250);
-    check('an event older than the snapshot is ignored', JSON.stringify(await progress()) === JSON.stringify(before));
+    check('an event older than the latest one of the change is ignored', JSON.stringify(await progress()) === JSON.stringify(before));
     await pg.evaluate(([a, b]) => { window.__push('events', 'chg1', a); window.__push('events', 'chg2', b); }, [ev(merged(1), 5000), ev(merged(2), 6000)]); await pg.waitForTimeout(250);
-    const after = await progress(), txt = await pg.textContent('[data-id="CHG-005"]');
-    check('the latest event of a change gives its ticket states, the snapshot keeps its summary', before && after && Number(after[1]) === Number(before[1]) + 2 && Number(after[2]) === n && txt.includes(oldTitle) && !txt.includes('stale checkout'), JSON.stringify([before && before[0], after && after[0]]));
+    const after = await progress();
+    check('the latest event of a change gives its ticket states', before && after && Number(after[1]) === Number(before[1]) + 2 && Number(after[2]) === n, JSON.stringify([before && before[0], after && after[0]]));
+    check('a row without `touched` keeps the last one seen', chipBefore && /exigence/i.test(await pg.textContent('[data-id="CHG-005"]')));
     await pg.evaluate((e) => window.__push('events', 'chg3', e), ev({ id: 'CHG-099', kind: 'technical', status: 'approved', title: 'New by an event', targets: [], has_plan: true, tickets: [{ id: 'TCK-01', t: 'x', kind: 'code', depends_on: [], state: 'open' }] }, 7000)); await pg.waitForTimeout(250);
-    check('a change the snapshot lacks is added by an event', (await pg.$$('[data-id="CHG-099"]')).length === 1);
+    check('a change no earlier event had is added by an event', (await pg.$$('[data-id="CHG-099"]')).length === 1);
     await pg.evaluate((e) => window.__push('events', 'chg4', e), ev({ id: 'CHG-005', gone: true }, 9000)); await pg.waitForTimeout(250);
     check('a change reported gone leaves the board', (await pg.$$('[data-id="CHG-005"]')).length === 0 && pg.errors.length === 0, JSON.stringify(pg.errors));
     await pg.close();
@@ -375,13 +375,29 @@ const STUB = (docs) => `
   check('a file part missing shows no wiki', !/\(/.test(await withFiles({ 'wiki-1.json': FILES['wiki-1.json'] }, noWiki)));
   check('the database document wins over an older file', (await withFiles({ 'wiki-1.json': mk(all.entries.slice(0, 2), 1, 1, '2000-01-01T00:00:00Z') }, base)) === `Wiki (${n})`);
 
-  { // the page reads the database only: no GitHub connector is requested and no warning about a branch is ever shown, however old the snapshot
-    const docs = load(); docs.snapshots[0].at = '2000-01-01T00:00:00Z';
+  { // the page reads the database only; a run with no event for a week is inactive: listed apart, not in progress, not a decision
+    const docs = load(), old = new Date(Date.now() - 10 * 86400000).toISOString();
+    docs.events.forEach((e) => { e.at = old; }); docs.project[0].at = old;
     const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
     await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
     await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(900);
-    const t = await pg.textContent('#sync'), uses = await pg.evaluate(() => window.__uses); await pg.close();
-    check('an old snapshot shows its age and no warning about a branch', /mis à jour/.test(t) && !/branche|branch/i.test(t) && pg.errors.length === 0, JSON.stringify([t, pg.errors]));
+    const t = await pg.textContent('#sync'), fold = await pg.$$eval('.runsfold', (d) => d.map((x) => x.className + ':' + x.querySelector('summary').textContent)), decisions = (await pg.$$('[data-decide]')).length;
+    await pg.close();
+    check('old events show their age, no warning about a branch, and their runs are inactive', /mis à jour/.test(t) && !/branche|branch/i.test(t) && pg.errors.length === 0 && fold.length === 1 && /inactive/.test(fold[0]) && /Runs inactifs/.test(fold[0]) && decisions === 0, JSON.stringify([t, fold, decisions, pg.errors]));
+  }
+  { // a `sync` event sorts with the newest ones but the run keeps its own last activity: a week-old run stays inactive; a full window of events says so
+    const docs = load(), old = new Date(Date.now() - 10 * 86400000).toISOString();
+    docs.events.forEach((e) => { if (e.kind === 'run' && e.state !== 'done') { e.lastAt = old; e.action = 'sync'; } });
+    const pg = await open({}, docs); const fold = await pg.$$eval('.runsfold', (d) => d.map((x) => x.className)); const decisions = (await pg.$$('[data-decide]')).length; await pg.close();
+    check('a synced run keeps its own last activity: inactive, not a decision', fold.length === 1 && /inactive/.test(fold[0]) && decisions === 0, JSON.stringify([fold, decisions]));
+    const full = load(); for (let i = 0; i < 1000; i++) full.events.push({ kind: 'run', run: 'proto/filler-' + i, workflow: 'proto', step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() - 60000 - i).toISOString() });
+    const pf = await open({}, full); const banner = await text(pf, '#banner'); await pf.close();
+    check('a full window of events shows a banner that says how to purge', /Trop d’événements/.test(banner) && /pilot-dashboard --refresh/.test(banner), banner);
+  }
+  { // without a project document the page still shows the changes and runs, every tab on
+    const docs = load(); docs.project = [];
+    const pg = await open({}, docs); const label = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).join('|')); const cards = (await pg.$$('[data-id="CHG-005"]')).length; await pg.close();
+    check('no project document: the changes show and every tab is on', cards === 1 && /Wiki/.test(label) && /Design/.test(label), label);
   }
   const arch = base.architecture[0], am = (rows, part, parts, at, extra) => Object.assign({}, arch, { entries: rows, part, parts, at: at || arch.at }, extra || {});
   const archTab = async (files, docs) => { const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } });

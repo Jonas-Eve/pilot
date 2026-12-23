@@ -326,11 +326,12 @@ class AdvanceMixin:
             event["card"] = gate
         cid = re.match(r"CHG-\d+", str((record.get("target") or [""])[0]))
         cid = cid.group(0) if cid else self._new_change(record)
-        if cid:  # the change the run works on, as the snapshot carries it: the cockpit's tickets follow the events, not only the last snapshot
+        if cid:  # the change the run works on: the cockpit's changes and tickets are the latest of these rows
             if os.path.isdir(os.path.join("changes", cid)):
-                if action == "start" or action == "end" or record["state"] in ("waiting-human", "waiting"):  # where the ticket states move: read them fresh, elsewhere from the refs already here
+                fresh = action == "start" or action == "end" or record["state"] in ("waiting-human", "waiting")  # where the ticket states move: read them fresh, elsewhere from the refs already here
+                if fresh:
                     shell.fetch_coordination_refs()
-                event["change"] = {k: v for k, v in self.change_row(cid).items() if k != "touched"}
+                event["change"] = {k: v for k, v in self.change_row(cid).items() if fresh or k != "touched"}  # `touched` only where fresh: it is the heavy part of the row
             elif record["workflow"] == "build" and action == "end":
                 event["change"] = {"id": cid, "gone": True}  # the build ended and the change left `changes/`: merged. Another checkout that merely lacks the folder says nothing
         if record.get("branch"):

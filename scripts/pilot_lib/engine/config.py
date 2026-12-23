@@ -1,4 +1,5 @@
 """The project's configuration and modules: `.pilot/state.json`."""
+import hashlib
 import datetime
 import json
 import os
@@ -168,3 +169,8 @@ def read_state():
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def project_hash(doc):
+    """The hash of a `project` document without its time: what tells the cockpit's configuration changed."""
+    return hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "at"}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()

@@ -159,7 +159,7 @@ class ViewsMixin:
 
     @staticmethod
     def gate_card(record, steps):
-        """What a human decides at a gate or after an escalation, bounded for the snapshot: assembled by code from the run, never written by an agent
+        """What a human decides at a gate or after an escalation, bounded for the event and the run row: assembled by code from the run, never written by an agent
         except the dossier (checked by `pilot_lib.checks.parse_dossier`). None when the run waits for no gate or escalation."""
         awaiting = ViewsMixin.awaiting(record)
         if not awaiting or awaiting["kind"] not in ("gate", "escalation"):

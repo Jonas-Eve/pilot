@@ -1,6 +1,6 @@
 ---
 name: pilot-dashboard
-description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each change (with its tickets) sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and pushes the snapshots. --refresh updates the data without republishing an unchanged page."
+description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each change (with its tickets) sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and writes the project's data. --refresh updates the data without republishing an unchanged page."
 argument-hint: "[--refresh]"
 disable-model-invocation: true
 ---
@@ -46,24 +46,23 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
      republish), stop and say so — never create a second artifact for the project.
 
    Capabilities, always the full set and nothing else: `db` with rules
-   `snapshots` (read `view`, write `admin`), `meta` (read `view`, write `interact`), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (read `view`, write
+   `meta`, `project` (the project's configuration), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (each read `view`, write
    `interact`).
-4. **Snapshot** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py
-   snapshot --out <temp file>`, then `ArtifactData` `set` on `snapshots/<owner>__<repo>` with
-   that `file_path` (`get` it first and pass `if_version` if it already exists). The snapshot carries the open changes (with their tickets and their states), the `gate` mode and `critical_paths`, the runs in progress (`runs` with their `target`, so the prune of step 5 never hides one), the claims and the project's
-   `modules`, which is what hides the tabs of a module that is off. With the `wiki` or `architecture` module on, sync the entries (the tabs read them): `get` `meta/sync` into `<temp dir>/have.json` (`ArtifactData` `get`, or `db_get` with `as_file`; absent → no `--have`), then `python3 .pilot/pilot.py sync --out-dir <temp dir> [--have <temp dir>/have.json]`. It compares every entry with the `entries` of `meta/sync` and writes only what changed, or everything on a first sync.
+4. **Data** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py backfill --out-dir <temp dir>` writes the `project` document (modules, language, gate, workflows and their steps: what hides the tabs of a module that is off),
+   a `sync` event per run in progress (so the prune of step 5 never hides one) and one per open change (its tickets and their states, the requirements it touches). Each file of its `batches` holds `{ops}`:
+   pass its `ops` unchanged to one database write (new documents, no version to read). With the `wiki` or `architecture` module on, sync the entries (the tabs read them): `get` `meta/sync` into `<temp dir>/have.json` (`ArtifactData` `get`, or `db_get` with `as_file`; absent → no `--have`), then `python3 .pilot/pilot.py sync --out-dir <temp dir> [--have <temp dir>/have.json]`. It compares every entry with the `entries` of `meta/sync` and writes only what changed, or everything on a first sync.
    - Each file of `batches` holds `{ops}`: pass its `ops` unchanged to one database write (new documents, no version to read). Then `set` `meta/sync` with the content of `meta_file` when the answer has one (`if_version` if it exists), then write the files of `prune` the same way, ignoring a refusal.
    - A first sync of a large project (`full`, `total` in the hundreds) costs every entry through the conversation. Where `publish_files` is there, run `sync --seed` instead: it writes the whole wiki and architecture as `data/<kind>-<n>.json` (parts of at most 240 KB, each entry with its sections cut short): publish its `files` (`slug`, `base_version` from `get_artifact`, patch mode, naming only them; `remove` the `data/<kind>-<n>.json` it no longer lists), `set` `meta/sync` with its `meta_file`, and write its `prune` files. The documents of later syncs lay over those files.
-5. **Prune** (with step 4). `events` documents whose `at` is older than the snapshot's `at`
-   are obsolete: list the
+5. **Prune** (with step 4). `events` documents whose id starts with an epoch below the backfill's `stamp` (the backfill restated every live run and change: what an older
+   document still shows, a merged or deleted change for one, is wrong), and every `project` document but the newest, are obsolete: list the
    collection (read it into the conversation: `out_dir` is refused for documents others may
    have written), then `delete` them in `batch`es of 50 (`if_version` each).
 6. **Record**, only when step 3 published. `ArtifactData` `set` on `meta/dashboard` with
    `{hash, deployedAt, version}` (the hash of step 2, the deployment time `now` of step 3: when the
-   dashboard's current version went live, not when its data was last refreshed — that is the snapshot's `at` —
+   dashboard's current version went live, not when its data was last refreshed — that is the backfill's `at` —
    and PILOT's version of step 2; `get` first and pass `if_version` if it exists). Into `.pilot/state.json`, write only
    `dashboardUrl`, and only the first time, leaving every other field alone: a `--refresh` never leaves a change to commit.
-7. **Report.** The address; created, updated or unchanged; the snapshot's change and run counts, and the wiki's and architecture's entry counts when published. The
+7. **Report.** The address; created, updated or unchanged; the backfill's change and run counts, and the wiki's and architecture's entry counts when published. The
    page is private until shared from the artifact's Share menu — people whose sessions should
    push events or edit the design system need the Contributor level. The page follows the runs by itself (the events the sessions write to the database); a file
    changed by hand shows up at the next run's sync, or at `--refresh`; nothing needs scheduling.

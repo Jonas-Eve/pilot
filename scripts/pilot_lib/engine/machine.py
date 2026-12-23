@@ -5,13 +5,14 @@ import json
 import os
 import re
 import sys
+import time
 from pilot_lib import checks as pilot_checks
 from .constants import MODULES, PROTO_FORBIDDEN, PROTO_MAX_BYTES, PROTO_PART_BYTES, STATE_PATH, WIKI_DIR
 from .shell import Refused, git, git_out
 from .workflows import load_workflows, wf_cfg, workflow_patterns, workflow_steps
 from .gh import GhError
-from .config import CONFIG_KEYS, STATE_KEYS, now_iso, read_language, read_modules, read_state, state_modules
-from .snapshot import SNAPSHOT_MAX_BYTES
+from .config import CONFIG_KEYS, STATE_KEYS, now_iso, project_hash, read_language, read_modules, read_state, state_modules
+from . import shell
 from .claims import ClaimsMixin
 from .records import RecordsMixin
 from .views import ViewsMixin
@@ -111,7 +112,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}
 
     def change_row(self, cid):
-        """One open change as the snapshot and the run events carry it: its summary, and its tickets with their git state."""
+        """One open change as the run events and the backfill carry it: its summary, and its tickets with their git state."""
         row = pilot_checks.change_summary(".", cid)
         plan_path = os.path.join("changes", cid, "plan.md")
         tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan_path)) if row["has_plan"] else []
@@ -119,27 +120,53 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
         return row
 
-    def snapshot(self):
-        """The cockpit's document: the open changes (each with its tickets and their git state), the runs in progress, the claims, and what the project runs."""
-        changes = [self.change_row(cid) for cid in pilot_checks.change_dirs(".")]
-        runs = self.run_list()["runs"]
+    def project_doc(self):
+        """The project's configuration as the cockpit reads it (`project/<id>`): what its tabs, workflows and gate are. Rewritten when this changes, never else."""
         state = read_state()
-        doc = {"repo": getattr(self.gh, "repo", None), "at": now_iso(), "source": "pilot.py", "total": len(changes), "truncated": False,
-               "changes": changes, "runs": runs, "claims": self.claims()}
+        doc = {"kind": "project", "repo": getattr(self.gh, "repo", None), "at": now_iso(), "pilotVersion": state.get("pilotVersion"), "language": read_language()}
         modules = state_modules()
         if modules is not None:
             doc["modules"] = modules
-        doc["language"] = read_language()
         doc["gate"] = {"mode": pilot_checks.gate_mode(state), "critical_paths": pilot_checks.critical_paths_of(state)}
         doc["workflows"] = sorted(self.wfs)
         doc["workflowSteps"] = workflow_steps(self.wfs)
         doc["workflowPatterns"] = workflow_patterns(self.wfs)
-        while len(json.dumps(doc, ensure_ascii=False).encode()) > SNAPSHOT_MAX_BYTES and (changes or runs):
-            del changes[len(changes) * 9 // 10:]
-            del runs[len(runs) * 9 // 10:]
-            doc["truncated"] = True
-        doc["total"] = len(changes)
         return doc
+
+    BACKFILL_BATCH_OPS = 50
+    BACKFILL_BATCH_BYTES = 900_000
+
+    def backfill(self, out_dir):
+        """What `/pilot-dashboard` writes at deploy so the cockpit shows what existed before its first event: the `project` document, one `sync` event per run in
+        progress (its row, `lastAt` its own last activity) and one per open change (its row, `touched` included). Batches of database writes `backfill-<n>.json` (`{ops}`, new
+        documents only). Every `events` and `project` document with an id below `stamp` is then redundant: the skill prunes them."""
+        shell.fetch_coordination_refs()
+        at, stamp = now_iso(), int(time.time() * 1000)
+        project = self.project_doc()
+        docs = [(f"project/{stamp}-{project_hash(project)[:8]}", project)]
+        runs = self.run_list()["runs"]
+        for row in runs:
+            docs.append((f"events/{stamp}-{row['run'].replace('/', '__')}", {**row, "kind": "run", "action": "sync", "at": at, "lastAt": row.get("at") or at, "by": self._me()}))  # `at` orders the events, `lastAt` is the run's own last activity
+        changes = pilot_checks.change_dirs(".")
+        for cid in changes:
+            docs.append((f"events/{stamp}-change__{cid}", {"kind": "change", "action": "sync", "at": at, "change": self.change_row(cid)}))
+        os.makedirs(out_dir, exist_ok=True)
+        batches, ops, used = [], [], 0
+        for path, data in docs:
+            cost = len(json.dumps(data, ensure_ascii=False).encode())
+            if ops and (len(ops) >= self.BACKFILL_BATCH_OPS or used + cost > self.BACKFILL_BATCH_BYTES):
+                batches.append(ops)
+                ops, used = [], 0
+            ops.append({"op": "set", "path": path, "data": data})
+            used += cost
+        batches.append(ops)
+        files = []
+        for n, batch in enumerate(batches, 1):
+            file = os.path.join(out_dir, f"backfill-{n}.json")
+            with open(file, "w", encoding="utf-8") as handle:
+                json.dump({"ops": batch}, handle, ensure_ascii=False, separators=(",", ":"))
+            files.append(file)
+        return {"ok": True, "at": at, "stamp": stamp, "project": docs[0][0], "runs": len(runs), "changes": len(changes), "batches": files}
 
     def prune(self, apply=False, only=None, spare=None):
         """The branches a merged change left on origin: `change/<ID>`, its `ticket/<ID>/*`, and the claim and run branches of its build and tickets, for every change

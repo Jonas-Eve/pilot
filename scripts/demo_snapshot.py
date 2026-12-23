@@ -3,8 +3,7 @@
 ("Cockpit pilot (démo)") and never against a real project's dashboard.
 
 Usage:
-  python3 scripts/demo_snapshot.py --out FILE        # the `snapshots/Jonas-Eve__pilot` document
-  python3 scripts/demo_snapshot.py --dir DIR         # that document + a few run events, a design document, a wiki document, an architecture document and prototypes
+  python3 scripts/demo_snapshot.py --dir DIR         # the `project` document, a `sync` event per change, a few run events, a design document, a wiki document, an architecture document and prototypes
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
@@ -27,7 +26,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pilot  # noqa: E402  (the steps of the workflows: the same function `pilot.py snapshot` uses)
+import pilot  # noqa: E402  (the steps of the workflows: the same function `pilot.py backfill` uses)
 
 REPO = "Jonas-Eve/pilot"
 
@@ -59,30 +58,22 @@ CHANGES = [
 APPS = {"api": "api", "app": "app"}  # the demo overview's apps and their paths
 
 
-def snapshot():
-    runs = runs_in_progress()
-    changes = [{"id": i, "kind": "functional" if tg else "technical", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
-                "tickets": [{"id": k, "t": kt, "kind": kk, "depends_on": kd, "state": ks} for k, kt, kk, kd, ks in tk]} for i, ti, s, d, hp, tg, to, tk in CHANGES]
-    return {"repo": REPO, "at": iso(0.5), "source": "demo", "total": len(changes), "truncated": False, "changes": changes,
-            "runs": runs, "claims": [{"workflow": "ticket", "target": "CHG-001/TCK-02", "branch": "pilot-claim/ticket/CHG-001/TCK-02"}],
+def project_document():
+    """The `project` document: the configuration `pilot.py` writes when it changes (`Machine.project_doc`)."""
+    return {"kind": "project", "repo": REPO, "at": iso(0.5), "pilotVersion": "demo", "language": "fr",
             "modules": {"wiki": True, "architecture": True, "dashboard": True, "design": True, "proto": True},
-            "language": "fr", "gate": {"mode": "smart", "critical_paths": ["api/payments/**"]}, "workflows": sorted(pilot.load_workflows()), "workflowSteps": pilot.workflow_steps(pilot.load_workflows()),
-            "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
+            "gate": {"mode": "smart", "critical_paths": ["api/payments/**"]}, "workflows": sorted(pilot.load_workflows()),
+            "workflowSteps": pilot.workflow_steps(pilot.load_workflows()), "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 
-def runs_in_progress():
-    """The `runs` of the snapshot: the unfinished runs of the demo events, as `pilot.py snapshot` reads them from the run branches."""
-    out = []
-    for d in live_documents().values():
-        if d["kind"] != "run" or d["state"] == "done":
-            continue
-        row = {k: d[k] for k in ("run", "workflow", "target", "step", "state", "awaiting", "question", "card", "escalated", "branch", "reason", "at") if k in d}
-        if d.get("loops"):
-            row["loops"] = d["loops"]
-        if d.get("session"):
-            row["session"] = {k: d["session"].get(k) for k in ("kind", "who", "url", "started")}
-        out.append(row)
-    return sorted(out, key=lambda r: r["run"])
+def change_documents():
+    """One `sync` event per open change (`pilot.py backfill`): its row, `touched` included."""
+    out = {}
+    for i, ti, s, d, hp, tg, to, tk in CHANGES:
+        row = {"id": i, "kind": "functional" if tg else "technical", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
+               "tickets": [{"id": k, "t": kt, "kind": kk, "depends_on": kd, "state": ks} for k, kt, kk, kd, ks in tk]}
+        out["change-" + i] = {"kind": "change", "action": "sync", "at": iso(0.5), "change": row}
+    return out
 
 
 def live_documents():
@@ -315,21 +306,14 @@ def proto_documents():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out")
-    ap.add_argument("--dir")
+    ap.add_argument("--dir", required=True)
     args = ap.parse_args()
-    if not args.out and not args.dir:
-        ap.error("--out or --dir is required")
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as fh:
-            json.dump(snapshot(), fh, ensure_ascii=False)
-    if args.dir:
-        os.makedirs(args.dir, exist_ok=True)
-        docs = {"snapshot": snapshot(), "design": design_document(), "wiki": wiki_document(), "architecture": architecture_document(),
-                **proto_documents(), **live_documents()}
-        for name, doc in docs.items():
-            with open(os.path.join(args.dir, name + ".json"), "w", encoding="utf-8") as fh:
-                json.dump(doc, fh, ensure_ascii=False)
+    os.makedirs(args.dir, exist_ok=True)
+    docs = {"project": project_document(), "design": design_document(), "wiki": wiki_document(), "architecture": architecture_document(),
+            **proto_documents(), **change_documents(), **live_documents()}
+    for name, doc in docs.items():
+        with open(os.path.join(args.dir, name + ".json"), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False)
 
 
 if __name__ == "__main__":
