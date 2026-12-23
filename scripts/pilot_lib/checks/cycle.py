@@ -62,7 +62,7 @@ GATE_REASONS = {
     "several-layers": "the plan spans several layers",
     "critical-path": "a ticket touches a path listed in `critical_paths`",
     "judgment": "a scenario is verified `BY judgment`: only a human can check it",
-    "rule-by-rule": "a guideline has a rule to implement in code",
+    "rule-by-rule": "the entry has a rule to implement in code",
     "failed-case": "a case of the recette failed",
     "sensitive": "the ticket is marked `gate: human` or touches a critical path",
     "existing-element-changed": "an existing design-system element changes",

@@ -11,7 +11,7 @@ from .registry import CHECKS, check, condition
 from .grammar import capability_problems, entry_words, filler_scenario_problems, growth_problem, parse_spec, persona_problems, read_spec, spec_formats
 from .plan import change_problems, plan_problems
 from .docs import fresh_entry_problems, guideline_problems, overview_problems, verified_problems, vision_problems
-from .project import changes_dir, design_ids, overview_app_paths, persona_ids, spec_read, wiki_specs
+from .project import changes_dir, component_entries, design_ids, overview_app_paths, persona_ids, spec_read, wiki_specs
 from .changemech import _git, change_next_id, read_text, verified_update, write_text
 from .cycle import gate_verdict, record_reasons
 from .source import CASES_PATH, CI_POLL, CI_WAIT, _sleep, accept_scope, component_duplicates, design_entry_changed, design_gate, fix_texts, run_name, scenario_case
@@ -311,12 +311,12 @@ def spec_plan(ctx):
     change = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
     deltas = {os.path.basename(p)[:-3]: read_spec(p) for p in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))) if os.path.basename(p) != "personas.md"}
     apps = set(overview_app_paths(ctx.root)) or None
-    return plan_problems(plan, cid, change, wiki_specs(ctx.root), deltas, apps, design_ids(ctx.root))
+    return plan_problems(plan, cid, change, wiki_specs(ctx.root), deltas, apps, design_ids(ctx.root), component_entries(ctx.root))
 
 
 @check("spec.guideline")
 def spec_guideline(ctx):
-    """--arg entries=<csv of guideline or runbook paths>"""
+    """--arg entries=<csv of guideline, component or runbook paths>"""
     out, apps = [], overview_app_paths(ctx.root)
     for rel in csv(ctx, "entries"):
         try:

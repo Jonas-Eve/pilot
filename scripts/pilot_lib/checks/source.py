@@ -8,19 +8,13 @@ from .context import BadArg
 from .registry import NEEDS_GH
 from .grammar import read_spec
 from .delta import wiki_requirements
+from .lexical import TEST_PATH, is_test_path
 from .changemech import unverified_requirements
 from .cycle import gate_verdict, record_reasons
 
 
 # ---- the source diff against the spec: what build may add that no scenario, change element or declared assumption states ------------------
-TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|mocks?|fixtures?|e2e|specs?|tests-[\w-]+)(/|$)|(^|/)(test_[^/]*|[^/]*_test\.\w+|[^/]*\.(test|spec)\.\w+|conftest\.py)$")
 SOURCE_EXT = (".py", ".js", ".jsx", ".mjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".rb", ".php", ".cs", ".swift", ".vue", ".svelte")
-
-
-def is_test_path(path):
-    """A test, mock or fixture file: always within a ticket's scope (a new method on a port breaks every double of it, which no plan can list), never the spec, the docs or an e2e test (an e2e ticket lists its own)."""
-    return (not path.startswith(("changes/", "wiki/", "architecture/")) and not path.endswith(".md") and not re.search(r"(^|/)([\w.-]*e2e[\w.-]*|playwright|specs?)(/|$)", path)
-            and bool(TEST_PATH.search(path)))
 
 
 TRIVIAL_NUMBERS = {"0", "1", "2", "-1"}
@@ -97,6 +91,17 @@ def added_source_lines(root, base):
         if kept:
             found[rel] = kept
     return found
+
+
+def without_template_lines(added, rendered):
+    """The added lines a component's template did not write: {path: lines} minus, per path, the lines of `rendered` ({path: text})."""
+    out = {}
+    for path, lines in added.items():
+        generated = {line.strip() for line in rendered.get(path, "").splitlines()}
+        kept = [line for line in lines if line.strip() not in generated]
+        if kept:
+            out[path] = kept
+    return out
 
 
 def spec_numbers(text):

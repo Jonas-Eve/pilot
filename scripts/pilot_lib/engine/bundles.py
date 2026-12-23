@@ -91,7 +91,7 @@ class Bundle:
 
     def debt(self):
         """What the entries hold that a run could no longer write (the rules on new content, applied to the whole entry): per code, and per entry with the worst first. Never a failure: it measures.
-        Measured: a wiki capability, an architecture guideline or runbook; never the vision, the personas, the overview or the design system. A maintainer's tool, so no skill or link doc lists it."""
+        Measured: a wiki capability, an architecture guideline, component or runbook; never the vision, the personas, the overview or the design system. A maintainer's tool, so no skill or link doc lists it."""
         rows, codes = [], {}
         for e in self.parse():
             found = self._debt(e)
@@ -106,14 +106,14 @@ class Bundle:
 
     @classmethod
     def _sections(cls, e):
-        """The entry's blocks as `{section: [{type, id, name, fields: {key: text}, children: [ids]}]}`, cut short: a snapshot carries them, never the whole file."""
+        """The entry's blocks as `{section: [{type, id, name, fields: {key: text}, children: [ids]}]}`, cut short: a snapshot carries them, never the whole file. A section with prose and no block is one row `{prose}`."""
         cut = lambda v: str(v)[:cls.SECTION_TEXT]
         out = {}
         for s in e["doc"]["sections"]:
             rows = [{"type": b["type"], "id": b["id"], "name": cut(b["name"]), "fields": {x["key"]: cut(x["value"]) for x in b["bullets"] if x["value"]},
                      "children": [c["id"] for c in b["children"]]} | ({"prose": cut(b["prose"].strip())} if b["prose"].strip() else {}) for b in s["blocks"][:cls.SECTION_BLOCKS]]
             if rows or s["prose"].strip():
-                out[s["name"]] = rows
+                out[s["name"]] = rows or [{"prose": cut(s["prose"].strip())}]
         return out
 
     def snapshot(self, gh=None):
@@ -178,7 +178,7 @@ class Wiki(Bundle):
 
 
 class Architecture(Bundle):
-    """The architecture: `OVERVIEW.md`, `design-system.md` and the guidelines and runbooks (`guidelines/`, and `apps/<app>/guidelines/` for one app)."""
+    """The architecture: `OVERVIEW.md`, `design-system.md` and the guidelines, components and runbooks (`guidelines/`, and `apps/<app>/guidelines/` for one app)."""
     ABSENT = "architecture-absent"
 
     def __init__(self, root=None):

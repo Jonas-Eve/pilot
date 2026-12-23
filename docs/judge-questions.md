@@ -14,7 +14,7 @@ Audit of the workflows as they now stand: 13 questions, all closed with `fail_on
 |---|---|---|---|---|---|---|
 | accept | judge-2 | 0 | Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its scenario states? | yes | closed | the case's proof or comment and the `then` of its scenario (the case file gives the pairing) |
 | build | judge | 0 | Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide? | yes | closed | the ticket's `do` and `exit`, quoted |
-| build | judge | 1 | Is there a decision that contradicts an applicable guideline? | yes | closed | the decision and the guideline rule it contradicts, quoted |
+| build | judge | 1 | Is there a decision that contradicts an applicable guideline or component? | yes | closed | the decision and the guideline or component rule it contradicts, quoted |
 | build | judge | 2 | Is there a ticket that implements something no scenario or decision asks for? | yes | closed | the ticket's `do` and the absence of any scenario or decision it serves, quoted |
 | build | judge | 3 | Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted (the change is what the judge is given) |
 | need | judge | 0 | Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
@@ -22,10 +22,10 @@ Audit of the workflows as they now stand: 13 questions, all closed with `fail_on
 | need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
 | need | judge | 3 | Does the change declare `skip_specs: true` while its Intent asks for something a user can observe (a new or different result, message, screen, rule or limit)? | yes | closed | the Intent's sentence that asks for it |
 | proto | judge | 0 | Is there a parcours named in the intent that is absent from the list of parcours? | yes | closed | the parcours in the intent and the list of parcours |
-| technical-frame | judge | 0 | Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state? | yes | closed | the passage the question names, quoted |
-| technical-frame | judge | 1 | Does a decision or a rule assert the opposite of a decision or a rule of a guideline listed in the inputs? | yes | closed | the passage the question names, quoted |
+| technical-frame | judge | 0 | Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)? | yes | closed | the passage the question names, quoted |
+| technical-frame | judge | 1 | Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs? | yes | closed | the passage the question names, quoted |
 | technical-frame | judge | 2 | Is there a pair of rules of these entries that cannot both hold? | yes | closed | the passage the question names, quoted |
-| ticket | judge | 0 | Does the diff add an entry point (route, command, handler, exported API) that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
+| ticket | judge | 0 | Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
 | wiki-init | judge | 0 | Is there a requirement or a scenario for which neither the code, nor a test, nor a document of the area states it (a citation of that evidence is required for each)? | yes | closed | the evidence of the requirement or scenario concerned, quoted |
 
 ## Moved to code checks

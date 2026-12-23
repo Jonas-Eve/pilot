@@ -382,6 +382,18 @@ class PlanTests(unittest.TestCase):
         scoped = PLAN.replace("- layer: api\n", "- scope: backend\n")
         self.assertIn("scope-not-an-app", codes(self.check(scoped, apps={"api"})))
 
+    def test_the_components_of_a_ticket_exist_and_meet_its_paths(self):
+        named = lambda value: PLAN.replace("- check: pnpm test\n", f"- check: pnpm test\n- components: {value}\n")  # noqa: E731
+        entry = lambda glob, *files: {"applies_to": [glob], "files": list(files)}  # noqa: E731
+        components = {"api-route": entry("src/api/**", "src/api/{{name}}.py", "tests/test_{{name}}.py"), "screen": entry("web/**"), "stray": entry("src/api/**", "lib/{{Name}}.py")}
+        self.assertEqual(self.check(named("api-route get_places"), components=components), [])
+        self.assertIn("unknown-component", codes(self.check(named("api-tool get_places"), components=components)))
+        self.assertIn("component-outside-paths", codes(self.check(named("screen places"), components=components)))
+        self.assertIn("bad-component", codes(self.check(named("api-route"), components=components)))
+        self.assertIn("bad-component", codes(self.check(named("api-route GetPlaces"), components=components)))
+        self.assertIn("e2e-ticket-with-component", codes(self.check(PLAN.replace("- check: pnpm e2e\n", "- check: pnpm e2e\n- components: api-route get_places\n"), components=components)))
+        self.assertIn("template-outside-paths", codes(self.check(named("stray get_places"), components=components)))
+
     def test_legacy_ticket_is_not_run_but_covers(self):
         legacy = PLAN.replace("- do:\n  - add the filter\n- exit:\n  - the filter is applied\n", "- done: legacy\n")
         self.assertEqual(self.check(legacy), [])
@@ -638,6 +650,8 @@ class ProjectReadingTests(unittest.TestCase):
             self.assertEqual(pc.CHECKS["spec.overview"](ctx(entry="architecture/OVERVIEW.md")), [])
             self.assertEqual(pc.CHECKS["spec.change"](ctx(change="CHG-012")), [])
             self.assertEqual(pc.CHECKS["spec.plan"](ctx(change="CHG-012")), [])
+            self.write(root, "changes/CHG-012/plan.md", PLAN.replace("- layer: api", "- scope: api").replace("- layer: web", "- scope: mobile").replace("- check: pnpm test", "- components: no-such block\n- check: pnpm test", 1))
+            self.assertIn("unknown-component", codes(pc.CHECKS["spec.plan"](ctx(change="CHG-012"))))
             self.write(root, "architecture/guidelines/api-errors.md", GUIDELINE)
             self.assertEqual(pc.CHECKS["spec.guideline"](ctx(entries="architecture/guidelines/api-errors.md")), [])
             self.write(root, "architecture/apps/ghost/guidelines/x.md", GUIDELINE.replace("api-errors", "x"))

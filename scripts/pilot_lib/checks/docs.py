@@ -9,8 +9,18 @@ from .delta import wiki_requirements
 
 
 # -- guidelines, runbooks, overview, vision, verified record -------------------------------------------------
+def applies_to_problems(front, app_path=None):
+    """The `applies_to` of a guideline or a component: globs, inside its app for one app's entry."""
+    globs = as_list(front.get("applies_to"))
+    out = [problem("missing-frontmatter", key="applies_to")] if not globs else []
+    out += [problem("applies-to-not-a-glob", glob=g) for g in globs if g.strip().lower() in WHOLE_PROJECT_TERMS]  # a scope word (`project`) names no file: `**` binds the whole repository
+    if app_path:
+        out += [problem("applies-to-outside-app", glob=g, app=app_path) for g in globs if not (g == app_path or g.startswith(app_path.rstrip("/") + "/"))]
+    return out
+
+
 def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
-    """`architecture/guidelines/<topic>.md` (or an app's): a guideline has `applies_to` globs and decisions with a `why`, rules each `by: rule|judgment`; a runbook has steps (and rollbacks)."""
+    """`architecture/guidelines/<topic>.md` (or an app's): a guideline has `applies_to` globs and decisions with a `why`, rules each `by: rule|judgment`; a runbook has steps (and rollbacks); a component says when to use it and the steps to create one, with `applies_to` and optional rules."""
     out, front = [], doc["front"]
     if not front.get("id"):
         out.append(problem("missing-frontmatter", key="id"))
@@ -25,13 +35,25 @@ def guideline_problems(doc, stem=None, app_path=None, rule_by=None):
     if kind not in spec_formats()["guideline_kinds"]:
         out.append(problem("bad-kind", value=kind))
         return out
-    if kind == "guideline":
-        globs = as_list(front.get("applies_to"))
-        if not globs:
-            out.append(problem("missing-frontmatter", key="applies_to"))
-        out += [problem("applies-to-not-a-glob", glob=g) for g in globs if g.strip().lower() in WHOLE_PROJECT_TERMS]  # a scope word (`project`) names no file: `**` binds the whole repository
-        if app_path:
-            out += [problem("applies-to-outside-app", glob=g, app=app_path) for g in globs if not (g == app_path or g.startswith(app_path.rstrip("/") + "/"))]
+    if kind == "component":
+        out += applies_to_problems(front, app_path)
+        if not (spec_section(doc, "Use when") or {}).get("prose", "").strip():
+            out.append(problem("missing-section", section="Use when"))
+        steps = spec_blocks(doc, "Steps", "Step")
+        if not steps:
+            out.append(problem("no-step"))
+        for b in steps:
+            if not (bullet_value(b, "do") or "").strip():
+                out.append(problem("missing-field", id=b["id"], field="do"))
+        for b in spec_blocks(doc, "Rules", "Rule"):
+            if bullet_value(b, "by") not in spec_formats()["rule_by"]:
+                out.append(problem("rule-without-by", id=b["id"], value=bullet_value(b, "by")))
+        out += [problem("ambiguous-word", id=b["id"], word=w) for b in spec_blocks(doc, "Rules", "Rule") for w in ambiguous_in([b["name"], b["prose"]])]
+        for letter, got in (("S", [b["id"] for b in steps]), ("R", [b["id"] for b in spec_blocks(doc, "Rules", "Rule")])):
+            out += [problem("bad-block-id", id=i) for i in got if not re.fullmatch(letter + r"\d+", i)]
+            out += [problem("duplicate-id", id=i) for i in sorted({i for i in got if got.count(i) > 1})]
+    elif kind == "guideline":
+        out += applies_to_problems(front, app_path)
         decisions = spec_blocks(doc, "Decisions", "Decision")
         if not decisions:
             out.append(problem("no-decision"))

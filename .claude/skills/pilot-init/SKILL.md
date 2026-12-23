@@ -78,7 +78,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
    (`.pilot/formats.json`, `spec`: prose sections `## Problem`, `## Value`, `## Non-goals`, optionally `## Principles`), in the wiki's language. Nothing else is created: `changes/`, `wiki/personas.md` and the capabilities appear with the first change. Project-owned afterwards; suggest `/pilot-need` for the first requirements, or `/pilot-wiki-init <area>` for a product that already has code.
 
-10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the guidelines and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
+10. **Architecture** (module on). Create nothing: `/pilot-technical-frame` writes the overview, the guidelines, the components and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
 
 11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
     (and `changes/`) from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).

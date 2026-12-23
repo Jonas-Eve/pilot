@@ -4,14 +4,15 @@ import shutil
 import subprocess
 import tempfile
 from .core import problem
-from .lexical import globs_overlap
+from .lexical import globs_overlap, path_allowed
 from .registry import check, condition
 from .grammar import bullet_value, scenario_lines, spec_blocks
 from .plan import critical_tickets, depends_closure, plan_tickets
 from .docs import rule_refs
 from .changemech import critical_paths_of, git_ticket_states
 from .cycle import gate_verdict, read_state, record_reasons
-from .source import added_source_lines, is_test_path, unexplained_entry_points, unexplained_literals
+from .project import rendered_templates
+from .source import added_source_lines, is_test_path, without_template_lines, unexplained_entry_points, unexplained_literals
 from .frame import command_problems, command_targets, git_diff_paths, is_generated_index, jsonarg, project_command, run_project_command, tautological_lines, test_ref_problem
 from .tickets import _remote, applicable_guidelines, ticket_context, ticket_scenarios
 
@@ -116,9 +117,8 @@ def build_rebase(ctx):
 def ticket_check(ctx):
     """--arg ticket=<CHG-nnn/TCK-nn> --arg results=<json: test_refs {`cap#R1.1`: [path::name]}, e2e_refs, assumptions_declared> [--arg base=origin/change/<ID>]
     The project's `test`, `rules`, `mutation`, `coverage` commands (and the ticket's own `check` command) run here; the diff stays within the ticket's `allowed_paths`; each covered scenario `BY test` has a test
-    reference naming an existing file (and its name), each `BY e2e` one an e2e reference carrying the scenario id; a rule `by: rule` of an applicable guideline with no `commands.rules` is `rule-unconfigured`;
-    a literal or entry point no scenario, decision or declared assumption states is `literal-unexplained` (the judge reads the entry points)."""
-    from fnmatch import fnmatch
+    reference naming an existing file (and its name), each `BY e2e` one an e2e reference carrying the scenario id; a rule `by: rule` of an applicable guideline or component with no `commands.rules` is `rule-unconfigured`;
+    a literal or entry point no scenario, decision or declared assumption states is `literal-unexplained` (the judge reads the entry points; the lines the templates of its `components` wrote are not scanned)."""
     cid, tid, ticket, plan, wiki, deltas = ticket_context(ctx)
     res = jsonarg(ctx, "results", {}) or {}
     specs = (("test", "tests-failing"), ("rules", "rules-failing"), ("mutation", "mutants-survived"), ("coverage", "changed-lines-uncovered"))
@@ -141,7 +141,7 @@ def ticket_check(ctx):
         diff = res.get("diff_paths", [])
         problems.append(problem("diff-from-supplied-paths", info=True))
     diff = [p for p in diff if not p.startswith(".pilot/") and not is_generated_index(p)]
-    problems += [problem("outside-allowed-paths", path=p) for p in diff if not (ticket["kind"] == "code" and is_test_path(p)) and not any(fnmatch(p, g) or (g.endswith("/**") and p.startswith(g[:-2])) for g in ticket["paths"])]
+    problems += [problem("outside-allowed-paths", path=p) for p in diff if not (ticket["kind"] == "code" and is_test_path(p)) and not path_allowed(p, ticket["paths"])]
     scenarios = ticket_scenarios(ticket, wiki, deltas)
     refs, e2e_refs = res.get("test_refs", {}), res.get("e2e_refs", {})
     for sid, info in scenarios.items():
@@ -159,6 +159,8 @@ def ticket_check(ctx):
     if not res.get("assumptions_declared", True):
         problems.append(problem("assumptions-undeclared"))
     added = added_source_lines(ctx.root, base) if ticket["kind"] == "code" else []
+    if added:
+        added = without_template_lines(added, rendered_templates(ctx.root, ticket["components"]))
     if added is None:
         problems.append(problem("source-scan-skipped", info=True, reason="git cannot diff against the base"))
     elif added:

@@ -209,7 +209,7 @@ def wiki_document():
 
 
 def architecture_document():
-    """What `pilot.py arch snapshot` writes: the overview, the design system, the guidelines and the runbooks."""
+    """What `pilot.py arch snapshot` writes: the overview, the design system, the guidelines, the components and the runbooks."""
     def e(i, type_, title, desc, path, **extra):
         return {"id": i, "type": type_, "title": title, "description": desc, "path": path, **extra}
     entries = [
@@ -219,6 +219,7 @@ def architecture_document():
           sections={"Decision": [{"type": "Decision", "id": "D1", "name": "Cartes embarquées", "fields": {"why": "Le réseau est instable dans les gares."}, "children": []}],
                     "Rules": [{"type": "Rule", "id": "R1", "name": "Aucune requête réseau au démarrage", "fields": {"by": "rule"}, "children": []}]}),
         e("equipment-feed", "GUIDELINE", "Flux d'équipements en push", "Les équipements arrivent en push.", "architecture/guidelines/equipment-feed.md", kind="guideline"),
+        e("feed-adapter", "GUIDELINE", "Adaptateur de flux", "Comment brancher le flux d'un nouvel exploitant.", "architecture/guidelines/feed-adapter.md", kind="component"),
         e("silent-feed", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs.", "architecture/guidelines/silent-feed.md", kind="runbook"),
     ]
     return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries, "apps": APPS}

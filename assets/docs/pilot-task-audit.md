@@ -8,7 +8,7 @@ The human frames; you read what already exists and tell them exactly where the f
 
 1. Read only what the step lists. Start with the index (`pilot.py wiki index`, `pilot.py arch index`, the design system's list, the open changes: `pilot.py change list`); read the full text only of the entries the intention meets.
 2. Search before reading a file whole; stop when every point of the intention is covered. Read code only where the step lists it.
-3. Every claim cites its source (capability and requirement `recherche#R4`, guideline `api-errors#D1`, ticket `TCK-01`, path). What you did not read is said: `not checked: <what>`.
+3. Every claim cites its source (capability and requirement `recherche#R4`, guideline `api-errors#D1`, component `api-route#S1`, ticket `TCK-01`, path). What you did not read is said: `not checked: <what>`.
 
 ## The delta, in this form and no other
 

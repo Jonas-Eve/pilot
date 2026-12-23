@@ -13,7 +13,7 @@
   "start_in": [
    [
     "TEXT",
-    "The concern, in their words: a decision to set, a procedure to document, or the change of an existing guideline, runbook or of the overview"
+    "The concern, in their words: a decision to set, a type of building block to describe, a procedure to document, or the change of an existing guideline, component, runbook or of the overview"
    ]
   ],
   "start_out": [
@@ -30,7 +30,7 @@
    ],
    [
     "ARCHITECTURE",
-    "The overview, the guidelines whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
+    "The overview, the guidelines and components whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
    ]
   ],
   "audit_out": [
@@ -41,6 +41,14 @@
   ],
   "write_task": "write-technical-frame",
   "write_in": [
+   [
+    "ARCHITECTURE",
+    "The guidelines and components whose `applies_to` meets the intent or the proposed entries. Selected by script, index first"
+   ],
+   [
+    "CODE",
+    "The paths the entries cite and the files of `templates/<id>/`"
+   ],
    [
     "TEXT",
     "Technical intent"
@@ -53,11 +61,19 @@
   "write_out": [
    [
     "ARCHITECTURE",
-    "One guideline (`architecture/guidelines/<topic>.md`, or `architecture/apps/<app>/guidelines/<topic>.md` when it binds one app: decisions with their why, rules `by: rule` or `by: judgment`, rejected alternatives, `applies_to`), or a runbook (`kind: runbook`), or the overview's change. A decision that changes is edited in place: git keeps the history"
+    "One guideline (`architecture/guidelines/<topic>.md`, or `architecture/apps/<app>/guidelines/<topic>.md` when it binds one app: decisions with their why, rules `by: rule` or `by: judgment`, rejected alternatives, `applies_to`), or a component (`kind: component`: when to use it and the steps to create one), or a runbook (`kind: runbook`), or the overview's change. A decision that changes is edited in place: git keeps the history"
    ]
   ],
   "validator": "techlead",
   "validate_in": [
+   [
+    "ARCHITECTURE",
+    "The guidelines and components whose `applies_to` meets the intent or the proposed entries. Selected by script, index first"
+   ],
+   [
+    "CODE",
+    "The paths the entries cite and the files of `templates/<id>/`"
+   ],
    [
     "TEXT",
     "Technical intent"
@@ -80,17 +96,17 @@
   "check_out": [
    [
     "REPORT",
-    "Valid format and id in the file name, `applies_to` present, every decision with a why, every rule `by: rule` or `by: judgment`, ids unique, ambiguous words"
+    "Valid format and id in the file name, `applies_to` present, every decision with a why, a component's `Use when` and steps with a `do`, every rule `by: rule` or `by: judgment`, ids unique, ambiguous words"
    ]
   ],
   "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is there a decision or a rule whose text asserts something (a term, a number, a condition) that the technical intent does not state?",
+    "q": "Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)?",
     "fail_on": "yes"
    },
    {
-    "q": "Does a decision or a rule assert the opposite of a decision or a rule of a guideline listed in the inputs?",
+    "q": "Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs?",
     "fail_on": "yes"
    },
    {
@@ -109,13 +125,13 @@
    ],
    [
     "ARCHITECTURE",
-    "Guidelines whose `applies_to` meets the proposed ones'. Selected by script, index first"
+    "Guidelines and components whose `applies_to` meets the proposed ones'. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a decision or rule saying more than the intent? one opposite to a listed guideline's? two rules that cannot both hold?"
+    "Yes or no, with a quote: a decision, rule or step saying more than the intent? one opposite to a listed guideline's or component's? two rules that cannot both hold?"
    ]
   ],
   "gate_title": "Gate 1 · Review",
@@ -156,13 +172,13 @@
    "in": [
     [
      "ARCHITECTURE",
-     "Validated guideline, and the guidelines and tooling whose `applies_to` meets its own"
+     "Validated guideline or component, and the guidelines, components and tooling whose `applies_to` meets its own"
     ]
    ],
    "out": [
     [
      "RULE",
-     "Linter, test or build constraint, limited to the guideline's `applies_to`"
+     "Linter, test or build constraint, limited to the entry's `applies_to`"
     ],
     [
      "TEST",
@@ -219,7 +235,7 @@
    "out": [
     [
      "REPORT",
-     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to a guideline rule (`api-errors#R1`), examples ok, non-empty rule (injected violation detected)"
+     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to a guideline or component rule (`api-errors#R1`), examples ok, non-empty rule (injected violation detected)"
     ],
     [
      "REPORT",
@@ -247,7 +263,7 @@
    "in": [
     [
      "ARCHITECTURE",
-     "Validated guideline"
+     "Validated guideline or component"
     ],
     [
      "RULE",
@@ -261,7 +277,7 @@
    "out": [
     [
      "REPORT",
-     "List of defects, free critique: does the rule do what the guideline says?"
+     "List of defects, free critique: does the rule do what the entry says?"
     ]
    ],
    "on_fail": {
@@ -381,15 +397,15 @@
  ],
  "doc": {
   "eyebrow": "Admin · technical frame",
-  "lede": "The technical frame is how the code is built: the overview, the guidelines (a transverse decision and its rules) and the runbooks. Human T sets a decision that depends on no need; it becomes a guideline and, where a rule can be checked by a tool, a rule active in CI.",
+  "lede": "The technical frame is how the code is built: the overview, the guidelines (a transverse decision and its rules), the components (how to create a type of building block) and the runbooks. Human T sets a decision that depends on no need; it becomes a guideline or a component and, where a rule can be checked by a tool, a rule active in CI.",
   "contract": [
    [
     "Triggered by",
-    "A technical concern: debt, incident, new constraint, stack evolution, non-functional requirement, a procedure to document, or the change of an existing entry."
+    "A technical concern: debt, incident, new constraint, stack evolution, non-functional requirement, a type of building block to describe, a procedure to document, or the change of an existing entry."
    ],
    [
     "Produces",
-    "A guideline, a runbook or the overview's change, merged by one PR; rules active in CI when a guideline carries `by: rule` rules."
+    "A guideline, a component, a runbook or the overview's change, merged by one PR; rules active in CI when a guideline or a component carries `by: rule` rules."
    ],
    [
     "Human",
@@ -403,7 +419,11 @@
    ],
    [
     "Overview and guidelines",
-    "The overview and a guideline have no status: each is one file edited in place, git keeps the history. A guideline holds decisions (with their why), rules and the alternatives rejected."
+    "The overview, a guideline and a component have no status: each is one file edited in place, git keeps the history. A guideline holds decisions (with their why), rules and the alternatives rejected."
+   ],
+   [
+    "Components",
+    "A component describes a type of building block the code is made of: when a plan uses it and the steps to create one; its template, if any, is code."
    ],
    [
     "Runbooks",

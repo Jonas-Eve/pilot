@@ -1,5 +1,6 @@
 """Lexical comparisons and path globs: the checks that stand in for subjective judge questions."""
 import html.parser
+from fnmatch import fnmatch
 import re
 
 
@@ -83,6 +84,28 @@ def glob_prefix(pattern):
 
 WHOLE_PROJECT = "**"  # a guideline's `applies_to` is a path glob: the whole repository
 WHOLE_PROJECT_TERMS = {"project", "repo", "repository", "all", "global", "everything"}  # what a version 13 ADR wrote for "binds the whole project": a scope word, not a path
+
+
+TEST_PATH = re.compile(r"(^|/)(tests?|__tests__|__mocks__|mocks?|fixtures?|e2e|specs?|tests-[\w-]+)(/|$)|(^|/)(test_[^/]*|[^/]*_test\.\w+|[^/]*\.(test|spec)\.\w+|conftest\.py)$")
+
+
+def is_test_path(path):
+    """A test, mock or fixture file: always within a ticket's scope (a new method on a port breaks every double of it, which no plan can list), never the spec, the docs or an e2e test (an e2e ticket lists its own)."""
+    return (not path.startswith(("changes/", "wiki/", "architecture/")) and not path.endswith(".md") and not re.search(r"(^|/)([\w.-]*e2e[\w.-]*|playwright|specs?)(/|$)", path)
+            and bool(TEST_PATH.search(path)))
+
+
+COMPONENT_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
+
+
+def fill_name(text, name):
+    """`{{name}}` (snake_case) and `{{Name}}` (PascalCase) replaced."""
+    return text.replace("{{name}}", name).replace("{{Name}}", "".join(word.capitalize() for word in name.split("_")))
+
+
+def path_allowed(path, globs):
+    """A file is within a ticket's `allowed_paths`."""
+    return any(fnmatch(path, g) or (g.endswith("/**") and path.startswith(g[:-2])) for g in globs)
 
 
 def globs_overlap(a, b):

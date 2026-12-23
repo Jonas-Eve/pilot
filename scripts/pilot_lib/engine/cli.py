@@ -11,6 +11,7 @@ from .gh import GhError
 from .config import CONFIG_KEYS, STATE_KEYS, config_set, config_value, module_registry, read_language, read_modules, read_state, set_module
 from .adapter import session_info
 from .bundles import Architecture, Wiki
+from .scaffold import scaffold
 from .snapshot import sync_plan, write_snapshot, write_snapshot_files
 from .machine import Machine
 from .shell import git_out
@@ -332,13 +333,16 @@ def build_parser():
     ws = p.add_subparsers(dest="bundle_cmd", required=True)
     w = ws.add_parser("index", help="every entry in one line: id, type, title, description, path")
     w.add_argument("--type", choices=["overview", "guideline", "runbook", "design"])
-    w = ws.add_parser("show", help="one entry's text, with a guideline's rules")
+    w = ws.add_parser("show", help="one entry's text, with a guideline's or a component's rules")
     w.add_argument("id")
     w = ws.add_parser("search", help="the entries that best match some words")
     w.add_argument("query")
     w.add_argument("--limit", type=int, default=8)
     ws.add_parser("lint", help="mechanical checks, no judgment")
     ws.add_parser("debt", help="what the entries hold that a run could no longer write: per rule and per entry, worst first")
+    w = ws.add_parser("scaffold", help="create a component's files from templates/<component>/")
+    w.add_argument("component")
+    w.add_argument("--name", required=True, help="snake_case")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's architecture document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/architecture-N.json, the files the cockpit page loads from beside itself")
@@ -361,6 +365,9 @@ def run_bundle(args, gh):
         return bundle.search(args.query, args.limit)
     if cmd == "lint":
         return bundle.lint(gh)
+    if cmd == "scaffold":
+        root = os.path.dirname(os.path.abspath(args.dir))
+        return scaffold(args.component, args.name, pilot_checks.component_entries(root), root)
     if cmd == "debt":
         return bundle.debt()
     if cmd == "snapshot":

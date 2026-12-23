@@ -8,7 +8,7 @@ Return, in this order, and nothing else:
 1. **What you produced**: the paths you wrote or changed, one per line. Write documents in the formats of `.pilot/formats.json` (`- ID | key: value` lines); a document that does not
    parse is a failure, not a draft.
 2. **`ASSUMPTION:` lines**, one per choice no document covers whose options do not differ in effect or cost: `- what you chose | question: what you would have asked | default: the value you took`.
-3. **`QUESTION`** only when your call carries `may_ask: true`, and a choice no decision or guideline covers has options that differ in effect or cost. Then stop: write nothing that depends on the answer.
+3. **`QUESTION`** only when your call carries `may_ask: true`, and a choice no decision, guideline or component covers has options that differ in effect or cost. Then stop: write nothing that depends on the answer.
    Without `may_ask: true` in your call, that choice is an `ASSUMPTION:` with its default. The card is checked by code, one of three kinds, simple: yes-no whenever it can be, a choice only when a yes-no cannot say it and you could carry out any of its options as they stand, open when in doubt: when the answer needs a fact you do not have (a rule, a specification, an access, the intent), it is open.
    ```
    QUESTION [yes-no|choice|open]: <the point, one short sentence>
@@ -20,4 +20,4 @@ Return, in this order, and nothing else:
 4. A validator returns `DEFECT:` lines (`- the defect | source: what you cite`), or `NO DEFECT`. A defect without a source is dropped. No score, no global "looks fine".
    A reviewer returns (first an `ANSWER:` line when its task doc asks for one) `VERDICT: approve|changes`, then `DEFECT:` lines classified `class=code|test|scenario` and `blocking=yes|no`.
 
-Cite a source for every claim about the existing (a path, a capability and requirement, a guideline id). Never invent one; say that you did not check.
+Cite a source for every claim about the existing (a path, a capability and requirement, a guideline or component id). Never invent one; say that you did not check.

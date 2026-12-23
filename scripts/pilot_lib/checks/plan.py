@@ -3,7 +3,7 @@ import hashlib
 import re
 from .core import problem
 from .context import has_cycle
-from .lexical import globs_overlap
+from .lexical import COMPONENT_NAME, fill_name, globs_overlap, is_test_path, path_allowed
 from .grammar import ambiguous_in, as_list, bullet, bullet_value, scenario_lines, spec_blocks, spec_formats, spec_section
 from .delta import delta_operations, delta_problems, wiki_requirements
 
@@ -69,7 +69,7 @@ def ticket_view(block):
     return {"id": block["id"], "title": block["name"], "layer": val("layer"), "scope": val("scope"), "kind": val("kind") or "code",
             "covers": as_list(val("covers")), "decisions": as_list(val("decisions")), "depends_on": as_list(val("depends_on")),
             "paths": as_list(val("allowed_paths")), "context": as_list(val("context")), "check": val("check"), "design": as_list(val("design")),
-            "locks": as_list(val("locks")), "gate": val("gate"), "done": val("done"), "from": val("from"), "source": val("source"),
+            "locks": as_list(val("locks")), "components": [c.split() for c in as_list(val("components"))], "gate": val("gate"), "done": val("done"), "from": val("from"), "source": val("source"),
             "do": (bullet(block, "do") or {}).get("items", []), "exit": (bullet(block, "exit") or {}).get("items", []), "line": block["line"]}
 
 
@@ -109,9 +109,9 @@ def critical_tickets(tickets, critical_paths):
     return sorted(t["id"] for t in tickets if any(globs_overlap(p, c) for p in t["paths"] for c in critical_paths))
 
 
-def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None):
+def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, design=None, components=None):
     """`changes/<ID>/plan.md` against what surrounds it. `change` is the parsed change.md (required: a change with `skip_specs: true` has no delta of the wiki), `wiki` {capability: parsed file}, `deltas` {capability: parsed delta},
-    `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system (None: not checked)."""
+    `apps` the app ids of the overview (vocabulary of `scope`), `design` the set of token and component ids of the design system, `components` {component entry id: its `applies_to` globs and template `files`} (None: not checked)."""
     out, front = [], doc["front"]
     wiki, deltas = wiki or {}, deltas or {}
     if not CHG_ID.fullmatch(front.get("id", "")):
@@ -191,6 +191,20 @@ def plan_problems(doc, folder, change=None, wiki=None, deltas=None, apps=None, d
             covered.update(got)
         if design is not None:
             out += [problem("design-system-missing", **tag, element=e) for e in t["design"] if e not in design]
+        if t["components"] and t["kind"] == "e2e":
+            out.append(problem("e2e-ticket-with-component", **tag))
+        for words in t["components"]:
+            if len(words) != 2 or not COMPONENT_NAME.fullmatch(words[1]):
+                out.append(problem("bad-component", **tag, value=" ".join(words)))
+            elif components is not None and words[0] not in components:
+                out.append(problem("unknown-component", **tag, component=words[0]))
+            elif components is not None and not any(globs_overlap(p, g) for p in t["paths"] for g in components[words[0]]["applies_to"]):
+                out.append(problem("component-outside-paths", **tag, component=words[0]))
+            elif components is not None:
+                for path in components[words[0]]["files"]:
+                    path = fill_name(path, words[1])
+                    if not (t["kind"] == "code" and is_test_path(path)) and not path_allowed(path, t["paths"]):
+                        out.append(problem("template-outside-paths", **tag, component=words[0], path=path))
     # the closure and cycles
     direct = {t["id"]: [d for d in t["depends_on"] if d in ids] for t in tickets}
     if has_cycle(direct):
