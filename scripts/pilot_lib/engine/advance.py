@@ -1,4 +1,6 @@
 """Advancing a run: the step after a result, its waits and holds, answers, relays, replies, notes and the events it emits."""
+import os
+import re
 from pilot_lib import checks as pilot_checks
 from .shell import Refused, step_following, trim_problems
 from .config import HUMAN_WAITS, now_iso
@@ -322,6 +324,15 @@ class AdvanceMixin:
         gate = self.gate_card(record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
         if gate:
             event["card"] = gate
+        cid = re.match(r"CHG-\d+", str((record.get("target") or [""])[0]))
+        cid = cid.group(0) if cid else self._new_change(record)
+        if cid:  # the change the run works on, as the snapshot carries it: the cockpit's tickets follow the events, not only the last snapshot
+            if os.path.isdir(os.path.join("changes", cid)):
+                if action == "start" or action == "end" or record["state"] in ("waiting-human", "waiting"):  # where the ticket states move: read them fresh, elsewhere from the refs already here
+                    shell.fetch_coordination_refs()
+                event["change"] = {k: v for k, v in self.change_row(cid).items() if k != "touched"}
+            elif record["workflow"] == "build" and action == "end":
+                event["change"] = {"id": cid, "gone": True}  # the build ended and the change left `changes/`: merged. Another checkout that merely lacks the folder says nothing
         if record.get("branch"):
             event["branch"] = record["branch"]  # where the run's work in progress is parked
         if (record.get("data") or {}).get("escalated"):
@@ -340,6 +351,17 @@ class AdvanceMixin:
             if session.get("answered_by"):
                 event["session"]["answered_by"] = session["answered_by"].get("who")
         return event
+
+    def _new_change(self, record):
+        """The change a `need` run is writing: a folder of `changes/` this checkout has and origin/main does not. None for any other run, or when origin/main cannot be read."""
+        if record["workflow"] != "need":
+            return None
+        listed = shell.git("ls-tree", "--name-only", "origin/main", "changes/")
+        if listed.returncode:
+            return None
+        known = {line.rsplit("/", 1)[-1] for line in listed.stdout.split()}
+        new = [c for c in pilot_checks.change_dirs(".") if c not in known]
+        return new[-1] if new else None
 
     def _enter(self, record, step):
         """A run that lands on a human step waits for the human there: `waiting-human` and what it awaits (gate, input, discussion).
