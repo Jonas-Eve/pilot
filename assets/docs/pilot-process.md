@@ -16,7 +16,6 @@ Everything is a file of the repository or a git branch: no GitHub issue, no labe
 | Ticket | a section of `plan.md`, referenced `CHG-nnn/TCK-nn` | git: the branch `ticket/<CHG-nnn>/<TCK-nn>` merged into `change/<CHG-nnn>` | the `ticket` workflow |
 | Run | the branch `pilot-run/<workflow>/<name>` | its record, one file `.pilot/runs/<workflow>__<name>.json` (never on `main`: ignored, committed with `git add -f` on the run branch only; `pr open` commits its removal on the PR branch) | `pilot.py run` only |
 | Claim | the branch `pilot-claim/<workflow>/<target>` | its existence | `pilot.py run start` / `run end` only |
-| Cockpit snapshot | the branch `pilot-cockpit`, one file `snapshot.json` (generated, never merged, edited or deleted by hand) | its last commit | the CI `.github/workflows/pilot-cockpit.yml` only |
 | Prototype | the dashboard's `protos` documents (one HTML) | the closing record of its run (accepted or rejected) | `pilot.py proto-pack` |
 | Recette record | the PR of the accept workflow | `wiki/verified.json` | `pilot.py` reads it |
 
