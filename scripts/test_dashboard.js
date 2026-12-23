@@ -129,7 +129,16 @@ const STUB = (docs) => `
   // ---- the runs ----
   const runs = await page.$$eval('[data-run]', (r) => r.map((x) => x.getAttribute('data-run')));
   check('the runs in progress are listed folded, with no finished run and none of those shown as a decision card', runs.length === 13 && runs.indexOf('proto/relais') < 0 && runs.indexOf('ticket/CHG-001/TCK-02') > -1 && runs.indexOf('build/CHG-002') < 0, JSON.stringify(runs));
-  check('the decisions come before the board, the runs folded after it', await page.evaluate(() => { const v = document.querySelector('#view'); const d = v.querySelector('.decisions'), b = v.querySelector('.board'), r = v.querySelector('.runsfold'); return !!d && !!b && !!r && !!(d.compareDocumentPosition(b) & 4) && !!(b.compareDocumentPosition(r) & 4) && !r.open && d.open; }));
+  check('the decisions come first, then the runs under way (open), then the board', await page.evaluate(() => { const v = document.querySelector('#view'); const d = v.querySelector('.decisions'), b = v.querySelector('.board'), r = v.querySelector('.runsfold'); return !!d && !!b && !!r && !!(d.compareDocumentPosition(r) & 4) && !!(r.compareDocumentPosition(b) & 4) && r.open && d.open; }));
+  { // a run under way shows its workflow steps with the current one marked; a run that waits does not, and a reader's own toggle wins
+    const row = (sel) => page.$(`.runsfold [data-run="${sel}"]`);
+    const running = await page.$$eval('.runsfold [data-run]', (rs) => rs.filter((r) => /en cours/.test(r.querySelector('.meta').textContent) && !/en attente/.test(r.querySelector('.meta').textContent)).map((r) => [r.getAttribute('data-run'), !!r.querySelector('.tlwrap'), !!r.querySelector('.tl li[aria-current="step"]')]));
+    check('a run under way shows its steps, the current one marked', running.length > 0 && running.every((r) => r[1]) && running.some((r) => r[2]), JSON.stringify(running));
+    const id = running[0][0], toggle = (await row(id)).$('button[aria-expanded]');
+    await (await toggle).click(); await page.waitForTimeout(150);
+    check('a reader closes the steps of a run under way, and the choice stays', !(await (await row(id)).$('.tlwrap')));
+    await (await (await row(id)).$('button[aria-expanded]')).click(); await page.waitForTimeout(150);
+  }
   check('the identity banner sits above the decisions, outside the folded runs', await page.evaluate(() => { const b = document.querySelectorAll('[data-banner="identity"]'); const d = document.querySelector('.decisions'); return b.length === 1 && !b[0].closest('.runsfold') && !!(b[0].compareDocumentPosition(d) & 4); }));
   await page.click('.runsfold summary');
 
@@ -341,6 +350,26 @@ const STUB = (docs) => `
     await pg.goto(FILE); await pg.waitForTimeout(500);
     const t = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Wiki/.test(x))[0] || ''); await pg.close(); return t;
   };
+  { // the tickets of a change follow the run events: an event newer than the snapshot gives the states of a change the snapshot has, adds one it lacks, `gone` removes it
+    const docs = load(), row = JSON.parse(JSON.stringify(docs.snapshots[0].changes.find((c) => c.id === 'CHG-005'))), n = row.tickets.length, oldTitle = row.title;
+    const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
+    await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
+    await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(500);
+    const progress = () => pg.$$eval('[data-id="CHG-005"]', (c) => c.length ? c[0].textContent.match(/(\d+)\/(\d+) tickets/) : null);
+    const before = await progress();
+    const ev = (change, ms) => ({ kind: 'run', run: 'ticket/CHG-005/TCK-01', workflow: 'ticket', target: ['CHG-005/TCK-01'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + ms).toISOString(), change });
+    const merged = (k) => Object.assign({}, row, { title: 'Retitled by a stale checkout', tickets: row.tickets.map((t, i) => Object.assign({}, t, { state: i < k ? 'merged' : t.state })) });
+    await pg.evaluate((e) => window.__push('events', 'chg0', e), ev(merged(1), -86400000)); await pg.waitForTimeout(250);
+    check('an event older than the snapshot is ignored', JSON.stringify(await progress()) === JSON.stringify(before));
+    await pg.evaluate(([a, b]) => { window.__push('events', 'chg1', a); window.__push('events', 'chg2', b); }, [ev(merged(1), 5000), ev(merged(2), 6000)]); await pg.waitForTimeout(250);
+    const after = await progress(), txt = await pg.textContent('[data-id="CHG-005"]');
+    check('the latest event of a change gives its ticket states, the snapshot keeps its summary', before && after && Number(after[1]) === Number(before[1]) + 2 && Number(after[2]) === n && txt.includes(oldTitle) && !txt.includes('stale checkout'), JSON.stringify([before && before[0], after && after[0]]));
+    await pg.evaluate((e) => window.__push('events', 'chg3', e), ev({ id: 'CHG-099', kind: 'technical', status: 'approved', title: 'New by an event', targets: [], has_plan: true, tickets: [{ id: 'TCK-01', t: 'x', kind: 'code', depends_on: [], state: 'open' }] }, 7000)); await pg.waitForTimeout(250);
+    check('a change the snapshot lacks is added by an event', (await pg.$$('[data-id="CHG-099"]')).length === 1);
+    await pg.evaluate((e) => window.__push('events', 'chg4', e), ev({ id: 'CHG-005', gone: true }, 9000)); await pg.waitForTimeout(250);
+    check('a change reported gone leaves the board', (await pg.$$('[data-id="CHG-005"]')).length === 0 && pg.errors.length === 0, JSON.stringify(pg.errors));
+    await pg.close();
+  }
   const noWiki = Object.assign({}, base, { wiki: [] });
   check('a wiki published as files beside the page shows all its entries', (await withFiles(FILES, noWiki)) === `Wiki (${n})`);
   check('a file part missing shows no wiki', !/\(/.test(await withFiles({ 'wiki-1.json': FILES['wiki-1.json'] }, noWiki)));

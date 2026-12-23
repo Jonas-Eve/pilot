@@ -110,15 +110,18 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}
 
+    def change_row(self, cid):
+        """One open change as the snapshot and the run events carry it: its summary, and its tickets with their git state."""
+        row = pilot_checks.change_summary(".", cid)
+        plan_path = os.path.join("changes", cid, "plan.md")
+        tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan_path)) if row["has_plan"] else []
+        done, claimed = pilot_checks.git_ticket_states(".", cid, tickets)
+        row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
+        return row
+
     def snapshot(self):
         """The cockpit's document: the open changes (each with its tickets and their git state), the runs in progress, the claims, and what the project runs."""
-        changes = []
-        for row in pilot_checks.open_changes("."):
-            plan_path = os.path.join("changes", row["id"], "plan.md")
-            tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan_path)) if row["has_plan"] else []
-            done, claimed = pilot_checks.git_ticket_states(".", row["id"], tickets)
-            row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
-            changes.append(row)
+        changes = [self.change_row(cid) for cid in pilot_checks.change_dirs(".")]
         runs = self.run_list()["runs"]
         state = read_state()
         doc = {"repo": getattr(self.gh, "repo", None), "at": now_iso(), "source": "pilot.py", "total": len(changes), "truncated": False,

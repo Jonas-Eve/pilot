@@ -320,6 +320,49 @@ class DashboardPushTests(unittest.TestCase):
         _, ended = cli("run", "end", out["run"], "--result", "abandoned", "--dashboard", "pushed")
         self.assertNotIn("dashboard_unreported", ended)
 
+    def test_a_run_event_carries_the_row_of_its_change_without_touched(self):
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        row = out["event"]["change"]
+        snap = next(c for c in pilot.Machine(FakeGh()).snapshot()["changes"] if c["id"] == "CHG-001")
+        self.assertEqual(row, {k: v for k, v in snap.items() if k != "touched"})
+        self.assertEqual([t["id"] for t in row["tickets"]], ["TCK-01", "TCK-02"])
+        self.assertIn("state", row["tickets"][0])
+
+    def test_only_a_build_end_says_a_change_is_gone_and_a_checkout_without_it_says_nothing(self):
+        shutil.rmtree("changes/CHG-001")
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        self.assertNotIn("change", out["event"])  # this checkout merely lacks the folder
+        _, out = cli("run", "start", "build", "--target", "CHG-001")
+        self.assertNotIn("change", out["event"])
+        _, out = cli("run", "end", out["run"], "--result", "abandoned")
+        self.assertEqual(out["event"]["change"], {"id": "CHG-001", "gone": True})
+
+    def test_the_coordination_refs_are_fetched_where_the_ticket_states_move_only(self):
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        machine = pilot.Machine(FakeGh())
+        record = machine._load(out["run"])
+        calls = []
+        with unittest.mock.patch("pilot_lib.engine.shell.fetch_coordination_refs", lambda: calls.append(1)):
+            record["state"] = "running"
+            machine._run_event(out["run"], record, "advance:ok")
+            self.assertEqual(calls, [])  # a step that waits for nothing reads the refs already here
+            for state, action in (("waiting-human", "advance:ok"), ("waiting", "park"), ("running", "start"), ("done", "end")):
+                record["state"] = state
+                machine._run_event(out["run"], record, action)
+            self.assertEqual(len(calls), 4)
+
+    def test_a_need_run_carries_the_change_it_is_writing_and_a_ticket_run_not_a_foreign_one(self):
+        write("changes/CHG-002/change.md", CHANGE.format(status="draft"))  # in this checkout, not on origin/main
+        _, out = cli("run", "start", "need")
+        self.assertEqual(out["event"]["change"]["id"], "CHG-002")
+        self.assertNotIn("touched", out["event"]["change"])
+        _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
+        self.assertEqual(out["event"]["change"]["id"], "CHG-001")  # a ticket run names its own change, whatever else the checkout holds
+
+    def test_a_run_with_no_change_target_carries_no_change(self):
+        _, out = cli("run", "start", "need")
+        self.assertNotIn("change", out["event"])
+
     def test_a_wait_owes_a_snapshot(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
         for state in ("waiting-human", "waiting"):
@@ -893,8 +936,8 @@ class PoolTests(unittest.TestCase):
 
     def test_a_wait_the_wake_and_the_build_scope_fetch_the_coordination_refs_first(self):
         calls = []
+        run = self.m.run_start("ticket", "CHG-001/TCK-02")["run"]  # its event also fetches, to read the ticket states of its change
         with unittest.mock.patch("pilot_lib.engine.shell.fetch_coordination_refs", lambda: calls.append(1)):
-            run = self.m.run_start("ticket", "CHG-001/TCK-02")["run"]
             record = self.m._load(run)
             self.m._wait_condition({"condition": "ticket.deps-merged"}, run, record)
             self.m.run_wake()

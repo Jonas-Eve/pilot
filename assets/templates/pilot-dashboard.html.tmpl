@@ -477,7 +477,7 @@ var STATUS_FR={specified:['spécifié','specified',''],in_build:['en constructio
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  runsOpen:false, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
+  runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, snaps:{}, events:{}, runs:{}, evRuns:{}, drafts:{},
@@ -502,7 +502,21 @@ function pickSnapshot(){
   var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;};
   S.gh={state:'live',msg:'',changes:(s.changes||[]).map(normChange),runs:Array.isArray(s.runs)?s.runs:[],at:s.at,total:s.total,truncated:!!s.truncated,modules:obj(s.modules),
     workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:obj(s.workflowSteps),workflowPatterns:obj(s.workflowPatterns),gate:s.gate&&['always','smart','never'].indexOf(s.gate.mode)>-1?s.gate.mode:null,criticalPaths:s.gate&&Array.isArray(s.gate.critical_paths)?s.gate.critical_paths.map(String):[]};
+  overlayChanges();
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
+}
+/* the change rows the run events carry (`event.change`: the snapshot's row without `touched`, or `{id,gone}` once a build merged it): from an event newer than the snapshot, a change the snapshot has keeps its summary and takes the event's tickets, a change it lacks is added, and `gone` removes it, so the board follows the runs without a new snapshot */
+function overlayChanges(){
+  var g=S.gh, ev=S.evChanges||{}, ids=Object.keys(ev).filter(function(id){return String(ev[id].at)>String(g.at);});
+  if(!ids.length)return;
+  var byId={}; g.changes.forEach(function(c){byId[c.id]=c;});
+  ids.forEach(function(id){
+    var c=ev[id].change, old=byId[id];
+    if(c.gone)delete byId[id];
+    else if(old)byId[id]=Object.assign({},old,{tickets:normChange(c).tickets});
+    else byId[id]=normChange(c);
+  });
+  g.changes=Object.keys(byId).sort().map(function(id){return byId[id];}); g.total=g.changes.length; g.liveAt=ids.map(function(id){return ev[id].at;}).sort().pop();
 }
 function watchSnapshots(){
   if(unGh){try{unGh();}catch(e){} unGh=null;}
@@ -543,9 +557,10 @@ function watchDoc(coll,kind,set,setDocs){
 function watchLive(){
   if(!S.db)return;
   S.db.collection('events').orderBy('at','desc').limit(500).onSnapshot(function(snap){
-    var runs={};
-    snap.docs.forEach(function(d){var v=d.data(); if(!v||v.kind!=='run'||!v.run)return; if(!runs[v.run]||String(v.at)>String(runs[v.run].at))runs[v.run]=v;});
-    S.evRuns=runs; render();
+    var runs={}, chg={};
+    snap.docs.forEach(function(d){var v=d.data(); if(!v||v.kind!=='run'||!v.run)return; if(!runs[v.run]||String(v.at)>String(runs[v.run].at))runs[v.run]=v;
+      if(v.change&&v.change.id&&(!chg[v.change.id]||String(v.at)>String(chg[v.change.id].at)))chg[v.change.id]=v;});
+    S.evRuns=runs; S.evChanges=chg; if(S.gh&&S.gh.state==='live')pickSnapshot(); render();
   },function(){});
   try{S.db.collection('protos').onSnapshot(function(snap){
     S.protos={}; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind==='proto'&&v.n&&(!v.repo||snapId(v.repo)===snapId(S.repo)))S.protos[v.n]=v;}); render();
@@ -688,9 +703,10 @@ function wfTimeline(wid,run,t){
     !done&&cur<0?h('p',{class:'note'},run?'Étape courante inconnue : toutes les étapes sont à venir.':'Pas encore lancé : toutes les étapes sont à venir.'):null,
     h('ol',{class:'tl','aria-label':'Étapes du workflow'},items));
 }
-function wfButton(key,wid){
+function wfOpenOf(key,dflt){var v=S.wfOpen[key]; return v===undefined?!!dflt:v;} /* a reader's own toggle wins over the default */
+function wfButton(key,wid,dflt){
   if(!wfStepsOf(wid))return null;
-  var open=!!S.wfOpen[key];
+  var open=wfOpenOf(key,dflt);
   return h('button',{class:'btn ghost',type:'button','aria-expanded':String(open),onclick:function(){S.wfOpen[key]=!open;render();}},(open?'▾ ':'▸ ')+'Workflow');
 }
 /* the runs of a module's admin workflows, at the top of its tab */
@@ -933,7 +949,7 @@ function runList(){return Object.keys(S.runs).map(function(k){return S.runs[k];}
 function runRow(r){
   var info=wfInfo(r.workflow), st=RUN_STATE[r.state]||['',r.state], loops=0, waiting=r.state==='waiting-human', tg=ids(r.target);
   Object.keys(r.loops||{}).forEach(function(k){loops+=Number(r.loops[k])||0;});
-  var acts=runActs(r.run,r); acts.push(wfButton('r'+r.run,r.workflow));
+  var acts=runActs(r.run,r), shown=r.state==='running'; acts.push(wfButton('r'+r.run,r.workflow,shown)); /* a run under way shows its steps: the current one is marked */
   return h('div',{class:'row'+(waiting?' flag':''),'data-run':r.run},
     h('div',{class:'main'},
       h('div',{class:'t'},h('span',{class:'num'},r.run+' '),tg.length?tg.map(titleOf).join(' · '):''),
@@ -943,7 +959,7 @@ function runRow(r){
       r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),REASON_FR[r.reason]?L(REASON_FR[r.reason][0],REASON_FR[r.reason][1]):r.reason):null,
       branchNote(r.branch)),
     h('div',{class:'acts'},acts),
-    S.wfOpen['r'+r.run]?wfTimeline(r.workflow,r):null);
+    wfOpenOf('r'+r.run,shown)?wfTimeline(r.workflow,r):null);
 }
 /* the runs of a module's workflows, at the top of its tab */
 function moduleRuns(wids){
@@ -1045,7 +1061,7 @@ function vDecide(){
 }
 var GATE_NAME={always:['toujours','always'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
 function vWork(){
-  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vBoard(),vRuns());
+  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vRuns(),vBoard());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
@@ -1490,8 +1506,8 @@ function renderSync(){
   var g=S.gh, el=document.getElementById('sync');
   if(g.state!=='live'){el.replaceChildren();return;}
   var a=openLink(REFRESH_CMD,L('Resynchroniser','Resync'),false);
-  a.className='sync'+((Date.now()-new Date(g.at).getTime())/3600e3>24?' old':'');
-  var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.at):tr(ago(g.at)))+' · '),a];
+  a.className='sync'+((Date.now()-new Date(g.liveAt||g.at).getTime())/3600e3>24?' old':'');
+  var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.liveAt||g.at):tr(ago(g.liveAt||g.at)))+' · '),a];
   el.replaceChildren.apply(el,kids);
 }
 function renderChrome(){
