@@ -25,8 +25,7 @@ import pilot_migrate  # noqa: E402
 
 BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
-COCKPIT_WORKFLOW = ".github/workflows/pilot-cockpit.yml"  # keeps the branch `pilot-cockpit` current: the snapshot the page reads
-OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml", ".pilot/pilot_checks.py")  # the merge is the workflow's now (`pr merge`, `reconcile`)
+OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml", ".pilot/pilot_checks.py", ".github/workflows/pilot-cockpit.yml")  # the merge is the workflow's now (`pr merge`, `reconcile`); the cockpit reads the database only
 SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-build", "pilot-plan": "/pilot-build (its plan phase)", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
               "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
               "pilot-flow": "/pilot-need", "pilot-functional-frame": "/pilot-need", "pilot-user-flow": "/pilot-need", "pilot-persona": "/pilot-need",
@@ -85,7 +84,6 @@ def wanted_files(src):
             if f.endswith(".py"):
                 out[".pilot/pilot_lib/" + os.path.relpath(os.path.join(base, f), lib).replace(os.sep, "/")] = os.path.join(base, f)
     out[".pilot/formats.json"] = os.path.join(src, "assets", "formats.json")
-    out[COCKPIT_WORKFLOW] = os.path.join(src, "assets", "github", "pilot-cockpit.yml")
     for kind, ext, target in (("workflows", ".json", ".pilot/workflows/"), ("docs", ".md", ".pilot/")):
         folder = os.path.join(src, "assets", kind)
         for f in sorted(os.listdir(folder)):
@@ -96,7 +94,7 @@ def wanted_files(src):
 
 def present_owned(project):
     """The project's files that look PILOT-owned (by place and name), whether or not the clone still has them."""
-    found = set(OBSOLETE_FILES) | {COCKPIT_WORKFLOW}
+    found = set(OBSOLETE_FILES)
     for base, dirs, files in os.walk(os.path.join(project, ".claude", "skills")):
         if base == os.path.join(project, ".claude", "skills"):
             dirs[:] = [d for d in dirs if d.startswith("pilot-")]

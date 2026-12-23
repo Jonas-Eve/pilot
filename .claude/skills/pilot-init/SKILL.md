@@ -64,7 +64,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 
 6. **PILOT files.** Into `.pilot/` (create it), verbatim, PILOT-owned, `chmod +x` the scripts:
    `$PILOT_SRC/scripts/pilot.py` and the folder `$PILOT_SRC/scripts/pilot_lib/` (recursively, keeping `engine/` and `checks/`, never a `__pycache__`, to `.pilot/pilot_lib/`); `$PILOT_SRC/assets/formats.json`;
-   `$PILOT_SRC/assets/workflows/*.json` to `.pilot/workflows/`; every `$PILOT_SRC/assets/docs/pilot-*.md`; `$PILOT_SRC/assets/github/pilot-cockpit.yml` to `.github/workflows/pilot-cockpit.yml` (it keeps the cockpit current: without GitHub Actions the cockpit shows the last `/pilot-dashboard --refresh`; a push refused for lack of the workflows permission: leave that file out and tell the human to add it).
+   `$PILOT_SRC/assets/workflows/*.json` to `.pilot/workflows/`; every `$PILOT_SRC/assets/docs/pilot-*.md`.
    Add `.pilot/**/__pycache__/` and `.pilot/runs/` (the runs' records, committed only on their own branches) to the project's `.gitignore` (create it, or append the lines once); never copy a `__pycache__`.
 
 7. **PR template.** If none of `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`,

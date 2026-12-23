@@ -2443,33 +2443,20 @@ class BootstrapTests(unittest.TestCase):
     def read(self, root, rel):
         return pathlib.Path(root, rel).read_text(encoding="utf-8")
 
-    def test_the_cockpit_workflow_is_installed_replaced_and_never_deleted(self):
+    def test_the_retired_cockpit_workflow_is_deleted_and_never_installed(self):
         root = self.project()
         path = os.path.join(root, ".github/workflows/pilot-cockpit.yml")
+        self.assertFalse((ROOT / "assets/github/pilot-cockpit.yml").exists())
         out = self.boot(root)
-        self.assertIn(".github/workflows/pilot-cockpit.yml", out["files"]["add"])
-        self.assertTrue(os.path.isfile(path))
-        write(path, "name: stale\n")
+        self.assertNotIn(".github/workflows/pilot-cockpit.yml", out["files"]["add"])
+        self.assertFalse(os.path.isfile(path))
+        write(path, "name: pilot-cockpit\n")
         out = self.boot(root)
-        self.assertNotIn(".github/workflows/pilot-cockpit.yml", [d["path"] for d in out["files"]["delete"]])
-        self.assertIn(".github/workflows/pilot-cockpit.yml", out["files"]["update"] + [k["path"] for k in out["files"]["keep"]])
-        self.assertNotEqual(pathlib.Path(path).read_text(encoding="utf-8"), "name: stale\n")  # `boot` forces: the stale copy is replaced
-
-    def test_the_cockpit_workflow_names_the_run_and_claim_branches_the_engine_uses(self):
-        text = (ROOT / "assets/github/pilot-cockpit.yml").read_text(encoding="utf-8")
-        source = "".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "scripts/pilot_lib/engine").glob("*.py")))
+        self.assertIn(".github/workflows/pilot-cockpit.yml", [d["path"] for d in out["files"]["delete"]])
+        self.assertFalse(os.path.isfile(path))
         page = (ROOT / "assets/templates/pilot-dashboard.html.tmpl").read_text(encoding="utf-8")
-        for prefix in ("pilot-run/", "pilot-claim/"):
-            self.assertIn(f'f"{prefix}', source)
-            self.assertIn(f"startsWith(github.ref_name, '{prefix}')", text)
-            self.assertIn(f"startsWith(github.event.ref, '{prefix}')", text)
-        self.assertIn("HEAD:refs/heads/pilot-cockpit", text)
-        group = re.search(r"group: \$\{\{ \((.*)\) && 'pilot-cockpit' \|\| 'pilot-cockpit-ignored' \}\}", text)
-        self.assertEqual(group.group(1), re.search(r"    if: (.*)\n", text).group(1))  # what the job skips never enters the group of the runs that write
-        self.assertIn("workflow_dispatch:", text)
-        self.assertIn("cancel-in-progress: false", text)  # the writes of the snapshot are serialized, never cancelled by an event the job skips
-        self.assertIn("ref:'refs/heads/pilot-cockpit'", page)
-        self.assertIn("path:'snapshot.json'", page)
+        self.assertNotIn("pilot-cockpit", page)  # the page reads the database only
+        self.assertNotIn("claude.use('mcp')", page)
 
     def test_a_project_older_than_13_is_sent_through_the_last_13(self):
         import pilot_bootstrap

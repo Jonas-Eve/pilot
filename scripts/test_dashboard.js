@@ -50,9 +50,6 @@ const STUB = (docs) => `
     window.__uses.push(name);
     if (name === 'db') return { collection: (c) => Object.assign(sub(c), { orderBy: () => ({ limit: () => sub(c) }) }),
       doc: (p) => ({ get: async () => { const [c, id] = p.split('/'); const d = (data[c] || {})[id]; return { id, exists: !!d, data: () => d }; } }) };
-    if (name === 'mcp' && window.__branch) return window.__branchMode === 'noconnector' ? {} : { watchTool: (srv, tool, input, handler) => { window.__watched = [srv, tool, input]; const m = window.__branchMode, ok = () => handler({ type: 'data', result: { payload: window.__branch } });
-      if (m === 'error') setTimeout(() => handler({ type: 'error', error: { message: '404 Not Found' } }), 50); else if (m === 'junk') setTimeout(() => handler({ type: 'data', result: { payload: 'not json' } }), 50);
-      else if (m === 'recover') { setTimeout(() => handler({ type: 'error', error: { message: 'blip' } }), 50); setTimeout(ok, 300); } else setTimeout(ok, 50); } };
     return null;
   } };
 })();`;
@@ -82,7 +79,7 @@ const STUB = (docs) => `
   const bad = await open({ me: 'john smith' });
   check('a login that is not a GitHub login is not added to the launched commands', (await bad.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.map((a) => decodeURIComponent(a.href)))).every((h) => h.indexOf('--who') < 0));
   await bad.close();
-  check('only the database and the connector capabilities are requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["mcp","db"]');
+  check('only the database capability is requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["db"]');
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
   check('À planifier: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
   check('Conception: a change whose plan phase runs', JSON.stringify(await col(page, 'design')) === JSON.stringify(['CHG-003']), JSON.stringify(await col(page, 'design')));
@@ -349,34 +346,13 @@ const STUB = (docs) => `
   check('a file part missing shows no wiki', !/\(/.test(await withFiles({ 'wiki-1.json': FILES['wiki-1.json'] }, noWiki)));
   check('the database document wins over an older file', (await withFiles({ 'wiki-1.json': mk(all.entries.slice(0, 2), 1, 1, '2000-01-01T00:00:00Z') }, base)) === `Wiki (${n})`);
 
-  // the snapshot the project's CI keeps on the branch pilot-cockpit, read through the viewer's GitHub connector: newer than the database's, it wins
-  const branchPage = async (payloadOf) => {
-    const docs = load(), s = docs.snapshots[0], run = { run: 'ticket/CHG-005/TCK-01', workflow: 'build', step: 'implement', state: 'running', target: ['CHG-005'], at: '2999-01-01T00:00:00Z' };
-    const snap = Object.assign({}, s, { at: '2999-01-01T00:00:00Z', runs: [run] });
+  { // the page reads the database only: no GitHub connector is requested and no warning about a branch is ever shown, however old the snapshot
+    const docs = load(); docs.snapshots[0].at = '2000-01-01T00:00:00Z';
     const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
     await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
-    await pg.addInitScript(STUB(docs));
-    await pg.addInitScript(`window.__branch = ${JSON.stringify(payloadOf(snap))};`);
-    await pg.goto(FILE); await pg.waitForTimeout(700); return pg;
-  };
-  for (const [label, shape] of [['a text', (x) => JSON.stringify(x)], ['an object with text', (x) => ({ text: JSON.stringify(x) })], ['the connector\'s own answer', (x) => ({ content: [{ text: 'successfully downloaded text file (SHA: abc)', type: 'text' }, { resource: { mimeType: 'text/plain', text: JSON.stringify(x), uri: 'repo://x' }, type: 'resource' }] })], ['a base64 content', (x) => ({ encoding: 'base64', content: Buffer.from(JSON.stringify(x)).toString('base64') })]]) {
-    const pg = await branchPage(shape);
-    const inProgress = await col(pg, 'in_progress'), watched = await pg.evaluate(() => window.__watched);
-    check(`the branch snapshot (${label}) shows its run, and is read from pilot-cockpit by the GitHub connector`, inProgress.indexOf('CHG-005') > -1 && watched[0] === 'GitHub' && watched[1] === 'get_file_contents' && watched[2].path === 'snapshot.json' && watched[2].ref === 'refs/heads/pilot-cockpit' && pg.errors.length === 0, JSON.stringify([inProgress, watched, pg.errors]));
-    await pg.close();
-  }
-  { // the branch cannot be read (no access, no connector, junk): the footer says so instead of silently showing the older database snapshot
-    const mk = async (mode, at) => { const docs = load(), pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } }); pg.errors = []; pg.on('pageerror', (e) => pg.errors.push(String(e)));
-      if (at) docs.snapshots[0].at = at;
-      await pg.addInitScript(`try{localStorage.setItem('cp.lang','fr');localStorage.setItem('cp.role','tous');}catch(e){}`);
-      await pg.addInitScript(STUB(docs)); await pg.addInitScript(`window.__branch = ${JSON.stringify(JSON.stringify(Object.assign({}, docs.snapshots[0], { at: '2999-01-01T00:00:00Z' })))}; window.__branchMode = '${mode}';`);
-      await pg.goto(FILE); await pg.waitForTimeout(900); const t = await pg.textContent('#sync'); await pg.close(); return [t, pg.errors]; };
-    const warn = /lecture de la branche pilot-cockpit impossible/;
-    for (const mode of ['error', 'junk', 'noconnector']) { const [t, errs] = await mk(mode); check(`an unreadable pilot-cockpit branch (${mode}) is reported in the footer`, warn.test(t) && errs.length === 0, JSON.stringify([t, errs])); }
-    for (const [mode, why] of [['error', '404 Not Found'], ['junk', 'not json'], ['noconnector', 'GitHub connector unavailable']]) { const [t] = await mk(mode); check(`the footer shows the exact reason of the failed read (${mode})`, t.includes(why), t); }
-    check('no warning while the branch answers', !warn.test((await mk('ok'))[0]));
-    check('the warning goes away once the branch answers again', !warn.test((await mk('recover'))[0]));
-    check('no warning while the database snapshot is fresh', !warn.test((await mk('error', new Date().toISOString()))[0]));
+    await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(900);
+    const t = await pg.textContent('#sync'), uses = await pg.evaluate(() => window.__uses); await pg.close();
+    check('an old snapshot shows its age and no warning about a branch', /mis à jour/.test(t) && !/branche|branch/i.test(t) && pg.errors.length === 0, JSON.stringify([t, pg.errors]));
   }
   const arch = base.architecture[0], am = (rows, part, parts, at, extra) => Object.assign({}, arch, { entries: rows, part, parts, at: at || arch.at }, extra || {});
   const archTab = async (files, docs) => { const pg = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
