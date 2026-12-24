@@ -138,7 +138,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
 
     def backfill(self, out_dir):
         """What `/pilot-dashboard` writes at deploy so the cockpit shows what existed before its first event: the `project` document, one `sync` event per run in
-        progress (its row, `lastAt` its own last activity) and one per open change (its row, `touched` included). Batches of database writes `backfill-<n>.json` (`{ops}`, new
+        progress (its row, `lastAt` its own last activity: its last history entry, else its session's start) and one per open change (its row, `touched` included). Batches of database writes `backfill-<n>.json` (`{ops}`, new
         documents only). Every `events` and `project` document with an id below `stamp` is then redundant: the skill prunes them."""
         shell.fetch_coordination_refs()
         at, stamp = now_iso(), int(time.time() * 1000)
@@ -146,7 +146,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         docs = [(f"project/{stamp}-{project_hash(project)[:8]}", project)]
         runs = self.run_list()["runs"]
         for row in runs:
-            docs.append((f"events/{stamp}-{row['run'].replace('/', '__')}", {**row, "kind": "run", "action": "sync", "at": at, "lastAt": row.get("at") or at, "by": self._me()}))  # `at` orders the events, `lastAt` is the run's own last activity
+            docs.append((f"events/{stamp}-{row['run'].replace('/', '__')}", {**row, "kind": "run", "action": "sync", "at": at, "lastAt": row.get("at") or (row.get("session") or {}).get("started") or at, "by": self._me()}))  # `at` orders the events, `lastAt` is the run's own last activity
         changes = pilot_checks.change_dirs(".")
         for cid in changes:
             docs.append((f"events/{stamp}-change__{cid}", {"kind": "change", "action": "sync", "at": at, "change": self.change_row(cid)}))

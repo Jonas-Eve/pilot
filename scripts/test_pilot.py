@@ -1682,6 +1682,15 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(change["change"]["id"], "CHG-001")
         self.assertIn("touched", change["change"])  # the backfill carries the heavy part
 
+    def test_a_run_row_without_history_dates_its_last_activity_from_its_session(self):
+        row = {"run": "build/CHG-001", "workflow": "build", "state": "waiting", "step": "wait-deps", "session": {"kind": "session", "started": "2026-12-10T13:16:21Z"}}
+        bare = {"run": "build/CHG-002", "workflow": "build", "state": "waiting", "step": "wait-deps"}
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "run_list", lambda self: {"runs": [row, bare]}):
+            answer = self.m.backfill(out)
+            runs = {op["data"]["run"]: op["data"] for file in answer["batches"] for op in json.loads(pathlib.Path(file).read_text())["ops"] if op["data"].get("kind") == "run"}
+        self.assertEqual(runs["build/CHG-001"]["lastAt"], "2026-12-10T13:16:21Z")  # not the time of the backfill: a run abandoned for weeks stays inactive
+        self.assertEqual(runs["build/CHG-002"]["lastAt"], runs["build/CHG-002"]["at"])  # nothing else to go by
+
     def test_the_backfill_cuts_its_writes_into_batches_of_a_few_documents(self):
         with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "BACKFILL_BATCH_OPS", 1):
             answer = self.m.backfill(out)
