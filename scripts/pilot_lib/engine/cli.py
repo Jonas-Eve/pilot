@@ -169,6 +169,12 @@ def build_parser():
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for a change (CHG-nnn), instead of the next one")
     p.add_argument("--gate", choices=pilot_checks.GATE_MODES, help="with --of: the run's gate mode, which decides whether the sessions are opened without asking (`spawn`)")
+    p = sub.add_parser("claims", help="the claims held in the cockpit's database: `load` their mirror from a `db_list` file, `release` a stale one")
+    cs = p.add_subparsers(dest="claims_cmd", required=True)
+    w = cs.add_parser("load", help="replace the mirror by the claims a session listed from the database (one JSON document a line)")
+    w.add_argument("file")
+    w = cs.add_parser("release", help="the delete that frees a claim whose run is gone: <workflow>/<target>")
+    w.add_argument("claim")
     p = sub.add_parser("resolve", help="what to do with a target: start, ask-resume, resume-orphaned or stop")
     p.add_argument("phase", choices=phases)
     p.add_argument("target")
@@ -383,6 +389,12 @@ def run_bundle(args, gh):
             return doc
         return write_snapshot(doc, args.out)
     raise Refused({"ok": False, "reason": "unknown-command", "command": cmd})
+
+
+def _stale(machine):
+    """`claims_stale` (why) when the claims of a project with a cockpit may not be the database's: the answer then may list a held target as free."""
+    why = machine.claims_stale()
+    return {"claims_stale": why} if why else {}
 
 
 PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitted (the others are runs)
@@ -602,11 +614,13 @@ def run(args, gh):
     if args.cmd == "pool" and args.of:
         if args.phase != "build":
             raise Refused({"ok": False, "reason": "of-is-for-build"})
-        return machine.build_scope(args.of, args.gate)
+        return {**machine.build_scope(args.of, args.gate), **_stale(machine)}
     if args.cmd == "pool":
-        return {"phase": args.phase, **machine.pool(args.phase, args.limit)}
+        return {"phase": args.phase, **machine.pool(args.phase, args.limit), **_stale(machine)}
     if args.cmd == "resolve":
-        return machine.resolve(args.phase, args.target, args.resume)
+        return {**machine.resolve(args.phase, args.target, args.resume), **_stale(machine)}
+    if args.cmd == "claims":
+        return machine.claims_load(args.file) if args.claims_cmd == "load" else machine.claim_release_stale(args.claim)
     if args.cmd == "pr":
         if args.pr_cmd == "open":
             if args.run:

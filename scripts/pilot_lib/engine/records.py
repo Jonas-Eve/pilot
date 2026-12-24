@@ -23,9 +23,12 @@ class RecordsMixin:
     def _load(self, run, fresh=False, quiet=False):
         """The run's record: the file of the working tree, or (`fresh`, or no such file) the tip of its branch, fetched from origin first."""
         path = self.record_path(run)
-        if not fresh and os.path.isfile(path):
+        local = None
+        if os.path.isfile(path):
             with open(path, encoding="utf-8") as handle:
-                return json.load(handle)
+                local = json.load(handle)
+        if local is not None and (not fresh or self.unpushed(local)):  # a run held since its start is only here: origin has the branch of an earlier run
+            return local
         branch = self.run_branch(run)
         if git("remote", "get-url", "origin").returncode == 0:
             git("fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
@@ -33,12 +36,16 @@ class RecordsMixin:
             shown = git("show", f"{ref}:{path.replace(os.sep, '/')}")
             if shown.returncode == 0:
                 return json.loads(shown.stdout)
-        if not fresh and os.path.isfile(path):
-            with open(path, encoding="utf-8") as handle:
-                return json.load(handle)
+        if local is not None and not fresh:
+            return local
         if quiet:
             return None
         raise Refused({"ok": False, "reason": "no-run", "run": run})
+
+    @staticmethod
+    def unpushed(record):
+        """A run started with a cockpit whose branch no write has pushed yet (its claim was not confirmed by a first write): `lease` says what origin held."""
+        return record.get("lease") is not None and not (record.get("parked") or {}).get("pushed")
 
     def list_runs(self):
         """[{run, record}] of every run branch (local and origin)."""
@@ -69,13 +76,13 @@ class RecordsMixin:
             json.dump(record, handle, ensure_ascii=False, indent=1)
             handle.write("\n")
 
-    def _run_write(self, run, cid, record, step=None, claim=()):
+    def _run_write(self, run, cid, record, step=None, claim=(), hold=False):
         """Save the record and the working tree after a change: the file, then one commit on `pilot-run/<run>` (pushed), the file again with where it went.
         Never fails the call, except a claim lost to another run or a push another session won (`session-race`). Returns what `checkpoint` of a step answered."""
         self._race = False
         self._write_file(run, record)
         try:
-            saved = self._save_work(run, record, step or record["step"], always_push=True, claim=claim)
+            saved = self._save_work(run, record, step or record["step"], always_push=True, claim=claim, hold=hold)
         except Refused as err:
             if err.payload.get("reason") in ("lost-race",):
                 raise
@@ -104,7 +111,7 @@ class RecordsMixin:
                 rows.append(row)
         return {"ok": True, "runs": rows}
 
-    def _save_work(self, run, record, step, always_push=True, claim=()):
+    def _save_work(self, run, record, step, always_push=True, claim=(), hold=False):
         """Save the working tree of a run: one commit on `pilot-run/<run>` (built from the whole working tree and the run's record, without touching the
         current branch or index), pushed when a remote exists with the claim branches of `claim` (atomically: one that exists makes the push fail, `lost-race`),
         and noted in `record` (the caller writes it). None when there is nothing to save. Raises Refused where git cannot."""
@@ -127,6 +134,8 @@ class RecordsMixin:
             git("add", "-f", "--", self.record_path(run), env=env, check=True)
             tree = git_out("write-tree", env=env)
         fresh = getattr(self, "_fresh", None)
+        if fresh is None and self.unpushed(record):
+            fresh = {"lease": record["lease"]}  # the first push after a held start: it replaces what an earlier run left on the branch
         if not tip and remote_url and not fresh:  # a new container: the earlier save is on the remote only
             remote = f"refs/remotes/origin/{branch}"
             git("fetch", "-q", "origin", f"+refs/heads/{branch}:{remote}")
@@ -151,20 +160,25 @@ class RecordsMixin:
             error = "no-remote"
             for ref in refs:
                 git("update-ref", f"refs/heads/{ref}", tip, check=True)
+        elif hold:  # the claim is not won yet (a start) or was lost (an end): nothing goes to origin
+            if fresh and "lease" not in record:
+                record["lease"] = fresh["lease"]
         elif not always_push and not committed and (record.get("parked") or {}).get("pushed") and record.get("commit") == tip:
             pushed = True
         else:
             specs = [f"{tip}:refs/heads/{branch}"] + [f"{tip}:refs/heads/{ref}" for ref in refs]
             lease = [f"--force-with-lease=refs/heads/{ref}:" for ref in refs]
-            if fresh and refs:  # the first save of a run that won its claim replaces what an earlier run left on its branch
+            if fresh:  # the first save of a run that won its claim replaces what an earlier run left on its branch
                 lease.append(f"--force-with-lease=refs/heads/{branch}:{fresh['lease']}")
-            done = git("push", "--atomic", *lease, "-u", "origin", *specs) if refs else git("push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
+            done = git("push", "--atomic", *lease, "-u", "origin", *specs) if refs or (fresh and fresh.get("lease")) else git("push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
             pushed, error = done.returncode == 0, (done.stderr.strip()[-300:] if done.returncode else None)
             if refs and not pushed:
                 raise Refused({"ok": False, "reason": "lost-race", "claim": refs, "detail": error})
             if refs:
                 for ref in refs:
                     git("update-ref", f"refs/heads/{ref}", tip)
+            if pushed:
+                record.pop("lease", None)
         record.update({"branch": branch, "commit": tip, "parked": {"at": now_iso(), "step": record["step"], "pushed": pushed}})
         return {"branch": branch, "commit": tip, "committed": committed, "pushed": pushed, "error": error}
 

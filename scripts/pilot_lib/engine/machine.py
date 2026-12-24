@@ -107,6 +107,9 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         if untold:
             check("parent-not-told", True, f"{len(untold)} ended runs never reported to their parent's session (does not fail): the parent waits; send each `tell_parent` message of "
                   "`run end`, then `run told <run>`: " + ", ".join(untold[:10]))
+        held = [i["run"] for i in self.list_runs() if self.unpushed(i["record"])]
+        if held:
+            check("run-not-pushed", True, f"{len(held)} runs started here whose branch no write has pushed yet (does not fail): their work exists only in this clone until the next run command: " + ", ".join(held[:10]))
         failed = [c for c in checks if not c["ok"]]
         notes = [{"name": c["name"], "detail": c["detail"]} for c in checks if c["ok"] and "(does not fail" in c["detail"]]
         return {"ok": not failed, "login": login, "failed": failed, "notes": notes, "checks": checks}

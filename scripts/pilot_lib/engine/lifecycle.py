@@ -46,12 +46,21 @@ class LifecycleMixin:
                   **({"parent": parent} if parent else {})}
         waiting = self._enter(record, wf["steps"][0])
         self._touch(record)
+        db_claims = bool(targets) and self.claims_in_db()
+        if db_claims:
+            self.claim_check(workflow, targets)
+            record["claim_token"] = secrets.token_hex(4)
         self._fresh = self._leave_old_run_branch(run) if targets else None
+        if db_claims:
+            record["lease"] = self._fresh["lease"]  # in the record before it is saved: a held run is read from here until its first push
         try:
-            self._run_write(run, None, record, wf["steps"][0]["id"], claim=targets)
+            self._run_write(run, None, record, wf["steps"][0]["id"], claim=() if db_claims else targets, hold=db_claims)  # the branch is pushed by the first write after the claim was won
         finally:
             self._fresh = None
-        return {"ok": True, "run": run, "claimed": [self.claim_ref(workflow, t) for t in targets], "step": self.step_view(wf["steps"][0]),
+        claim = self.claim_take(run, workflow, targets, record["session"].get("who"), record.get("claim_token")) if db_claims else []
+        return {"ok": True, "run": run, "claimed": [c["path"] for c in claim] if db_claims else [self.claim_ref(workflow, t) for t in targets], "step": self.step_view(wf["steps"][0]),
+                **({"claims_stale": self.claims_stale()} if db_claims and self.claims_stale() else {}),
+                **({"claim": claim, "hint": f"write `claim` with db_write before anything else; refused with 409 (the target is held): `pilot.py run end {run} --result lost-race`, then stand down; another refusal is a rule of the page: say it"} if claim else {}),
                 **({"waiting": {"kind": waiting, "step": wf["steps"][0]["id"]}} if waiting else {}), "event": self._run_event(run, record, "start")}
 
     def run_park(self, number):
@@ -71,6 +80,8 @@ class LifecycleMixin:
         if record.get("question"):  # an open question is a human's to answer
             raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
                            "hint": "`pilot.py run answer` first"})
+        if result == "lost-race" and self.claims_in_db() and not self.unpushed(record):
+            raise Refused({"ok": False, "reason": "not-held", "run": number, "hint": "`lost-race` ends a run whose claim write was refused, before any other write of the run"})
         record.update({"state": "done", "ended": now_iso(), "result": result, "step": record["step"]})
         record.pop("wait", None)
         self._touch(record)
@@ -79,12 +90,27 @@ class LifecycleMixin:
         notice = self._parent_notice(number, record)
         if notice:
             record["parent_told"] = False  # until `run told`: `doctor` lists a child that ended and never reported
-        released = self.release(record)
+        released = self.release(record, number)
+        if result == "lost-race" and self.claims_in_db():  # this run never started: it leaves no record, no branch and no event, which would be the winner's
+            self._drop_local_run(number)
+            return {"ok": True, "run": number, "result": result, "released": released, "dropped": True,
+                    **({"tell_parent": notice, "hint": "tell the parent as usual; there is no `run told`: the run left no record"} if notice else {})}
         record["claims_released"] = released
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "result": result, "released": released,
+                **({"claim_release": self.release_ops} if self.release_ops else {}),
+                **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),
                 **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
                 **({"tell_parent": notice} if notice else {}), "event": self._run_event(number, record, "end")}
+
+    def _drop_local_run(self, number):
+        """Forget a run that was only ever local: its record file and its local branch."""
+        path = self.record_path(number)
+        if os.path.isfile(path):
+            os.remove(path)
+        branch = self.run_branch(number)
+        if git_out("symbolic-ref", "-q", "--short", "HEAD") != branch:
+            git("branch", "-D", branch)
 
     def _parent_notice(self, number, record):
         """What a child run owes its parent's session when it ends, composed by code: `{parent, session_id, message}` (`session_id` None: no session known,
@@ -135,6 +161,8 @@ class LifecycleMixin:
         branch = record.get("branch")
         if not branch:
             raise Refused({"ok": False, "reason": "no-branch", "run": number, "hint": "nothing was parked: `pilot.py run park` first"})
+        if self.unpushed(record):  # origin's branch is an earlier run's: this run has nothing saved there
+            return {"ok": True, "run": number, "branch": branch, "commit": record.get("commit"), "merged": "nothing-pushed", "fetched": False}
         remote, local = f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"
         fetched = git("remote", "get-url", "origin").returncode == 0 and git("fetch", "-q", "origin", f"+{local}:{remote}").returncode == 0
         found = [(r, git_out("rev-parse", "--verify", "-q", r)) for r in (remote, local)]

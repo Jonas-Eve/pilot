@@ -49,7 +49,7 @@
     ],
     [
      "TEXT",
-     "Claim: branch `pilot-claim/accept/<target>` pushed atomically with the run branch"
+     "Claim: the target is claimed with the run (`pilot-process.md` §4)"
     ]
    ]
   },

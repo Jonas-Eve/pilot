@@ -1,8 +1,11 @@
 """The claims, the pool and what a workflow can start: who holds a target, what is eligible, the next workflows."""
+import calendar
+import json
 import os
+import time
 from pilot_lib import checks as pilot_checks
 from .shell import Refused, git, git_out
-from .config import read_state
+from .config import now_iso, read_state
 from . import shell
 
 
@@ -11,8 +14,93 @@ class ClaimsMixin:
     def claim_ref(workflow, target):
         return f"pilot-claim/{workflow}/{target}"
 
+    @staticmethod
+    def claims_in_db():
+        """The claims of a project with a cockpit are documents of its database (`claims/<workflow>__<target>`, written by the session: created only when absent, so the
+        second of two runs is refused); a project without one keeps them as branches."""
+        return pilot_checks.claims_in_db(".")
+
+    @staticmethod
+    def claim_path(workflow, target):
+        return f"claims/{workflow}__{target.replace('/', '__')}"
+
+    def _mirror_save(self, mirror):
+        git_dir = git_out("rev-parse", "--git-dir")
+        if git_dir:
+            with open(os.path.join(git_dir, pilot_checks.CLAIM_MIRROR), "w", encoding="utf-8") as handle:
+                json.dump(mirror, handle, ensure_ascii=False, sort_keys=True)
+
+    def claims_load(self, path):
+        """Replace the mirror by the claims a session read from the database (`db_list` of `claims`, saved to a file, one JSON document a line)."""
+        mirror, docs, skipped = {}, 0, 0
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            lines = [line for line in handle if line.strip()]
+        for line in lines:
+            start = line.find("{")
+            try:
+                doc = json.loads(line[start:]) if start >= 0 else None
+            except ValueError:
+                doc = None
+            if not isinstance(doc, dict) or "data" not in doc:
+                skipped += 1
+                continue
+            docs += 1
+            data = doc.get("data") or {}
+            if isinstance(data, dict) and data.get("workflow") and data.get("target"):
+                mirror[f"{data['workflow']}/{data['target']}"] = {"run": data.get("run"), "token": data.get("token"), "path": self.claim_path(data["workflow"], data["target"])}
+        if skipped and not docs:
+            raise Refused({"ok": False, "reason": "unreadable-claims", "file": path, "hint": "the file is `db_list` of `claims` saved with `as_file`: one JSON document a line"})
+        held = sorted(mirror)
+        mirror["$loaded"] = {"at": now_iso()}
+        self._mirror_save(mirror)
+        return {"ok": True, "claims": len(held), "held": held, **({"skipped": skipped} if skipped else {})}
+
+    def claims_stale(self):
+        """With a cockpit: why the mirror may not say what the database holds (never loaded in this checkout, or loaded more than ten minutes ago), else None."""
+        if not self.claims_in_db():
+            return None
+        loaded = ((pilot_checks.claim_mirror(".") or {}).get("$loaded") or {}).get("at")
+        if not loaded:
+            return "the claims were never loaded in this checkout: `pilot.py claims load` first"
+        try:
+            age = time.time() - calendar.timegm(time.strptime(loaded, "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            return "the claims were loaded at an unreadable time: `pilot.py claims load` again"
+        return f"the claims were loaded {int(age // 60)} min ago: `pilot.py claims load` again" if age > 600 else None
+
+    def claim_release_stale(self, key):
+        """`<workflow>/<target>`: the delete a session writes to free a claim whose run is gone (and the mirror forgets it)."""
+        mirror = pilot_checks.claim_mirror(".") or {}
+        workflow, _, target = key.partition("/")
+        if key not in mirror:
+            raise Refused({"ok": False, "reason": "not-claimed", "claim": key, "hint": "`pilot.py claims load` first, from the database"})
+        path = self.claim_path(workflow, target)
+        mirror.pop(key)
+        self._mirror_save(mirror)
+        return {"ok": True, "released": path, "claim_release": [{"op": "delete", "path": path, "ifVersion": 1}]}
+
+    def claim_check(self, workflow, targets):
+        held = [self.claim_path(workflow, t) for t in targets if f"{workflow}/{t}" in (pilot_checks.claim_mirror(".") or {})]
+        if held:
+            stale = self.claims_stale()
+            raise Refused({"ok": False, "reason": "lost-race", "claim": held, **({"hint": f"{stale}, then try again"} if stale else {})})
+
+    def claim_take(self, run, workflow, targets, who=None, token=None):
+        """The `set` ops a session writes first when a run starts (refused, as the target is held: the run ends `lost-race`); the mirror holds them from now."""
+        mirror = pilot_checks.claim_mirror(".") or {}
+        ops = []
+        for target in targets:
+            path = self.claim_path(workflow, target)
+            mirror[f"{workflow}/{target}"] = {"run": run, "token": token, "path": path}
+            ops.append({"op": "set", "path": path, "data": {"workflow": workflow, "target": target, "run": run, "token": token, "at": now_iso(), **({"who": who} if who else {})}})
+        self._mirror_save(mirror)
+        return ops
+
     def claims(self, workflow=None):
-        """[{workflow, target, branch}] of the claim branches, on origin when there is one (else local)."""
+        """[{workflow, target, branch}] of the claim branches, on origin when there is one (else local); with a cockpit, [{workflow, target, run, claim}] of the mirror."""
+        if self.claims_in_db():
+            return [{"workflow": k.split("/", 1)[0], "target": k.split("/", 1)[1], "run": v.get("run"), "claim": v.get("path")}
+                    for k, v in sorted((pilot_checks.claim_mirror(".") or {}).items()) if "/" in k and (workflow is None or k.split("/", 1)[0] == workflow)]
         refs = set()
         remote = git("ls-remote", "--heads", "origin", "pilot-claim/*") if git("remote", "get-url", "origin").returncode == 0 else None
         if remote is not None and remote.returncode == 0:
@@ -106,7 +194,8 @@ class ClaimsMixin:
         if any(c["target"] == target for c in self.claims(workflow)):
             record = self._load(run, quiet=True)
             if resume:
-                return {"action": "resume-orphaned", **base} if record else {"action": "stop", "reason": "claim-without-run", **base}
+                return {"action": "resume-orphaned", **base} if record else {"action": "stop", "reason": "claim-without-run", **base,
+                                                                                **({"hint": f"if the run is gone: `pilot.py claims release {workflow}/{target}`, then write its `claim_release`"} if self.claims_in_db() else {})}
             return {"action": "ask-resume", "who": ((record or {}).get("session") or {}).get("who"), **base}
         if resume:
             return {"action": "stop", "reason": "resume-mismatch", **base}
@@ -123,9 +212,28 @@ class ClaimsMixin:
             return {"action": "start", "waits_on": waits, **base}
         return {"action": "start", **base} if ok else {"action": "stop", "reason": reason, **base}
 
-    def release(self, record):
-        """Delete the claim branches of a run (local and origin)."""
-        released, self.release_failed = [], []
+    def release(self, record, run=None):
+        """Delete the claim branches of a run (local and origin); with a cockpit, forget its claims in the mirror and keep in `release_ops` the deletes the session writes
+        (none for a run that lost the race: the claim in the database is the winner's)."""
+        released, self.release_failed, self.release_ops, self.release_unchecked = [], [], [], []
+        if self.claims_in_db():
+            mirror = pilot_checks.claim_mirror(".") or {}
+            token = record.get("claim_token")
+            for target in record.get("target") or []:
+                key, path = f"{record['workflow']}/{target}", self.claim_path(record["workflow"], target)
+                entry = mirror.get(key) or {}
+                if record.get("result") == "lost-race":  # the claim is the winner's: never deleted from here
+                    if token and entry.get("token") == token:
+                        mirror[key] = {"run": "?", "path": path}  # unknown until the next `load`; no run's end deletes it
+                    released.append(path)
+                elif not token or entry.get("token") != token:  # not in the mirror, or another run holds it now: a delete could free that one's claim
+                    self.release_unchecked.append(path)
+                else:
+                    mirror.pop(key, None)
+                    self.release_ops.append({"op": "delete", "path": path, "ifVersion": 1})
+                    released.append(path)
+            self._mirror_save(mirror)
+            return released
         for target in record.get("target") or []:
             ref = self.claim_ref(record["workflow"], target)
             git("branch", "-D", ref)
