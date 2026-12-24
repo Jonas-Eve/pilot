@@ -12,7 +12,7 @@
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
   pilot.py change  next-id|list|next-req|stamp|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
-  pilot.py snapshot [--out FILE]                        # the tickets, runs and claims as the dashboard's snapshot document
+  pilot.py backfill --out-dir DIR                       # the project document, a `sync` event per run in progress and per open change, as ready-made database writes (the dashboard's deploy)
   pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
@@ -24,7 +24,7 @@
 
 Every command prints one JSON object on stdout. Exit codes: 0 done / answered, 1 refused by a precondition
 (JSON says why), 2 GitHub or usage failure. `run` commands also return an `event`, the ready-made payload the skills forward
-to the project's dashboard (pilot-link-dashboard.md). Only `pr` (and `doctor`, `snapshot`, a `*.pr-ci` check) call GitHub, through the `gh` CLI.
+to the project's dashboard (pilot-link-dashboard.md). Only `pr` (and `doctor`, `backfill`, a `*.pr-ci` check) call GitHub, through the `gh` CLI.
 
 Judgment never lives here: which agent to call and what a document says stay with the skills.
 Requires `git` and Python 3.
@@ -67,7 +67,7 @@ def main(argv=None):
         return refuse_companions()
     args = build_parser().parse_args(argv)
     try:
-        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "snapshot", "sync") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
+        repo = (args.repo or resolve_repo()) if needs_github(args) else (args.repo or repo_or_none()) if args.cmd in ("doctor", "backfill", "sync") or (args.cmd in ("wiki", "arch") and args.bundle_cmd == "snapshot") else None
         result = run(args, GhClient(repo) if repo else None)
     except Refused as refusal:
         print(json.dumps(refusal.payload, ensure_ascii=False))

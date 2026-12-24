@@ -239,7 +239,6 @@ var EN={
 " en cours":" in progress",
 " la maquette":" the mockup",
 " terminés":" done",
-"Liste tronquée (":"List truncated (",
 "mis à jour ":"updated ",
 "Resynchroniser":"Resync",
 "Aucune donnée pour ":"No data for ",
@@ -458,7 +457,7 @@ function docI(key,fr,en){
   var u=WF_DOCS[key]; if(typeof u!=='string'||u.indexOf('https://claude.ai/artifact/')!==0)return null;
   return h('a',{class:'info wfdoc',href:u,target:'_blank',rel:'noopener','aria-label':L(fr,en),title:L(fr,en)},'i');
 }
-/* the small "pattern: document" chip, for a workflow the snapshot lists as built on that pattern: a link to the generic page (new tab); nothing without a URL */
+/* the small "pattern: document" chip, for a workflow the project document lists as built on that pattern: a link to the generic page (new tab); nothing without a URL */
 function patChip(wid){
   var p=S.gh&&S.gh.workflowPatterns, name=p&&typeof p[wid]==='string'?p[wid]:'', u=name?WF_DOCS[name]:null;
   if(!name||typeof u!=='string'||u.indexOf('https://claude.ai/artifact/')!==0)return null;
@@ -467,7 +466,7 @@ function patChip(wid){
 function wfI(id){var w=wfInfo(id), n=w?null:id; return docI(id,'Voir le schéma du workflow '+(w?w[3]:n),'See the diagram of the '+(w?w[4]:n)+' workflow');}
 function sk(id){var w=wfInfo(id);return w?w[1]:'';} /* a workflow's command */
 function wfInfo(id){for(var i=0;i<WFS.length;i++)if(WFS[i][0]===id)return WFS[i];return null;}
-/* the workflows the snapshot lists; a snapshot without the list means all of them */
+/* the workflows the project document lists; without the list, all of them */
 function wfOn(id){var w=S.gh&&S.gh.workflows; return !w||w.indexOf(id)>-1;}
 /* the workflow that consumes a status of an entry kind: build takes an `approved` change, ticket a `ready` ticket, accept a built capability */
 function takers(status){return Object.keys(CONTRACTS).filter(function(w){return CONTRACTS[w].c.indexOf(status)>-1;});}
@@ -480,11 +479,10 @@ var S={
   runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
-  db:null, snaps:{}, events:{}, runs:{}, evRuns:{}, drafts:{},
+  db:null, project:null, evLoaded:false, evTouched:{}, events:{}, runs:{}, inactive:{}, evRuns:{}, evChanges:{}, drafts:{},
   gh:{state:'init',msg:'',at:null}
 };
-var unGh=null;
-/* a tab of an optional module shows only when the project has that module on; a snapshot without the field shows them all */
+/* a tab of an optional module shows only when the project has that module on; a project document without the field shows them all */
 var TAB_MODULE={prototypes:'proto',design:'design',wiki:'wiki',architecture:'architecture'};
 function moduleOn(tab){var m=S.gh&&S.gh.modules; return !TAB_MODULE[tab]||!m||m[TAB_MODULE[tab]]===true;}
 /* a role (the human who decides the need, the human who decides the design) sees the tabs that matter to it; "tous" keeps everything */
@@ -492,56 +490,32 @@ var ROLE_TABS={produit:['travail','prototypes','wiki','design'],tech:['travail',
 function roleShows(tab){var r=ROLE_TABS[S.role]; return !r||r.indexOf(tab)>-1;}
 function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 
-/* ---------- snapshots (db): written by Claude from the repository, read by everyone ---------- */
+/* ---------- the project's data (db): the `project` documents (configuration) and the run events, written by the sessions, read by everyone ---------- */
 function snapId(repo){return String(repo).replace('/','__');}
 function normTicket(c,i){return {id:c+'/'+String(i.id||''),local:String(i.id||''),change:c,title:i.t||String(i.id||''),kind:i.kind||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(function(d){return c+'/'+d;}):[],state:i.state||'open',type:'TICKET'};}
 function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
-function pickSnapshot(){
-  var s=S.snaps[snapId(S.repo)];
-  if(!s){S.gh={state:'empty',msg:'',at:null};return;}
-  var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;};
-  S.gh={state:'live',msg:'',changes:(s.changes||[]).map(normChange),runs:Array.isArray(s.runs)?s.runs:[],at:s.at,total:s.total,truncated:!!s.truncated,modules:obj(s.modules),
-    workflows:Array.isArray(s.workflows)?s.workflows.map(String):null,workflowSteps:obj(s.workflowSteps),workflowPatterns:obj(s.workflowPatterns),gate:s.gate&&['always','smart','never'].indexOf(s.gate.mode)>-1?s.gate.mode:null,criticalPaths:s.gate&&Array.isArray(s.gate.critical_paths)?s.gate.critical_paths.map(String):[]};
-  overlayChanges();
-  var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&s.language&&pickLang(s.language)!==LANG)setLang(s.language,false); /* a reader's own choice wins over the project's language */
+/* the board: the changes and runs the latest events say, the tabs and workflows the latest `project` document says. A change row of an event without `touched` keeps the last one seen */
+function buildGh(){
+  if(!S.db||!S.evLoaded)return;
+  var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;}, p=S.project, chg=S.evChanges||{}, tch=S.evTouched||{};
+  var ids=Object.keys(chg).filter(function(id){return !chg[id].change.gone;}).sort();
+  if(!p&&!ids.length&&!Object.keys(S.evRuns||{}).length){S.gh={state:'empty',msg:'',at:null};return;}
+  var at=[p&&p.at].concat(Object.keys(S.evRuns||{}).map(function(k){return S.evRuns[k].at;}),Object.keys(chg).map(function(k){return chg[k].at;})).filter(Boolean).sort().pop()||null;
+  S.gh={state:'live',msg:'',at:at,changes:ids.map(function(id){var c=chg[id].change; return normChange(c.touched?c:Object.assign({},c,{touched:tch[id]||[]}));}),
+    modules:obj(p&&p.modules),workflows:p&&Array.isArray(p.workflows)?p.workflows.map(String):null,workflowSteps:obj(p&&p.workflowSteps),workflowPatterns:obj(p&&p.workflowPatterns),
+    gate:p&&p.gate&&['always','smart','never'].indexOf(p.gate.mode)>-1?p.gate.mode:null,criticalPaths:p&&p.gate&&Array.isArray(p.gate.critical_paths)?p.gate.critical_paths.map(String):[]};
+  var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&p&&p.language&&pickLang(p.language)!==LANG)setLang(p.language,false); /* a reader's own choice wins over the project's language */
 }
-/* the change rows the run events carry (`event.change`: the snapshot's row without `touched`, or `{id,gone}` once a build merged it): from an event newer than the snapshot, a change the snapshot has keeps its summary and takes the event's tickets, a change it lacks is added, and `gone` removes it, so the board follows the runs without a new snapshot */
-function overlayChanges(){
-  var g=S.gh, ev=S.evChanges||{}, ids=Object.keys(ev).filter(function(id){return String(ev[id].at)>String(g.at);});
-  if(!ids.length)return;
-  var byId={}; g.changes.forEach(function(c){byId[c.id]=c;});
-  ids.forEach(function(id){
-    var c=ev[id].change, old=byId[id];
-    if(c.gone)delete byId[id];
-    else if(old)byId[id]=Object.assign({},old,{tickets:normChange(c).tickets});
-    else byId[id]=normChange(c);
-  });
-  g.changes=Object.keys(byId).sort().map(function(id){return byId[id];}); g.total=g.changes.length; g.liveAt=ids.map(function(id){return ev[id].at;}).sort().pop();
-}
-function watchSnapshots(){
-  if(unGh){try{unGh();}catch(e){} unGh=null;}
-  if(!S.db){S.gh={state:'none',msg:'La base partagée n’est pas disponible dans cette vue.',at:null};render();return;}
-  S.gh={state:'loading',msg:'',at:null};
-  var timer=setTimeout(function(){if(S.gh.state==='loading'){S.gh={state:'error',msg:'La base ne répond pas pour le moment.',at:null};render();}},10000);
-  unGh=S.db.collection('snapshots').onSnapshot(function(snap){
-    clearTimeout(timer);
-    S.snaps={};
-    snap.docs.forEach(function(d){var v=d.data();if(v&&v.repo)S.snaps[snapId(v.repo)]=v;});
-    pickSnapshot();render();
-  },function(e){
-    clearTimeout(timer);
-    S.gh={state:'error',msg:'Lecture de la base impossible ('+((e&&e.code)||'erreur')+').',at:null};render();
-  });
-}
+/* a run with no event for this long is abandoned or forgotten: listed apart, never counted as in progress nor offered as a decision */
+var INACTIVE_MS=7*24*3600e3, EVENT_WINDOW=1000;
+function runAt(r){return r.lastAt||r.at;} /* a `sync` event sorts with the newest ones (`at`) but keeps the run's own last activity in `lastAt` */
 
 /* ---------- live layer: the run events written by the project's PILOT sessions ---------- */
-/* the runs in progress: the snapshot's `runs`, which an event newer than the snapshot overrides or completes; a `done` event removes the row */
+/* the runs in progress: the latest event of each run, a `done` one removing it; one older than INACTIVE_MS is listed apart */
 function rebuildRuns(){
-  var out={}, at=(S.gh&&S.gh.at)||'', base=S.gh&&S.gh.state==='live'&&S.gh.runs;
-  (base||[]).forEach(function(r){if(r&&r.run&&r.state!=='done')out[r.run]=Object.assign({at:at,loops:{}},r);});
-  var ev=S.evRuns||{};
-  Object.keys(ev).forEach(function(k){var e=ev[k]; if(!base||String(e.at)>String(at)){if(e.state==='done')delete out[e.run]; else out[e.run]=e;}});
-  S.runs=out;
+  var out={}, off={}, ev=S.evRuns||{}, now=Date.now();
+  Object.keys(ev).forEach(function(k){var e=ev[k]; if(e.state==='done')return; (now-new Date(runAt(e)).getTime()>INACTIVE_MS?off:out)[e.run]=Object.assign({loops:{}},e);});
+  S.runs=out; S.inactive=off;
 }
 function watchDoc(coll,kind,set,setDocs){
   try{S.db.collection(coll).onSnapshot(function(snap){
@@ -556,12 +530,18 @@ function watchDoc(coll,kind,set,setDocs){
 }
 function watchLive(){
   if(!S.db)return;
-  S.db.collection('events').orderBy('at','desc').limit(500).onSnapshot(function(snap){
-    var runs={}, chg={};
-    snap.docs.forEach(function(d){var v=d.data(); if(!v||v.kind!=='run'||!v.run)return; if(!runs[v.run]||String(v.at)>String(runs[v.run].at))runs[v.run]=v;
-      if(v.change&&v.change.id&&(!chg[v.change.id]||String(v.at)>String(chg[v.change.id].at)))chg[v.change.id]=v;});
-    S.evRuns=runs; S.evChanges=chg; if(S.gh&&S.gh.state==='live')pickSnapshot(); render();
-  },function(){});
+  S.db.collection('events').orderBy('at','desc').limit(EVENT_WINDOW).onSnapshot(function(snap){
+    var runs={}, chg={}, tch={};
+    snap.docs.forEach(function(d){var v=d.data(); if(!v)return;
+      if(v.kind==='run'&&v.run&&(!runs[v.run]||String(v.at)>String(runs[v.run].at)))runs[v.run]=v;
+      var c=v.change; if(!c||!c.id)return;
+      if(!chg[c.id]||String(v.at)>String(chg[c.id].at))chg[c.id]=v;
+      if(Array.isArray(c.touched)&&(!tch[c.id]||String(v.at)>String(tch[c.id].at)))tch[c.id]={at:v.at,touched:c.touched};});
+    S.evFull=snap.docs.length>=EVENT_WINDOW; S.evRuns=runs; S.evChanges=chg; S.evTouched={}; Object.keys(tch).forEach(function(id){S.evTouched[id]=tch[id].touched;}); S.evLoaded=true; buildGh(); render();
+  },function(e){S.gh={state:'error',msg:'Lecture de la base impossible ('+((e&&e.code)||'erreur')+').',at:null};render();});
+  try{S.db.collection('project').orderBy('at','desc').limit(1).onSnapshot(function(snap){
+    var d=snap.docs[0]; S.project=d?d.data():null; buildGh(); render();
+  },function(){});}catch(e){} /* a dashboard published before the collection has no rule for it: ignore the error */
   try{S.db.collection('protos').onSnapshot(function(snap){
     S.protos={}; snap.docs.forEach(function(d){var v=d.data(); if(v&&v.kind==='proto'&&v.n&&(!v.repo||snapId(v.repo)===snapId(S.repo)))S.protos[v.n]=v;}); render();
   },function(){});}catch(e){}
@@ -647,7 +627,7 @@ function mineMsg(){return L('Êtes-vous sûr qu’aucune session n’est en cour
 function otherMsg(v){return v&&v.s.who?L('Lancé par '+v.s.who+'. Êtes-vous sûr de vouloir reprendre ce workflow ?','Started by '+v.s.who+'. Are you sure you want to resume this workflow?'):L('Êtes-vous sûr de vouloir reprendre ce workflow ?','Are you sure you want to resume this workflow?');}
 /* the buttons of a run (the viewer is the one typed in "Mon identifiant GitHub"); "Reprendre" always asks a confirmation first:
    the viewer's own run: "Ouvrir la session" (a link, or disabled when the session is local) and "Reprendre"; someone else's, none recorded, or no identity: "Reprendre" alone;
-   a CI run: "Voir le run" and "Reprendre"; a coded wait the snapshot proves unmet (UNMET: today a design system the project lacks) is greyed, any other wait keeps
+   a CI run: "Voir le run" and "Reprendre"; a coded wait the page can prove unmet (UNMET: today a design system the project lacks) is greyed, any other wait keeps
    its "Reprendre" (the engine evaluates the condition at the resume); a finished run offers nothing */
 function runActs(n,run){
   var acts=[], v=sess(run), info=run&&wfInfo(run.workflow);
@@ -712,7 +692,7 @@ function wfButton(key,wid,dflt){
 /* the runs of a module's admin workflows, at the top of its tab */
 var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
 var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project','design système manquant']};
-/* the coded waits whose condition the snapshot can tell is still unmet, by reason */
+/* the coded waits whose condition the page can tell is still unmet, by reason */
 var UNMET={'design-system-missing':function(){return !S.design;}};
 /* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
 function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|design-system|technical-frame)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
@@ -731,7 +711,7 @@ function foldCard(box,key,title){
   box.append(btn,body);
   return body;
 }
-/* ---------- entries: what the board shows, from the snapshot (tickets, runs) and the wiki and architecture documents (capabilities, changes) ---------- */
+/* ---------- entries: what the board shows, from the run and change events (tickets, runs) and the wiki and architecture documents (capabilities, changes) ---------- */
 /* the entries: the newest full snapshot (database parts or files), then the entries changed after it (documents of the incremental sync) laid over it */
 var OVL={};
 function overlay(base,docs,key){
@@ -945,7 +925,7 @@ function vTally(){
 }
 
 /* ---------- runs: every run in progress, its session, what it waits for, its steps ---------- */
-function runList(){return Object.keys(S.runs).map(function(k){return S.runs[k];}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(b.at).localeCompare(String(a.at));});}
+function runList(){return Object.keys(S.runs).map(function(k){return S.runs[k];}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(runAt(b)).localeCompare(String(runAt(a)));});}
 function runRow(r){
   var info=wfInfo(r.workflow), st=RUN_STATE[r.state]||['',r.state], loops=0, waiting=r.state==='waiting-human', tg=ids(r.target);
   Object.keys(r.loops||{}).forEach(function(k){loops+=Number(r.loops[k])||0;});
@@ -954,7 +934,7 @@ function runRow(r){
     h('div',{class:'main'},
       h('div',{class:'t'},h('span',{class:'num'},r.run+' '),tg.length?tg.map(titleOf).join(' · '):''),
       h('div',{class:'meta'},h('span',{class:'chip acc'},info?L(info[3],info[4]):r.workflow),wfI(r.workflow),h('span',{class:'chip '+st[0]},st[0]==='warn'?h('span',{class:'dot'}):null,st[1]),sessChip(r),
-        r.step?h('span',{class:'chip'},r.step):null,loops?h('span',{class:'chip'},loops+L(' boucle',' loop')+(loops>1?'s':'')):null,h('span',{class:'note'},ago(r.at))),
+        r.step?h('span',{class:'chip'},r.step):null,loops?h('span',{class:'chip'},loops+L(' boucle',' loop')+(loops>1?'s':'')):null,h('span',{class:'note'},ago(runAt(r)))),
       waitNote(r),
       r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),REASON_FR[r.reason]?L(REASON_FR[r.reason][0],REASON_FR[r.reason][1]):r.reason):null,
       branchNote(r.branch)),
@@ -968,9 +948,14 @@ function moduleRuns(wids){
 }
 /* the runs waiting for a human are the decision cards above: only the others are listed here, folded */
 function vRuns(){
-  var rs=runList().filter(function(r){return r.state!=='waiting-human'&&(!S.mine||mineS(r.session));}); if(!rs.length)return null;
-  return h('details',{class:'runsfold','aria-label':L('Runs en cours','Runs in progress'),open:S.runsOpen?'open':null,ontoggle:function(e){S.runsOpen=e.target.open;}},
-    h('summary',{},L('Runs en cours','Runs in progress')+' · '+rs.length),h('section',{class:'list'},rs.map(runRow)));
+  var rs=runList().filter(function(r){return r.state!=='waiting-human'&&(!S.mine||mineS(r.session));});
+  var off=Object.keys(S.inactive).map(function(k){return S.inactive[k];}).filter(function(r){return !S.mine||mineS(r.session);}).sort(function(a,b){return String(runAt(b)).localeCompare(String(runAt(a)));});
+  if(!rs.length&&!off.length)return null;
+  return h('div',{class:'runs'},
+    rs.length?h('details',{class:'runsfold','aria-label':L('Runs en cours','Runs in progress'),open:S.runsOpen?'open':null,ontoggle:function(e){S.runsOpen=e.target.open;}},
+      h('summary',{},L('Runs en cours','Runs in progress')+' · '+rs.length),h('section',{class:'list'},rs.map(runRow))):null,
+    off.length?h('details',{class:'runsfold inactive','aria-label':L('Runs inactifs','Inactive runs'),open:S.offOpen?'open':null,ontoggle:function(e){S.offOpen=e.target.open;}},
+      h('summary',{},L('Runs inactifs (aucune activité depuis 7 jours) · ','Inactive runs (no activity for 7 days) · ')+off.length),h('section',{class:'list'},off.map(runRow))):null);
 }
 /* ---------- decisions: the human stops of the runs, as cards answered here, resumed in a session ---------- */
 /* the buttons of a gate belong to the cockpit, so they follow its language: the card carries the workflow's own label (`validate`, `substance`, …), shown here as [fr, en, fr help, en help]; an unknown label is shown as it is */
@@ -992,7 +977,7 @@ function decideChoices(r){
   if(c.kind==='choice')out.push(['other',L('Autre…','Other…'),'',true]);
   return out;
 }
-/* what the run waits for, whether it comes from the snapshot's row (`awaiting` with its `wait_id`) or from a live event (`wait_id` at the top, `awaiting` only for a gate, an input or a discussion) */
+/* what the run waits for, whether it comes from a `sync` event's row (`awaiting` with its `wait_id`) or from a live event (`wait_id` at the top, `awaiting` only for a gate, an input or a discussion) */
 function awOf(r){var a=r.awaiting||{}; return {kind:a.kind||(r.question?'question':'escalation'),step:a.step||r.step,wait_id:a.wait_id!=null?a.wait_id:r.wait_id};}
 /* the human's draft belongs to one wait: a run that moved on starts a blank one */
 function dDraft(r){var w=awOf(r), key=w.step+':'+w.wait_id, d=S.drafts[r.run]; if(!d||d.w!==key)d=S.drafts[r.run]={w:key,choice:'',text:''}; return d;}
@@ -1028,7 +1013,7 @@ function decideCard(r){
   var a=awOf(r), c=r.card||{}, d=dDraft(r), ch=decideChoices(r), open=a.kind==='question'&&!ch.length, tg=ids(r.target), ready=replyReady(r,d), esc=c.escalated||(c.kind==='escalation'?c:null);
   var head=h('div',{class:'main'},
     h('div',{class:'t'},h('span',{class:'num'},r.run+' '),tg.length?tg.map(titleOf).join(' · '):''),
-    h('div',{class:'meta'},h('span',{class:'chip acc'},(wfInfo(r.workflow)?L(wfInfo(r.workflow)[3],wfInfo(r.workflow)[4]):r.workflow)),r.step?h('span',{class:'chip'},r.step):null,sessChip(r),h('span',{class:'note'},ago(r.at))));
+    h('div',{class:'meta'},h('span',{class:'chip acc'},(wfInfo(r.workflow)?L(wfInfo(r.workflow)[3],wfInfo(r.workflow)[4]):r.workflow)),r.step?h('span',{class:'chip'},r.step):null,sessChip(r),h('span',{class:'note'},ago(runAt(r)))));
   var body=[];
   if(a.kind==='question')body.push(h('p',{class:'dq'},h('strong',{},c.point||r.question||'')));
   else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
@@ -1458,7 +1443,7 @@ function vHowPrinciples(){
     para('De gauche à droite : À planifier (change approuvé sans plan), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés.','Left to right: To plan (approved change without a plan), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets.'),
     para('Un bouton « Lancer » ouvre une session Claude Code avec la commande ; la page ne change rien elle-même. « Reprendre » rouvre un run là où il s’est arrêté.','A “Run” button opens a Claude Code session with the command; the page changes nothing itself. “Resume” reopens a run where it stopped.'),
     sec('Données','Data'),
-    para('Le tableau lit un instantané (changes, runs, entrées) et les événements des runs en direct. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','The board reads a snapshot (changes, runs, entries) and the live run events. A file changed by hand shows at the next sync: ',null),
+    para('Les changes et les runs suivent les événements que les sessions écrivent à chaque commande d’un run ; un run sans activité depuis 7 jours passe dans les inactifs. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','Changes and runs follow the events the sessions write at each run command; a run with no activity for 7 days moves to the inactive ones. A file changed by hand shows at the next sync: ',null),
     h('p',{class:'note'},code(REFRESH_CMD)));
 }
 function vHowWorkflows(){
@@ -1491,7 +1476,7 @@ function renderBanner(){
   var g=S.gh, el=document.getElementById('banner'), n=null;
   function copyBtn(e){copyCmd(REFRESH_CMD,e.target);}
   if(g.state==='live'){
-    if(g.truncated)n=h('div',{class:'banner sample compact'},h('p',{},L('Liste tronquée (','List truncated (')+g.total+L(' au total).',' in total).')));
+    if(S.evFull)n=h('div',{class:'banner sample compact'},h('p',{},L('Trop d’événements en base : les plus anciens ne sont plus lus. Relancez ','Too many events in the database: the oldest are no longer read. Run '),code(REFRESH_CMD),L(' pour les purger.',' to purge them.')));
   }else if(g.state==='loading'||g.state==='init'){
     n=h('div',{class:'banner sample'},h('p',{},L('Lecture des données en cours.','Reading the data.')));
   }else{
@@ -1506,8 +1491,8 @@ function renderSync(){
   var g=S.gh, el=document.getElementById('sync');
   if(g.state!=='live'){el.replaceChildren();return;}
   var a=openLink(REFRESH_CMD,L('Resynchroniser','Resync'),false);
-  a.className='sync'+((Date.now()-new Date(g.liveAt||g.at).getTime())/3600e3>24?' old':'');
-  var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.liveAt||g.at):tr(ago(g.liveAt||g.at)))+' · '),a];
+  a.className='sync'+((Date.now()-new Date(g.at).getTime())/3600e3>24?' old':'');
+  var kids=[h('span',{},L(' · mis à jour ',' · updated ')+(LANG==='fr'?ago(g.at):tr(ago(g.at)))+' · '),a];
   el.replaceChildren.apply(el,kids);
 }
 function renderChrome(){
@@ -1599,7 +1584,9 @@ render();
 loadParts('wiki',function(v){S.wikiFile=v;});
 loadParts('architecture',function(v){S.archFile=v;});
 if(window.claude&&window.claude.use){
-  window.claude.use('db').then(function(d){S.db=d;watchSnapshots();watchLive();}).catch(function(){S.db=null;watchSnapshots();});
+  S.gh={state:'loading',msg:'',at:null};
+  var wait=setTimeout(function(){if(S.gh.state==='loading'){S.gh={state:'error',msg:'La base ne répond pas pour le moment.',at:null};render();}},10000);
+  window.claude.use('db').then(function(d){S.db=d;watchLive();}).catch(function(){clearTimeout(wait);S.db=null;S.gh={state:'none',msg:'La base partagée n’est pas disponible dans cette vue.',at:null};render();});
 }else{
   S.gh={state:'none',msg:'Ouvrez cette page dans claude.ai pour lire les données.',at:null};render();
 }

@@ -1,4 +1,4 @@
-"""The snapshot of the cockpit and its incremental synchronisation."""
+"""The wiki and architecture snapshots (cut into database documents or files) and their incremental synchronisation."""
 import hashlib
 import json
 import os

@@ -306,27 +306,63 @@ class DashboardPushTests(unittest.TestCase):
         run = out["run"]
         self.state(dashboardUrl="https://claude.ai/artifact/x")
         _, out = cli("run", "advance", run, "--result", "ok")
-        self.assertEqual(out["dashboard"], {"url": "https://claude.ai/artifact/x", "push": ["event"]})
+        dash = out["dashboard"]
+        self.assertEqual(dash["url"], "https://claude.ai/artifact/x")
+        self.assertRegex(dash["writes"][0]["path"], r"^events/\d+-ticket__CHG-001__TCK-01$")
+        self.assertEqual(dash["writes"][0]["from"], "event")  # the session passes the returned event unchanged
+        self.assertEqual(len(dash["writes"]), 2)  # the first command of a checkout also owes the project document
+        self.assertRegex(dash["writes"][1]["path"], r"^project/\d+-[0-9a-f]{8}$")
+        with open(dash["writes"][1]["file"]) as handle:
+            doc = json.load(handle)
+        self.assertEqual((doc["kind"], doc["workflows"]), ("project", sorted(pilot.load_workflows())))
+        self.assertEqual(doc["gate"], {"mode": "always", "critical_paths": []})
+        _, out = cli("run", "advance", run, "--result", "ok", "--dashboard", "pushed")
+        self.assertEqual(len(out["dashboard"]["writes"]), 1)  # unchanged configuration: the event alone
 
-    def test_a_wait_and_an_end_also_owe_a_snapshot_and_the_end_needs_the_report(self):
+    def test_the_project_document_is_owed_again_when_the_configuration_changes_or_a_push_failed(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        paths = lambda out: [w["path"].split("/")[0] for w in out["dashboard"]["writes"]]
+        out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "start"}}, "start", None, FakeGh())
+        self.assertEqual(paths(out), ["events", "project"])
+        out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "advance:ok"}}, "advance", "pushed", FakeGh())
+        self.assertEqual(paths(out), ["events"])
+        pilot.config_set("gate", "smart")
+        out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "advance:ok"}}, "advance", "pushed", FakeGh())
+        self.assertEqual(paths(out), ["events", "project"])
+        out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "advance:ok"}}, "advance", "failed", FakeGh())
+        self.assertEqual(paths(out), ["events", "project"])  # the failed push carried it: owed again
+
+    def test_without_a_ledger_only_the_event_is_owed_and_a_failed_report_on_no_event_changes_nothing(self):
+        self.state(dashboardUrl="https://claude.ai/artifact/x")
+        with unittest.mock.patch("pilot_lib.engine.cli._owed_file", lambda: None):
+            out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "start"}}, "start", None, FakeGh())
+        self.assertEqual([w["from"] for w in out["dashboard"]["writes"]], ["event"])
+        self.assertEqual(pilot.dashboard_push({"ok": True}, "list", "failed", FakeGh()), {"ok": True})  # no event: nothing to push, nothing forgotten
+
+    def test_the_end_needs_the_report(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
         run = out["run"]
         _, ended = cli("run", "end", run, "--result", "abandoned")
-        self.assertEqual(ended["dashboard"]["push"], ["event", "snapshot"])
         self.assertTrue(ended["dashboard_unreported"])
         self.assertIn("--dashboard", ended["hint"])
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-02")
         _, ended = cli("run", "end", out["run"], "--result", "abandoned", "--dashboard", "pushed")
         self.assertNotIn("dashboard_unreported", ended)
 
-    def test_a_run_event_carries_the_row_of_its_change_without_touched(self):
+    def test_a_run_event_carries_the_row_of_its_change_and_touched_only_where_the_run_moves_it(self):
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
         row = out["event"]["change"]
-        snap = next(c for c in pilot.Machine(FakeGh()).snapshot()["changes"] if c["id"] == "CHG-001")
-        self.assertEqual(row, {k: v for k, v in snap.items() if k != "touched"})
+        self.assertEqual(row, pilot.Machine(FakeGh()).change_row("CHG-001"))  # a start is fresh: the whole row
         self.assertEqual([t["id"] for t in row["tickets"]], ["TCK-01", "TCK-02"])
         self.assertIn("state", row["tickets"][0])
+        machine = pilot.Machine(FakeGh())
+        record = machine._load(out["run"])
+        record["state"] = "running"
+        with unittest.mock.patch("pilot_lib.engine.shell.fetch_coordination_refs", lambda: None):
+            self.assertNotIn("touched", machine._run_event(out["run"], record, "advance:ok")["change"])  # a step that waits for nothing leaves out the heavy part
+            record["state"] = "waiting-human"
+            self.assertIn("touched", machine._run_event(out["run"], record, "advance:ok")["change"])  # a wait carries it
 
     def test_only_a_build_end_says_a_change_is_gone_and_a_checkout_without_it_says_nothing(self):
         shutil.rmtree("changes/CHG-001")
@@ -355,21 +391,12 @@ class DashboardPushTests(unittest.TestCase):
         write("changes/CHG-002/change.md", CHANGE.format(status="draft"))  # in this checkout, not on origin/main
         _, out = cli("run", "start", "need")
         self.assertEqual(out["event"]["change"]["id"], "CHG-002")
-        self.assertNotIn("touched", out["event"]["change"])
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
         self.assertEqual(out["event"]["change"]["id"], "CHG-001")  # a ticket run names its own change, whatever else the checkout holds
 
     def test_a_run_with_no_change_target_carries_no_change(self):
         _, out = cli("run", "start", "need")
         self.assertNotIn("change", out["event"])
-
-    def test_a_wait_owes_a_snapshot(self):
-        self.state(dashboardUrl="https://claude.ai/artifact/x")
-        for state in ("waiting-human", "waiting"):
-            out = pilot.dashboard_push({"event": {"state": state, "action": "advance:ok"}}, "advance", None)
-            self.assertEqual(out["dashboard"]["push"], ["event", "snapshot"])
-        out = pilot.dashboard_push({"event": {"state": "running", "action": "advance:ok"}}, "advance", None)
-        self.assertEqual(out["dashboard"]["push"], ["event"])
 
     def test_every_run_command_that_returns_an_event_names_the_push(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
@@ -1522,7 +1549,7 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["problems"][0]["code"]), ("bad-question", "question-tag-missing"))
         out = self.advance("blocked", question=CARD_CHOICE)
         self.assertEqual(out["question"]["card"]["options"][1]["label"], "api")
-        self.assertEqual(self.m.snapshot()["runs"][0]["card"]["kind"], "choice")
+        self.assertEqual(self.m.run_list()["runs"][0]["card"]["kind"], "choice")
 
     def test_the_card_is_cut_from_its_question_line_by_the_script(self):
         self.advance()
@@ -1575,7 +1602,7 @@ class RunEngineTests(unittest.TestCase):
         cid, record = self.m._run_comment(self.run)
         del record["question"]["card"]  # a run recorded before the card existed
         self.m._run_write(self.run, cid, record)
-        row = self.m.snapshot()["runs"][0]
+        row = self.m.run_list()["runs"][0]
         self.assertEqual((row["awaiting"]["kind"], "card" in row), ("question", False))
         self.assertNotIn("card", self.m.run_show(self.run).get("question", {}) or {})
         self.assertEqual(self.m.run_answer(self.run, "web")["state"], "answered")
@@ -1629,17 +1656,36 @@ class RunEngineTests(unittest.TestCase):
             self.advance()
         self.assertEqual(caught.exception.payload["reason"], "step-removed")
 
-    def test_the_run_list_and_the_snapshot_show_the_run_without_its_token(self):
+    def test_the_run_list_shows_the_run_without_its_token_and_the_project_document_the_configuration(self):
         rows = self.m.run_list()["runs"]
         self.assertEqual([(r["run"], r["workflow"], r["step"]) for r in rows], [("ticket/CHG-001/TCK-01", "ticket", "claim")])
         self.assertNotIn("token", json.dumps(rows))
-        doc = self.m.snapshot()
-        self.assertEqual((doc["total"], [c["id"] for c in doc["changes"]], [t["id"] for t in doc["changes"][0]["tickets"]]), (1, ["CHG-001"], ["TCK-01", "TCK-02"]))
-        self.assertEqual([c["target"] for c in doc["claims"]], ["CHG-001/TCK-01"])
+        doc = self.m.project_doc()
         self.assertEqual(doc["workflows"], sorted(pilot.load_workflows()))
         self.assertEqual(doc["gate"], {"mode": "always", "critical_paths": []})  # the cockpit shows the project's mode
         pilot.config_set("gate", "smart")
-        self.assertEqual(self.m.snapshot()["gate"], {"mode": "smart", "critical_paths": []})
+        self.assertEqual(self.m.project_doc()["gate"], {"mode": "smart", "critical_paths": []})
+
+    def test_the_backfill_writes_the_project_a_sync_event_per_run_and_one_per_open_change(self):
+        with tempfile.TemporaryDirectory() as out:
+            answer = self.m.backfill(out)
+            ops = [op for file in answer["batches"] for op in json.loads(pathlib.Path(file).read_text())["ops"]]
+        self.assertEqual((answer["runs"], answer["changes"]), (1, 1))
+        self.assertTrue(all(op["op"] == "set" for op in ops))
+        self.assertEqual(sorted(op["path"].split("/")[0] for op in ops), ["events", "events", "project"])
+        events = [op["data"] for op in ops if op["path"].startswith("events/")]
+        run = next(e for e in events if e["kind"] == "run")
+        change = next(e for e in events if e["kind"] == "change")
+        self.assertEqual((run["run"], run["action"]), ("ticket/CHG-001/TCK-01", "sync"))
+        self.assertEqual(run["lastAt"], self.m.run_list()["runs"][0]["at"])  # the run's own last activity is kept, the event's `at` is the backfill's
+        self.assertEqual(answer["stamp"], int(ops[0]["path"].split("/")[1].split("-")[0]))  # the stamp the skill prunes below
+        self.assertEqual(change["change"]["id"], "CHG-001")
+        self.assertIn("touched", change["change"])  # the backfill carries the heavy part
+
+    def test_the_backfill_cuts_its_writes_into_batches_of_a_few_documents(self):
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "BACKFILL_BATCH_OPS", 1):
+            answer = self.m.backfill(out)
+        self.assertEqual(len(answer["batches"]), 3)
 
 
 class WaitConditionTests(unittest.TestCase):

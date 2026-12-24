@@ -3,12 +3,13 @@ import argparse
 import json
 import os
 import subprocess
+import time
 from pilot_lib import checks as pilot_checks
 from .constants import ARCH_DIR, BOOTSTRAP_COMMAND, EXTERNAL, MODULES, REMOTE_RE, SINKS, WIKI_DIR, split_csv
 from .shell import Refused
 from .workflows import CHECKS, composition_problems, load_raw, load_workflows, pattern_problems, workflow_contract, workflow_problems
 from .gh import GhError
-from .config import CONFIG_KEYS, STATE_KEYS, config_set, config_value, module_registry, read_language, read_modules, read_state, set_module
+from .config import CONFIG_KEYS, STATE_KEYS, config_set, config_value, module_registry, project_hash, read_language, read_modules, read_state, set_module
 from .adapter import session_info
 from .bundles import Architecture, Wiki
 from .scaffold import scaffold
@@ -178,8 +179,8 @@ def build_parser():
     p.add_argument("--out", required=True, help="directory for the documents to write to the cockpit")
     p.add_argument("--brief")
     p.add_argument("--height", type=int)
-    p = sub.add_parser("snapshot")
-    p.add_argument("--out", help="write the document to this file and print only a summary")
+    p = sub.add_parser("backfill")
+    p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`backfill-<n>.json`, each `{ops}`): the project document, a `sync` event per run in progress and per open change")
     p = sub.add_parser("sync")
     p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`sync-<n>.json`, each `{ops}`) and the new `meta/sync` document (`sync-meta.json`)")
     p.add_argument("--have", help="the `meta/sync` document as last written (JSON file); absent: everything is new")
@@ -384,6 +385,9 @@ def run_bundle(args, gh):
     raise Refused({"ok": False, "reason": "unknown-command", "command": cmd})
 
 
+PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitted (the others are runs)
+
+
 def _owed_file():
     git_dir = git_out("rev-parse", "--git-dir")
     return os.path.join(git_dir, "pilot-dashboard-owed.json") if git_dir else None
@@ -410,31 +414,64 @@ def _owed(run, reported):
     return before
 
 
-def dashboard_push(out, cmd, reported):
-    """What the session owes the dashboard after a run command: the `event` it returns is a document of the cockpit's database (`pilot-link-dashboard.md`), and a snapshot
-    when the run waits for a human or ends. Added only when the project has a `dashboardUrl` and does not turn the module off, as the first key (a session that cuts the
-    output still sees it). `owed` counts the earlier commands of the run (in this checkout) whose pushes no `--dashboard` reported; `run end` also says so when none was."""
+def _project_write(gh, reported):
+    """The `project` document owed to the cockpit: the configuration (modules, language, gate, workflows) when it differs from the one last emitted in this checkout (the
+    ledger keeps its hash; a `failed` report forgets it). Written to a file inside `.git` so that the session passes it on without reading it; None when nothing changed."""
+    path = _owed_file()
+    if not path:
+        return None
+    doc = Machine(gh).project_doc()
+    digest = project_hash(doc)
+    try:
+        with open(path) as f:
+            ledger = json.load(f)
+    except (OSError, ValueError):
+        ledger = {}
+    if reported == "failed":
+        ledger.pop(PROJECT_KEY, None)
+    if ledger.get(PROJECT_KEY) == digest:
+        return None
+    ledger[PROJECT_KEY] = digest
+    file = os.path.join(os.path.dirname(path), "pilot-dashboard-project.json")
+    try:
+        with open(file, "w", encoding="utf-8") as handle:
+            json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
+        with open(path, "w") as handle:
+            json.dump(ledger, handle)
+    except OSError:
+        return None
+    return {"path": f"project/{int(time.time() * 1000)}-{digest[:8]}", "file": os.path.abspath(file)}
+
+
+def dashboard_push(out, cmd, reported, gh=None):
+    """What the session owes the dashboard after a run command: the documents to create in the cockpit's database (`pilot-link-dashboard.md`), listed by code so that
+    nothing is left to judgment: the `event` it returns, and the `project` document when the configuration changed. Added only when the project has a `dashboardUrl`
+    and does not turn the module off, as the first key (a session that cuts the output still sees it). `owed` counts the earlier commands of the run (in this
+    checkout) whose pushes no `--dashboard` reported; `run end` also says so when none was."""
     state = read_state()
     url = state.get("dashboardUrl")
     if not url or (state.get("modules") or {}).get("dashboard") is False or not isinstance(out, dict) or not out.get("event"):
         return out
     event = out["event"]
-    snapshot = event["state"] in ("waiting-human", "waiting") or event["action"] == "end"
-    dash = {"url": url, "push": ["event", "snapshot"] if snapshot else ["event"]}
+    writes = [{"path": f"events/{int(time.time() * 1000)}-{str(event.get('run', 'run')).replace('/', '__')}", "from": "event"}]
     owed = _owed(event.get("run", ""), reported)
+    project = _project_write(gh, reported)
+    if project:
+        writes.append(project)
+    dash = {"url": url, "writes": writes}
     if owed:
         dash["owed"] = owed
         dash["hint"] = f"{owed} earlier event(s) of this run were never reported as pushed: say how they went with `--dashboard pushed|failed` on a run command (never push an event twice)"
     out = {"dashboard": dash, **out}
     if cmd == "end" and reported is None:
         out["dashboard_unreported"] = True
-        out["hint"] = (out.get("hint", "") + " " if out.get("hint") else "") + "`--dashboard pushed|failed` was not passed: push this end event and snapshot, and say in the final report whether the cockpit is up to date"
+        out["hint"] = (out.get("hint", "") + " " if out.get("hint") else "") + "`--dashboard pushed|failed` was not passed: push this end event, and say in the final report whether the push worked"
     return out
 
 
 def run_runs(args, gh):
     out = _run_runs(args, gh)
-    return dashboard_push(out, args.run_cmd, getattr(args, "dashboard", None))  # any run command that returns an `event`
+    return dashboard_push(out, args.run_cmd, getattr(args, "dashboard", None), gh)  # any run command that returns an `event`
 
 
 def _run_runs(args, gh):
@@ -583,13 +620,8 @@ def run(args, gh):
         return machine.pr_ci(args.number) if args.pr_cmd == "ci" else machine.pr_merge(args.number, args.method, args.run)
     if args.cmd == "proto-pack":
         return machine.proto_pack(args.run, args.html, args.out, args.brief, args.height)
-    if args.cmd == "snapshot":
-        doc = machine.snapshot()
-        if not args.out:
-            return doc
-        with open(args.out, "w", encoding="utf-8") as handle:
-            json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
-        return {"ok": True, "file": args.out, "total": doc["total"], "truncated": doc["truncated"]}
+    if args.cmd == "backfill":
+        return machine.backfill(args.out_dir)
     if args.cmd == "sync":
         have = None
         if args.have:
