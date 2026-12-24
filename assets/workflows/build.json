@@ -296,7 +296,7 @@
    "out": [
     [
      "REPORT",
-     "An `approved` change (its `change.md`) on main. Claim: branch `pilot-claim/build/<ID>` pushed atomically with the run branch; the push that loses the race ends the run"
+     "An `approved` change (its `change.md`) on main. Claim: the change is claimed with the run (`pilot-process.md` §4); the run that loses the race ends"
     ]
    ],
    "after": "wait-deps"

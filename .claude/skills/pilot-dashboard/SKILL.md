@@ -46,7 +46,7 @@ Reuse `$PILOT_SRC` when `/pilot-init` or `/pilot-update` already cloned it; othe
      republish), stop and say so — never create a second artifact for the project.
 
    Capabilities, always the full set and nothing else: `db` with rules
-   `meta`, `project` (the project's configuration), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (each read `view`, write
+   `meta`, `project` (the project's configuration), `claims` (the targets held by a run), `design`, `wiki`, `architecture`, `protos`, `protoHtml` and `events` (each read `view`, write
    `interact`).
 4. **Data** (after a first publish, and for `--refresh`). `python3 .pilot/pilot.py backfill --out-dir <temp dir>` writes the `project` document (modules, language, gate, workflows and their steps: what hides the tabs of a module that is off),
    a `sync` event per run in progress (so the prune of step 5 never hides one) and one per open change (its tickets and their states, the requirements it touches). Each file of its `batches` holds `{ops}`:

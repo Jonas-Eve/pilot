@@ -16,6 +16,31 @@ from .project import wiki_specs
 # -- v14 change mechanics: what `pilot.py change …` does, as functions of a project root -------------------------
 GATE_MODES = ("always", "smart", "never")  # `gate` of .pilot/state.json: when the human gates of a run open
 CLAIM_TICKET = "pilot-claim/ticket/%s/%s"
+CLAIM_MIRROR = "pilot-claims.json"  # inside `.git`: the claims of a project whose claims live in the cockpit's database, as the session last loaded them
+
+
+def claims_in_db(root):
+    """The claims of a project with a cockpit (`dashboardUrl` in its state, the `dashboard` module not off) are documents of its database; else branches."""
+    try:
+        with open(os.path.join(root, ".pilot", "state.json"), encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return isinstance(state, dict) and bool(state.get("dashboardUrl")) and (state.get("modules") or {}).get("dashboard") is not False
+
+
+def claim_mirror(root):
+    """{"<workflow>/<target>": {"run", "path"}} of the claims held in the cockpit's database, as `pilot.py claims load` and the runs of this checkout last left them;
+    None when the project keeps its claims as branches."""
+    git_dir = _git(root, "rev-parse", "--git-dir").strip()
+    if not git_dir:
+        return None
+    try:
+        with open(os.path.join(root, git_dir, CLAIM_MIRROR), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _git(root, *args):
@@ -203,13 +228,15 @@ def ticket_schedule(tickets, done=(), failed=(), claimed=()):
 
 
 def git_ticket_states(root, cid, tickets):
-    """({done ids}, {claimed ids}) read from the git remote: a ticket is done once `origin/ticket/<ID>/<TCK>` is merged into `origin/change/<ID>`, claimed while `pilot-claim/ticket/<ID>/<TCK>` exists."""
+    """({done ids}, {claimed ids}) read from the git remote: a ticket is done once `origin/ticket/<ID>/<TCK>` is merged into `origin/change/<ID>`, claimed while its claim exists
+    (the claim document of the mirror, else the branch `pilot-claim/ticket/<ID>/<TCK>`)."""
     done, claimed = set(), set()
+    mirror = (claim_mirror(root) or {}) if claims_in_db(root) else None
     refs = set(_git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split())
     change_ref = f"refs/remotes/origin/change/{cid}"
     for t in tickets:
         branch = f"refs/remotes/origin/ticket/{cid}/{t['id']}"
-        if f"refs/remotes/origin/{CLAIM_TICKET % (cid, t['id'])}" in refs:
+        if (f"ticket/{cid}/{t['id']}" in mirror) if mirror is not None else (f"refs/remotes/origin/{CLAIM_TICKET % (cid, t['id'])}" in refs):
             claimed.add(t["id"])
         if branch in refs and change_ref in refs and subprocess.run(["git", "merge-base", "--is-ancestor", branch, change_ref], cwd=root).returncode == 0:
             done.add(t["id"])

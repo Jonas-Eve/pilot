@@ -49,7 +49,7 @@
    "out": [
     [
      "REPORT",
-     "Not done, dependencies merged, no overlap with a claimed ticket's `allowed_paths` without a dependency or a lock. Claim: branch `pilot-claim/ticket/<ID>/<TCK>` pushed atomically with the run branch; the push that loses the race ends the run"
+     "Not done, dependencies merged, no overlap with a claimed ticket's `allowed_paths` without a dependency or a lock. Claim: the ticket is claimed with the run (`pilot-process.md` §4); the run that loses the race ends"
     ]
    ]
   },
@@ -391,7 +391,7 @@
   "notes": [
    [
     "Claim",
-    "Taking a ticket is pushing `pilot-claim/ticket/<ID>/<TCK>` with the run branch, atomically: one push wins."
+    "Taking a ticket is claiming it with the run (`pilot-process.md` §4): one claim wins."
    ],
    [
     "Starting at check",
