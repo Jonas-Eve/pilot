@@ -931,6 +931,23 @@ class TechDesignTests(unittest.TestCase):
         self.m.run_advance(run, "reject:keep", note="Chip")
         self.assertEqual(self.m._load(run)["data"]["verdict"], "rejected")
 
+    def _fail_for_the_third_time(self, workflow, step, data):
+        self.m.run_start(workflow, data={"gate": "never"} if "gate" not in data else data)
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == workflow)
+        cid, record = self.m._run_comment(run)
+        record.update({"step": step, "state": "running", "loops": {step: 2}})
+        record["data"].update(data)
+        self.m._run_write(run, cid, record)
+        out = self.m.run_advance(run, "fail", problems=["broken: it is"])
+        return out, self.m._load(run)
+
+    def test_an_escalation_whose_gate_does_not_open_waits_for_the_human(self):
+        for workflow, step, data in (("need", "check", {}), ("proto", "design-check", {"verdict": "rejected", "gap": ["Chip"]})):
+            out, record = self._fail_for_the_third_time(workflow, step, data)
+            self.assertEqual((record["state"], record["step"]), ("waiting-human", step), workflow)
+            self.assertEqual(out["waiting"]["kind"], "escalation")
+            self.assertEqual(record["data"]["escalated"]["from"], step)
+
     def test_tech_writes_no_ticket_and_the_split_changes_no_decision(self):
         subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
         subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
@@ -2462,6 +2479,17 @@ class MidBuildTests(unittest.TestCase):
         self.assertEqual(self.m.run_resume("build/CHG-001")["adjust_pending"][0]["answer"], "twenty")
         self.m.plan_adjust("build/CHG-001", "pages of twenty")
         self.assertNotIn("adjust_pending", self.m.run_resume("build/CHG-001"))
+
+    def test_a_declined_adjustment_is_no_longer_pending_and_changes_no_plan(self):
+        self.to_join()
+        self.m.run_ask("build/CHG-001", "QUESTION [yes-no]: the list is slow, should the page size change?")
+        self.m.run_answer("build/CHG-001", "no")
+        before = self.on_change("changes/CHG-001/plan.md")
+        self.assertTrue(self.m.plan_adjust("build/CHG-001", decline=True)["declined"])
+        self.assertNotIn("adjust_pending", self.m.run_resume("build/CHG-001"))
+        self.assertEqual(self.on_change("changes/CHG-001/plan.md"), before)
+        with self.assertRaises(pilot.Refused):
+            self.m.plan_adjust("build/CHG-001", "pages of twenty")
 
     def test_suite_corrections_question_redesign_and_rebase(self):
         os.chdir(self.root)

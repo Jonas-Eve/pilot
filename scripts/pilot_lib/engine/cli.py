@@ -212,7 +212,8 @@ def build_parser():
     ps = p.add_subparsers(dest="plan_cmd", required=True)
     w = ps.add_parser("adjust", parents=[common], help="record a light technical adjustment of a build, in the plan, on change/<ID> and in the ticket trees")
     w.add_argument("--run", required=True)
-    w.add_argument("--text", required=True)
+    w.add_argument("--text")
+    w.add_argument("--decline", action="store_true", help="the human's answer approves no change: use it up")
     w.add_argument("--minor", action="store_true", help="no impact: not asked to the human, recorded as an assumption too")
     p = sub.add_parser("run", help="a run of a workflow: its record is one file, saved on the branch pilot-run/<workflow>/<name>")
     rs = p.add_subparsers(dest="run_cmd", required=True)
@@ -612,7 +613,7 @@ def run(args, gh):
         return run_bundle(args, gh)
     machine = Machine(gh)
     if args.cmd == "plan":
-        return machine.plan_adjust(args.run, args.text, args.minor)
+        return machine.plan_adjust(args.run, args.text, args.minor, args.decline)
     if args.cmd == "tree":
         return (machine.tree_add if args.action == "add" else machine.tree_remove)(args.ticket, args.name)
     if args.cmd == "pool" and args.of:

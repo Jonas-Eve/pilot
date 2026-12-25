@@ -21,7 +21,7 @@ The one limit: a frozen old skill cannot know the bootstrap exists. It copies th
 
 ## What stays with the human
 
-- `/pilot-build <CHG-nnn>` on each migrated change; the plans that fail `plan.check` (the todo says which) are fixed by the tech lead before the gate.
+- `/pilot-build <CHG-nnn>` on each migrated change, `/pilot-tech <CHG-nnn>` first when it has no plan; a plan that fails `plan.check` (the todo says which) is fixed before its tickets run.
 - The mechanical statements of the converted requirements: `/pilot-need --rework`; the lint findings (ambiguous words) on the converted text.
 - The abandoned version 13 run branches (`need`, `plan`, `build`, `accept`, `technical-frame`, `design-system`), the `pilot-claim/*` branches and the open version 13 PRs: listed in the todo with the commands, never touched by the script (no GitHub call).
 - The project's own text in ARCHITECTURE/COMMANDS blocks, edited PILOT files, markers missing from CLAUDE.md or README.md, the `commands` of `state.json` (`commands.test` is the `check` of every migrated ticket).

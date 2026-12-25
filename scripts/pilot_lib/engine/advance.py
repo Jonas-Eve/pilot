@@ -143,8 +143,13 @@ class AdvanceMixin:
         else:
             raise Refused({"ok": False, "reason": "unknown-result", "expected": ["ok", "skip", "loop", "fail", "blocked", "reject:<label>"]})
         if record["state"] == "running" and target is not None:
+            passed = len(record["history"])
             target, problems = self._pass_waits(number, record, steps, target)
-            if problems:
+            if result == "fail" and (record["data"].get("escalated") or {}).get("from") == cur["id"] \
+                    and (target is None or target >= len(steps) or steps[target]["kind"] != "human-gate"):  # no gate opened: the run must not go on past the failure
+                del record["history"][passed:]
+                record["state"], target = "waiting-human", None
+            elif problems:
                 held = self._hold(record, steps[target], problems)
         if target is not None and target >= len(steps):
             record["state"], target = "done", None

@@ -6,7 +6,7 @@
   pilot.py pool    <workflow> [--limit N] [--of ID]               # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
   pilot.py claims  load FILE|release <workflow>/<target>   # with a cockpit, the claims are documents of its database: `load` their mirror from a `db_list` file, `release` a stale one
-  pilot.py plan    adjust --run R --text T [--minor]   (a light technical adjustment of a build)
+  pilot.py plan    adjust --run R --text T [--minor] | --run R --decline   (a light technical adjustment of a build)
   pilot.py tree    add|remove --ticket CHG-nnn/TCK-nn | --name N   (worktrees: several runs at once)
   pilot.py run     start [--who L] [--parent R]|needs|spawn-list|list|wake|show|note|advance [--override REASON]|ask|answer|reply|park|restore|resume [--who L]|prune [--apply] [--change ID]|end|session   # a run: one record, saved on the branch `pilot-run/<workflow>/<name>`; `advance` decides the next step by data
   # a run command that returns an `event` also returns `dashboard` (what to push to the cockpit) when the project has one; `--dashboard pushed|failed` on advance|ask|answer|park|resume|reply|end acknowledges how the earlier pushes went (a count of the unacknowledged ones is `dashboard.owed`; `run end` without it: `dashboard_unreported`)

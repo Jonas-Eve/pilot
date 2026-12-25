@@ -93,10 +93,11 @@ class LifecycleMixin:
             self._touch(record)
             self._run_write(run, cid, record)
 
-    def plan_adjust(self, number, text, minor=False):
+    def plan_adjust(self, number, text=None, minor=False, decline=False):
         """Record a light technical adjustment of a build or ticket run: in the plan's `## Adjustments` (the only way a build moves its design, the decisions stay
         `tech`'s), carried to `change/<ID>` and the ticket trees, and recalled at the run's end. `minor` (no impact: not asked) records it as an assumption too;
-        otherwise it is the human's choice, refused without a recorded answer. A question is never ruled by the gate mode."""
+        otherwise it is the human's choice, refused without a recorded answer. `decline`: the answer approves no change, it is used up and the plan is left as it is.
+        A question is never ruled by the gate mode."""
         cid, record = self._run_comment(number)
         self.check_tree(number, record)
         if record["workflow"] not in ("build", "ticket") or not record.get("target"):
@@ -106,6 +107,13 @@ class LifecycleMixin:
         if not minor and (record.get("question") or not asked):
             raise Refused({"ok": False, "reason": "no-human-answer", "run": number,
                            "hint": "put it to the human (`run ask`) and record the answer (`run answer`) first: one answer, one adjustment; `--minor` only for a change with no impact"})
+        if decline:
+            if minor or not asked:
+                raise Refused({"ok": False, "reason": "no-human-answer", "run": number, "hint": "`--decline` uses up a recorded answer"})
+            asked["used"] = True
+            self._touch(record)
+            self._run_write(number, cid, record)
+            return {"ok": True, "run": number, "declined": True}
         line = " ".join(str(text or "").split())
         if not line:
             raise Refused({"ok": False, "reason": "text-required"})
