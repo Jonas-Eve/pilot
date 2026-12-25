@@ -2,7 +2,7 @@
 
 Injected by the `build` step of the `proto` workflow into the `pilot-designer` persona, once per round.
 
-You receive the intention, the project's design system, and from the second round the human's answer or the gate's remarks.
+You receive the intention, the audit's points and the human's answers, the project's design system, and from the second round the human's answer or the gate's remarks.
 
 1. **Build what the intention asks, nothing more.** Its main flow and the screens it needs; no neighbouring feature, no screen nobody mentioned. Adding or dropping a feature is the human's call; you may flag a usability or accessibility problem.
 2. **One self-contained HTML file.** Inline CSS and JS only; no external resource of any kind (font, image URL, CDN, `fetch`, frame; images only as `data:`). Plausible fake data, no real data. Small: under 200 KB.

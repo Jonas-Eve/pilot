@@ -30,7 +30,7 @@ step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`
 | `human-optional` | `delta-not-empty` (the audit asked a question): open it (*Conversation*), else `skip`. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
 | `human-gate` | print the `display` of `pilot.py run show` (the card with its documents in full) word for word, show the documents of `in`, the recorded assumptions and `overrides` and the checks and judges' reports; the human validates or sends back | `ok` or `reject:<label>` among the step's `on_reject`, with the human's remark as `--note`: the step it returns to receives it |
 | `wait` | the engine evaluates its `condition`: `run advance` and `run resume` answer `waiting` with the `reason` until it is met, then go on; park the run and say what is missing | `ok` |
-| `end` | write what `out` says; `pilot.py run end <run> --result …`, then, after a successful end, *Next workflow* below. A run with a parent: the parent resumes (`run resume`, or `run wake` for another session) | — |
+| `end` | write what `out` says; `pilot.py run end <run> --result ok` for a successful end (`proto`: `accepted` or `rejected`), then, after a successful end, *Next workflow* below. A run with a parent: the parent resumes (`run resume`, or `run wake` for another session) | — |
 
 An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipped. A challenge is a loop (*Conversation*).
 
@@ -38,7 +38,7 @@ An alternative (`alt_of`) is chosen by the run's `executant`; the other is skipp
 
 The human brings the choice and the ideas: describe what exists or propose only when they ask.
 
-- **Audit and challenge**: record each auditor turn with `pilot.py run note <run> --data '{"turn": TEXT}'` (`bad-turn`: have it rewritten) and put to the human the `ask` it returns, alone, never the points (`ask` null: nothing to open). Each message of theirs goes back to the auditor with its last turn; show its `ANSWER:` lines when they asked, then the next `ask`, the run staying at `challenge` (`loop` only for a revised intention). The challenge ends when `ask` is null or the human says to go on.
+- **Audit and challenge**: record each auditor turn with `pilot.py run note <run> --data '{"turn": TEXT}'` (`bad-turn`: have it rewritten) and put to the human the `ask` it returns, alone, never the points (`ask` null: nothing to open). Record each message of theirs (`run note <run> --data '{"reply": TEXT}'`), then give it back to the auditor with its last turn; `data.discussion` of `run show` holds the whole exchange, the writer's "audit's points and the human's answers"; show its `ANSWER:` lines when they asked, then the next `ask`, the run staying at `challenge` (`loop` only for a revised intention). The challenge ends when `ask` is null or the human says to go on.
 - **A QUESTION card**: show it alone. A human who asks for your view or for the existing gets it in the conversation (the step's agent, read-only); their choice is then the answer.
 
 ## What an agent returns, and what you do with it

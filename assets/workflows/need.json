@@ -128,7 +128,7 @@
     "Grammar of every block, ADDED ids absent and MODIFIED or REMOVED ids present in the wiki, one spec file per capability touched, status `draft`, ambiguous words, each parcours of the accepted prototype named in a scenario, no number or quote the need does not state"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, four fixed questions, citation required",
   "judge_questions": [
    {
     "q": "Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states?",

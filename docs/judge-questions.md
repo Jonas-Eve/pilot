@@ -4,7 +4,7 @@ Human-only document: no agent reads it.
 
 **Rule.** A judge question must be closed (yes or no) and its answer provable by a quote from the documents given to the judge. A question that no quote can settle is subjective and is rewritten or removed; a question a code check can answer is moved to that check. A kept question fails on `yes`: the judge must quote the case that makes it fail, so an absence ("no criterion states...") is asked as the existence of a case ("is there a case whose..."). Every document a question quotes is in the `in` of its step (`JudgeTests.JUDGE_INPUTS` fixes them); a document too large to be served whole is selected by script, index first.
 
-Audit of the workflows as they now stand: 13 questions, all closed with `fail_on: yes`.
+Audit of the workflows as they now stand: 15 questions, all closed with `fail_on: yes`.
 
 **Not moved to code, on purpose.** A contradiction (need 2, tech 1 to 3), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
 
@@ -36,7 +36,7 @@ Question numbers below are those of the earlier audit. The choices are constants
 
 - design-system, former judge question 0 (duplicate component): `component-duplicate` in `proto.design-check`, two components with one `category` and the same non-empty `tokens`, one of them new or changed since `origin/main`. A duplicate with other tokens is left to the validator and the gate.
 - design-system, former judge-2 question 0 (captures): `capture-missing` in `proto.check-2`, each state of each component needs a capture whose file name starts with `<Component>-<state>` (`--arg entry`, `--arg captures`). A capture of the right name that shows something else is left to the human at gate 2.
-- tech question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `tech.check`. A statement that cites a Source and says something else is the judge's question 1.
+- tech question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `tech.check`. A statement that cites a Source and says something else is the judge's question 1. (Historical: these codes no longer exist in the checks.)
 - build former question 0 (a literal no spec text states): `literal-unexplained` in `build.check`, a number (other than 0, 1, 2, -1) or a prose string of the source diff (tests, fixtures, comments, imports left out) that no ticket, change requirement, applicable guideline or declared assumption states. Build is the compiler of the intermediate language: an undeclared constant is an error, `run note --assumption` declares it.
 - build question (an entry point no spec text names): `entry-point-unexplained` in `build.check` lists the added exports, routes, commands and top-level definitions whose name no spec text carries; the judge runs (`only_if` `build.entry-points-unexplained`) only on that list, never on a diff with none.
 - need question 0 and tech question 0, the values: `value-not-in-need` (`need.check`, with `--arg need`) and `value-not-in-intent` (`tech.check`), a number or a quoted text of a criterion, rule, edge case, step, decision or ADR rule that neither the need or the intent nor an existing entry states. The judge keeps the words that assert something without a value.
@@ -48,11 +48,11 @@ The persona workflow and the design-system workflow have no judge step left (`dr
 ## Removed
 
 - accept judge question 1 (the persona changes the way of playing, not the expectation): redundant with question 0, which already compares each case's expectation with its criterion.
-- tech judge-2 (examples illustrate the statement): `tech.check-2` runs the rule on the examples (`example-fails`, `injected-violation-not-detected`, `statement-without-rule`); a `pass` example unrelated to its statement is the one thing lost. The step is gone.
+- tech judge-2 (examples illustrate the statement): `tech.check-2` runs the rule on the examples (`example-fails`, `injected-violation-not-detected`, `statement-without-rule`); a `pass` example unrelated to its statement is the one thing lost. The step is gone. (Historical: these codes no longer exist in the checks.)
 - The build judge's `Diff tests` input: no question reads it.
 
 ## Kept as judge questions on purpose
 
-- plan question 3 (restating the change, `build | judge | 2`): code cannot tell a decision that adds a technical fact from one that paraphrases a requirement; the question quotes both texts.
+- plan question 3 (restating the change, `tech | judge | 4`; `build | judge | 2` for the design elements and the `exit`): code cannot tell a decision that adds a technical fact from one that paraphrases a requirement; the question quotes both texts.
 - plan question 1 (the decision covers the criterion): code cannot compare a technical decision with a functional criterion; the question quotes both.
 - proto question 0 (each parcours of the intent is listed): the intent is free text, so code cannot extract its parcours; `parcours-without-screen` already checks the list against the HTML.
