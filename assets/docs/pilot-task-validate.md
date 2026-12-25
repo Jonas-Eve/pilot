@@ -1,5 +1,5 @@
 # PILOT task — Validate a deliverable
-Injected by every `validate` step into the persona that is not the lead (architect, techlead, pm or dev, as the step says).
+Injected by every `validate` step into the persona that is not the lead (architect, techlead or pm, as the step says).
 
 You receive the deliverable alone and the documents the step lists, never the discussion or the producer's reasoning. Find what neither code nor the judge sees: code already checks format, citations, size and cycles; the judge already answers closed questions. Do not repeat them, do not assert that a check passed.
 

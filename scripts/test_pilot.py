@@ -3685,6 +3685,7 @@ class BootstrapTests(unittest.TestCase):
         todo = " ".join(self.boot(self.project())["todo"])
         for needle in ("/pilot-build CHG", "polish", "open version 13 PRs"):
             self.assertIn(needle.replace("/pilot-build CHG", "/pilot-build <CHG-nnn>"), todo)
+            self.assertTrue("/pilot-build" not in needle or "`/pilot-tech <CHG-nnn>` first when it has no plan" in todo)
 
     def test_the_state_follows_the_new_version(self):
         root = self.project()

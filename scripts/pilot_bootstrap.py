@@ -335,7 +335,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
              "it predates them; PILOT leaves it alone unless you add the markers (assets/templates/CLAUDE.md.tmpl, README.md.tmpl)"
              for f in sorted({b["file"] for b in blocks if b["action"] == "no-marker"})]
     if content["changes"]:
-        todo.append(f"{len(content['changes'])} change(s) migrated from the pending features and RFCs ({', '.join(c['id'] + ' <- ' + c['from'] for c in content['changes'])}): run `/pilot-build <CHG-nnn>` on each; "
+        todo.append(f"{len(content['changes'])} change(s) migrated from the pending features and RFCs ({', '.join(c['id'] + ' <- ' + c['from'] for c in content['changes'])}): run `/pilot-build <CHG-nnn>` on each, `/pilot-tech <CHG-nnn>` first when it has no plan; "
                     "a plan converted from an RFC keeps its decisions and tickets (merged ones are `done: legacy`), `plan.check` is the first thing the build runs")
     if content["write"]:
         todo.append("the mechanical statements of the converted requirements (one `R1` per feature: \"The system SHALL satisfy this feature: ...\") are to polish with `/pilot-need --rework`; a verified feature carries over as verified (legacy)")
