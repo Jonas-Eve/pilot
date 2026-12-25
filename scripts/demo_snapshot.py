@@ -7,7 +7,7 @@ Usage:
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
-The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its `tech` run asks a question), one ready (CHG-005), one in progress with
+The data covers every place of the board: a change to design (CHG-004), one being designed (CHG-003, its `tech` run asks a question), one ready (CHG-005), one in progress with
 tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
   alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, tech/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)

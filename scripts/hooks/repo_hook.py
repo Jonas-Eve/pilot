@@ -158,7 +158,7 @@ def background_verdict(transcript, agent_id):
             if REVIEW_DOC not in texts:
                 return None
             prompted = True
-        elif (entry.get("attachment") or {}).get("type") == "queued_command":
+        elif prompted and (entry.get("attachment") or {}).get("type") == "queued_command":
             break
         elif entry.get("type") == "assistant" and prompted:
             for block in blocks:
