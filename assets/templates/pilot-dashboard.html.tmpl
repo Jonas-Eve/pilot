@@ -1508,7 +1508,7 @@ function vHowWorkflows(){
 function vHowEntries(){
   return h('div',{class:'list'},sec('Entrées et statuts','Entries and statuses'),
     simpleTable([L('Entrée','Entry'),L('Statuts','Statuses'),L('Qui les change','What moves them')],[
-      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),L('à concevoir → prêt à construire → en construction → construit ; en échec','to design → ready to build → in build → built ; failed'),L('need (créé), tech (conçu), build (construit)','need (created), tech (designed), build (built)')],
+      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),L('à concevoir → prêt à construire → en construction → construit ; en échec','to design → ready to build → in build → built ; failed'),L('need (créé), tech (conçu), build (construit), accept (correctif, prêt)','need (created), tech (designed), build (built), accept (fix change, ready)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
       [L('Exigence d’une capacité','Capability requirement'),L('prévue → implémentée → validée','planned → implemented → verified'),L('need (prévue), build (implémentée), accept (validée)','need (planned), build (implemented), accept (verified)')],
       [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), tech (architecture)','need (wiki), tech (architecture)')]]));
