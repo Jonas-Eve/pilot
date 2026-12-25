@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for scripts/pilot.py. Run: python3 -m unittest scripts/test_pilot.py"""
+import argparse
 import contextlib
 import io
 import json
@@ -2261,6 +2262,15 @@ class WorktreeTests(unittest.TestCase):
         os.chdir(tree)
         run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
         os.chdir(self.p.root)
+        check = argparse.Namespace(id="ticket.check", arg=[], run=run)
+        with unittest.mock.patch.dict(pilot_checks.CHECKS, {"ticket.check": unittest.mock.Mock(return_value=[])}) as checks:
+            with self.assertRaises(pilot.Refused) as caught:
+                pilot.run_check(check, self.m.gh)
+            self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+            checks["ticket.check"].assert_not_called()
+        self.assertFalse(os.path.exists(self.m.record_path(run)))  # no local copy that would hide the run branch's record
+        with self.assertRaises(pilot.Refused):
+            self.m.run_outcome(run, "ticket.check", True, [])
         claimed = lambda: sh("ls-remote", "origin", "pilot-claim/ticket/CHG-001/TCK-01", cwd=self.p.root).stdout
         held = claimed()
         self.assertTrue(held)
@@ -2309,8 +2319,9 @@ class WorktreeTests(unittest.TestCase):
         sh("add", "-A", cwd=self.p.root)
         sh("commit", "-qm", "setup", cwd=self.p.root)
         sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-001", cwd=self.p.root)
-        out = self.m.tree_add("CHG-001/TCK-01")
-        self.assertEqual((out["ok"], out["reason"]), (False, "setup-failed"))
+        for _ in range(2):  # no half-made tree is left to be reused without its dependencies
+            out = self.m.tree_add("CHG-001/TCK-01")
+            self.assertEqual((out["ok"], out["reason"]), (False, "setup-failed"))
 
     def test_the_whole_suite_runs_on_the_assembled_branch(self):
         one = self.tree("CHG-001/TCK-01")

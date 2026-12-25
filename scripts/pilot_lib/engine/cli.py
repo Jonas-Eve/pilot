@@ -129,6 +129,8 @@ def run_check(args, gh):
         raise Refused({"ok": False, "reason": "bad-arg", "arg": next(a for a in args.arg if "=" not in a), "detail": "expected key=value"})
     given = dict(a.split("=", 1) for a in args.arg)
     machine = Machine(gh) if (gh or args.run) else None
+    if args.run:
+        machine._run_to_write(args.run)  # refused (`wrong-tree`) before the check reads this tree's files
     shown = machine.run_show(args.run) if machine and args.run else {}
     try:
         problems = fn(pilot_checks.Ctx(given, ".", shown.get("data") or {}, machine, shown))
@@ -601,6 +603,8 @@ def run(args, gh):
                 docs = " ".join(" ".join(open(path, encoding="utf-8").read().split()) for path in args.doc)
             except OSError as err:
                 raise Refused({"ok": False, "reason": "doc-unreadable", "error": str(err)[:200]})
+        if args.run:
+            Machine(gh)._run_to_write(args.run)
         out = judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"), docs)
         if args.run:
             judge_run_outcome(args, gh, out)
@@ -629,7 +633,7 @@ def run(args, gh):
     if args.cmd == "pr":
         if args.pr_cmd == "open":
             if args.run:
-                _cid, record = machine._run_comment(args.run)  # refused for an absent run, before any PR is opened
+                _cid, record = machine._run_to_write(args.run)  # refused for an absent run or the wrong tree, before any PR is opened
                 if record["state"] == "done":
                     raise Refused({"ok": False, "reason": "run-done", "run": args.run})
             out = machine.pr_open(args.branch, args.title, args.body, args.base)

@@ -567,7 +567,10 @@ class LifecycleMixin:
         if setup:
             ok, status, tail = pilot_checks.run_project_command(path, setup)
             if not ok:
-                out.update(ok=False, reason="setup-failed", detail=f"exit {status}: {tail}")
+                git("worktree", "remove", "--force", path, check=True)  # an existing tree is reused without setup: leave none half made
+                if "-b" in args:
+                    git("branch", "-q", "-D", branch)
+                out = {"ok": False, "reason": "setup-failed", "detail": f"exit {status}: {tail}"}
         return out
 
     def tree_remove(self, ticket=None, name=None):

@@ -338,7 +338,7 @@ class AdvanceMixin:
     def run_outcome(self, number, ident, ok, codes):
         """Record on run `number` the outcome of check or judge `ident` when it is the CURRENT step's (`ok`, the first problem `codes`):
         `run advance` then refuses `ok` after a failure (`check-failed`) and `fail` takes the codes as problems. Returns the record or None."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         step = next((x for x in self._wf(record["workflow"])["steps"] if x["id"] == record["step"]), None)
         if not step or ident not in (step.get("check"), step.get("judge")) or record["state"] == "done":
             return None
