@@ -70,6 +70,8 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 
 - **Design system gap in `proto`.** An element missing from, or inconsistent with, the design system is asked in the run: create
   or change it there, or adapt the mockup. No pause for another workflow.
+  The design-system changes are merged (PR) when the prototype is accepted; on a rejection the human says which to keep, and only
+  those are merged.
 
 ## Stages
 
