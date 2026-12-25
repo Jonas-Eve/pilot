@@ -53,7 +53,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, replaces, hole (what the design would leave `build` to guess). Three fields per line: kind, entry or path, consequence; then `existing` lines: how the existing works today. Empty if nothing to report"
+    "The points still open (kept, never shown), then one `ASK:` line"
    ],
    [
     "REPORT",
@@ -231,7 +231,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options, the recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
@@ -313,7 +313,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options with their effect and cost, the recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [

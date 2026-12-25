@@ -1,7 +1,7 @@
 ---
 name: pilot-proto
 description: "Prototype and design system: builds a clickable mockup of a feature with a human, to decide whether to build it, before any need; an element the design system lacks is created in the same run or the mockup adapted. With --edit / --remove (or when a build or a design needs an element) it creates, changes or retires design-system entries alone: theme, components, one PR. Works no ticket. --resume continues a run."
-argument-hint: "<feature idea in free text> | --from-artifact <artifact url> [note] | --edit [what to create or change] | --remove <token or component> | --resume <run> [--reply <json>] [--unattended] | <run> --reject [reason] | any form takes a trailing [--who <login>]"
+argument-hint: "<feature idea in free text> | --from-artifact <artifact url> [note] | --edit [what to create or change] | --remove <token or component> | --resume <run> [--reply <json>] [--unattended] | <run> --reject [reason] | any form takes [--parent <run>] and a trailing [--who <login>]"
 ---
 
 # PILOT proto — `pilot-proto`

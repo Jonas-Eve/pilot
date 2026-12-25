@@ -54,7 +54,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, contradiction, impact on an existing requirement or flow, gap with the vision, hole. Empty if nothing to report"
+    "The points still open (kept, never shown), then one `ASK:` line"
    ],
    [
     "REPORT",
@@ -84,7 +84,7 @@
    ],
    [
     "REPORT",
-    "Delta and existing behavior"
+    "The audit's points and the human's answers"
    ],
    [
     "PROTO",
@@ -220,7 +220,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options, the writer's recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
@@ -293,7 +293,7 @@
   "notes": [
    [
     "When the challenge opens",
-    "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor with no maximum number of rounds."
+    "It opens only if the auditor asked a question. The discussion is a loop between the human and the auditor with no maximum number of rounds."
    ],
    [
     "What blocks the writer",

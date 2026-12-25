@@ -80,7 +80,7 @@ const STUB = (docs) => `
   await bad.close();
   check('only the database capability is requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["db"]');
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
-  check('À planifier: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
+  check('À concevoir: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
   check('Conception: a change whose plan phase runs', JSON.stringify(await col(page, 'design')) === JSON.stringify(['CHG-003']), JSON.stringify(await col(page, 'design')));
   check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005','CHG-010']), JSON.stringify(await col(page, 'ready')));
   check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001']), JSON.stringify(await col(page, 'in_progress')));
@@ -94,12 +94,12 @@ const STUB = (docs) => `
   check('an in-progress change lists its tickets with their state', (await page.$$('[data-id="CHG-001"] ul[data-tickets] li')).length === 6);
 
   // ---- what a card launches ----
-  check('a change to plan launches /pilot-build through a confirmation', (await launch(page, '[data-id="CHG-004"]')) === '/pilot-build CHG-004');
+  check('a change to design launches /pilot-tech, never /pilot-build', /claude/.test(await page.$eval('[data-id="CHG-004"]', (e) => e.innerHTML)) && !(await page.$('[data-id="CHG-004"] [data-act="launch-build"]')) && decodeURIComponent(await page.$eval('[data-id="CHG-004"] a[href*="claude"]', (a) => a.href)).includes('/pilot-tech CHG-004'));
   check('a change with a plan builds its open tickets and offers only always, smart, never', (await (async () => { await page.click('[data-id="CHG-005"] [data-act="launch-build"]'); const o = await page.$$eval('.dlg select[data-gate] option', (os) => os.map((x) => x.value)); const n = (await page.$$('.dlg ul[data-tickets] li')).length; await page.click('[data-act="cancel-build"]'); return JSON.stringify(o) === JSON.stringify(['', 'always', 'smart', 'never']) && n === 2; })()));
   check('a build confirmation carries the chosen gate', (await launch(page, '[data-id="CHG-005"]', 'never')) === '/pilot-build CHG-005 --gate never');
   check('a capability to verify launches /pilot-accept', (await hrefOf(page, '[data-id="journey-planning"] a.btn')) === '/pilot-accept journey-planning');
   check('every launch opens claude.ai/code/new for the repository, in a new tab', (await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 0 && as.every((a) => a.target === '_blank'))));
-  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à planifier/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
 
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');
@@ -235,7 +235,7 @@ const STUB = (docs) => `
   check('search filters the cards on id, title and description', found.length > 0 && found.every((id) => ['CHG-005', 'equipment-tracking'].indexOf(id) > -1), JSON.stringify(found));
   await page.close();
   page = await open({ lang: 'en' });
-  check('English: the stages, the counts and the buttons are translated', /To plan/.test(await text(page, '.board')) && /to plan/.test(await text(page, '.tally')) && /Resume/.test(await text(page, '#view')) && !/Reprendre|À planifier/.test(await text(page, '.board')), (await text(page, '.board')).slice(0, 200));
+  check('English: the stages, the counts and the buttons are translated', /To design/.test(await text(page, '.board')) && /to design/.test(await text(page, '.tally')) && /Resume/.test(await text(page, '#view')) && !/Reprendre|À planifier/.test(await text(page, '.board')), (await text(page, '.board')).slice(0, 200));
   check('English: a gate’s buttons are translated too', await page.evaluate(() => { const d = document.querySelector('[data-decide="build/CHG-002"]'); const lab = (v) => d.querySelector('[data-choice="' + v + '"]').closest('label').textContent; return /^\s*Validate/.test(lab('ok')) && /^\s*Request a change/.test(lab('reject:modification')) && /^\s*Ask another opinion/.test(lab('reject:review')); }));
   await page.close();
 

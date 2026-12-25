@@ -115,7 +115,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: options, effect, cost, recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
@@ -177,7 +177,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: options, effect, cost, recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [

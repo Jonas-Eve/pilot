@@ -182,6 +182,27 @@ def publish_plan(root, cid, transform, message):
     return out
 
 
+def _rebase_keeping_plan(tree, base, cid):
+    """Rebase the tree onto `base`. The one conflict resolved is the change's own `plan.md` (a redesign by `tech` during the build moved main under the commit that
+    added the tickets): the branch's version wins, and only when it holds main's decisions (`sync_design`). False: aborted."""
+    path, env = f"changes/{cid}/plan.md", {**os.environ, "GIT_EDITOR": "true"}
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=tree, capture_output=True, text=True, env=env)
+    done, resolved = git("rebase", base), False
+    while done.returncode:
+        if git("diff", "--name-only", "--diff-filter=U").stdout.split() != [path] or git("checkout", "--theirs", path).returncode:
+            break
+        git("add", path)
+        resolved = True
+        done = git("rebase", "--skip") if not git("diff", "--cached", "--name-only").stdout.strip() else git("rebase", "--continue")
+    if not done.returncode and resolved:
+        theirs = _section(git("show", f"{base}:{path}").stdout, "Technical Decisions").strip()
+        return _section(git("show", f"HEAD:{path}").stdout, "Technical Decisions").strip() == theirs
+    if done.returncode:
+        git("rebase", "--abort")
+    return not done.returncode
+
+
 @check("build.rebase")
 def build_rebase(ctx):
     """--arg change=<CHG id>: an action. Rebases `change/<ID>` onto origin/main (a conflict is `rebase-conflict`: the run parks for the human), pushes it (`--force-with-lease`)
@@ -203,8 +224,7 @@ def build_rebase(ctx):
         if subprocess.run(["git", "worktree", "add", "-q", "--detach", tree, tip], cwd=root, capture_output=True).returncode != 0:
             return [problem("rebase-failed", detail="worktree")]
         try:
-            if subprocess.run(["git", "rebase", base], cwd=tree, capture_output=True, text=True).returncode != 0:
-                subprocess.run(["git", "rebase", "--abort"], cwd=tree, capture_output=True)
+            if not _rebase_keeping_plan(tree, base, cid):
                 return [problem("rebase-conflict", base=base)]
             new = subprocess.run(["git", "rev-parse", "HEAD"], cwd=tree, capture_output=True, text=True).stdout.strip()
         finally:

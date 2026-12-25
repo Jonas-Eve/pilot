@@ -1,7 +1,7 @@
 ---
 name: pilot-need
 description: "Runs the need workflow: a request becomes a change (changes/CHG-nnn/: the requirements and scenarios it adds, modifies or removes per capability, the personas and the vision it touches), validated by human F at one gate (when the mode `gate` opens it), merged by one docs PR; /pilot-tech then designs it and /pilot-build builds it. Takes a raw request, an accepted prototype or a change sent back for rework. Also the way to change or retire a requirement, a persona or the vision."
-argument-hint: "\"<request>\" [--proto <prototype run>] [--gate always|smart|never] | --rework <CHG-nnn> | --resume <run> [--reply <json>] [--unattended] | any form takes a trailing [--who <login>]"
+argument-hint: "\"<request>\" [--proto <prototype run>] [--gate always|smart|never] | --rework <CHG-nnn> | --resume <run> [--reply <json>] [--unattended] | any form takes [--parent <run>] and a trailing [--who <login>]"
 ---
 
 # PILOT — need

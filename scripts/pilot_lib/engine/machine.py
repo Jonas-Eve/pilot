@@ -21,14 +21,6 @@ from .advance import AdvanceMixin
 from .pullrequests import PullRequestsMixin
 
 
-def change_state(row):
-    """What an open change waits for (`pilot-process.md` §2), from its summary and tickets: `to_design`, `ready` (designed, no ticket taken) or `in_build`.
-    A built change has left `changes/`."""
-    if any(t["state"] != "open" for t in row.get("tickets") or []):
-        return "in_build"
-    return "ready" if row.get("has_plan") else "to_design"
-
-
 class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixin, PullRequestsMixin):
     def __init__(self, gh=None, workflows=None, state_path=STATE_PATH, environ=None):
         self.gh = gh  # the GitHub client, only for pull requests and the account: None where no remote is needed
@@ -125,7 +117,6 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         tickets = pilot_checks.plan_tickets(pilot_checks.read_spec(plan_path)) if row["has_plan"] else []
         done, claimed = pilot_checks.git_ticket_states(".", cid, tickets)
         row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
-        row["state"] = change_state(row)
         return row
 
     def project_doc(self):

@@ -314,6 +314,12 @@ class LifecycleMixin:
         """The command that launches the child a parked run waits for."""
         intent = (waits_on.get("intent") or "").replace('"', "'")
         flag = " --edit" if waits_on["workflow"] == "proto" else ""  # a needed prototype run is its design-system entry
+        parent, _, target = number.partition("/")
+        change = target.split("/")[0] if parent in ("build", "ticket") and target.startswith("CHG-") else ""  # a build's child works its change, never a new one
+        if change and waits_on["workflow"] == "tech":
+            return f'/pilot-tech {change} --direction "{intent}" --parent {number}'
+        if change and waits_on["workflow"] == "need":
+            return f'/pilot-need "{intent}" --rework {change} --parent {number}'
         return f'/pilot-{waits_on["workflow"]}{flag} "{intent}" --parent {number}'
 
     def run_spawn_list(self):

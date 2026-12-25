@@ -765,7 +765,7 @@ function titleOf(id){var e=model().by[id]; return e?(e.title||id):id;}
 function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.by[d]; return x&&isOpenTk(x);});}
 /* the runs that work on an item: a run's `target` is the item, or a ticket of the change */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).some(function(x){return x===id||x.indexOf(id+'/')===0;});});}
-var CMD_OF={build:'/pilot-build ',accept:'/pilot-accept '};
+var CMD_OF={tech:'/pilot-tech ',build:'/pilot-build ',accept:'/pilot-accept '};
 /* the build command; `gate` (chosen in the launch confirmation) rides with it as `--gate`: it applies to the runs this command starts, never to one in progress */
 function buildCmd(id,gate){return CMD_OF.build+id+(gate?' --gate '+gate:'');}
 /* the tickets `/pilot-build <change>` would launch: open, no run on them */
@@ -774,9 +774,9 @@ function buildable(x){return x.type==='CHANGE'?x.tickets.filter(function(t){retu
 function cmdFor(x,stage){
   if(x.type==='CAPABILITY')return stage==='accept'?CMD_OF.accept+x.id:'';
   if(x.type!=='CHANGE')return '';
-  return stage==='plan'||(stage==='ready'&&buildable(x).length)?buildCmd(x.id):'';
+  return stage==='plan'?CMD_OF.tech+x.id:stage==='ready'&&(!x.tickets.length||buildable(x).length)?buildCmd(x.id):'';
 }
-function cmdLabel(x,stage){return x.type==='CAPABILITY'?L('Recetter','Verify'):stage==='plan'?L('Planifier et construire','Plan and build'):L('Construire ('+buildable(x).length+')','Build ('+buildable(x).length+')');}
+function cmdLabel(x,stage){return x.type==='CAPABILITY'?L('Recetter','Verify'):stage==='plan'?L('Concevoir','Design'):buildable(x).length?L('Construire ('+buildable(x).length+')','Build ('+buildable(x).length+')'):L('Construire','Build');}
 /* a build is launched through a confirmation (the tickets it opens, the final gate of these runs); any other command is a plain link */
 function launchLink(x,stage,cmd,primary){
   if(cmd.indexOf(CMD_OF.build)!==0)return openLink(cmd,cmdLabel(x,stage),primary);
@@ -789,8 +789,8 @@ function confirmBuild(x){
   function upd(){var c=buildCmd(x.id,gate); cmdEl.textContent=c; go.setAttribute('href',claudeCodeUrl(c));}
   var opts=[['',proj?L('projet : ','project: ')+L(GATE_NAME[proj][0],GATE_NAME[proj][1]):L('projet','project')]].concat(['always','smart','never'].map(function(k){return [k,L(GATE_NAME[k][0],GATE_NAME[k][1])];}));
   var box=h('div',{class:'dlg',role:'alertdialog','aria-modal':'true','aria-labelledby':'dlgT'},
-    h('p',{id:'dlgT'},x.hasPlan?L('Construire '+tk.length+' ticket(s) de '+x.id+', une session chacun ?','Build '+tk.length+' ticket(s) of '+x.id+', one session each?'):L('Planifier '+x.id+' puis construire ses tickets ?','Plan '+x.id+', then build its tickets?')),
-    x.hasPlan?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){var w=waitingOn(t); return h('li',{},t.id+' · '+str(t.title||'',60),w.length?h('span',{class:'note'},' — '+L('attend ','waits for ')+w.join(', ')):null);})):null,
+    h('p',{id:'dlgT'},tk.length?L('Construire '+tk.length+' ticket(s) de '+x.id+' dans une seule session ?','Build '+tk.length+' ticket(s) of '+x.id+' in one session?'):L('Découper '+x.id+' en tickets puis les construire ?','Split '+x.id+' into tickets, then build them?')),
+    tk.length?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){var w=waitingOn(t); return h('li',{},t.id+' · '+str(t.title||'',60),w.length?h('span',{class:'note'},' — '+L('attend ','waits for ')+w.join(', ')):null);})):null,
     h('label',{class:'gatepick'},L('Validation humaine de ces builds : ','Human approval of these builds: '),
       h('select',{'data-gate':'1',onchange:function(ev){gate=ev.target.value; upd();}},opts.map(function(o){return h('option',{value:o[0]},o[1]);}))),
     h('p',{class:'note'},L('Le mode vaut pour les runs lancés ici ; un run en cours garde le sien.','The mode applies to the runs started here; a run in progress keeps its own.')),
@@ -853,7 +853,7 @@ function card(x,stage,child){
 }
 /* a capability goes under its flow when both are in the column */
 function urgent(a,b){return (+(runFor(b.id)&&runFor(b.id).state==='waiting-human')-+(runFor(a.id)&&runFor(a.id).state==='waiting-human'))||String(a.id).localeCompare(String(b.id));}
-var STAGES=[['plan','À planifier','To plan',[['plan','À planifier','To plan']]],
+var STAGES=[['plan','À concevoir','To design',[['plan','À concevoir','To design']]],
   ['build','En réalisation','In progress',[['design','Conception','Design'],['ready','Prêt','Ready'],['in_progress','En cours','In progress'],['in_review','En relecture','In review'],['blocked','Bloqué','Blocked']]],
   ['accept','À recetter','To verify',[['accept','À recetter','To verify']]]];
 var ROLE_STAGES={produit:['plan','accept'],tech:['build']}; /* the stages a role works on are wide; the others stay in place as narrow columns (one click widens them), "tous" widens all */
@@ -920,7 +920,7 @@ function vBoard(){
 /* the counts above the board */
 function vTally(){
   var on0=S.tile, c, hum=Object.keys(S.runs).filter(function(k){return S.runs[k].state==='waiting-human';}).length; S.tile=''; c=columns(); S.tile=on0; /* the counts ignore the counter filter itself */
-  var t=[['plan',L('à planifier','to plan'),c.plan.length+c.design.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
+  var t=[['plan',L('à concevoir','to design'),c.plan.length+c.design.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
     ['blocked',L('bloqués','blocked'),c.blocked.length,c.blocked.length?'warn':''],['accept',L('à recetter','to verify'),c.accept.length,''],['human',L('attendent un humain','wait for a human'),hum,hum?'warn':'']];
   return h('div',{class:'tally',role:'group','aria-label':L('Synthèse','Summary')},t.map(function(x){
     var on=S.tile===x[0];
@@ -1492,7 +1492,7 @@ function vHowPrinciples(){
     para('L’humain décide par des documents au format fixe, les agents exécutent, le code contrôle. Chaque étape est un appel d’agent isolé ; un humain n’est sollicité que là où aucun document ne tranche.','The human decides through documents in a fixed format, agents execute, code checks. Each step is an isolated agent call; a human is asked only where no document decides.'),
     para('Rien n’est stocké dans GitHub Issues ni dans des labels : le wiki (capacités et exigences, personas) et l’architecture (guidelines, composants, procédures) sont des fichiers du dépôt ; un change vit dans changes/ jusqu’à sa fusion ; un run vit sur une branche, une réservation dans la base du cockpit (sur une branche de claim sans cockpit).','Nothing lives in GitHub issues or labels: the wiki (capabilities and requirements, personas) and the architecture (guidelines, components, runbooks) are files of the repository; a change lives in changes/ until it merges; a run lives on a branch, a claim in the cockpit database (on a claim branch without one).'),
     sec('Lire le tableau','Reading the board'),
-    para('De gauche à droite : À planifier (change approuvé sans plan), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés.','Left to right: To plan (approved change without a plan), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets.'),
+    para('De gauche à droite : À concevoir (change approuvé sans plan), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés.','Left to right: To design (approved change without a plan), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets.'),
     para('Un bouton « Lancer » ouvre une session Claude Code avec la commande ; la page ne change rien elle-même. « Reprendre » rouvre un run là où il s’est arrêté.','A “Run” button opens a Claude Code session with the command; the page changes nothing itself. “Resume” reopens a run where it stopped.'),
     sec('Données','Data'),
     para('Les changes et les runs suivent les événements que les sessions écrivent à chaque commande d’un run ; un run sans activité depuis 7 jours passe dans les inactifs. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','Changes and runs follow the events the sessions write at each run command; a run with no activity for 7 days moves to the inactive ones. A file changed by hand shows at the next sync: ',null),

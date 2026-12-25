@@ -136,7 +136,7 @@ def frame_gate(ctx, name, always, extra=()):
 
 
 APP_RE = r"[a-z0-9][a-z0-9-]*"  # the name of an app in the overview
-COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version")  # the project's own commands the checks read results from
+COMMAND_KEYS = ("test", "rules", "e2e", "mutation", "coverage", "build", "a11y", "render", "version", "setup")  # the project's own commands the checks read results from
 PER_APP_KEYS = ("test", "rules", "e2e", "mutation", "coverage")  # the commands an app may have of its own: those a build runs for the apps its ticket touches
 
 

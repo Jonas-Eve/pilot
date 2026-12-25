@@ -100,7 +100,7 @@
     "fail_on": "yes"
    },
    {
-    "q": "Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id?",
+    "q": "Is there a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id?",
     "fail_on": "yes"
    }
   ],
@@ -191,7 +191,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options, the recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [

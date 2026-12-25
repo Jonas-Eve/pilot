@@ -1191,6 +1191,14 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual((record["state"], "waits_on" in record, "wait" in record), ("waiting-human", False, False))  # a human start
         self.assertEqual(self.m.run_list()["runs"][0].get("parent"), None)
 
+    def test_what_the_human_asked_for_is_accepted_after_the_first_turn_even_back_at_the_audit(self):
+        run = self.m.run_start("tech")["run"]
+        self.m.run_advance(run, "ok")
+        with self.assertRaises(pilot.Refused):
+            self.m.run_note(run, data={"turn": "existing | cites: x | says: y\nASK: a?"})
+        self.m.run_note(run, data={"turn": "ASK: a?"})
+        self.assertEqual(self.m.run_note(run, data={"turn": "existing | cites: x | says: y\nASK: a?"})["ask"], "a?")
+
     def test_the_gate_mode_decides_whether_a_child_session_is_opened_without_asking(self):
         self.assertEqual([pilot.pilot_checks.spawn_decision(m, i) for m, i in (("always", False), ("always", True), ("smart", False), ("smart", True), ("never", True))], ["ask", "ask", "auto", "ask", "auto"])
         ask = self.m.run_start("tech")["run"]
@@ -2058,6 +2066,33 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.m.adjustments(run), ["rename the helper"])
         self.assertIn("technical adjustment: rename the helper", self.m._load(run)["assumptions"])
 
+    def test_a_redesign_during_a_build_rebases_without_a_plan_conflict(self):
+        os.chdir(self.p.root)
+        def main_plan(text):
+            write(os.path.join(self.p.root, "changes/CHG-001/plan.md"), text)
+            sh("add", "-f", "changes/CHG-001/plan.md", cwd=self.p.root)
+            sh("commit", "-qm", "design", cwd=self.p.root)
+            sh("push", "-q", "origin", "HEAD:main", cwd=self.p.root)
+        designed = self.PLAN.split("## Tickets")[0]
+        main_plan(designed)
+        sh("push", "-q", "origin", "HEAD:change/CHG-001", cwd=self.p.root)
+        self.assertEqual(pilot_checks.commit_plan(".", "CHG-001", self.PLAN, True, "tickets"), [])
+        main_plan(designed.replace("D1 Old", "D1 New").replace("why: a", "why: b"))
+        self.m.sync_design({"workflow": "build", "target": ["CHG-001"]})
+        sh("checkout", "-q", "--", ".", cwd=self.p.root)
+        self.assertEqual(pilot_checks.CHECKS["build.rebase"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None)), [])
+        there = self.plan_on("origin/change/CHG-001")
+        self.assertIn("D1 New", there)
+        self.assertIn("### TCK-01 Web", there)
+
+    def test_a_builds_child_works_the_builds_change(self):
+        self.assertEqual(self.m.spawn_command("build/CHG-001", {"workflow": "tech", "intent": "a queue"}), '/pilot-tech CHG-001 --direction "a queue" --parent build/CHG-001')
+        self.assertEqual(self.m.spawn_command("ticket/CHG-001/TCK-01", {"workflow": "need", "intent": "a limit"}), '/pilot-need "a limit" --rework CHG-001 --parent ticket/CHG-001/TCK-01')
+
+    def test_setup_is_a_command_a_project_can_set(self):
+        os.chdir(self.p.root)
+        self.assertIn("setup", pilot.COMMAND_KEYS)
+
     def test_the_decisions_tech_rewrote_replace_the_branch_ones_and_keep_its_tickets(self):
         designed = "---\nid: CHG-001\nrequirements: sha256:new\n---\n## Technical Decisions\n### D1 New\n- why: b\n"
         out = pilot_checks.plan_redesigned(pilot_checks.plan_adjusted(self.PLAN, "old tweak"), designed)
@@ -2620,13 +2655,6 @@ class CliTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(pilot.main(["workflow", "list"]), 1)
         self.assertEqual(json.loads(out.getvalue())["reason"], "companions-missing")
-
-
-class ChangeStateTests(unittest.TestCase):
-    def test_what_a_change_waits_for_is_computed_from_its_plan_and_tickets(self):
-        state = lambda has_plan, *tickets: pilot.change_state({"has_plan": has_plan, "tickets": [{"state": t} for t in tickets]})
-        self.assertEqual((state(False), state(True), state(True, "open")), ("to_design", "ready", "ready"))
-        self.assertEqual((state(True, "claimed", "open"), state(True, "merged")), ("in_build", "in_build"))
 
 
 class DocsMatchTheEngineTests(unittest.TestCase):

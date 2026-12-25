@@ -3,7 +3,7 @@
 
   pilot.py workflow list|show [ID] [--step S|--raw]|check   # the workflows as data, one step at a time; check validates them all
   pilot.py contract [WORKFLOW]                         # statuses a workflow consumes / claims / produces; bare: all, and whether they compose
-  pilot.py pool    <workflow> [--limit N] [--of ID [--gate MODE]]    # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
+  pilot.py pool    <workflow> [--limit N] [--of ID]               # the targets a workflow may take now; `build --of` the tickets of a change (CHG-nnn)
   pilot.py resolve <workflow> <target> [--resume]
   pilot.py claims  load FILE|release <workflow>/<target>   # with a cockpit, the claims are documents of its database: `load` their mirror from a `db_list` file, `release` a stale one
   pilot.py plan    adjust --run R --text T [--minor]   (a light technical adjustment of a build)

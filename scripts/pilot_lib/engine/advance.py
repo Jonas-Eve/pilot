@@ -12,7 +12,7 @@ class AdvanceMixin:
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
-        waits for `run answer`; only a step that carries `ask`; its `question` is a `QUESTION [yes-no|choice|open]` card checked by code,
+        waits for `run answer`; only a step that carries `ask`; its `question` is a `QUESTION [yes-no|open]` card checked by code (the problem only),
         refused `bad-question` twice per step, the next malformed one kept as an open question). A human-optional step opened only by `blocked` is skipped here.
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
         when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
@@ -45,7 +45,7 @@ class AdvanceMixin:
                     refused[cur["id"]] = tries
                     self._run_write(number, cid, record)
                     raise Refused({"ok": False, "reason": "bad-question", "step": cur["id"], "problems": card_problems, "attempt": tries,
-                                   "hint": "write the card as `pilot-link-agent-contract.md` says: QUESTION [yes-no|choice|open], its options, a RECOMMENDATION; in doubt, open. "
+                                   "hint": "write the card as `pilot-link-agent-contract.md` says: QUESTION [yes-no|open], the problem only, no option and no recommendation; in doubt, open. "
                                            + ("The next card that fails is kept as an open question." if tries == pilot_checks.QUESTION_RETRIES else "")})
                 card = pilot_checks.open_card(question)
             refused.pop(cur["id"], None)
@@ -265,7 +265,7 @@ class AdvanceMixin:
             record.pop("dossier_refused", None)
         turn = {}
         if isinstance((data or {}).get("turn"), str) and record.get("step") in ("audit", "challenge"):
-            ask, problems = pilot_checks.parse_turn(data["turn"], record["step"] == "audit")
+            ask, problems = pilot_checks.parse_turn(data["turn"], record["step"] == "audit" and "turn" not in record["data"])
             tries = (record.get("turn_refused") or 0) + 1
             if problems and tries <= pilot_checks.TURN_RETRIES:
                 record["turn_refused"] = tries

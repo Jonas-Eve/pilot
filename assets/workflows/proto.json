@@ -39,7 +39,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, inconsistency with an existing flow or with the design system, component duplicate, gap with the vision (flagged, never blocking), hole"
+    "The points still open (kept, never shown), then one `ASK:` line"
    ]
   ],
   "write": "build",
@@ -190,7 +190,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options, the designer's recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
@@ -415,7 +415,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options with their effect and cost, the recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
