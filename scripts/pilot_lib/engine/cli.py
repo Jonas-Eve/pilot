@@ -245,6 +245,9 @@ def build_parser():
     w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
     w.add_argument("--question", help="with --result blocked: the QUESTION card from its QUESTION line on (pilot-link-agent-contract.md; only a step that carries `ask`); refused `bad-question` up to twice, then kept as an open question")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
+    w = rs.add_parser("ask", parents=[common, dash], help="a build or ticket run puts a technical adjustment to the human, at any step (`plan adjust` needs the answer)")
+    w.add_argument("run")
+    w.add_argument("--question", required=True, help="the card: QUESTION [yes-no|open], the problem only")
     w = rs.add_parser("answer", parents=[common, dash], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
     w.add_argument("--text", required=True)
@@ -510,6 +513,8 @@ def _run_runs(args, gh):
         return machine.run_note(args.run, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
         return machine.run_advance(args.run, args.result, args.note, args.question, args.problem, args.override)
+    if cmd == "ask":
+        return machine.run_ask(args.run, args.question)
     if cmd == "answer":
         return machine.run_answer(args.run, args.text)
     if cmd == "prune":

@@ -175,6 +175,28 @@ class AdvanceMixin:
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
         return out
 
+    def run_ask(self, number, question):
+        """A `build` or `ticket` run puts a technical adjustment to the human at whatever step it is (`plan adjust` needs the answer): the run waits, then goes on
+        where it was. The card is checked as any question's."""
+        cid, record = self._run_comment(number)
+        self.check_tree(number, record)
+        if record["workflow"] not in ("build", "ticket"):
+            raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        if record.get("question"):
+            raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"]})
+        question = pilot_checks.question_from(question or "")
+        card, problems = pilot_checks.parse_question(question)
+        if problems:
+            raise Refused({"ok": False, "reason": "bad-question", "run": number, "problems": problems, "hint": "QUESTION [yes-no|open], the problem only"})
+        record["question"] = {"step": record["step"], "text": question.strip(), "card": card, "at": now_iso(), "adjust": True,
+                              "back": {"state": record["state"], "awaiting": record.get("awaiting")}}
+        record["state"], record["awaiting"] = "waiting-human", {"kind": "question", "step": record["step"]}
+        self._touch(record)
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "question": record["question"], "event": self._run_event(number, record, "advance:blocked")}
+
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
         the run `answered` at the step the ask step loops to (the one that asked), which receives the answers. The answerer does
@@ -188,6 +210,19 @@ class AdvanceMixin:
             raise Refused({"ok": False, "reason": "no-question", "run": number})
         if not (text or "").strip():
             raise Refused({"ok": False, "reason": "text-required"})
+        if question.get("adjust"):  # asked by `run ask`: the run goes on at the step it was
+            record["answers"] = record.get("answers", []) + [{"step": question["step"], "to": question["step"], "question": question["text"],
+                                                               "answer": text.strip(), "at": now_iso(), "adjust": True}]
+            record["history"].append({"step": question["step"], "result": "answer", "at": now_iso()})
+            back = question["back"]
+            del record["question"]
+            record["state"] = back["state"]
+            record.pop("awaiting", None)
+            if back.get("awaiting"):
+                record["awaiting"] = back["awaiting"]
+            self._touch(record)
+            self._run_write(number, cid, record)
+            return {"ok": True, "run": number, "state": record["state"], "adjust": True, "event": self._run_event(number, record, "answer")}
         steps = self._wf(record["workflow"])["steps"]
         ask = steps[self._step_index(record, steps)]
         target = steps[self._step_index(record, steps, ask.get("loop_to") or question["step"])]

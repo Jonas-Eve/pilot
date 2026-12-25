@@ -90,8 +90,10 @@ class LifecycleMixin:
         self.check_tree(number, record)
         if record["workflow"] not in ("build", "ticket") or not record.get("target"):
             raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
-        if not minor and (record.get("question") or not record.get("answers")):
-            raise Refused({"ok": False, "reason": "no-human-answer", "run": number, "hint": "ask the human and record the answer (`run answer`) first; `--minor` only for a change with no impact"})
+        asked = next((a for a in reversed(record.get("answers") or []) if a.get("adjust") and not a.get("used")), None)
+        if not minor and (record.get("question") or not asked):
+            raise Refused({"ok": False, "reason": "no-human-answer", "run": number,
+                           "hint": "put it to the human (`run ask`) and record the answer (`run answer`) first: one answer, one adjustment; `--minor` only for a change with no impact"})
         line = " ".join(str(text or "").split())
         if not line:
             raise Refused({"ok": False, "reason": "text-required"})
@@ -99,6 +101,8 @@ class LifecycleMixin:
         done = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_adjusted(plan, line), f"chore(pilot): adjust the plan of {change}")
         if done.get("problems"):
             raise Refused({"ok": False, "reason": done["problems"][0]["code"], "problems": done["problems"]})
+        if not minor:
+            asked["used"] = True
         kept = record["data"].setdefault("adjustments", [])
         if line not in kept:
             kept.append(line)
@@ -108,17 +112,85 @@ class LifecycleMixin:
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "adjustment": line, **done}
 
+    @staticmethod
+    def _default_change(change):
+        """{path: text} of `changes/<ID>/` on the default branch, {} when it is not there."""
+        for ref in ("origin/main", "origin/master", "main", "master"):
+            names = git("ls-tree", "-r", "--name-only", ref, "--", f"changes/{change}").stdout.split()
+            if names:
+                return {name: git("show", f"{ref}:{name}").stdout for name in names}
+        return {}
+
+    def design_stale(self, record):
+        """True when the plan on the default branch was written for other requirements than those there now (a `need` run moved them)."""
+        change = (record.get("target") or [""])[0].split("/")[0]
+        shell.fetch_coordination_refs()
+        files = self._default_change(change) if change else {}
+        recorded = pilot_checks.parse_spec(files.get(f"changes/{change}/plan.md", ""))["front"].get("requirements")
+        if not recorded:
+            return False
+        with tempfile.TemporaryDirectory() as tmp:
+            pilot_checks.write_files(tmp, files)
+            return recorded != pilot_checks.requirements_fingerprint(os.path.join(tmp, "changes", change))
+
     def sync_design(self, record):
-        """After a `tech` run a build waited for: the decisions it rewrote on main reach the plan of `change/<ID>` and the ticket trees."""
+        """After a `need` or `tech` run a build waited for: the change as the default branch now holds it (requirements, decisions) reaches `change/<ID>` and the
+        ticket trees. When tickets already exist, `redesigned` names the decisions and requirements that moved, each to be taken up by a ticket not done yet."""
         change = (record.get("target") or [""])[0].split("/")[0]
         if record["workflow"] not in ("build", "ticket") or not change:
             return None
         shell.fetch_coordination_refs()
-        designed = next((shown.stdout for ref in ("origin/main", "origin/master", "main", "master")
-                         if (shown := git("show", f"{ref}:changes/{change}/plan.md")).returncode == 0), None)
+        files = self._default_change(change)
+        plan_path = f"changes/{change}/plan.md"
+        designed = files.pop(plan_path, None)
         if designed is None:
             return None
-        return pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}")
+        ref = next((r for r in (f"origin/change/{change}", f"change/{change}") if not git("rev-parse", "--verify", "-q", r).returncode), None)
+        show = lambda path: git("show", f"{ref}:{path}").stdout if ref else ""
+        held = [n for n in git("ls-tree", "-r", "--name-only", ref, "--", f"changes/{change}").stdout.split() if "/specs/" in n] if ref else []
+        extra = {**{n: None for n in held if n not in files}, **files}
+        redesigned = None
+        tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(show(plan_path)))
+        if tickets:
+            def body(block):
+                return block["text"].strip() + "".join(body(c) for c in block["children"])
+            blocks = lambda text: {b["id"]: body(b) for b in pilot_checks.spec_blocks(pilot_checks.parse_spec(text), "Technical Decisions")}
+            was, now = blocks(show(plan_path)), blocks(designed)
+            requirements = []
+            for path, text in files.items():
+                if "/specs/" not in path or path.endswith("/personas.md"):
+                    continue
+                def states(source):
+                    ops = pilot_checks.delta_operations(pilot_checks.parse_spec(source))
+                    return {b["id"]: body(b) for op in ("ADDED", "MODIFIED") for b in ops[op]}
+                before = states(show(path))
+                requirements += [f"{os.path.basename(path)[:-3]}#{rid}" for rid, body in states(text).items() if before.get(rid) != body]
+            decisions = [d for d, body in now.items() if was.get(d) != body]
+            if decisions or requirements:
+                done, _claimed = pilot_checks.git_ticket_states(".", change, tickets)
+                redesigned = {"decisions": decisions, "requirements": requirements, "done": sorted(done)}
+        out = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}", extra)
+        if redesigned and not out.get("problems"):
+            out["redesigned"] = redesigned
+        return out
+
+    def redesign_build(self, number, record, redesigned):
+        """Send the build of the change back to its `corrections` step (past `join` only: before it, `join` itself holds it) with what must be ticketed.
+        Returns True when `record` is that build's (the caller writes it); a ticket's redesign moves its build's record here."""
+        change = record["target"][0].split("/")[0]
+        build, mine = (number, True) if record["workflow"] == "build" else (f"build/{change}", False)
+        cid, other = (None, record) if mine else self._run_comment(build, fresh=True)
+        steps = self._wf("build")["steps"]
+        ids = [s["id"] for s in steps]
+        other["data"]["redesigned"] = redesigned
+        if ids.index(other["step"]) >= ids.index("join"):
+            other["step"], other["state"] = "corrections", "running"
+            other.pop("awaiting", None)
+            other.pop("wait", None)
+        if not mine:
+            self._touch(other)
+            self._run_write(build, cid, other)
+        return mine
 
     def run_end(self, number, result=None, data=None):
         """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.
@@ -224,6 +296,10 @@ class LifecycleMixin:
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         was = self.awaiting(record)
+        if (was is None and (record.get("waits_on") or {}).get("workflow") == "need" and record["workflow"] in ("build", "ticket")
+                and not self._condition_problems("child-ended", number, record) and self.design_stale(record)):
+            parked = self.run_needs(number, "tech", "the requirements moved: redesign")  # `tech` is required: `need` alone never reaches a build
+            return {**parked, "reason": "plan-stale"}
         fresh = self._new_session(session_id, session_url, who)
         steps = self._wf(record["workflow"])["steps"]
         index = self._step_index(record, steps)
@@ -235,10 +311,12 @@ class LifecycleMixin:
             record["state"] = "running"
             record.pop("awaiting", None)
             if needs:
-                if (record.get("waits_on") or {}).get("workflow") == "tech":
+                if (record.get("waits_on") or {}).get("workflow") in ("tech", "need"):
                     synced = self.sync_design(record)
                     if synced and synced.get("problems"):
                         raise Refused({"ok": False, "reason": synced["problems"][0]["code"], "problems": synced["problems"]})
+                    if synced and synced.get("redesigned") and self.redesign_build(number, record, synced["redesigned"]):
+                        index = self._step_index(record, steps)
                 record["history"].append({"step": record["step"], "at": now_iso(), "result": "ok", "auto": "child-ended"})
                 record.pop("waits_on", None)
             target, problems = self._pass_waits(number, record, steps, index)  # a wait step: re-evaluated now
@@ -374,6 +452,13 @@ class LifecycleMixin:
         git("worktree", "prune")
         branch = f"ticket/{ticket}" if ticket else None
         held = self.worktrees().get(branch) if branch else None
+        if name and not ticket and os.path.isdir(path):  # a needed workflow's tree is reused: it must start from the default branch again
+            if [l for l in git("-C", path, "status", "--porcelain").stdout.splitlines() if not l[3:].startswith(".pilot/")]:
+                raise Refused({"ok": False, "reason": "tree-dirty", "path": path, "hint": "another run left work there: commit or discard it first"})
+            shell.fetch_coordination_refs()
+            latest = next((r for r in ("origin/main", "origin/master", "main", "master") if not git("rev-parse", "--verify", "-q", r).returncode), None)
+            if latest:
+                git("-C", path, "checkout", "-q", "--detach", latest)
         if held or os.path.isdir(path):
             return {"ok": True, "path": held or path, "existing": True}
         shell.fetch_coordination_refs()

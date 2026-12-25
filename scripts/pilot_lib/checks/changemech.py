@@ -184,7 +184,7 @@ def run_gate_mode(record, state):
 
 
 def spawn_decision(mode, important):
-    """Whether the caller opens a child session without asking (`auto`) or asks first (`ask`): `never` never asks, `always` always, `smart` only when what is launched `important`ly asks for a human."""
+    """Whether the caller opens the needed workflow's skill without asking (`auto`) or asks first (`ask`): `never` never asks, `always` always, `smart` only when what is launched `important`ly asks for a human."""
     return "auto" if mode == "never" or (mode == "smart" and not important) else "ask"
 
 

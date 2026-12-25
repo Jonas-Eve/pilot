@@ -116,11 +116,21 @@ def tickets_done(ctx):
     tickets = plan_tickets(plan) if plan else []
     done, claimed = git_ticket_states(ctx.root, ctx.need("change"), tickets)
     sched = ticket_schedule(tickets, done, csv(ctx, "failed"), claimed)
+    late = redesign_not_ticketed((ctx.record or {}).get("data") or {}, tickets)
     if sched["complete"]:
-        return []
+        return late
     out = [problem("tickets-open", tickets=[t["id"] for t in tickets if t["id"] not in sched["done"]], launch=sched["launch"], running=sched["running"])]
     if sched["failed"] or sched["blocked"]:
         out.append(problem("tickets-failed", failed=sched["failed"], blocked=sorted(sched["blocked"])))
+    return out + late
+
+
+def redesign_not_ticketed(data, tickets):
+    """What a redesign during the build changed (`data.redesigned`) that no ticket still open then takes up: each needs a correction ticket."""
+    new = data.get("redesigned") or {}
+    live = [t for t in tickets if t["id"] not in new.get("done", [])]
+    out = [problem("redesign-not-ticketed", decision=d) for d in new.get("decisions", []) if not any(d in t["decisions"] for t in live)]
+    out += [problem("redesign-not-ticketed", requirement=r) for r in new.get("requirements", []) if not any(c == r or c.startswith(r + ".") for t in live for c in t["covers"])]
     return out
 
 

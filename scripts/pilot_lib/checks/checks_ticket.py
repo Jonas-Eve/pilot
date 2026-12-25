@@ -37,15 +37,22 @@ def ticket_claim(ctx):
 
 
 def _checkout_change(root, cid, ref):
-    """Leave the tree detached on `ref` (the change's branch). The untracked `plan.md` this tree wrote, identical to the branch's, would block git: it is
-    removed first. The error text, or None."""
-    path = f"changes/{cid}/plan.md"
-    full = os.path.join(root, path)
-    if os.path.isfile(full) and subprocess.run(["git", "ls-files", "--error-unmatch", "--", path], cwd=root, capture_output=True).returncode != 0:
+    """Leave the tree detached on `ref` (the change's branch). A file of `changes/<ID>/` this tree wrote (untracked or modified), identical to the branch's,
+    would block git: it is put back first. The error text, or None."""
+    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}"], cwd=root, capture_output=True, text=True).stdout
+    for line in listed.splitlines():
+        flag, path = line[:2], line[3:]
+        full = os.path.join(root, path)
         there = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True)
+        if there.returncode or not os.path.isfile(full):
+            continue
         with open(full, "rb") as handle:
-            if there.returncode == 0 and there.stdout == handle.read():
-                os.remove(full)
+            if there.stdout != handle.read():
+                continue
+        if flag == "??":
+            os.remove(full)
+        else:
+            subprocess.run(["git", "checkout", "-q", "HEAD", "--", path], cwd=root, capture_output=True)
     moved = subprocess.run(["git", "checkout", "-q", "--detach", ref], cwd=root, capture_output=True, text=True)
     return None if moved.returncode == 0 else moved.stderr.strip()[-200:]
 
@@ -84,7 +91,25 @@ def read_text(path):
 
 
 def commit_plan(root, cid, text, have, message):
-    """Commit `text` as `changes/<ID>/plan.md` on `change/<ID>` (made from the default branch unless `have`) and push it, in a throwaway worktree. [] or the problem."""
+    """`commit_files` of `changes/<ID>/plan.md` alone."""
+    return commit_files(root, cid, {f"changes/{cid}/plan.md": text}, have, message)
+
+
+def write_files(root, files):
+    """{path: text, or None to delete} written under `root`."""
+    for path, text in files.items():
+        full = os.path.join(root, path)
+        if text is None:
+            if os.path.isfile(full):
+                os.remove(full)
+            continue
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def commit_files(root, cid, files, have, message):
+    """Commit `files` ({path: text or None}) on `change/<ID>` (made from the default branch unless `have`) and push it, in a throwaway worktree. [] or the problem."""
     remote = _remote(root)
     base = (f"origin/change/{cid}" if remote else f"change/{cid}") if have else next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
     if base is None:
@@ -96,11 +121,9 @@ def commit_plan(root, cid, text, have, message):
         if made.returncode:
             return [problem("git-failed", detail=made.stderr.strip()[-200:])]
         try:
-            os.makedirs(os.path.join(tree, "changes", cid), exist_ok=True)
-            with open(os.path.join(tree, "changes", cid, "plan.md"), "w", encoding="utf-8") as handle:
-                handle.write(text)
+            write_files(tree, files)
             env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
-            subprocess.run(["git", "add", "-A", "--", f"changes/{cid}/plan.md"], cwd=tree, capture_output=True, check=True)
+            subprocess.run(["git", "add", "-A", "-f", "--", f"changes/{cid}"], cwd=tree, capture_output=True, check=True)
             subprocess.run(["git", "commit", "-q", "-m", message], cwd=tree, capture_output=True, env=env)
             if remote:
                 pushed = subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=tree, capture_output=True, text=True)
@@ -144,9 +167,10 @@ def plan_redesigned(text, designed):
     return text
 
 
-def publish_plan(root, cid, transform, message):
+def publish_plan(root, cid, transform, message, extra=None):
     """Apply `transform` to the plan of change `cid` where a build reads it: the main tree's copy, `change/<ID>` (committed, pushed) and every ticket tree (rebased
-    onto it, local work kept). {"branch": bool, "trees": [updated], "stale": [trees that would not rebase]} or {"problems": [...]}."""
+    onto it, local work kept). `extra` {path: text or None} are the other files of the change to carry with it. {"branch": bool, "trees": [updated], "stale": [trees
+    that would not rebase]} or {"problems": [...]}."""
     remote = _remote(root)
     def git(*a, at=root):
         return subprocess.run(["git", *a], cwd=at, capture_output=True, text=True)
@@ -154,18 +178,23 @@ def publish_plan(root, cid, transform, message):
         git("fetch", "-q", "origin")
     main = os.path.dirname(os.path.realpath(os.path.join(root, git("rev-parse", "--git-common-dir").stdout.strip())))
     local = os.path.join(main, "changes", cid, "plan.md")
-    if os.path.isfile(local):
-        changed = transform(read_text(local))
-        with open(local, "w", encoding="utf-8") as handle:
-            handle.write(changed)
     ref = f"origin/change/{cid}" if remote else f"change/{cid}"
     there = git("show", f"{ref}:changes/{cid}/plan.md")
+    if os.path.isfile(local):
+        mine = read_text(local)
+        if not there.returncode and not {t["id"] for t in plan_tickets(parse_spec(there.stdout))} <= {t["id"] for t in plan_tickets(parse_spec(mine))}:
+            mine = there.stdout  # an older copy: the branch holds tickets it lacks
+        write_files(main, {f"changes/{cid}/plan.md": transform(mine)})
+    write_files(main, extra or {})
     out = {"branch": False, "trees": [], "stale": []}
     if there.returncode:
         return out
+    files = {p: t for p, t in (extra or {}).items() if (lambda got: (got.stdout if not got.returncode else None) != t)(git("show", f"{ref}:{p}"))}
     text = transform(there.stdout)
     if text != there.stdout:
-        failed = commit_plan(root, cid, text, True, message)
+        files[f"changes/{cid}/plan.md"] = text
+    if files:
+        failed = commit_files(root, cid, files, True, message)
         if failed:
             return {"problems": failed}
         out["branch"] = True
@@ -183,24 +212,31 @@ def publish_plan(root, cid, transform, message):
 
 
 def _rebase_keeping_plan(tree, base, cid):
-    """Rebase the tree onto `base`. The one conflict resolved is the change's own `plan.md` (a redesign by `tech` during the build moved main under the commit that
-    added the tickets): the branch's version wins, and only when it holds main's decisions (`sync_design`). False: aborted."""
-    path, env = f"changes/{cid}/plan.md", {**os.environ, "GIT_EDITOR": "true"}
+    """Rebase the tree onto `base`. The only conflicts resolved are in `changes/<ID>/` (a redesign during the build moved the default branch under commits that
+    carried it over): the branch's version wins, and only when it then holds the default branch's requirements and decisions (`sync_design`). False: aborted."""
+    folder, env = f"changes/{cid}", {**os.environ, "GIT_EDITOR": "true"}
     def git(*a):
         return subprocess.run(["git", *a], cwd=tree, capture_output=True, text=True, env=env)
     done, resolved = git("rebase", base), False
     while done.returncode:
-        if git("diff", "--name-only", "--diff-filter=U").stdout.split() != [path] or git("checkout", "--theirs", path).returncode:
+        hit = git("diff", "--name-only", "--diff-filter=U").stdout.split()
+        if not hit or any(not p.startswith(folder + "/") for p in hit):
             break
-        git("add", path)
+        for p in hit:
+            if git("checkout", "--theirs", p).returncode:
+                git("rm", "-q", p)
+            else:
+                git("add", "-f", p)
         resolved = True
         done = git("rebase", "--skip") if not git("diff", "--cached", "--name-only").stdout.strip() else git("rebase", "--continue")
-    if not done.returncode and resolved:
-        theirs = _section(git("show", f"{base}:{path}").stdout, "Technical Decisions").strip()
-        return _section(git("show", f"HEAD:{path}").stdout, "Technical Decisions").strip() == theirs
     if done.returncode:
         git("rebase", "--abort")
-    return not done.returncode
+        return False
+    if not resolved:
+        return True
+    same = not git("diff", "--name-only", base, "HEAD", "--", f"{folder}/change.md", f"{folder}/specs").stdout.strip()
+    decisions = lambda ref: _section(git("show", f"{ref}:{folder}/plan.md").stdout, "Technical Decisions").strip()
+    return same and decisions(base) == decisions("HEAD")
 
 
 @check("build.rebase")
