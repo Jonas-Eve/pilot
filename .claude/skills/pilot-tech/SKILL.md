@@ -1,7 +1,7 @@
 ---
 name: pilot-tech
 description: "Runs the tech design workflow. A change (CHG-nnn) from /pilot-need gets its technical decisions, which /pilot-build then splits into tickets; a free technical request creates such a change. Writes guidelines, components, runbooks or the overview in architecture/ only for what binds beyond one change (often nothing; a request about those alone creates no change). Gates by the mode `gate`, one PR."
-argument-hint: "<CHG-nnn> [--direction \"<text>\"] | \"<technical request>\" [--direction \"<text>\"] | --edit <id> \"<change>\" | --remove <id> [--direction \"<text>\"] [--gate always|smart|never] | --resume <CHG-nnn|id> [--reply <json>] [--unattended] | any form takes [--parent <run>] and a trailing [--who <login>]"
+argument-hint: "<CHG-nnn> | \"<technical request>\" | --edit <id> \"<change>\" | --remove <id> | --resume <CHG-nnn|id> [--reply <json>] [--unattended] | any form takes [--direction \"<text>\"] [--gate always|smart|never] [--parent <run>] and a trailing [--who <login>]"
 ---
 
 # PILOT tech design — `pilot-tech`
