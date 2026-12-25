@@ -260,9 +260,10 @@ class LifecycleMixin:
         os.chdir(os.path.dirname(os.path.realpath(git_out("rev-parse", "--git-common-dir", check=True))))
         try:
             cid, other = self._run_comment(build, fresh=True)
-            change(other)
-            self._touch(other)
-            self._run_write(build, cid, other)
+            if other["state"] != "done":
+                change(other)
+                self._touch(other)
+                self._run_write(build, cid, other)
         finally:
             os.chdir(here)
 
@@ -275,6 +276,8 @@ class LifecycleMixin:
             data["adjustments"] = [a for a in data.get("adjustments", []) if a not in lines]
 
     def _send_back(self, record, redesigned):
+        if record["state"] == "done":
+            return  # an ended build stays ended: a ticket resumed after it cannot bring it back
         redesigned = dict(redesigned)
         self._drop_adjustments(record, redesigned.pop("dropped", []))
         ids = [s["id"] for s in self._wf("build")["steps"]]

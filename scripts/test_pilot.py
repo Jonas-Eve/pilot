@@ -2750,6 +2750,14 @@ class MidBuildTests(unittest.TestCase):
         record = self.m._load("build/CHG-001")
         self.assertEqual((record["step"], record["state"], record.get("awaiting")), ("corrections", "running", None))
 
+    def test_a_redesign_leaves_an_ended_build_alone(self):
+        self.to_join()
+        record = self.m._load("build/CHG-001")
+        record.update({"state": "done", "result": "abandoned"})
+        before = json.dumps(record, sort_keys=True)
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual(json.dumps(record, sort_keys=True), before)
+
     def test_a_redesign_keeps_the_builds_wait_on_its_own_child(self):
         self.to_join()
         os.chdir(self.root)
