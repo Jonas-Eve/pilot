@@ -471,7 +471,7 @@ var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt 
   accepted:['accepté','accepted','ok'],superseded:['remplacé','superseded','warn'],ready:['prêt','ready',''],in_progress:['en cours','in progress','acc'],in_review:['en relecture','in review','acc'],
   merged:['fusionné','merged','ok'],blocked:['bloqué','blocked','crit'],failed:['en échec','failed','crit']};
 /* what a change waits for, from its stage on the board (pilot-process.md §2); a built change has left the board */
-function changeState(e){if(e.status==='failed')return 'failed'; var st=stageOf(e); return st==='in_progress'||st==='in_review'?'in_build':st==='ready'||(st==='blocked'&&e.hasPlan)?'ready_to_build':'to_design';}
+function changeState(e){if(e.status==='failed')return 'failed'; var st=stageOf(e); return st==='in_progress'||st==='in_review'?'in_build':st==='ready'||(st==='blocked'&&e.hasPlan&&!e.stale)?'ready_to_build':'to_design';}
 /* a requirement: `verified` (a recette passed its current text) or `implemented` (in the wiki); an open change that touches it adds `planned` */
 function reqChips(e,id){var planned=model().changesOn(e).some(function(c){return c.touched.indexOf(e.id+'#'+id)>-1;});
   return [statusChip(ids(e.verified).indexOf(id)>-1?'verified':'implemented'),planned?statusChip('planned'):null];}
@@ -495,7 +495,7 @@ function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 /* ---------- the project's data (db): the `project` documents (configuration) and the run events, written by the sessions, read by everyone ---------- */
 function snapId(repo){return String(repo).replace('/','__');}
 function normTicket(c,i){return {id:c+'/'+String(i.id||''),local:String(i.id||''),change:c,title:i.t||String(i.id||''),kind:i.kind||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(function(d){return c+'/'+d;}):[],state:i.state||'open',type:'TICKET'};}
-function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
+function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,stale:!!c.stale,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
 /* the board: the changes and runs the latest events say, the tabs and workflows the latest `project` document says. A change row of an event without `touched` keeps the last one seen */
 function buildGh(){
   if(!S.db||!S.evLoaded)return;
@@ -747,7 +747,7 @@ function model(){
   m.changesOn=function(cap){return m.chs.filter(function(c){return c.touched.some(function(x){return x.split('#')[0]===cap.id;});});};
   S._m=m; return m;
 }
-/* where an item sits on the board. A change: plan (approved, no plan), design (the plan phase runs), ready (a plan nobody took), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
+/* where an item sits on the board. A change: plan (approved, no plan), design (the plan phase runs), ready (a plan nobody took; a plan written for other requirements is no plan: plan), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
    A capability: accept (a requirement not verified yet), done (all verified) */
 function stageOf(e){
   var m=model();
@@ -756,7 +756,7 @@ function stageOf(e){
   if(e.status==='failed')return 'blocked';
   if(e.deps.some(function(d){var x=m.by[d]; return x&&x.type==='CHANGE';}))return 'blocked';
   var rs=runsOf(e.id), live=rs.some(function(r){return r.state!=='done'&&r.state!=='waiting';});
-  if(!e.hasPlan)return live?'design':'plan';
+  if(!e.hasPlan||e.stale)return live?'design':'plan';
   if(e.tickets.length&&!e.tickets.some(isOpenTk))return 'in_review';
   if(e.tickets.some(function(t){return t.state!=='open';})||live)return 'in_progress';
   return 'ready';

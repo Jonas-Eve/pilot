@@ -153,10 +153,8 @@ class LifecycleMixin:
         redesigned = None
         tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(show(plan_path)))
         if tickets:
-            def body(block):
-                return block["text"].strip() + "".join(body(c) for c in block["children"])
-            blocks = lambda text: {b["id"]: body(b) for b in pilot_checks.spec_blocks(pilot_checks.parse_spec(text), "Technical Decisions")}
-            was, now = blocks(show(plan_path)), blocks(designed)
+            body = pilot_checks.block_body
+            was, now = pilot_checks.decision_blocks(show(plan_path)), pilot_checks.decision_blocks(designed)
             requirements = []
             for path, text in files.items():
                 if "/specs/" not in path or path.endswith("/personas.md"):
@@ -180,18 +178,27 @@ class LifecycleMixin:
         Returns True when `record` is that build's (the caller writes it); a ticket's redesign moves its build's record here."""
         change = record["target"][0].split("/")[0]
         build, mine = (number, True) if record["workflow"] == "build" else (f"build/{change}", False)
-        cid, other = (None, record) if mine else self._run_comment(build, fresh=True)
-        steps = self._wf("build")["steps"]
-        ids = [s["id"] for s in steps]
-        other["data"]["redesigned"] = redesigned
-        if ids.index(other["step"]) >= ids.index("join"):
-            other["step"], other["state"] = "corrections", "running"
-            other.pop("awaiting", None)
-            other.pop("wait", None)
-        if not mine:
+        if mine:
+            self._send_back(record, redesigned)
+            return True
+        here = os.getcwd()  # the build's record and work are the main tree's: written from a ticket tree they would carry its files
+        os.chdir(os.path.dirname(os.path.realpath(git_out("rev-parse", "--git-common-dir", check=True))))
+        try:
+            cid, other = self._run_comment(build, fresh=True)
+            self._send_back(other, redesigned)
             self._touch(other)
             self._run_write(build, cid, other)
-        return mine
+        finally:
+            os.chdir(here)
+        return False
+
+    def _send_back(self, record, redesigned):
+        ids = [s["id"] for s in self._wf("build")["steps"]]
+        record["data"]["redesigned"] = redesigned
+        if ids.index(record["step"]) >= ids.index("join"):
+            record["step"], record["state"] = "corrections", "running"
+            record.pop("awaiting", None)
+            record.pop("wait", None)
 
     def run_end(self, number, result=None, data=None):
         """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.

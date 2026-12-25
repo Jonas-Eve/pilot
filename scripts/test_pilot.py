@@ -2136,7 +2136,7 @@ class WorktreeTests(unittest.TestCase):
 
     def test_the_decisions_tech_rewrote_replace_the_branch_ones_and_keep_its_tickets(self):
         designed = "---\nid: CHG-001\nrequirements: sha256:new\n---\n## Technical Decisions\n### D1 New\n- why: b\n"
-        out = pilot_checks.plan_redesigned(pilot_checks.plan_adjusted(self.PLAN, "old tweak"), designed)
+        out = pilot_checks.plan_redesigned(pilot_checks.plan_adjusted(self.PLAN, "D1: old tweak"), designed)
         self.assertIn("### D1 New", out)
         self.assertNotIn("D1 Old", out)
         self.assertNotIn("old tweak", out)
@@ -2280,7 +2280,8 @@ class MidBuildTests(unittest.TestCase):
 
     def tickets(self, section, *ids):
         path = os.path.join(self.root, "changes/CHG-001/plan.md")
-        write(path, read(path) + (f"## {section}\n" if section else "") + "".join(self.TICKET.format(id=i) for i in ids))
+        head, mark, adjustments = read(path).partition("## Adjustments")  # tickets go to their own section, never under the adjustments
+        write(path, head + (f"## {section}\n" if section else "") + "".join(self.TICKET.format(id=i) for i in ids) + mark + adjustments)
         self.assertEqual(self.codes("build.branch"), [])
 
     def build_ticket(self, tid):
@@ -2298,11 +2299,12 @@ class MidBuildTests(unittest.TestCase):
         sh("fetch", "-q", "origin", cwd=self.root)
         return sh("show", f"origin/change/CHG-001:{path}", cwd=self.root).stdout
 
-    def child(self, workflow, edit):
+    def child(self, workflow, edit, parent="build/CHG-001", at=None):
         """A needed run: parked on, its work merged on main from its own clone, ended."""
+        os.chdir(at or self.root)
+        self.m.run_needs(parent, workflow, "it moved")
         os.chdir(self.root)
-        self.m.run_needs("build/CHG-001", workflow, "it moved")
-        kid = self.m.run_start(workflow, "CHG-001" if workflow == "tech" else None, parent="build/CHG-001")["run"]
+        kid = self.m.run_start(workflow, "CHG-001" if workflow == "tech" else None, parent=parent)["run"]
         other = self.p.clone(self)
         for path, change in edit.items():
             full = os.path.join(other, path)
@@ -2310,6 +2312,60 @@ class MidBuildTests(unittest.TestCase):
         self.main_commit(workflow, root=other)
         os.chdir(self.root)
         self.m.run_end(kid, "ok")
+
+    def to_join(self):
+        os.chdir(self.root)
+        self.m.run_start("build", "CHG-001")
+        self.started = True
+        self.walk_to("write")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path) + "## Tickets\n" + self.TICKET.format(id="TCK-01"))
+        self.walk_to("branch")
+        self.assertEqual(self.codes("build.branch"), [])
+        self.walk_to("join")
+
+    def test_redesign_from_a_ticket_tree_writes_the_build_from_the_main_tree(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        write(os.path.join(tree, "web/unfinished.js"), "x")
+        self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("less data", "a cache")}, parent="ticket/CHG-001/TCK-01", at=tree)
+        os.chdir(tree)
+        self.m.run_resume("ticket/CHG-001/TCK-01")
+        os.chdir(self.root)
+        record = self.m._load("build/CHG-001")
+        self.assertEqual(record["step"], "corrections")
+        self.assertEqual(record["data"]["redesigned"]["decisions"], ["D1"])
+        saved = sh("ls-tree", "-r", "--name-only", "pilot-run/build/CHG-001", cwd=self.root).stdout.split()
+        self.assertNotIn("web/unfinished.js", saved)
+
+    def test_a_redesign_drops_only_the_adjustments_of_the_decisions_that_moved(self):
+        plan = self.DESIGN + "### D2 Cache\n- why: fast\n## Adjustments\n- D1: paginate\n- D2: a longer cache\n- log the queries\n"
+        same = pilot_checks.plan_redesigned(plan, self.DESIGN + "### D2 Cache\n- why: fast\n")
+        self.assertIn("D1: paginate", same)
+        self.assertIn("D2: a longer cache", same)
+        moved = pilot_checks.plan_redesigned(plan, self.DESIGN.replace("less data", "a cache") + "### D2 Cache\n- why: fast\n")
+        self.assertNotIn("D1: paginate", moved)
+        self.assertIn("D2: a longer cache", moved)
+        self.assertIn("log the queries", moved)
+
+    def test_a_suite_failure_no_ticket_can_fix_waits_for_the_human(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        self.walk_to("suite")
+        out = self.m.run_advance("build/CHG-001", "fail", problems=["command-unconfigured: test"])
+        self.assertEqual(self.step(), "suite")
+        self.assertEqual(self.m._load("build/CHG-001")["state"], "waiting-human")
+        self.assertIn("command-unconfigured", str(out.get("waiting")))
+        self.m.run_advance("build/CHG-001", "fail", problems=["tests-failing: exit 1", "setup-failed: x"])
+        self.assertEqual(self.step(), "corrections")
+
+    def test_a_change_whose_requirements_moved_is_marked_stale(self):
+        self.assertFalse(pilot_checks.change_summary(self.root, "CHG-001")["stale"])
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path).replace("---\nid", "---\nrequirements: 000000000000\nid"))
+        self.assertTrue(pilot_checks.change_summary(self.root, "CHG-001")["stale"])
 
     def test_suite_corrections_question_redesign_and_rebase(self):
         os.chdir(self.root)

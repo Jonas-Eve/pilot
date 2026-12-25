@@ -310,6 +310,7 @@
    "on_fail": {
     "to": "corrections",
     "max": 2,
+    "codes": ["tests-failing", "rules-failing", "e2e-failing"],
     "then": "wait"
    },
    "in": [
@@ -458,6 +459,7 @@
    "on_fail": {
     "to": "corrections",
     "max": 2,
+    "codes": ["ci-red"],
     "then": "wait"
    },
    "in": [

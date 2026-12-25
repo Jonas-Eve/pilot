@@ -374,6 +374,8 @@ const STUB = (docs) => `
     check('a row without `touched` keeps the last one seen', chipBefore && /exigence/i.test(await pg.textContent('[data-id="CHG-005"]')));
     await pg.evaluate((e) => window.__push('events', 'chg3', e), ev({ id: 'CHG-099', kind: 'technical', status: 'approved', title: 'New by an event', targets: [], has_plan: true, tickets: [{ id: 'TCK-01', t: 'x', kind: 'code', depends_on: [], state: 'open' }] }, 7000)); await pg.waitForTimeout(250);
     check('a change no earlier event had is added by an event', (await pg.$$('[data-id="CHG-099"]')).length === 1);
+    await pg.evaluate((e) => window.__push('events', 'chg5', e), ev({ id: 'CHG-098', kind: 'functional', status: 'approved', title: 'Stale design', targets: [], has_plan: true, stale: true, tickets: [] }, 8000)); await pg.waitForTimeout(250);
+    check('a change whose design is stale is to design again, not to build', (await pg.$$('[data-id="CHG-098"]')).length === 1 && !(await pg.$('[data-id="CHG-098"] [data-act="launch-build"]')) && /pilot-tech/.test(decodeURIComponent(await pg.$eval('[data-id="CHG-098"]', (e) => e.innerHTML))));
     await pg.evaluate((e) => window.__push('events', 'chg4', e), ev({ id: 'CHG-005', gone: true }, 9000)); await pg.waitForTimeout(250);
     check('a change reported gone leaves the board', (await pg.$$('[data-id="CHG-005"]')).length === 0 && pg.errors.length === 0, JSON.stringify(pg.errors));
     await pg.close();

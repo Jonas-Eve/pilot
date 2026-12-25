@@ -110,7 +110,11 @@ class AdvanceMixin:
             if not rule:
                 raise Refused({"ok": False, "reason": "no-on-fail", "step": cur["id"]})
             count = record["loops"].get(cur["id"], 0)
-            if count < rule.get("max", 2):
+            codes = {p.split(":", 1)[0].strip() for p in kept or []}
+            if rule.get("codes") and codes and not codes & set(rule["codes"]):  # nothing `to` can fix: a human's, at once
+                record["state"] = "waiting-human"
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, "problems": kept}
+            elif count < rule.get("max", 2):
                 record["loops"][cur["id"]] = count + 1
                 target = jump(rule["to"])
             elif rule.get("then") == "gate":

@@ -151,16 +151,30 @@ def plan_adjusted(text, line):
     return text if entry in old else text.replace(old, old.rstrip("\n") + "\n" + entry, 1)
 
 
+def block_body(block):
+    return block["text"].strip() + "".join(block_body(c) for c in block["children"])
+
+
+def decision_blocks(text):
+    """{decision id: its whole text} of a plan."""
+    return {b["id"]: block_body(b) for b in spec_blocks(parse_spec(text), "Technical Decisions")}
+
+
 def plan_redesigned(text, designed):
-    """`text` with the decisions and the requirements fingerprint of `designed` (the plan `tech` rewrote on main), its tickets kept; the adjustments it supersedes are dropped."""
+    """`text` with the decisions and the requirements fingerprint of `designed` (the plan `tech` rewrote on main), its tickets kept. An adjustment is dropped only when
+    a decision it names moved: the others still hold, tickets may be built on them."""
     new = _section(designed, "Technical Decisions")
     if not new:
         return text
     old = _section(text, "Technical Decisions")
     new = new.rstrip("\n") + "\n"
     text = text.replace(old, new, 1) if old else text.rstrip("\n") + "\n" + new
-    if _section(text, "Adjustments"):
-        text = text.replace(_section(text, "Adjustments"), "")
+    was, now = decision_blocks(f"## Technical Decisions\n{old.partition(chr(10))[2]}"), decision_blocks(new)
+    moved = {d for d, body in was.items() if now.get(d) != body}
+    adjustments = _section(text, "Adjustments")
+    if adjustments and moved:
+        kept = [l for l in adjustments.splitlines()[1:] if l.strip() and not moved & set(re.findall(r"\bD\d+\b", l))]
+        text = text.replace(adjustments, "## Adjustments\n" + "".join(f"{l}\n" for l in kept) if kept else "")
     mark = re.search(r"^requirements:.*$", designed, re.M)
     if mark:
         text = re.sub(r"^requirements:.*$", lambda _m: mark.group(0), text, count=1, flags=re.M) if re.search(r"^requirements:", text, re.M) else text.replace("---\n", f"---\n{mark.group(0)}\n", 1)
