@@ -10,4 +10,6 @@ Read `.pilot/pilot-process.md`, `.pilot/pilot-link-runner.md`, `.pilot/pilot-lin
 
 **Input.** The request as the human wrote it. `--proto <run>`: the prototype run must have ended `accepted` (`pilot.py run show <run>`); its parcours are the `parcours` the checks read: each must appear in a scenario. `--rework <CHG-nnn>`: the change to reframe (sent back by build or accept) and the reason are the request. Changing or retiring an existing requirement, persona or the vision is an ordinary request: the change MODIFIES or REMOVES it (a REMOVED block carries its reason).
 
+**Not a change.** When the audit asks that the request is a rule of the code or an interface element and the human agrees, end the run (`run end <run> --result abandoned`) and offer the command it names (`/pilot-tech` or `/pilot-proto`) with the request.
+
 **Specific.** The `end` step is the merge of the docs PR: the change is `approved` on `main`, nothing else is created. The next workflow is `/pilot-tech <CHG-nnn>`.
