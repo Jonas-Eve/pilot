@@ -85,9 +85,9 @@ const STUB = (docs) => `
   const bands = await page.$$eval('.board .band', (bs) => bs.map((b) => b.style.gridColumn));
   check('design and build are two bands: design holds its two columns, build its four', bands[0] === '1 / span 2' && bands[1] === '3 / span 4', JSON.stringify(bands));
   check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005','CHG-010']), JSON.stringify(await col(page, 'ready')));
-  check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001']), JSON.stringify(await col(page, 'in_progress')));
+  check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001','CHG-008']), JSON.stringify(await col(page, 'in_progress')));
   check('En relecture: every ticket merged', JSON.stringify(await col(page, 'in_review')) === JSON.stringify(['CHG-002']), JSON.stringify(await col(page, 'in_review')));
-  check('Bloqué: a change that waits for another open change', JSON.stringify(await col(page, 'blocked')) === JSON.stringify(['CHG-006']), JSON.stringify(await col(page, 'blocked')));
+  check('Bloqué: a change that waits for another open change', JSON.stringify(await col(page, 'blocked')) === JSON.stringify(['CHG-006','CHG-009']), JSON.stringify(await col(page, 'blocked')));
   check('À recetter: the capabilities with a requirement not verified yet', JSON.stringify((await col(page, 'accept')).sort()) === JSON.stringify(['equipment-tracking', 'help-relay', 'journey-planning']), JSON.stringify(await col(page, 'accept')));
   check('a verified capability is not a card of the board but is in the strip', (await page.$$('[data-id="profile"]')).length === 0 && /Recettés \(1\)/.test(await text(page, '.done-fold')));
   check('the verified capabilities are folded in a strip, one click opens it', (await page.$$('.done-fold.shut')).length === 1 && (await (async () => { await page.click('.done-fold .sh'); await page.waitForTimeout(100); return (await page.$$('.done-fold [data-id="profile"]')).length === 1; })()));
@@ -101,13 +101,20 @@ const STUB = (docs) => `
   check('a build confirmation carries the chosen gate', (await launch(page, '[data-id="CHG-005"]', 'never')) === '/pilot-build CHG-005 --gate never');
   check('a capability to verify launches /pilot-accept', (await hrefOf(page, '[data-id="journey-planning"] a.btn')) === '/pilot-accept journey-planning');
   check('every launch opens claude.ai/code/new for the repository, in a new tab', (await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 0 && as.every((a) => a.target === '_blank'))));
-  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /2\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+
+  await page.goto(FILE + '#aide/workflows'); await page.waitForTimeout(150);
+  check('the workflows help says a change’s statuses, not a ticket’s', /à concevoir → prêt à construire/.test(await text(page, 'table')), await text(page, 'table'));
+  await page.goto(FILE); await page.waitForTimeout(400);
 
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');
   await page.click('[data-id="CHG-001"] a.ent'); await page.waitForTimeout(150);
-  check('a change’s detail: crumbs Work > change, its capability, requirements and tickets as links', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001']) && (await page.$$('.detail .rel a.chip[href="#e/journey-planning"]')).length === 4 && (await page.$$('.detail .rel a.chip[href="#e/CHG-001%2FTCK-02"]')).length === 1);
-  await page.click('.detail .rel a.chip[href="#e/CHG-001%2FTCK-02"]'); await page.waitForTimeout(150);
+  check('a change’s detail: crumbs Work > change, its capability, requirements and tickets as links', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001']) && (await page.$$('.detail .rel a.chip[href="#e/journey-planning"]')).length === 4 && (await page.$$('.detail .sec a.ent[href="#e/CHG-001%2FTCK-02"]')).length === 1);
+  const content = await text(page, '.detail');
+  check('a change’s detail says its need, each requirement with what happens to it, its decisions and its tickets’ titles', /Besoin/.test(content) && /le voyageur en a besoin/.test(content) && /ajoutée|modifiée/.test(content) && /The system SHALL/.test(content) && /Décisions techniques/.test(content) && /Cache court/.test(content) && /Calcul d'itinéraire sans escalier/.test(content), content.slice(0, 600));
+  check('an open ticket behind an unmerged one says what it waits for, not ready', /attend CHG-001\/TCK-02/.test(content), content.slice(-600));
+  await page.click('.detail .sec a.ent[href="#e/CHG-001%2FTCK-02"]'); await page.waitForTimeout(150);
   check('a ticket’s breadcrumb goes down from its change, with what it depends on', JSON.stringify(await page.$$eval('.crumbs a, .crumbs [aria-current]', (n) => n.map((x) => x.textContent))) === JSON.stringify(['Travail', 'CHG-001', 'CHG-001/TCK-02']) && (await page.$$('.detail .rel a.chip[href="#e/CHG-001%2FTCK-01"]')).length === 1);
   await page.goto(FILE + '#e/CHG-001'); await page.waitForTimeout(150);
   check('a change’s detail shows the workflow in progress: the timeline of each run on it, its current step marked', /Workflow en cours/.test(await text(page, '.detail')) && (await page.$$('.detail .run-tl .tl li.cur')).length >= 1);

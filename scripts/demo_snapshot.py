@@ -49,6 +49,12 @@ CHANGES = [
     ("CHG-005", "Alertes ascenseur", "approved", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
      [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
     ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
+    ("CHG-008", "Trajet hors-ligne", "in_build", [], True, ["journey-planning"], ["journey-planning#R6"],
+     [("TCK-01", "Stockage local des cartes", "code", [], "merged"), ("TCK-02", "Calcul sans réseau", "code", ["TCK-01"], "merged"),
+      ("TCK-03", "Écran hors-ligne", "code", ["TCK-04"], "claimed"), ("TCK-04", "Synchronisation au retour du réseau", "code", ["TCK-02"], "claimed"),
+      ("TCK-05", "Alerte de données anciennes", "code", ["TCK-02"], "open"), ("TCK-06", "Durée de garde des itinéraires", "code", ["TCK-02"], "claimed")]),
+    ("CHG-009", "Partage du trajet avec un aidant", "approved", ["CHG-008"], True, ["profile"], ["profile#R3"],
+     [("TCK-01", "Lien de partage", "code", [], "open")]),
     # no delta of the wiki (`skip_specs`): a technical change, here with its plan
     ("CHG-010", "Mise à jour du client HTTP", "approved", [], True, [], [],
      [("TCK-01", "Remplacer le client HTTP", "code", [], "open")]),
@@ -66,13 +72,23 @@ def project_document():
             "workflowSteps": pilot.workflow_steps(pilot.load_workflows()), "workflowPatterns": pilot.workflow_patterns(pilot.load_workflows())}
 
 
+def change_detail(title, touched, has_plan):
+    """What `pilot.py`'s `change_detail` reads from a change folder, made up from the demo row."""
+    reqs = [{"id": r, "op": "ADDED" if n else "MODIFIED", "name": f"{title} ({r.split('#')[1]})", "text": f"The system SHALL handle « {title.lower()} » for this traveller.",
+             "scenarios": ["Nominal", "Équipement en panne"]} for n, r in enumerate(touched)]
+    decisions = [{"id": "D1", "name": "Calcul côté serveur", "why": "Les données des équipements y sont déjà."},
+                 {"id": "D2", "name": "Cache court", "why": "L'état d'un ascenseur change vite."}] if has_plan else []
+    return {"intent": f"{title} : le voyageur en a besoin pour partir sans avoir à tout vérifier.", "vision": [], "requirements": reqs, "personas": [], "decisions": decisions}
+
+
 def change_documents():
-    """One `sync` event per open change (`pilot.py backfill`): its row, `touched` included."""
+    """One `sync` event per open change (`pilot.py backfill`): its row, `touched` included, and its `change-detail` document."""
     out = {}
     for i, ti, s, d, hp, tg, to, tk in CHANGES:
         row = {"id": i, "kind": "functional" if tg else "technical", "status": s, "title": ti, "targets": tg, "has_plan": hp, "touched": to, "depends_on": d or None,
                "tickets": [{"id": k, "t": kt, "kind": kk, "depends_on": kd, "state": ks} for k, kt, kk, kd, ks in tk]}
         out["change-" + i] = {"kind": "change", "action": "sync", "at": iso(0.5), "change": row}
+        out["change-detail-" + i] = {"kind": "change-detail", "id": i, "at": iso(0.5), "detail": change_detail(ti, to, hp)}
     return out
 
 
@@ -216,6 +232,8 @@ def architecture_document():
         e("feed-adapter", "GUIDELINE", "Adaptateur de flux", "Comment brancher le flux d'un nouvel exploitant.", "architecture/guidelines/feed-adapter.md", kind="component"),
         e("silent-feed", "RUNBOOK", "Un flux d'équipements est muet", "Que faire quand un exploitant ne publie plus l'état de ses ascenseurs.", "architecture/guidelines/silent-feed.md", kind="runbook"),
     ]
+    for entry in entries:
+        entry.setdefault("sections", {"Content": [{"type": "", "id": "", "name": "", "fields": {}, "children": [], "prose": entry["description"]}]})
     return {"kind": "architecture", "repo": REPO, "at": iso(0.5), "total": len(entries), "truncated": False, "entries": entries, "apps": APPS}
 
 

@@ -311,14 +311,15 @@ class DashboardPushTests(unittest.TestCase):
         self.assertEqual(dash["url"], "https://claude.ai/artifact/x")
         self.assertRegex(dash["writes"][0]["path"], r"^events/\d+-ticket__CHG-001__TCK-01$")
         self.assertEqual(dash["writes"][0]["from"], "event")  # the session passes the returned event unchanged
-        self.assertEqual(len(dash["writes"]), 2)  # the first command of a checkout also owes the project document
+        self.assertEqual(len(dash["writes"]), 3)  # the first command of a checkout also owes the project document and the change's content
+        self.assertRegex(dash["writes"][2]["path"], r"^events/\d+-detail__CHG-001$")
         self.assertRegex(dash["writes"][1]["path"], r"^project/\d+-[0-9a-f]{8}$")
         with open(dash["writes"][1]["file"]) as handle:
             doc = json.load(handle)
         self.assertEqual((doc["kind"], doc["workflows"]), ("project", sorted(pilot.load_workflows())))
         self.assertEqual(doc["gate"], {"mode": "always", "critical_paths": []})
         _, out = cli("run", "advance", run, "--result", "ok", "--dashboard", "pushed")
-        self.assertEqual(len(out["dashboard"]["writes"]), 1)  # unchanged configuration: the event alone
+        self.assertEqual(len(out["dashboard"]["writes"]), 1)  # unchanged configuration and change: the event alone
 
     def test_the_project_document_is_owed_again_when_the_configuration_changes_or_a_push_failed(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
@@ -1873,6 +1874,72 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(answer["stamp"], int(ops[0]["path"].split("/")[1].split("-")[0]))  # the stamp the skill prunes below
         self.assertEqual(change["change"]["id"], "CHG-001")
         self.assertIn("touched", change["change"])  # the backfill carries the heavy part
+        self.assertEqual((answer["keep"], [e for e in events if e["kind"] == "change-detail"]), (["CHG-001"], []))  # a live run holds it: its own checkout wrote it
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "list_runs", lambda self: []):
+            answer = self.m.backfill(out)
+            events = [op["data"] for file in answer["batches"] for op in json.loads(pathlib.Path(file).read_text())["ops"]]
+        detail = next(e for e in events if e.get("kind") == "change-detail")
+        self.assertEqual((answer["keep"], detail["id"], set(detail["detail"])), ([], "CHG-001", {"intent", "vision", "requirements", "personas", "decisions"}))
+
+    def test_a_change_detail_carries_its_intent_requirements_and_decisions(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = pathlib.Path(root, "changes", "CHG-007")
+            (folder / "specs").mkdir(parents=True)
+            (folder / "change.md").write_text("---\nid: CHG-007\nstatus: draft\n---\n## Intent\nSort the places.\n")
+            (folder / "specs" / "places.md").write_text("## ADDED Requirements\n\n### Requirement: R2 Sort\nThe system SHALL sort the places.\n\n#### Scenario: R2.1 Sorted\n- **WHEN** I sort\n- **THEN** the nearest comes first\n- **BY** test\n")
+            (folder / "specs" / "personas.md").write_text("## ADDED Personas\n\n### Persona: P3 Caregiver\n- goal: follow a relative's trip\n")
+            (folder / "VISION.md").write_text("---\nid: VISION\n---\n## Problem\nTravel needs checking.\n")
+            (folder / "plan.md").write_text("---\nid: CHG-007\ntitle: Sort\ndescription: x\n---\n## Technical Decisions\n\n### D1 Sort in the query\n- why: the database has the index\n")
+            detail = pilot.pilot_checks.change_detail(root, "CHG-007")
+        self.assertEqual(detail["intent"], "Sort the places.")
+        self.assertEqual(detail["requirements"], [{"id": "places#R2", "op": "ADDED", "name": "Sort", "text": "The system SHALL sort the places.", "scenarios": ["Sorted"]}])
+        self.assertEqual(detail["personas"], [{"id": "P3", "op": "ADDED", "name": "Caregiver", "text": "goal: follow a relative's trip"}])
+        self.assertEqual(detail["vision"], [{"name": "Problem", "text": "Travel needs checking."}])
+        self.assertEqual(detail["decisions"], [{"id": "D1", "name": "Sort in the query", "why": "the database has the index"}])
+
+    def test_a_change_detail_is_owed_only_when_it_changed_or_a_push_failed(self):
+        write = lambda reported: pilot._doc_write("$detail:CHG-001", {"id": "CHG-001", "at": str(reported)}, "d.json", lambda digest: "events/x", reported)
+        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(sys.modules[pilot._doc_write.__module__], "_owed_file", lambda: os.path.join(root, "ledger.json")):
+            self.assertEqual(write(None)["path"], "events/x")
+            self.assertIsNone(write("pushed"))  # only its time differs
+            self.assertIsNotNone(write("failed"))
+            event = {"change": {"id": "CHG-001"}, "state": "running", "action": "advance:ok"}
+            with unittest.mock.patch.object(os.path, "isdir", lambda path: True), unittest.mock.patch.object(sys.modules[pilot._doc_write.__module__], "Machine",
+                    lambda gh: type("M", (), {"detail_doc": lambda self, cid: {"id": cid, "at": "t", "detail": {"intent": "x"}}})()):
+                detail = lambda **more: sys.modules[pilot._doc_write.__module__]._detail_write(FakeGh(), {**event, **more}, "pushed")
+                self.assertIsNotNone(detail())
+                self.assertIsNone(detail())
+                self.assertIsNotNone(detail(action="start"))  # a start restates it, so it stays among the latest events
+                self.assertIsNone(detail(state="waiting-human"))
+                self.assertIsNone(detail(action="start", workflow="ticket"))  # its build restates it
+                self.assertIsNone(detail(action="resume"))  # the parked work is not restored yet
+
+    def test_an_oversized_change_detail_still_fits_a_database_document(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = pathlib.Path(root, "changes", "CHG-008")
+            (folder / "specs").mkdir(parents=True)
+            scenarios = "".join(f"#### Scenario: R1.{n} " + "é" * 200 + "\n- **WHEN** x\n- **THEN** y\n- **BY** test\n" for n in range(1, 60))
+            blocks = "".join(f"### Requirement: R{n} big\n" + "é" * 900 + "\n\n" + scenarios for n in range(1, 61))
+            (folder / "specs" / "places.md").write_text("## ADDED Requirements\n\n" + blocks)
+            detail = pilot.pilot_checks.change_detail(root, "CHG-008")
+        self.assertLessEqual(len(json.dumps(detail, ensure_ascii=False).encode()), 30_000)
+        self.assertEqual(len(detail["requirements"]) + detail.get("omitted", 0), 60)
+        self.assertTrue(detail["shortened"])
+
+    def test_a_change_detail_with_a_cut_text_and_no_dropped_row_says_it_is_shortened(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = pathlib.Path(root, "changes", "CHG-009")
+            folder.mkdir(parents=True)
+            (folder / "change.md").write_text("---\nid: CHG-009\nstatus: draft\n---\n## Intent\n" + "x" * 700 + "\n")
+            detail = pilot.pilot_checks.change_detail(root, "CHG-009")
+        self.assertEqual((detail["shortened"], "omitted" in detail), (True, False))
+        with tempfile.TemporaryDirectory() as root:
+            folder = pathlib.Path(root, "changes", "CHG-009", "specs")
+            folder.mkdir(parents=True)
+            scenarios = "".join(f"#### Scenario: R1.{n} s\n- **WHEN** x\n- **THEN** y\n" for n in range(1, 62))
+            (folder / "places.md").write_text("## ADDED Requirements\n\n### Requirement: R1 many\nText.\n\n" + scenarios)
+            detail = pilot.pilot_checks.change_detail(root, "CHG-009")
+        self.assertEqual((detail["shortened"], len(detail["requirements"][0]["scenarios"])), (True, 60))
 
     def test_a_run_row_without_history_dates_its_last_activity_from_its_session(self):
         row = {"run": "build/CHG-001", "workflow": "build", "state": "waiting", "step": "wait-deps", "session": {"kind": "session", "started": "2026-12-10T13:16:21Z"}}
@@ -1887,6 +1954,13 @@ class RunEngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "BACKFILL_BATCH_OPS", 1):
             answer = self.m.backfill(out)
         self.assertEqual(len(answer["batches"]), 3)
+        big = {"kind": "change-detail", "id": "CHG-001", "detail": {"intent": "x" * 60_000}}
+        with tempfile.TemporaryDirectory() as out, unittest.mock.patch.object(pilot.Machine, "detail_doc", lambda self, cid: big), \
+                unittest.mock.patch.object(pilot.Machine, "change_row", lambda self, cid: {"id": cid, "title": "y" * 60_000}), \
+                unittest.mock.patch.object(pilot.Machine, "list_runs", lambda self: []), unittest.mock.patch.object(pilot.Machine, "run_list", lambda self: {"runs": []}):
+            answer = self.m.backfill(out)
+            sizes = [(len(json.loads(pathlib.Path(f).read_text())["ops"]), os.path.getsize(f)) for f in answer["batches"]]
+        self.assertTrue(all(count == 1 or size <= 91_000 for count, size in sizes), sizes)  # two big documents never share a write
 
 
 class WaitConditionTests(unittest.TestCase):

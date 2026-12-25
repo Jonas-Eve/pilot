@@ -453,11 +453,11 @@ function docI(key,fr,en){
   var u=WF_DOCS[key]; if(typeof u!=='string'||u.indexOf('https://claude.ai/artifact/')!==0)return null;
   return h('a',{class:'info wfdoc',href:u,target:'_blank',rel:'noopener','aria-label':L(fr,en),title:L(fr,en)},'i');
 }
-/* the small "pattern: document" chip, for a workflow the project document lists as built on that pattern: a link to the generic page (new tab); nothing without a URL */
+/* the small "shared steps" chip, for a workflow the project document lists as built on that pattern: a link to the generic page (new tab); nothing without a URL */
 function patChip(wid){
   var p=S.gh&&S.gh.workflowPatterns, name=p&&typeof p[wid]==='string'?p[wid]:'', u=name?WF_DOCS[name]:null;
   if(!name||typeof u!=='string'||u.indexOf('https://claude.ai/artifact/')!==0)return null;
-  return h('a',{class:'chip pat',href:u,target:'_blank',rel:'noopener noreferrer',title:L('Construit sur le workflow générique « '+name+' » : voir sa page','Built on the generic “'+name+'” workflow: see its page')},L('motif : '+name,'pattern: '+name));
+  return h('a',{class:'chip pat',href:u,target:'_blank',rel:'noopener noreferrer',title:L('Construit sur le workflow générique « '+name+' » : voir sa page','Built on the generic “'+name+'” workflow: see its page')},L('étapes communes','shared steps'));
 }
 function wfI(id){var w=wfInfo(id), n=w?null:id; return docI(id,'Voir le schéma du workflow '+(w?w[3]:n),'See the diagram of the '+(w?w[4]:n)+' workflow');}
 function sk(id){var w=wfInfo(id);return w?w[1]:'';} /* a workflow's command */
@@ -466,21 +466,25 @@ function wfInfo(id){for(var i=0;i<WFS.length;i++)if(WFS[i][0]===id)return WFS[i]
 function wfOn(id){var w=S.gh&&S.gh.workflows; return !w||w.indexOf(id)>-1;}
 /* the workflow that consumes a status of an entry kind: build takes a `ready` change, ticket a `ready` ticket, accept a built capability */
 function takers(status){return Object.keys(CONTRACTS).filter(function(w){return CONTRACTS[w].c.indexOf(status)>-1;});}
-var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt à construire','ready to build','acc'],built:['construit','built','ok'],implemented:['implémentée','implemented',''],planned:['prévue','planned','acc'],specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['validée','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
+var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt à construire','ready to build','acc'],built:['construit','built','ok'],implemented:['implémentée','implemented',''],specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['validée','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
   accepted:['accepté','accepted','ok'],superseded:['remplacé','superseded','warn'],ready:['prêt','ready',''],in_progress:['en cours','in progress','acc'],in_review:['en relecture','in review','acc'],
   merged:['fusionné','merged','ok'],blocked:['bloqué','blocked','crit'],failed:['en échec','failed','crit']};
 /* what a change waits for, from its stage on the board (pilot-process.md §2); a built change has left the board */
 function changeState(e){if(e.status==='failed')return 'failed'; var st=stageOf(e); return st==='in_progress'||st==='in_review'?'in_build':st==='ready'||(st==='blocked'&&e.hasPlan&&!e.stale)?'ready_to_build':'to_design';}
 /* a requirement: `verified` (a recette passed its current text) or `implemented` (in the wiki); an open change that touches it adds `planned` */
 function reqChips(e,id){var planned=model().changesOn(e).some(function(c){return c.touched.indexOf(e.id+'#'+id)>-1;});
-  return [statusChip(ids(e.verified).indexOf(id)>-1?'verified':'implemented'),planned?statusChip('planned'):null];}
+  return [statusChip(ids(e.verified).indexOf(id)>-1?'verified':'implemented'),planned?h('span',{class:'chip acc'},L('changement prévu','change planned')):null];}
+/* a ticket: ready only once nothing it depends on is open */
+function ticketChip(t){var w=t.state==='open'?waitingOn(t):[]; return w.length?h('span',{class:'chip'},L('attend ','waits for ')+w.join(', ')):statusChip(t.state==='open'?'ready':t.state==='claimed'?'in_progress':'merged');}
+/* a workflow's statuses are a change's: its `ready` reads « prêt à construire » */
+function statusWords(l){return l.length?l.map(function(s){var x=STATUS_FR[s==='ready'?'ready_to_build':s]||[s,s]; return L(x[0],x[1]);}).join(', '):'—';}
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
   buildOpen:{},runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
-  db:null, project:null, evLoaded:false, evTouched:{}, events:{}, runs:{}, inactive:{}, evRuns:{}, evChanges:{}, drafts:{},
+  db:null, project:null, evLoaded:false, evTouched:{}, evDetail:{}, events:{}, runs:{}, inactive:{}, evRuns:{}, evChanges:{}, drafts:{},
   gh:{state:'init',msg:'',at:null}
 };
 /* a tab of an optional module shows only when the project has that module on; a project document without the field shows them all */
@@ -494,8 +498,8 @@ function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 /* ---------- the project's data (db): the `project` documents (configuration) and the run events, written by the sessions, read by everyone ---------- */
 function snapId(repo){return String(repo).replace('/','__');}
 function normTicket(c,i){return {id:c+'/'+String(i.id||''),local:String(i.id||''),change:c,title:i.t||String(i.id||''),kind:i.kind||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(function(d){return c+'/'+d;}):[],state:i.state||'open',type:'TICKET'};}
-function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,stale:!!c.stale,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
-/* the board: the changes and runs the latest events say, the tabs and workflows the latest `project` document says. A change row of an event without `touched` keeps the last one seen */
+function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),detail:(S.evDetail||{})[id]||null,hasPlan:!!c.has_plan,stale:!!c.stale,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
+/* the board: the changes and runs the latest events say, the tabs and workflows the latest `project` document says. A change row of an event without `touched` keeps the last one seen; a change's content is its latest `change-detail` document */
 function buildGh(){
   if(!S.db||!S.evLoaded)return;
   var obj=function(x){return x&&typeof x==='object'&&!Array.isArray(x)?x:null;}, p=S.project, chg=S.evChanges||{}, tch=S.evTouched||{};
@@ -532,13 +536,14 @@ function watchDoc(coll,kind,set,setDocs){
 function watchLive(){
   if(!S.db)return;
   S.db.collection('events').orderBy('at','desc').limit(EVENT_WINDOW).onSnapshot(function(snap){
-    var runs={}, chg={}, tch={};
+    var runs={}, chg={}, tch={}, det={};
     snap.docs.forEach(function(d){var v=d.data(); if(!v)return;
       if(v.kind==='run'&&v.run&&(!runs[v.run]||String(v.at)>String(runs[v.run].at)))runs[v.run]=v;
+      if(v.kind==='change-detail'&&v.id&&v.detail&&(!det[v.id]||String(v.at)>String(det[v.id].at)))det[v.id]=v;
       var c=v.change; if(!c||!c.id)return;
       if(!chg[c.id]||String(v.at)>String(chg[c.id].at))chg[c.id]=v;
       if(Array.isArray(c.touched)&&(!tch[c.id]||String(v.at)>String(tch[c.id].at)))tch[c.id]={at:v.at,touched:c.touched};});
-    S.evFull=snap.docs.length>=EVENT_WINDOW; S.evRuns=runs; S.evChanges=chg; S.evTouched={}; Object.keys(tch).forEach(function(id){S.evTouched[id]=tch[id].touched;}); S.evLoaded=true; buildGh(); render();
+    S.evFull=snap.docs.length>=EVENT_WINDOW; S.evRuns=runs; S.evChanges=chg; S.evTouched={}; Object.keys(tch).forEach(function(id){S.evTouched[id]=tch[id].touched;}); S.evDetail={}; Object.keys(det).forEach(function(id){S.evDetail[id]=det[id].detail;}); S.evLoaded=true; buildGh(); render();
   },function(e){S.gh={state:'error',msg:'Lecture de la base impossible ('+((e&&e.code)||'erreur')+').',at:null};render();});
   try{S.db.collection('project').orderBy('at','desc').limit(1).onSnapshot(function(snap){
     var d=snap.docs[0]; S.project=d?d.data():null; buildGh(); render();
@@ -834,7 +839,7 @@ function card(x,stage,child){
     h('div',{class:'meta2'},
       tk&&tk.length?h('span',{class:'prog'},d+'/'+tk.length+' '+L('tickets fusionnés','tickets merged')):null,
       rq.length?h('span',{class:'prog'},rv.length+'/'+rq.length+' '+L('exigences recettées','requirements verified')):null,
-      x.type==='CHANGE'?x.targets.map(function(c){return chipLink(c);}):null,
+      x.type==='CHANGE'?x.targets.map(function(c){return relChip(c);}):null,
       x.type==='CHANGE'&&!x.touched.length?null:x.type==='CHANGE'?h('span',{class:'chip',title:x.touched.join(', ')},x.touched.length+' '+L('exigences','requirements')):null,
       stage==='blocked'&&x.deps.length?h('span',{class:'chip warn',title:L('Dépend de ','Depends on ')+x.deps.join(', ')},L('attend ','waits for ')+x.deps.join(', ')):null,
       model().appsOf(x).map(function(a){return h('span',{class:'chip app',title:L('App','App')},a);}),
@@ -842,7 +847,7 @@ function card(x,stage,child){
       flag?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,
       sessChip(run),
       q?h('span',{class:'note q','data-wait':q[0]},q[1]?h('strong',{},q[1]):null,str(q[2],90)):null),
-    tk&&tk.length&&(stage==='in_progress'||stage==='in_review')?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){return h('li',{},h('a',{class:'ent',href:entUrl(t.id)},t.local),' · '+str(t.title,50)+' ',statusChip(t.state==='open'?'ready':t.state==='claimed'?'in_progress':'merged'));})):null,
+    tk&&tk.length&&(stage==='in_progress'||stage==='in_review')?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){return h('li',{},h('a',{class:'ent',href:entUrl(t.id)},t.local),' · '+str(t.title,50)+' ',ticketChip(t));})):null,
     act?h('div',{class:'acts'},act):null);
 }
 /* a capability goes under its flow when both are in the column */
@@ -1322,8 +1327,8 @@ function vDesign(){
     return drow(h('div',{class:'t'},str(x.name,80)),previewFrame(d,x),x.description?h('p',{class:'note'},str(x.description)):null,x.rules?h('p',{class:'note'},str(x.rules)):null);})):null;
   var a11y=arr(d.a11y).length?h('div',{class:'list'},arr(d.a11y).map(function(x){return drow(h('span',{},str(x)));})):null;
   var secs={charter:dsec('Charte graphique',charter),colors:dsec('Couleurs',colors),type:dsec('Typographie',type),space:dsec('Espacements et rayons',space),components:dsec('Composants',comps),a11y:dsec('Accessibilité',a11y)};
-  return h('div',{class:'list'},h('h2',{},'Design · mis à jour '+ago(d.at)),mr,
-    secs[S.sub.design]||secs.charter);
+  return h('div',{class:'list'},h('h2',{},'Design · mis à jour '+ago(d.at)),
+    secs[S.sub.design]||secs.charter,mr); /* the runs come after: the design system is what the tab is for */
 }
 /* ---------- wiki tab: the snapshot with the entries synced since laid over it, read-only ---------- */
 /* ---------- wiki and architecture tabs: every entry of the bundle, read-only, with the command that changes it ---------- */
@@ -1350,7 +1355,7 @@ function entryRow(e){
   acts=acts.concat(editActs(e));
   if(k==='CAPABILITY'){var rq=reqsOf(e); if(rq.length)links.push(h('span',{class:'chip '+(st==='done'?'ok':'warn')},verifiedOf(e).length+'/'+rq.length+' '+L('recettées','verified')));
     var pl={}; model().changesOn(e).forEach(function(c){links.push(chipLink(c.id)); c.touched.forEach(function(x){if(x.split('#')[0]===e.id)pl[x]=1;});});
-    if(Object.keys(pl).length)links.push(h('span',{class:'chip acc'},Object.keys(pl).length+' '+L('prévues','planned')));}
+    if(Object.keys(pl).length)links.push(h('span',{class:'chip acc'},Object.keys(pl).length+' '+L('exigences à changer','requirements to change')));}
   if(k==='GUIDELINE'||k==='RUNBOOK')if(e.kind)links.push(h('span',{class:'chip'},e.kind));
   return h('div',{class:'row'+(run&&run.state==='waiting-human'?' flag':''),'data-entry':e.id},
     h('div',{class:'main'},
@@ -1416,7 +1421,6 @@ function relations(e){
     out.push(relGroup(L('Capacités','Capabilities'),e.targets));
     out.push(relGroup(L('Exigences touchées','Requirements touched'),e.touched));
     out.push(relGroup(L('Dépend de','Depends on'),e.deps,'warn'));
-    out.push(relGroup('Tickets',e.tickets.map(function(t){return t.id;})));
   }else if(k==='TICKET'){
     out.push(relGroup('Change',[e.change]));
     out.push(relGroup(L('Dépend de','Depends on'),e.deps,'warn'));
@@ -1436,6 +1440,25 @@ function sectionsOf(e){
     })));
   });
 }
+/* what a change says: its intent, the requirements it adds, modifies or removes, its technical decisions, its tickets */
+var OP_NAME={ADDED:['ajoutée','added','ok'],MODIFIED:['modifiée','modified','acc'],REMOVED:['retirée','removed','warn']};
+function changeContent(e){
+  if(e.type!=='CHANGE')return null;
+  var d=e.detail||{}, sec=function(fr,en,body){return h('section',{class:'sec','aria-label':L(fr,en)},h('h3',{},L(fr,en)),body);};
+  var reqs=arr(d.requirements), pers=arr(d.personas), decs=arr(d.decisions);
+  return [d.intent?sec('Besoin','Need',h('p',{},str(d.intent,600))):null,
+    arr(d.vision).length?sec('Vision','Vision',h('ul',{},arr(d.vision).map(function(v){return h('li',{},h('strong',{},str(v.name,120)),v.text?' · '+str(v.text,600):null);}))):null,
+    reqs.length?sec('Exigences','Requirements',h('ul',{},reqs.map(function(r){var op=OP_NAME[r.op]||['','',''];
+      return h('li',{},h('span',{class:'k'},str(r.id,60)),h('span',{class:'chip '+op[2]},L(op[0],op[1])),' ',h('strong',{},str(r.name,200)),r.text?' · '+str(r.text,600):null,
+        arr(r.scenarios).length?h('div',{class:'note'},L('Scénarios : ','Scenarios: ')+arr(r.scenarios).map(function(s){return str(s,120);}).join(' · ')):null);}))):null,
+    pers.length?sec('Personas','Personas',h('ul',{},pers.map(function(r){var op=OP_NAME[r.op]||['','',''];
+      return h('li',{},h('span',{class:'k'},str(r.id,20)),h('span',{class:'chip '+op[2]},L(op[0],op[1])),' ',h('strong',{},str(r.name,200)),r.text?' · '+str(r.text,600):null);}))):null,
+    decs.length?sec('Décisions techniques','Technical decisions',h('ul',{},decs.map(function(x){return h('li',{},h('span',{class:'k'},str(x.id,20)),str(x.name,200),x.why?h('div',{class:'note'},L('Pourquoi : ','Why: ')+str(x.why,600)):null);}))):null,
+    e.tickets.length?sec('Tickets','Tickets',h('ul',{},e.tickets.map(function(t){
+      return h('li',{},h('a',{class:'ent',href:entUrl(t.id)},t.local),' ',ticketChip(t),' '+str(t.title,200));}))):null,
+    d.omitted||d.shortened?h('p',{class:'note'},L('Contenu abrégé','Shortened')+(d.omitted?L(' ('+Number(d.omitted)+' ligne(s) non affichée(s))',' ('+Number(d.omitted)+' row(s) not shown)'):'')+L(' : le texte complet est dans changes/.',': the full text is in changes/.')):null,
+    !e.detail?h('p',{class:'note'},L('Contenu pas encore reçu : il arrive avec la suite du workflow en cours sur ce change, ou avec /pilot-dashboard --refresh s’il n’y en a aucun.','Content not received yet: it comes as the workflow running on this change goes on, or with /pilot-dashboard --refresh when there is none.')):null];
+}
 /* the workflow in progress on an entry: the timeline of each run on it (a change: its build and its tickets' runs), the one that waits for a human first */
 function runTimelines(e){
   var rs=runsOf(e.id).filter(function(r){return r.state!=='done'&&wfStepsOf(r.workflow);}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(a.run).localeCompare(String(b.run));});
@@ -1447,6 +1470,8 @@ function runTimelines(e){
 }
 function vDetail(){
   var e=rawEntry(S.detail);
+  if(!e&&/^CHG-\d+$/.test(S.detail))return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},S.detail+' · '+L('ce change n’est plus ouvert (fusionné) ou pas encore reçu','this change is no longer open (merged) or not received yet')),
+    h('p',{class:'note'},L('S’il est encore ouvert : ','If it is still open: '),code(REFRESH_CMD)));
   if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail),
     h('p',{class:'note'},L('Elle n’est pas dans le dernier instantané du wiki et de l’architecture (ou pas encore fusionnée) : relancez ','It is not in the latest wiki and architecture snapshot (or not merged yet): run '),code(REFRESH_CMD)));
   var k=e.type, st=stageOf(e), cmd=cmdFor(e,st), run=runFor(e.id), acts=[];
@@ -1456,12 +1481,13 @@ function vDetail(){
   var files=ids(e.paths);
   return h('div',{class:'detail'},crumbs(e),
     h('div',{},h('h1',{},h('span',{class:'num'},e.id+' '),e.title||e.id),
-      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?statusChip(e.state==='open'?'ready':e.state==='claimed'?'in_progress':'merged'):k==='CHANGE'?statusChip(changeState(e)):statusChip(e.status),
+      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?ticketChip(e):k==='CHANGE'?statusChip(changeState(e)):statusChip(e.status),
         st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):null)),
     e.description?h('p',{class:'note'},str(e.description,600)):null,
     acts.length?h('div',{class:'acts'},acts):null,
-    runTimelines(e),
+    changeContent(e),
     relations(e),
+    runTimelines(e),
     files.length?h('div',{class:'rel'},h('b',{},L('Fichiers autorisés','Allowed files')),files.map(function(f){return h('span',{class:'chip mono'},f);})):null,
     sectionsOf(e));
 }
@@ -1503,14 +1529,14 @@ function vHowWorkflows(){
   return h('div',{class:'list'},sec('Workflows','Workflows'),
     simpleTable([L('Commande','Command'),L('Rôle','Purpose'),L('Prend → produit','Takes → produces')],WFS.filter(function(w){return wfOn(w[0])&&w[0]!=='ticket';}).map(function(w){
       var c=CONTRACTS[w[0]]||{c:[],p:[]};
-      return [h('span',{},code(w[1]),wfI(w[0]),patChip(w[0])),h('span',{},h('strong',{},L(w[3],w[4])),' · ',L(w[5],w[6])),(c.c.length?c.c.join(', '):'—')+' → '+(c.p.length?c.p.join(', '):'—')];})));
+      return [h('span',{},code(w[1]),wfI(w[0]),patChip(w[0])),h('span',{},h('strong',{},L(w[3],w[4])),' · ',L(w[5],w[6])),statusWords(c.c)+' → '+statusWords(c.p)];})));
 }
 function vHowEntries(){
   return h('div',{class:'list'},sec('Entrées et statuts','Entries and statuses'),
     simpleTable([L('Entrée','Entry'),L('Statuts','Statuses'),L('Qui les change','What moves them')],[
       [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),L('à concevoir → prêt à construire → en construction → construit ; en échec','to design → ready to build → in build → built ; failed'),L('need (créé), tech (conçu), build (construit), accept (correctif, prêt)','need (created), tech (designed), build (built), accept (fix change, ready)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
-      [L('Exigence d’une capacité','Capability requirement'),L('prévue → implémentée → validée','planned → implemented → verified'),L('need (prévue), build (implémentée), accept (validée)','need (planned), build (implemented), accept (verified)')],
+      [L('Exigence d’une capacité','Capability requirement'),L('changement prévu → implémentée → validée','change planned → implemented → verified'),L('need (changement prévu), build (implémentée), accept (validée)','need (change planned), build (implemented), accept (verified)')],
       [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), tech (architecture)','need (wiki), tech (architecture)')]]));
 }
 function vHowAgents(){
