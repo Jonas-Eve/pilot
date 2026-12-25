@@ -331,7 +331,7 @@
      "Every ticket merged on `change/<ID>`. A failed ticket parks the run for the human: retry, edit the plan, give up"
     ]
    ],
-   "after": "corrections"
+   "after": "ask-corrections"
   },
   {
    "id": "suite",

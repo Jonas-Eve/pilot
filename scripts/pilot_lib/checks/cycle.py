@@ -55,7 +55,7 @@ GATE_REASONS = {
     "escalated": "a check, a judge or the validator ran out of loops",
     "assumption": "the run recorded an assumption a human should confirm",
     "rework": "a judge or the validator sent the work back at least once",
-    "challenge": "the audit challenged the request or the delta",
+    "challenge": "the audit asked a question about the request",
     "skip-specs": "the change was judged technical (no delta of the wiki): nothing else shows the human that call",
     "modified-or-removed": "the change modifies or removes an existing requirement",
     "many-requirements": "the change touches more requirements than the `smart.requirements` limit",

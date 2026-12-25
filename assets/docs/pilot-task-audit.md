@@ -27,7 +27,7 @@ A line for each of these when the step lists the source is a point too: an optio
 
 No scope line, no proposal: which capabilities, requirements, personas and vision change is what the human's need states, and the writer transcribes it. Say in one line what the need leaves for the writer to guess: `gap | cites: <the capability or requirement the need does not name> | consequence: …`.
 
-A need with nothing a user can observe (a refactor, a dependency, tooling, a bug against a requirement the wiki already states) ends with one line `technical: <why>`; for a bug, cite the requirement it violates (`<capability>#R<n>`). A durable rule of the code or an interface element is not a change: that is the `ASK:`, stating it (`this is a rule of the code, not a change: handled by /pilot-tech`; `/pilot-proto` for an interface element). A need too big for one change: say so in a `gap` line. A doubt between technical and functional is a `gap` point to ask; without an answer it is functional.
+A need with nothing a user can observe (a refactor, a dependency, tooling, a bug against a requirement the wiki already states) adds, among the points, one line `technical: <why>`; for a bug, cite the requirement it violates (`<capability>#R<n>`). A durable rule of the code or an interface element is not a change: that is the `ASK:`, stating it (`this is a rule of the code, not a change: handled by /pilot-tech`; `/pilot-proto` for an interface element). A need too big for one change: say so in a `gap` line. A doubt between technical and functional is a `gap` point to ask; without an answer it is functional.
 
 ## Next turns
 

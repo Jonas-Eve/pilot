@@ -292,7 +292,7 @@ class LifecycleMixin:
                 if value not in redesigned[key]:
                     redesigned = {**redesigned, key: [*redesigned[key], value]}
         record["data"]["redesigned"] = redesigned
-        if ids.index(record["step"]) >= ids.index("join"):
+        if ids.index(record["step"]) >= ids.index("corrections"):
             record["step"], question = "corrections", record.get("question")
             if question:  # the question stays to be answered: the run goes on at `corrections` after it
                 question["step"], question["back"] = "corrections", {"state": "running", "awaiting": None}

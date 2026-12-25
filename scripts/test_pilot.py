@@ -2777,6 +2777,15 @@ class MidBuildTests(unittest.TestCase):
         self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
         self.assertEqual(json.dumps(record, sort_keys=True), before)
 
+    def test_a_redesign_reaches_a_build_at_its_corrections_question(self):
+        ids = [s["id"] for s in self.m._wf("build")["steps"]]
+        self.assertLess(ids.index("ask-corrections"), ids.index("join"))
+        self.to_join()
+        record = self.m._load("build/CHG-001")
+        record["step"] = "ask-corrections"
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual(record["step"], "corrections")
+
     def test_a_redesign_keeps_the_builds_wait_on_its_own_child(self):
         self.to_join()
         os.chdir(self.root)
