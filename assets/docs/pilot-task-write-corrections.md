@@ -13,4 +13,4 @@ An entry of the plan's `## Adjustments` overrides the decision it names.
 
 Never: touch the frozen part of the plan; widen the plan's paths for a defect; fix by weakening a test or a scenario; restate what the human already answered.
 
-After a redesign the input lists the decisions and requirements that moved: one correction ticket per piece of work they call for, naming each in `decisions` or `covers` (a removed requirement in `do`), including work already merged.
+After a redesign the input lists the decisions and requirements that moved: one correction ticket per piece of work they call for, naming each in `decisions` or `covers` (a removed requirement in `do`), `source: review`, including work already merged.

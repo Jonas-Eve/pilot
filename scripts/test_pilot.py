@@ -1050,6 +1050,24 @@ class TechDesignTests(unittest.TestCase):
             self.assertEqual(out["waiting"]["kind"], "escalation")
             self.assertEqual(record["data"]["escalated"]["from"], step)
 
+    def test_smart_opens_the_design_gate_for_a_technical_or_amended_change_only(self):
+        subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "change"], capture_output=True)
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
+        ask = lambda: [p["code"] for p in gate(pilot_checks.Ctx({"change": "CHG-001", "entries": ""}, ".", {"gate": "smart"}, {}))]
+        self.assertEqual(ask(), ["gate-not-required"])
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")  # untracked
+        self.assertEqual(ask(), [])
+        os.remove("changes/CHG-001/specs/extra.md")
+        tracked = subprocess.run(["git", "ls-files", "changes/CHG-001/specs"], capture_output=True, text=True).stdout.split()[0]
+        text = read(tracked)
+        write(tracked, text + "\namended\n")
+        self.assertEqual(ask(), [])
+        write(tracked, text)
+        change = read("changes/CHG-001/change.md")
+        write("changes/CHG-001/change.md", change.replace("---\n", "---\nskip_specs: true\n", 1))
+        self.assertEqual(ask(), [])
+
     def test_tech_writes_no_ticket_and_the_split_changes_no_decision(self):
         subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
         subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
