@@ -82,6 +82,8 @@ const STUB = (docs) => `
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
   check('À concevoir: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
   check('Conception: a change whose plan phase runs', JSON.stringify(await col(page, 'design')) === JSON.stringify(['CHG-003']), JSON.stringify(await col(page, 'design')));
+  const bands = await page.$$eval('.board .band', (bs) => bs.map((b) => b.style.gridColumn));
+  check('design and build are two bands: design holds its two columns, build its four', bands[0] === '1 / span 2' && bands[1] === '3 / span 4', JSON.stringify(bands));
   check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005','CHG-010']), JSON.stringify(await col(page, 'ready')));
   check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001']), JSON.stringify(await col(page, 'in_progress')));
   check('En relecture: every ticket merged', JSON.stringify(await col(page, 'in_review')) === JSON.stringify(['CHG-002']), JSON.stringify(await col(page, 'in_review')));
