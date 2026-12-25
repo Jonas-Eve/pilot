@@ -325,7 +325,7 @@ class AdvanceMixin:
         if gate:
             event["card"] = gate
         cid = re.match(r"CHG-\d+", str((record.get("target") or [""])[0]))
-        cid = cid.group(0) if cid else self._new_change(record)
+        cid = cid.group(0) if cid else record.get("change") or self._new_change(record)
         if cid:  # the change the run works on: the cockpit's changes and tickets are the latest of these rows
             if os.path.isdir(os.path.join("changes", cid)):
                 fresh = action == "start" or action == "end" or record["state"] in ("waiting-human", "waiting")  # where the ticket states move: read them fresh, elsewhere from the refs already here
