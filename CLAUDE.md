@@ -100,7 +100,7 @@ Within a skill file, reference this repo's own assets via a fresh clone of `http
   branch that only carries already-merged history is restarted from `main` the same way), so its history stays
   linear and every commit stays meaningful. Never create a merge commit, on a branch or on `main`.
 - **Review A PILOT Change Before Opening Its PR:** a branch that touches what projects copy gets the maintainer review
-  (`docs/maintainer-review.md`) from an agent that did not write it, run in the foreground (the hook reads its answer): fix every finding and run it again until it returns
+  (`docs/maintainer-review.md`) from an agent that did not write it (the hook reads its verdict): fix every finding and run it again until it returns
   `VERDICT: PASS` on the current diff. The hook refuses the PR's creation until then.
 - **Trunk-Based Development:** `main` is the single trunk; short-lived branches merge
   back quickly, no long-lived feature branches.

@@ -5,7 +5,8 @@
   repo_hook.py lint    PostToolUse on Edit|Write: after an edit of a file the linter covers, run scripts/lint_pilot.py
                        and hand its errors back to the model
   repo_hook.py review-track  PostToolUse on Agent: a run of the maintainer review (docs/maintainer-review.md) that ended
-                       with `VERDICT: PASS` is recorded for the diff it saw
+                       with `VERDICT: PASS` is recorded for the diff it saw; for one launched in the background, the diff at its
+                       launch is recorded and `pr-gate` reads its first report from its transcript
   repo_hook.py pr-gate PreToolUse on create_pull_request / `gh pr create` / `gh api` POST to repos/…/pulls (only a PR to Jonas-Eve/pilot, or naming no repo): refuse while the diff touches what projects copy
                        and no passing review of that exact diff is recorded
 
@@ -131,22 +132,60 @@ def answer_texts(response):
     return texts
 
 
+def verdict_of(text):
+    """`PASS`, `FINDINGS` or None, from the first non-empty line only."""
+    first = next((line.strip() for line in str(text).splitlines() if line.strip()), "")
+    found = re.fullmatch(r"VERDICT:\s*(PASS|FINDINGS)", first)
+    return found and found.group(1)
+
+
+def background_verdict(transcript, agent_id):
+    """The verdict of a background reviewer, read from its transcript (`<session transcript>/subagents/agent-<id>.jsonl`):
+    its prompt names the review doc, and the answer is its first report. Whatever it says after being sent a message counts for nothing."""
+    if not transcript or not re.fullmatch(r"[A-Za-z0-9_-]+", str(agent_id)):
+        return None
+    path = pathlib.Path(transcript).with_suffix("") / "subagents" / f"agent-{agent_id}.jsonl"
+    prompted, last = False, ""
+    for line in path.read_text().splitlines():
+        entry = json.loads(line)
+        content = (entry.get("message") or {}).get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [b for b in content or [] if isinstance(b, dict)]
+        texts = "\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+        harness = entry.get("isCompactSummary") or (entry.get("isMeta") and "<agent-message" not in texts)  # a reminder or a summary, not a message to the reviewer
+        if entry.get("type") == "user" and texts and not harness:
+            if prompted:
+                break
+            if REVIEW_DOC not in texts:
+                return None
+            prompted = True
+        elif (entry.get("attachment") or {}).get("type") == "queued_command":
+            break
+        elif entry.get("type") == "assistant" and prompted:
+            for block in blocks:
+                if block.get("type") == "tool_use" and block.get("name") == "SubagentHandback":
+                    return verdict_of((block.get("input") or {}).get("message", ""))
+            last = texts or last
+    return verdict_of(last)
+
+
 def review_track(payload, root=ROOT):
     """After the review agent answered, remember the diff it reviewed and its verdict, read from the first line of the answer
     only (docs/maintainer-review.md): a later line that quotes `VERDICT: PASS` counts for nothing."""
     params = payload.get("tool_input") or {}
     if payload.get("tool_name") != "Agent" or REVIEW_DOC not in str(params.get("prompt", "")):
         return 0
-    verdict = None
-    for text in answer_texts(payload.get("tool_response", "")):
-        first = next((line.strip() for line in text.splitlines() if line.strip()), "")
-        verdict = re.fullmatch(r"VERDICT:\s*(PASS|FINDINGS)", first)
-        if verdict:
-            break
+    response = payload.get("tool_response", "")
     scope = review_scope(root)
-    if not verdict or scope is None:
+    if scope is None:
         return 0
-    review_marker(payload.get("session_id")).write_text(json.dumps({"key": scope[1], "verdict": verdict.group(1)}))
+    if isinstance(response, dict) and response.get("status") == "async_launched":
+        record = {"agent": response.get("agentId")}
+    else:
+        verdict = next(filter(None, map(verdict_of, answer_texts(response))), None)
+        if not verdict:
+            return 0
+        record = {"verdict": verdict}
+    review_marker(payload.get("session_id")).write_text(json.dumps({"key": scope[1], **record}))
     return 0
 
 
@@ -206,12 +245,18 @@ def pr_gate(payload, root=ROOT):
         marker = json.loads(review_marker(payload.get("session_id")).read_text())
     except (OSError, ValueError):
         marker = {}
-    if marker.get("key") == scope[1] and marker.get("verdict") == "PASS":
-        return 0
+    if marker.get("key") == scope[1]:
+        verdict = marker.get("verdict")
+        if marker.get("agent"):
+            try:
+                verdict = background_verdict(payload.get("transcript_path"), marker["agent"])
+            except (OSError, ValueError):
+                verdict = None
+        if verdict == "PASS":
+            return 0
     print(f"This change touches what projects copy ({', '.join(scope[0][:4])}{'…' if len(scope[0]) > 4 else ''}). "
           f"Before opening the PR, run the maintainer review: spawn an agent whose prompt says to read {REVIEW_DOC} and "
-          "review the diff against origin/main (see that document), run in the foreground (run_in_background false), fix every "
-          "finding, and run it again. "
+          "review the diff against origin/main (see that document), fix every finding, and run it again. "
           "The PR opens once a review of this exact diff returns VERDICT: PASS.", file=sys.stderr)
     return 2
 
