@@ -11,7 +11,7 @@ from .plan import covers_scenarios, critical_tickets, plan_tickets, decisions_te
 from .docs import vision_problems
 from .project import changes_dir, wiki_specs
 from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, ticket_schedule
-from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit, plan_ready_problems
+from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit, plan_ready_problems, designed_plan
 from .frame import csv, unstated_values
 from .checks_source import spec_change, spec_plan
 
@@ -98,8 +98,8 @@ def plan_check_v14(ctx):
     """--arg change=<CHG id>: the plan against the change, the wiki, the overview and the design system (`spec.plan`), a `critical` ticket list as info."""
     out = spec_plan(ctx)
     cid, plan, _change, _deltas = change_docs(ctx)
-    designed = subprocess.run(["git", "show", f"HEAD:changes/{cid}/plan.md"], cwd=ctx.root, capture_output=True, text=True)
-    if plan is not None and designed.returncode == 0 and decisions_text(plan) != decisions_text(parse_spec(designed.stdout)):
+    designed = designed_plan(ctx.root, cid)
+    if plan is not None and designed is not None and decisions_text(plan) != decisions_text(parse_spec(designed)):
         out.append(problem("decisions-changed", hint="the decisions are `tech`'s: the split only adds tickets"))
     if plan is not None:
         crit = critical_tickets(plan_tickets(plan), critical_paths_of(read_state(ctx.root)))
@@ -113,6 +113,8 @@ def plan_check_v14(ctx):
 def tickets_done(ctx):
     """--arg change=<CHG id> [--arg failed=<csv>]: every ticket of the plan is merged on the change branch (ok), else `tickets-open` lists those not done, `tickets-failed` those the run records say failed."""
     _cid, plan, _change, _deltas = change_docs(ctx)
+    if plan is None:
+        return [problem("plan-missing", change=ctx.need("change"))]
     tickets = plan_tickets(plan) if plan else []
     done, claimed = git_ticket_states(ctx.root, ctx.need("change"), tickets)
     sched = ticket_schedule(tickets, done, csv(ctx, "failed"), claimed)
@@ -130,7 +132,8 @@ def redesign_not_ticketed(data, tickets):
     new = data.get("redesigned") or {}
     live = [t for t in tickets if t["id"] not in new.get("done", [])]
     out = [problem("redesign-not-ticketed", decision=d) for d in new.get("decisions", []) if not any(d in t["decisions"] for t in live)]
-    out += [problem("redesign-not-ticketed", requirement=r) for r in new.get("requirements", []) if not any(c == r or c.startswith(r + ".") for t in live for c in t["covers"])]
+    out += [problem("redesign-not-ticketed", requirement=r) for r in new.get("requirements", []) if not any(c == r or c.startswith(r + ".") for t in live for c in t["covers"])
+            and not any(re.search(re.escape(r) + r"(?!\d)", " ".join(t["do"])) for t in live)]  # a removed requirement has nothing to cover: `do` names it
     return out
 
 

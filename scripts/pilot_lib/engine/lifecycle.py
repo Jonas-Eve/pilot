@@ -205,7 +205,7 @@ class LifecycleMixin:
                     continue
                 def states(source):
                     ops = pilot_checks.delta_operations(pilot_checks.parse_spec(source))
-                    return {b["id"]: body(b) for op in ("ADDED", "MODIFIED") for b in ops[op]}
+                    return {b["id"]: f"{op}\n{body(b)}" for op in ("ADDED", "MODIFIED", "REMOVED") for b in ops[op]}
                 before = states(show(path))
                 requirements += [f"{os.path.basename(path)[:-3]}#{rid}" for rid, body in states(text).items() if before.get(rid) != body]
             decisions = [d for d, body in now.items() if was.get(d) != body]
@@ -250,9 +250,15 @@ class LifecycleMixin:
                     redesigned = {**redesigned, key: [*redesigned[key], value]}
         record["data"]["redesigned"] = redesigned
         if ids.index(record["step"]) >= ids.index("join"):
-            record["step"], record["state"] = "corrections", "running"
-            record.pop("awaiting", None)
-            record.pop("wait", None)
+            record["step"], question = "corrections", record.get("question")
+            if question:  # the question stays to be answered: the run goes on at `corrections` after it
+                question["step"], question["back"] = "corrections", {"state": "running", "awaiting": None}
+                record["state"], record["awaiting"] = "waiting-human", {"kind": "question", "step": "corrections"}
+                record.pop("wait", None)
+            elif (record.get("wait") or {}).get("condition") != "child-ended":  # a build waiting on its own child stays parked
+                record["state"] = "running"
+                record.pop("awaiting", None)
+                record.pop("wait", None)
 
     def run_end(self, number, result=None, data=None):
         """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.
@@ -291,7 +297,7 @@ class LifecycleMixin:
         if git_out("symbolic-ref", "-q", "--short", "HEAD") != branch:
             git("branch", "-D", branch)
 
-    def run_restore(self, number):
+    def run_restore(self, number, prefer_head=False):
         """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
         refused when the working tree holds changes that differ from the parked ones."""
         cid, record = self._run_to_write(number)
@@ -337,7 +343,7 @@ class LifecycleMixin:
             git("merge", "-q", "--ff-only", sha, check=True)
             how = "fast-forward"
         else:
-            theirs = ("-X", "ours") if (record.get("data") or {}).get("refresh") else ()  # a needed run's work wins over the parked one
+            theirs = ("-X", "ours") if prefer_head or (record.get("data") or {}).get("refresh") else ()  # a needed run's work wins over the parked one
             if git("merge", "-q", "--no-edit", *theirs, sha, env=git_identity()).returncode:
                 git("merge", "--abort")
                 raise Refused({"ok": False, "reason": "merge-conflict", "branch": branch,
@@ -367,6 +373,7 @@ class LifecycleMixin:
         fresh = self._new_session(session_id, session_url, who)
         steps = self._wf(record["workflow"])["steps"]
         index = self._step_index(record, steps)
+        restored = False
         waiting, synced = None, None
         needs = (record.get("wait") or {}).get("condition") == "child-ended"
         if was is None and needs and (held := self._condition_problems("child-ended", number, record)):
@@ -382,6 +389,12 @@ class LifecycleMixin:
                     if prefix:
                         record["data"]["refresh"] = prefix
                 if waited in ("tech", "need", "proto"):
+                    if record["workflow"] in ("build", "ticket") and record.get("branch"):
+                        try:
+                            self.run_restore(number, prefer_head=True)  # sync_design then takes the tickets from `change/<ID>`
+                            restored = True
+                        except Refused:  # this tree holds work of its own: left as it is, `run restore` stays to be run
+                            pass
                     synced = self.sync_design(record)
                     if synced and synced.get("problems"):
                         raise Refused({"ok": False, "reason": synced["problems"][0]["code"], "problems": synced["problems"]})
@@ -404,6 +417,8 @@ class LifecycleMixin:
         self._verify_session(number, record["session"])
         refreshed = [] if record.get("branch") else self._refresh(number, cid, record)
         shown = self.run_show(number)
+        if restored:
+            shown.pop("restore", None)
         pending = [{"question": a["question"], "answer": a["answer"]} for a in record.get("answers") or [] if a.get("adjust") and not a.get("used")]
         if pending:  # the adjustment these answers allow is still to make (`plan adjust`)
             shown["adjust_pending"] = pending
@@ -418,7 +433,7 @@ class LifecycleMixin:
             elif (record["data"] or {}).get("escalated"):
                 ask["failures"] = record["data"]["escalated"]
             shown["ask_human"] = ask
-        if record.get("branch"):
+        if record.get("branch") and not restored:
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
             shown["branch"] = record["branch"]
         return {**shown, **({"design_synced": synced} if synced else {}), "event": self._run_event(number, record, "resume")}
@@ -513,9 +528,13 @@ class LifecycleMixin:
         return cid, record
 
     def check_tree(self, run, record):
-        """A ticket run whose branch is checked out in a worktree is written from that worktree only (`wrong-tree`): saving from another tree would put
-        that tree's files on the run's branch."""
+        """A ticket run whose branch is checked out in a worktree is written from that worktree only, and no other run from a ticket's worktree
+        (`wrong-tree`): saving from another tree would put that tree's files on the run's branch."""
         if record.get("workflow") != "ticket" or not record.get("target"):
+            here = os.path.realpath(git_out("rev-parse", "--show-toplevel") or ".")
+            main = os.path.dirname(os.path.realpath(git_out("rev-parse", "--git-common-dir") or "."))
+            if here.startswith(main + ".trees" + os.sep) and any(b.startswith("ticket/") and os.path.realpath(p) == here for b, p in self.worktrees().items()):
+                raise Refused({"ok": False, "reason": "wrong-tree", "run": run, "path": main, "hint": f"run this command from {main}"})
             return
         path = self.worktrees().get(f"ticket/{record['target'][0]}")
         if path and os.path.realpath(path) != os.path.realpath(git_out("rev-parse", "--show-toplevel")):

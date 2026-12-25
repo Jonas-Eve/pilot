@@ -331,6 +331,11 @@ class AdvanceMixin:
                 turn = {"ask": found[0].strip() if found else data["turn"].strip()[:pilot_checks.QUESTION_OPEN_MAX], "unchecked": True}
             else:
                 turn = {"ask": ask}
+        if record.get("step") in ("audit", "challenge"):  # every turn and reply is kept: the writer's input is the whole exchange
+            said = [{"auditor": data["turn"]}] if isinstance((data or {}).get("turn"), str) else []
+            said += [{"human": data["reply"]}] if isinstance((data or {}).get("reply"), str) else []
+            if said:
+                data = {**{k: v for k, v in data.items() if k != "reply"}, "discussion": (record["data"].get("discussion") or []) + said}
         for a in ([assumption] if isinstance(assumption, str) else assumption or []):
             record["assumptions"].append(a)
         record["data"].update(data or {})
@@ -393,8 +398,8 @@ class AdvanceMixin:
         return event
 
     def _new_change(self, record):
-        """The change a `need` run is writing: a folder of `changes/` this checkout has and origin/main does not. None for any other run, or when origin/main cannot be read."""
-        if record["workflow"] != "need":
+        """The change a `need` run (or a `tech` request) is writing: a folder of `changes/` this checkout has and origin/main does not. None for any other run, or when origin/main cannot be read."""
+        if record["workflow"] not in ("need", "tech"):
             return None
         listed = shell.git("ls-tree", "--name-only", "origin/main", "changes/")
         if listed.returncode:

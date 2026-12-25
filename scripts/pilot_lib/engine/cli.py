@@ -410,7 +410,7 @@ PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitte
 
 
 def _owed_file():
-    git_dir = git_out("rev-parse", "--git-dir")
+    git_dir = git_out("rev-parse", "--git-common-dir")  # one ledger for every worktree of the checkout
     return os.path.join(git_dir, "pilot-dashboard-owed.json") if git_dir else None
 
 

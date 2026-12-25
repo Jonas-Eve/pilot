@@ -340,6 +340,18 @@ class DashboardPushTests(unittest.TestCase):
         self.assertEqual([w["from"] for w in out["dashboard"]["writes"]], ["event"])
         self.assertEqual(pilot.dashboard_push({"ok": True}, "list", "failed", FakeGh()), {"ok": True})  # no event: nothing to push, nothing forgotten
 
+    def test_every_worktree_of_a_checkout_shares_one_ledger(self):
+        from pilot_lib.engine import cli as engine_cli
+        here = os.path.realpath(engine_cli._owed_file())
+        tree = os.path.join(tempfile.mkdtemp(), "tree")
+        self.addCleanup(shutil.rmtree, os.path.dirname(tree), True)
+        sh("commit", "-qm", "x", "--allow-empty", cwd=os.getcwd())
+        sh("worktree", "add", "-q", "--detach", tree, cwd=os.getcwd())
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(tree)
+        self.assertEqual(os.path.realpath(engine_cli._owed_file()), here)
+
     def test_the_end_needs_the_report(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
@@ -550,7 +562,7 @@ class VersionBumpTests(unittest.TestCase):
 
 
 class WorkflowDataTests(unittest.TestCase):
-    def test_the_seven_workflows_check_and_their_contracts_compose(self):
+    def test_the_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
         self.assertEqual(sorted(wfs), ["accept", "build", "need", "proto", "tech", "ticket"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
@@ -1274,6 +1286,15 @@ class RunStartTests(unittest.TestCase):
         record = self.m._load(parent)
         self.assertEqual((record["state"], "waits_on" in record, "wait" in record), ("waiting-human", False, False))  # a human start
         self.assertEqual(self.m.run_list()["runs"][0].get("parent"), None)
+
+    def test_the_whole_exchange_of_an_audit_is_kept_for_the_writer(self):
+        run = self.m.run_start("tech")["run"]
+        self.m.run_advance(run, "ok")
+        self.m.run_note(run, data={"turn": "ASK: a?"})
+        self.m.run_note(run, data={"reply": "yes"})
+        data = self.m.run_note(run, data={"turn": "ASK: b?"})["data"]
+        self.assertEqual(data["discussion"], [{"auditor": "ASK: a?"}, {"human": "yes"}, {"auditor": "ASK: b?"}])
+        self.assertNotIn("reply", data)
 
     def test_what_the_human_asked_for_is_accepted_after_the_first_turn_even_back_at_the_audit(self):
         run = self.m.run_start("tech")["run"]
@@ -2543,6 +2564,126 @@ class MidBuildTests(unittest.TestCase):
         self.assertEqual(self.on_change("changes/CHG-001/plan.md"), before)
         with self.assertRaises(pilot.Refused):
             self.m.plan_adjust("build/CHG-001", "pages of twenty")
+
+    def waiting_ticket(self):
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        os.chdir(self.root)
+        return tree
+
+    def redesigned_from(self, tree):
+        self.child("tech", {"changes/CHG-001/plan.md": lambda t: t.replace("less data", "a cache")}, parent="ticket/CHG-001/TCK-01", at=tree)
+        os.chdir(tree)
+        self.m.run_resume("ticket/CHG-001/TCK-01")
+        os.chdir(self.root)
+
+    def test_a_redesign_keeps_the_builds_open_question(self):
+        self.to_join()
+        tree = self.waiting_ticket()
+        self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design is silent.")
+        self.redesigned_from(tree)
+        record = self.m._load("build/CHG-001")
+        self.assertEqual((record["step"], record["state"], record["question"]["step"]), ("corrections", "waiting-human", "corrections"))
+        self.m.run_answer("build/CHG-001", "cache it")
+        record = self.m._load("build/CHG-001")
+        self.assertEqual((record["step"], record["state"], record.get("awaiting")), ("corrections", "running", None))
+
+    def test_a_redesign_keeps_the_builds_wait_on_its_own_child(self):
+        self.to_join()
+        os.chdir(self.root)
+        self.m.run_needs("build/CHG-001", "tech", "it moved")
+        record = self.m._load("build/CHG-001")
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual((record["step"], record["state"], record["wait"]["condition"]), ("corrections", "waiting", "child-ended"))
+
+    def test_no_build_command_writes_from_a_ticket_tree(self):
+        self.to_join()
+        tree = self.waiting_ticket()
+        os.chdir(tree)
+        write(os.path.join(tree, "web/unfinished.js"), "x")
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design is silent.")
+        self.assertEqual(refused.exception.payload["reason"], "wrong-tree")
+        saved = sh("ls-tree", "-r", "--name-only", "pilot-run/build/CHG-001", cwd=self.root).stdout.split()
+        self.assertNotIn("web/unfinished.js", saved)
+
+    def test_a_split_that_rewrote_a_decision_is_refused_even_once_committed(self):
+        os.chdir(self.root)
+        self.m.run_start("build", "CHG-001")
+        self.started = True
+        self.walk_to("write")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path).replace("less data", "rewritten") + "## Tickets\n" + self.TICKET.format(id="TCK-01"))
+        sh("add", "-A", cwd=self.root)
+        sh("commit", "-qm", "as a restore's merge does", cwd=self.root)
+        self.assertIn("decisions-changed", self.codes("build.plan-check"))
+
+    def test_a_fresh_clone_resumes_a_redesigned_build(self):
+        self.to_join()
+        os.chdir(self.root)
+        write("web/wip.js", "wip")
+        self.child("tech", {"changes/CHG-001/plan.md": lambda t: t.replace("less data", "a cache")})
+        new = self.p.clone(self)
+        os.chdir(new)
+        write(".pilot/state.json", read(os.path.join(self.root, ".pilot/state.json")))
+        out = pilot.Machine(None).run_resume("build/CHG-001")
+        self.assertEqual(out["design_synced"]["redesigned"]["decisions"], ["D1"])
+        self.assertNotIn("restore", out)
+        self.assertIn("a cache", read(os.path.join(new, "changes/CHG-001/plan.md")))
+        self.assertEqual(read(os.path.join(new, "web/wip.js")), "wip")
+
+    def test_a_requirement_a_redesign_removes_is_to_be_ticketed(self):
+        self.to_join()
+        spec = sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split()[0]
+        self.child("need", {spec: lambda t: t + "\n## REMOVED Requirements\n### Requirement: R9 Old filter\nReason: gone\n"})
+        self.m.run_resume("build/CHG-001")
+        record = self.m._load("build/CHG-001")
+        gone = [r for r in record["data"]["redesigned"]["requirements"] if r.endswith("#R9")]
+        self.assertTrue(gone)
+        ticket = {"id": "TCK-02", "decisions": [], "covers": [], "do": ["remove what " + gone[0] + " asked for"]}
+        self.assertEqual(pilot_checks.redesign_not_ticketed(record["data"], [ticket]), [])
+
+    def merged_delta(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        self.walk_to("rebase")
+        self.assertEqual(self.codes("build.rebase"), [])
+        self.walk_to("merge-delta")
+        self.assertEqual(self.codes("build.merge-delta"), [])
+        sh("add", "-A", cwd=self.root)
+        sh("commit", "-qm", "the wiki update", cwd=self.root)
+        sh("push", "-q", "origin", "HEAD:change/CHG-001", cwd=self.root)
+        self.walk_to("pr-ci")
+
+    def correct_and_merge_again(self):
+        self.assertEqual(self.step(), "corrections")
+        self.assertIn("## Technical Decisions", self.on_change("changes/CHG-001/plan.md"))
+        self.tickets("Corrections", "TCK-02")
+        self.build_ticket("TCK-02")
+        self.assertIn("TCK-02", self.on_change("changes/CHG-001/plan.md"))
+        self.walk_to("rebase")
+        self.assertEqual(self.codes("build.rebase"), [])
+        self.walk_to("merge-delta")
+        self.assertEqual(self.codes("build.merge-delta"), [])
+
+    def test_a_red_ci_after_the_wiki_update_gets_the_change_back_for_corrections(self):
+        self.merged_delta()
+        self.m.run_advance("build/CHG-001", "fail", problems=["ci-red: unit"])
+        self.correct_and_merge_again()
+
+    def test_a_modification_at_the_final_gate_gets_the_change_back(self):
+        self.merged_delta()
+        self.walk_to("final-gate")
+        self.m.run_advance("build/CHG-001", "reject:modification", note="shorter label")
+        self.correct_and_merge_again()
+
+    def test_a_free_tech_request_shows_the_change_it_creates(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        write("changes/CHG-002/change.md", "---\nid: CHG-002\ntitle: t\nstatus: approved\nskip_specs: true\n---\n## Intent\nx\n")
+        self.m.run_note(run, data={"change": "CHG-002", "entries": ""})
+        self.assertEqual(self.m._run_event(run, self.m._load(run), "advance:ok")["change"]["id"], "CHG-002")
 
     def test_suite_corrections_question_redesign_and_rebase(self):
         os.chdir(self.root)

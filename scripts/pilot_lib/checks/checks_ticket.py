@@ -39,7 +39,7 @@ def ticket_claim(ctx):
 def _checkout_change(root, cid, ref):
     """Leave the tree detached on `ref` (the change's branch). A file of `changes/<ID>/` this tree wrote (untracked or modified), identical to the branch's,
     would block git: it is put back first. The error text, or None."""
-    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}", "architecture"], cwd=root, capture_output=True, text=True).stdout
+    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}", "architecture", "wiki"], cwd=root, capture_output=True, text=True).stdout
     for line in listed.splitlines():
         flag, path = line[:2], line[3:]
         full = os.path.join(root, path)
@@ -55,6 +55,39 @@ def _checkout_change(root, cid, ref):
             subprocess.run(["git", "checkout", "-q", "HEAD", "--", path], cwd=root, capture_output=True)
     moved = subprocess.run(["git", "checkout", "-q", "--detach", ref], cwd=root, capture_output=True, text=True)
     return None if moved.returncode == 0 else moved.stderr.strip()[-200:]
+
+
+def restore_change(root, cid):
+    """Once `build.merge-delta` removed `changes/<ID>/` from `change/<ID>`, a build sent back for corrections gets it back: the folder and the wiki files
+    the delta changed, as they were, committed on the branch and written in this tree (the delta is merged again later). [] or the problem."""
+    remote = _remote(root)
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=root, capture_output=True, text=True)
+    if remote:
+        git("fetch", "-q", "origin")
+    refs = [r for r in ((f"origin/change/{cid}",) if remote else ()) + (f"change/{cid}",) if not git("rev-parse", "--verify", "-q", r).returncode]
+    if not refs:
+        return []
+    ref = refs[0]
+    if len(refs) == 2 and not git("merge-base", "--is-ancestor", refs[0], refs[1]).returncode:
+        ref = refs[1]
+    if not git("cat-file", "-e", f"{ref}:changes/{cid}/plan.md").returncode:
+        return []
+    gone = git("log", "-1", "--diff-filter=D", "--format=%H", ref, "--", f"changes/{cid}/plan.md").stdout.strip()
+    if not gone:
+        return []
+    files = {p: git("show", f"{gone}^:{p}").stdout for p in git("ls-tree", "-r", "--name-only", f"{gone}^", "--", f"changes/{cid}").stdout.split()}
+    for path in git("diff", "--name-only", "--no-renames", f"{gone}^", gone, "--", "wiki").stdout.split():
+        was = git("show", f"{gone}^:{path}")
+        files[path] = None if was.returncode else was.stdout
+    if ref == f"change/{cid}" and remote:
+        git("push", "-q", "origin", f"{ref}:refs/heads/change/{cid}")
+        git("fetch", "-q", "origin")
+    failed = commit_files(root, cid, files, True, f"chore(pilot): {cid} back for corrections")
+    if failed:
+        return failed
+    write_files(root, files)
+    return []
 
 
 @check("build.branch")
@@ -75,6 +108,8 @@ def build_branch(ctx):
             mine = {t["id"] for t in plan_tickets(read_spec(plan))}
             theirs = {t["id"] for t in plan_tickets(parse_spec(there.stdout))}
             added = mine - theirs if theirs <= mine else set()
+        if there.returncode and not os.path.isfile(plan):
+            return [problem("plan-missing", change=cid)]
         if not added:
             return [problem("branch-exists", info=True, branch=f"change/{cid}")]
     if not os.path.isfile(plan):

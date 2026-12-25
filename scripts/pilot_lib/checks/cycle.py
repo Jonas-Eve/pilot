@@ -89,6 +89,16 @@ def record_reasons(ctx):
     return why
 
 
+def designed_plan(root, cid):
+    """The text of the change's plan as the default branch holds it (`tech`'s decisions): the branch checked out may carry a run's parked edits.
+    Else `HEAD`'s; None when neither has it."""
+    for ref in ("origin/main", "origin/master", "main", "master", "HEAD"):
+        shown = subprocess.run(["git", "show", f"{ref}:changes/{cid}/plan.md"], cwd=root, capture_output=True, text=True)
+        if shown.returncode == 0:
+            return shown.stdout
+    return None
+
+
 def change_folder(root, cid, history=False):
     """The folder of a change, or None: `changes/<cid>/` of the working tree, else (the merged delta removed it from the branch) a copy of it exported from
     the commit before the one that deleted it, so the checks that run after `build.merge-delta` (the final gate, the PR's scope) still read the plan."""

@@ -9,7 +9,7 @@ from .docs import overview_problems
 from .grammar import parse_spec, read_spec
 from .plan import plan_tickets, requirements_fingerprint, tech_plan_problems
 from .changemech import change_stamp, read_text, write_text
-from .cycle import gate_verdict, record_reasons
+from .cycle import designed_plan, gate_verdict, record_reasons
 from .frame import committed_text, csv, decision_text, frame_entries, frame_gate, frame_rules, guideline_paths, jsonarg, raw_texts, unstated_values
 from .checks_source import spec_capability, spec_change, spec_guideline
 
@@ -53,8 +53,8 @@ def _designed_change(ctx, cid):
         return out + [problem("plan-missing", change=cid)]
     plan = read_spec(path)
     out += tech_plan_problems(plan, cid)
-    before = subprocess.run(["git", "show", f"HEAD:changes/{cid}/plan.md"], cwd=ctx.root, capture_output=True, text=True)
-    kept = {t["id"] for t in plan_tickets(parse_spec(before.stdout))} if before.returncode == 0 else set()
+    before = designed_plan(ctx.root, cid)
+    kept = {t["id"] for t in plan_tickets(parse_spec(before))} if before is not None else set()
     return out + [problem("tickets-in-tech", ticket=t["id"], hint="the split is `build`'s") for t in plan_tickets(plan) if t["id"] not in kept]
 
 

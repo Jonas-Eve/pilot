@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import tempfile
+from pilot_lib import checks as pilot_checks
 from .shell import Refused, git, git_identity, git_out
 from .config import now_iso
 from .adapter import session_info
@@ -81,7 +82,11 @@ class RecordsMixin:
         Never fails the call, except a claim lost to another run or a push another session won (`session-race`). Returns what `checkpoint` of a step answered."""
         self.check_tree(run, record)
         self._race = False
-        if record["workflow"] == "need":  # kept in the record: once the docs PR merges the folder, origin/main has it and it is no longer new
+        if record["workflow"] == "build" and record.get("step") == "corrections" and record.get("state") != "done":
+            problems = pilot_checks.restore_change(".", record["target"][0].split("/")[0])  # the wiki update removed the folder the correction tickets go in
+            if problems:
+                raise Refused({"ok": False, "reason": problems[0]["code"], "problems": problems})
+        if record["workflow"] in ("need", "tech"):  # kept in the record: once the docs PR merges the folder, origin/main has it and it is no longer new
             record["change"] = self._new_change(record) or record.get("change")
         self._write_file(run, record)
         try:
