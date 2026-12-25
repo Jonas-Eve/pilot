@@ -29,7 +29,7 @@ Also a line for each of these when the step lists the source: an option already 
 
 No scope line, no proposal: which capabilities, requirements, personas and vision change is what the human's need states, and the writer transcribes it. Say in one line what the need leaves for the writer to guess: `gap | cites: <the capability or requirement the need does not name> | consequence: …`.
 
-A need with nothing a user can observe (a refactor, a dependency, tooling, a bug against a requirement the wiki already states) ends with one line `technical: <why>`; for a bug, cite the requirement it violates (`<capability>#R<n>`). A durable rule of the code or an interface element is not a change: name `frame: technical-frame` or `frame: design-system`. A need too big for one change: say so in a `gap` line. A doubt between technical and functional is a `QUESTION`; without an answer it is functional.
+A need with nothing a user can observe (a refactor, a dependency, tooling, a bug against a requirement the wiki already states) ends with one line `technical: <why>`; for a bug, cite the requirement it violates (`<capability>#R<n>`). A durable rule of the code or an interface element is not a change: name `frame: tech` or `frame: design-system`. A need too big for one change: say so in a `gap` line. A doubt between technical and functional is a `QUESTION`; without an answer it is functional.
 
 ## Challenge
 

@@ -1,11 +1,16 @@
 {
- "id": "technical-frame",
- "title": "Technical frame",
+ "id": "tech",
+ "title": "Tech design",
  "category": "admin",
  "contract": {
-  "consumes": [],
+  "consumes": [
+   "approved"
+  ],
+  "optional_target": true,
   "claims": null,
-  "produces": []
+  "produces": [
+   "planned"
+  ]
  },
  "pattern": "document",
  "params": {
@@ -13,7 +18,11 @@
   "start_in": [
    [
     "TEXT",
-    "The concern, in their words: a decision to set, a type of building block to describe, a procedure to document, or the change of an existing guideline, component, runbook or of the overview"
+    "A change to design (`CHG-nnn`), or a technical request in their words: a change of the code, a decision to set, a type of building block, a procedure, or the change of an existing guideline, component, runbook or of the overview"
+   ],
+   [
+    "TEXT",
+    "Optionally the direction: the approach wanted, the constraints, what must not happen, what to reuse"
    ]
   ],
   "start_out": [
@@ -25,33 +34,49 @@
   "lead": "architect",
   "audit_in": [
    [
+    "WIKI",
+    "The change, when there is one: `change.md` and its deltas"
+   ],
+   [
     "TEXT",
-    "Technical intent"
+    "Technical intent and direction"
    ],
    [
     "ARCHITECTURE",
-    "The overview, the guidelines and components whose `applies_to` meets the intent, the runbooks. Selected by script, index first. Never the code"
+    "The overview, the guidelines and components whose `applies_to` meets the intent or the likely paths, the runbooks. Selected by script, index first"
+   ],
+   [
+    "CODE",
+    "The current code, when a change is designed"
    ]
   ],
   "audit_out": [
    [
     "REPORT",
-    "Delta: overlaps, contradicts, replaces, hole. Three fields per line: kind, entry, consequence; then `existing` lines: how the existing works today. Empty if nothing to report"
+    "Delta: overlaps, contradicts, replaces, hole (what the design would leave `build` to guess). Three fields per line: kind, entry or path, consequence; then `existing` lines: how the existing works today. Empty if nothing to report"
+   ],
+   [
+    "REPORT",
+    "When the change itself needs amending: the amendment, and whether it is light (amended here) or a rethink of the feature (back to `need`, the human's call)"
    ]
   ],
-  "write_task": "write-technical-frame",
+  "write_task": "write-tech",
   "write_in": [
+   [
+    "WIKI",
+    "The change, when there is one"
+   ],
    [
     "ARCHITECTURE",
     "The guidelines and components whose `applies_to` meets the intent or the proposed entries. Selected by script, index first"
    ],
    [
     "CODE",
-    "The paths the entries cite and the files of `templates/<id>/`"
+    "The current code, the paths the entries cite and the files of `templates/<id>/`"
    ],
    [
     "TEXT",
-    "Technical intent"
+    "Technical intent and direction"
    ],
    [
     "REPORT",
@@ -60,33 +85,53 @@
   ],
   "write_out": [
    [
+    "PLAN",
+    "With code to change: `changes/<ID>/plan.md` holding the technical decisions only, each with its why (a new `skip_specs` change for a request with no change), and the delta lightly amended if the design requires it"
+   ],
+   [
     "ARCHITECTURE",
-    "One guideline (`architecture/guidelines/<topic>.md`, or `architecture/apps/<app>/guidelines/<topic>.md` when it binds one app: decisions with their why, rules `by: rule` or `by: judgment`, rejected alternatives, `applies_to`), or a component (`kind: component`: when to use it and the steps to create one), or a runbook (`kind: runbook`), or the overview's change. A decision that changes is edited in place: git keeps the history"
+    "Only for what binds beyond this change, often nothing: guidelines, components, runbooks or the overview's change, in their formats"
+   ],
+   [
+    "TEXT",
+    "Assumptions made, declared"
+   ],
+   [
+    "QUESTION",
+    "Only if a point blocks it"
    ]
   ],
   "validator": "techlead",
   "validate_in": [
    [
+    "WIKI",
+    "The change"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
+   [
     "ARCHITECTURE",
-    "The guidelines and components whose `applies_to` meets the intent or the proposed entries. Selected by script, index first"
+    "Proposed entries, and the applicable guidelines and components"
    ],
    [
     "CODE",
-    "The paths the entries cite and the files of `templates/<id>/`"
+    "The paths they cite"
    ],
    [
     "TEXT",
     "Technical intent"
-   ],
-   [
-    "ARCHITECTURE",
-    "Proposed entries"
    ]
   ],
   "check_in": [
    [
     "TEXT",
     "Technical intent"
+   ],
+   [
+    "PLAN",
+    "The decisions"
    ],
    [
     "ARCHITECTURE",
@@ -96,10 +141,10 @@
   "check_out": [
    [
     "REPORT",
-    "Valid format and id in the file name, `applies_to` present, every decision with a why, a component's `Use when` and steps with a `do`, every rule `by: rule` or `by: judgment`, ids unique, ambiguous words"
+    "The change valid, every decision with a why, no ticket; each entry in its format with its id as file name, ids unique, ambiguous words"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, five fixed questions, citation required",
   "judge_questions": [
    {
     "q": "Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)?",
@@ -112,12 +157,24 @@
    {
     "q": "Is there a pair of rules of these entries that cannot both hold?",
     "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision of the plan that contradicts an applicable guideline or component?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision of the plan that restates the text of a requirement or scenario of the change instead of citing its id?",
+    "fail_on": "yes"
    }
   ],
   "judge_in": [
    [
     "TEXT",
     "Technical intent"
+   ],
+   [
+    "PLAN",
+    "The decisions"
    ],
    [
     "ARCHITECTURE",
@@ -134,8 +191,16 @@
     "Yes or no, with a quote: a decision, rule or step saying more than the intent? one opposite to a listed guideline's or component's? two rules that cannot both hold?"
    ]
   ],
-  "gate_title": "Gate 1 · Review",
+  "gate_title": "Gate 1 · Design",
   "gate_in": [
+   [
+    "WIKI",
+    "The change, and as a diff what the design amended"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
    [
     "ARCHITECTURE",
     "Proposed entries"
@@ -148,15 +213,63 @@
   "gate_out": [
    [
     "VALIDATION",
-    "Entries validated. With no rule `by: rule`, the PR is opened at once"
+    "Design validated"
    ],
    [
     "TEXT",
-    "Or changes: back to the intent"
+    "Or changes: back to the intent. A rethink of the feature: a `need` run"
    ]
-  ]
+  ],
+  "ask": "ask-write"
  },
  "steps": [
+  {
+   "id": "ask-write",
+   "kind": "human-optional",
+   "title": "Writer's question",
+   "actor": "Human T, only if the writer is blocked",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the blocking point, the options, the recommendation"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the writer"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write",
+   "after": "write"
+  },
+  {
+   "id": "stamp",
+   "kind": "check",
+   "title": "Fingerprint",
+   "actor": "Script",
+   "check": "tech.stamp",
+   "action": true,
+   "only_if": "tech.has-change",
+   "in": [
+    [
+     "WIKI",
+     "The change"
+    ],
+    [
+     "PLAN",
+     "The decisions"
+    ]
+   ],
+   "out": [
+    [
+     "PLAN",
+     "The fingerprint of the change's requirements recorded on the plan; amended delta blocks get their `base`"
+    ]
+   ],
+   "after": "gate"
+  },
   {
    "id": "implement",
    "kind": "agent",
@@ -189,8 +302,8 @@
      "Configuration in architecture/ and the project"
     ]
    ],
-   "after": "gate",
-   "only_if": "technical-frame.rules-required"
+   "after": "stamp",
+   "only_if": "tech.rules-required"
   },
   {
    "id": "ask",
@@ -217,7 +330,7 @@
    "kind": "check",
    "title": "Code checks and case file",
    "actor": "Script",
-   "check": "technical-frame.check-2",
+   "check": "tech.check-2",
    "in": [
     [
      "RULE",
@@ -247,7 +360,7 @@
     "max": 2,
     "then": "gate"
    },
-   "only_if": "technical-frame.rules-required"
+   "only_if": "tech.rules-required"
   },
   {
    "id": "validate-2",
@@ -285,14 +398,14 @@
     "max": 2,
     "then": "gate"
    },
-   "only_if": "technical-frame.rules-required"
+   "only_if": "tech.rules-required"
   },
   {
    "id": "pr-ci",
    "kind": "check",
    "title": "PR opening and CI",
    "actor": "Script",
-   "check": "technical-frame.pr-ci",
+   "check": "tech.pr-ci",
    "action": true,
    "in": [
     [
@@ -367,7 +480,7 @@
      "to": "implement"
     }
    ],
-   "only_if": "technical-frame.gate-2-required"
+   "only_if": "tech.gate-2-required"
   },
   {
    "id": "end",
@@ -382,7 +495,11 @@
    "out": [
     [
      "CODE",
-     "PR merged by script, after the gate(s)"
+     "PR merged by script, after the gate(s): the entries, and the change with its plan"
+    ],
+    [
+     "WIKI",
+     "A change created here is set `approved`"
     ],
     [
      "ARCHITECTURE",
@@ -396,60 +513,44 @@
   }
  ],
  "doc": {
-  "eyebrow": "Admin · technical frame",
-  "lede": "The technical frame is how the code is built: the overview, the guidelines (a transverse decision and its rules), the components (how to create a type of building block) and the runbooks. Human T sets a decision that depends on no need; it becomes a guideline or a component and, where a rule can be checked by a tool, a rule active in CI.",
+  "eyebrow": "Admin · tech design",
+  "lede": "How a change is built, and how the code is built in general: the technical decisions of a change, and, only for what binds beyond it, the guidelines, components, runbooks and overview.",
   "contract": [
    [
     "Triggered by",
-    "A technical concern: debt, incident, new constraint, stack evolution, non-functional requirement, a type of building block to describe, a procedure to document, or the change of an existing entry."
+    "An `approved` change to design, or a technical request: debt, incident, new constraint, stack evolution, a building block, a procedure, the change of an entry."
    ],
    [
     "Produces",
-    "A guideline, a component, a runbook or the overview's change, merged by one PR; rules active in CI when a guideline or a component carries `by: rule` rules."
+    "The change's plan with its decisions (a `skip_specs` change for a request with no change) and, when something is transverse, entries of `architecture/`, merged by one PR."
    ],
    [
     "Human",
-    "Human T, at gate 1 on the entry and, only if a rule is implemented, at gate 2 on the rules; both ruled by the mode `gate`. No human F."
+    "Human T at gate 1 on the design and, only if a rule is implemented, at gate 2; both ruled by the mode `gate`."
    ]
   ],
   "notes": [
    [
-    "When the challenge opens",
-    "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor, with no maximum number of rounds."
+    "No ticket",
+    "`build` splits the decisions into tickets and never changes them."
    ],
    [
-    "Overview and guidelines",
-    "The overview, a guideline and a component have no status: each is one file edited in place, git keeps the history. A guideline holds decisions (with their why), rules and the alternatives rejected."
+    "Amending the change",
+    "A light adjustment of the delta is made here and shown at the gate; a rethink of the feature goes back to `need`."
    ],
    [
-    "Components",
-    "A component describes a type of building block the code is made of: when a plan uses it and the steps to create one; its template, if any, is code."
-   ],
-   [
-    "Runbooks",
-    "A runbook describes how to operate the product (deploy, provision, onboard a client). No workflow runs it: it is written here and read by people, by the QA persona and by accept."
-   ],
-   [
-    "One PR, without agent review",
-    "The PR gets the CI to run before main, because a rule will block all following PRs. The merge happens after the gate(s)."
+    "Guidelines land at design time",
+    "They are merged before the code follows them."
    ],
    [
     "The rule is the deliverable",
-    "A rule is `by: rule` when a tool can check it, `by: judgment` otherwise. Judgment rules are asked to the architect in each build's review; rule ones are implemented here and listed at gate 2."
-   ],
-   [
-    "Only workflow where the audit ignores the code",
-    "The intent is cross-cutting: it is confronted with decisions already made, not with the state of the code."
-   ],
-   [
-    "Shared with build",
-    "A decision that comes with one change is written by the build plan. A durable rule for all future code belongs here. Bringing existing code into compliance is a change for `/pilot-need`."
+    "A rule is `by: rule` when a tool can check it, `by: judgment` otherwise. Rule ones are implemented here and listed at gate 2."
    ]
   ]
  },
  "patch": {
   "gate": {
-   "only_if": "technical-frame.gate-required"
+   "only_if": "tech.gate-required"
   }
  }
 }

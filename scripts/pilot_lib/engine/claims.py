@@ -123,8 +123,14 @@ class ClaimsMixin:
         if workflow == "build":
             if not pilot_checks.CHG_ID.fullmatch(target) or not os.path.isdir(os.path.join("changes", target)):
                 return False, "not-found"
-            problems = [p["code"] for p in pilot_checks.change_claim_problems(".", target)]
-            return (False, problems[0]) if problems else (True, "")
+            problems = pilot_checks.change_claim_problems(".", target) + pilot_checks.plan_ready_problems(".", target)
+            codes = sorted((p["code"] for p in problems), key=lambda c: c == "depends-on-open")  # a refusal before a wait
+            return (False, codes[0]) if codes else (True, "")
+        if workflow == "tech":
+            if not pilot_checks.CHG_ID.fullmatch(target) or not os.path.isdir(os.path.join("changes", target)):
+                return False, "not-found"
+            codes = [p["code"] for p in pilot_checks.change_claim_problems(".", target) if p["code"] != "depends-on-open"]
+            return (False, codes[0]) if codes else (True, "")
         if workflow == "ticket":
             cid, _, tid = target.partition("/")
             plan = self._plan_of(cid) if pilot_checks.CHG_ID.fullmatch(cid) else None
@@ -152,7 +158,9 @@ class ClaimsMixin:
 
     def _candidates(self, workflow):
         if workflow == "build":  # an `approved` change (change.md) on main
-            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved")
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" and r["has_plan"])
+        if workflow == "tech":  # an `approved` change still to design, or whose requirements moved since
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" and pilot_checks.plan_ready_problems(".", r["id"]))
         if workflow == "accept":
             return sorted(c for c in pilot_checks.wiki_specs(".") if pilot_checks.unverified_requirements(".", c))
         return []
@@ -241,7 +249,7 @@ class ClaimsMixin:
 
     def _next(self, workflow):
         """What a finished `workflow` run makes startable, from the files: `[{workflow, target, command, waits_on?}]`, free targets only (need: the approved
-        changes to build; build: the capabilities to accept)."""
+        changes to design; tech: those to build; build: the capabilities to accept)."""
         out = []
         for nxt in self.NEXT.get(workflow, ()):
             held = {c["target"] for c in self.claims(nxt)}
@@ -253,4 +261,4 @@ class ClaimsMixin:
                     out.append({"workflow": nxt, "target": target, "command": f"/pilot-{nxt} {target}", **({"waits_on": step["waits_on"]} if step.get("waits_on") else {})})
         return out
 
-    NEXT = {"need": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed
+    NEXT = {"need": ("tech",), "tech": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed

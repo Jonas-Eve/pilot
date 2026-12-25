@@ -4,7 +4,6 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "approved",
    "planned"
   ],
   "claims": "in_build",
@@ -20,94 +19,35 @@
  "pattern": "document",
  "params": {
   "human": "Human T",
-  "start_title": "Direction",
-  "start_in": [
-   [
-    "TEXT",
-    "The change's intent (`change.md`) and an optional direction given at launch"
-   ]
-  ],
-  "start_out": [
-   [
-    "TEXT",
-    "The direction: the technical framing in the human's words (the approach wanted, the constraints, what must not happen, the code or modules to reuse), or the human's statement that they leave it to the tech lead. Recorded with `pilot.py run note <run> --data '{\"direction\": TEXT}'`"
-   ]
-  ],
   "lead": "techlead",
-  "audit_in": [
-   [
-    "WIKI",
-    "The change: `change.md` and its deltas"
-   ],
-   [
-    "GUIDELINE",
-    "The guidelines and components whose `applies_to` meets the likely paths, and the overview. Selected by script, index first"
-   ],
-   [
-    "TEXT",
-    "The direction"
-   ],
-   [
-    "CODE",
-    "The current code"
-   ]
-  ],
-  "audit_out": [
-   [
-    "REPORT",
-    "Delta: where the direction contradicts a guideline, a component or the code, constraint no guideline or component covers, hole in the direction or the change (what it leaves for the plan to guess), then `existing` lines: how the code, the components and the guidelines work today where the direction applies. Empty delta if nothing to report"
-   ],
-   [
-    "REPORT",
-    "Impact on the frame: a line naming the workflow to run first (`need`, `technical-frame` or `design-system`), if any"
-   ]
-  ],
-  "challenge_out": [
-   [
-    "VALIDATION",
-    "Keeps or modifies the direction"
-   ],
-   [
-    "TEXT",
-    "Revised direction, back to the audit"
-   ],
-   [
-    "REPORT",
-    "The auditor's answer, read-only"
-   ]
-  ],
   "write_task": "write-plan",
   "ask": "ask",
   "write_in": [
    [
-    "CODE",
-    "The files of `templates/<id>/` of the applicable components"
+    "PLAN",
+    "The technical decisions `tech` validated"
    ],
    [
     "WIKI",
     "The change"
    ],
    [
-    "REPORT",
-    "Delta"
-   ],
-   [
-    "TEXT",
-    "The direction"
-   ],
-   [
     "GUIDELINE",
     "The applicable guidelines and components"
    ],
    [
+    "CODE",
+    "The current code and the files of `templates/<id>/` of the applicable components"
+   ],
+   [
     "TEXT",
-    "In later rounds: the human's answer or the gate's feedback"
+    "In later rounds: the human's answer or the validator's defects"
    ]
   ],
   "write_out": [
    [
     "PLAN",
-    "`changes/<ID>/plan.md`: technical decisions (each with its why) and tickets (layer or scope, covers, decisions, depends_on, allowed_paths, check, do, exit), the e2e ticket last"
+    "`## Tickets` added to `changes/<ID>/plan.md` (layer or scope, covers, decisions, depends_on, allowed_paths, check, do, exit), the e2e ticket last; the decisions untouched"
    ],
    [
     "TEXT",
@@ -120,10 +60,10 @@
   ],
   "validator": "architect",
   "validate_in": [
-     [
-      "GUIDELINE",
-      "The applicable guidelines and components"
-     ],
+   [
+    "GUIDELINE",
+    "The applicable guidelines and components"
+   ],
    [
     "WIKI",
     "The change"
@@ -146,17 +86,13 @@
   "check_out": [
    [
     "REPORT",
-    "Decisions with a why and implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, design elements present"
+    "Decisions unchanged and each implemented, tickets with layer, check, paths, do and exit, dependencies without cycle, every added or modified scenario covered, one e2e ticket last iff a scenario is verified by e2e, disjoint paths between independent tickets, design elements present"
    ]
   ],
-  "judge_actor": "AI, four fixed questions, citation required",
+  "judge_actor": "AI, three fixed questions, citation required",
   "judge_questions": [
    {
     "q": "Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide?",
-    "fail_on": "yes"
-   },
-   {
-    "q": "Is there a decision that contradicts an applicable guideline or component?",
     "fail_on": "yes"
    },
    {
@@ -188,60 +124,9 @@
     "Yes or no, with a quote"
    ]
   ],
-  "gate_title": "Gate · Plan",
-  "gate_in": [
-   [
-    "PLAN",
-    "The decisions and the split"
-   ],
-   [
-    "TEXT",
-    "Assumptions with their default"
-   ],
-   [
-    "REPORT",
-    "Code checks, judge and validator"
-   ]
-  ],
-  "gate_out": [
-   [
-    "VALIDATION",
-    "Approved: the plan is frozen (its fingerprint recorded)"
-   ],
-   [
-    "TEXT",
-    "Or feedback, back to the writer"
-   ]
-  ],
-  "reject": [
-   {
-    "label": "substance",
-    "to": "start"
-   },
-   {
-    "label": "split",
-    "to": "write"
-   }
-  ]
+  "fail_then": "wait"
  },
  "patch": {
-  "start": {
-   "only_if": "build.direction-asked"
-  },
-  "audit": {
-   "only_if": "build.plan-missing",
-   "agents": [
-    {
-     "persona": "architect"
-    },
-    {
-     "persona": "techlead"
-    }
-   ]
-  },
-  "challenge": {
-   "only_if": "build.plan-missing"
-  },
   "write": {
    "only_if": "build.plan-missing"
   },
@@ -254,9 +139,6 @@
   },
   "validate": {
    "only_if": "build.plan-missing"
-  },
-  "gate": {
-   "only_if": "build.plan-gate-required"
   }
  },
  "steps": [
@@ -278,7 +160,7 @@
      "The change it stacks on is merged: the run goes on. Otherwise it is paused on it"
     ]
    ],
-   "before": "start"
+   "before": "write"
   },
   {
    "id": "claim",
@@ -296,7 +178,7 @@
    "out": [
     [
      "REPORT",
-     "An `approved` change (its `change.md`) on main. Claim: the change is claimed with the run (`pilot-process.md` §4); the run that loses the race ends"
+     "An `approved` change on main with the plan `tech` wrote for its current requirements. Claim: the change is claimed with the run (`pilot-process.md` §4); the run that loses the race ends"
     ]
    ],
    "after": "wait-deps"
@@ -329,11 +211,11 @@
    "actor": "Script",
    "check": "build.branch",
    "action": true,
-   "after": "gate",
+   "after": "validate",
    "in": [
     [
      "PLAN",
-     "The validated plan"
+     "The plan with its tickets"
     ]
    ],
    "out": [
@@ -722,11 +604,11 @@
  ],
  "doc": {
   "eyebrow": "Run · build of a change",
-  "lede": "A change becomes code merged on main: the plan (technical decisions and tickets), the tickets run in parallel in one session, the whole suite on the assembled branch, a global review, the wiki updated from the delta, one PR.",
+  "lede": "A designed change becomes code merged on main: the plan split into tickets, the tickets run in parallel in one session, the whole suite on the assembled branch, a global review, the wiki updated from the delta, one PR.",
   "contract": [
    [
     "Triggered by",
-    "An `approved` change on main (from need, or from the Recette for a failed case)."
+    "An `approved` change on main with a plan (from tech, or from the Recette for a failed case)."
    ],
    [
     "Produces",
@@ -734,13 +616,13 @@
    ],
    [
     "Human",
-    "Human T at the plan gate and at the final gate, and at a ticket gate for a sensitive ticket, all ruled by the mode `gate`. A question is never a gate."
+    "Human T at the final gate, and at a ticket gate for a sensitive ticket, ruled by the mode `gate`. The split into tickets has no gate. A question is never a gate."
    ]
   ],
   "notes": [
    [
-    "Plan phase",
-    "Skipped when a valid plan already exists (a fix, a migrated change, a resumed run). Otherwise: direction, audit, write, checks, judge, validator, plan gate."
+    "Split",
+    "Skipped when the plan already has tickets (a fix, a resumed run). Otherwise: write, checks, judge, validator."
    ],
    [
     "Children",
@@ -759,5 +641,11 @@
     "A change may depend on another open change (`depends_on`); it waits for its merge. Once its plan is on `change/<ID>`, it also waits until every open change with a smaller id whose plan is on origin and whose `allowed_paths` overlap is merged (a smaller change not yet planned is not seen). An open change is one whose `changes/<ID>/` is on origin/main: a leftover branch never counts."
    ]
   ]
- }
+ },
+ "drop": [
+  "start",
+  "audit",
+  "challenge",
+  "gate"
+ ]
 }

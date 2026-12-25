@@ -186,7 +186,7 @@ const STUB = (docs) => `
   check('a gate says why a human decides', /Pourquoi une validation humaine/.test(await text(page, '[data-decide="build/CHG-002"]')) && /BY judgment/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('a gate shows the exact document to validate', /À valider \(texte exact\)/.test(await text(page, '[data-decide="build/CHG-002"]')) && /changes\/CHG-002\/change\.md/.test(await text(page, '[data-decide="build/CHG-002"]')) && /Limiter le nombre de lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('an escalation or a discussion offers resuming in a session, no reply', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] [data-reply]')).length === 0 && (await page.$$('[data-decide="need/a1b2c3d4"] [data-act="resume"]')).length === 1 && /tests-failing/.test(await text(page, '[data-decide="ticket/CHG-001/TCK-05"]')));
-  check('a gate without a card cannot be answered here', (await page.$$('[data-decide="technical-frame/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="technical-frame/77aa"] [data-act="resume"]')).length === 1);
+  check('a gate without a card cannot be answered here', (await page.$$('[data-decide="tech/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="tech/77aa"] [data-act="resume"]')).length === 1);
   await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'ticket/CHG-001/TCK-02', workflow: 'build', target: ['CHG-001'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
   await page.waitForTimeout(200);
   check('a live "done" event removes the run', (await page.$$('[data-run="ticket/CHG-001/TCK-02"]')).length === 0);
@@ -243,7 +243,7 @@ const STUB = (docs) => `
   page = await open({ hash: '#architecture' });
   check('Architecture: overview, design system, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 6);
   check('Architecture: a runbook is labelled by its kind', /runbook/.test(await text(page, '[data-entry="silent-feed"]')));
-  check('Architecture: a guideline is edited or retired through the technical frame, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-technical-frame --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-technical-frame --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
+  check('Architecture: a guideline is edited or retired through the technical frame, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
   check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-design-system --edit design-system ');
   await page.close();
   page = await open({ hash: '#prototypes' });
@@ -259,7 +259,7 @@ const STUB = (docs) => `
   check('Help: principles, and the language switch', /Principes/.test(await text(page, '#subtabs')) && !!(await page.$('#langSeg')));
   await page.click('nav.sub >> text=Workflows'); await page.waitForTimeout(150);
   const wf = await text(page, '#view');
-  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-design-system', '/pilot-technical-frame', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
+  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-design-system', '/pilot-tech', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
   await page.close();
 
   // ---- no data, escaping ----

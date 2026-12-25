@@ -61,10 +61,10 @@ class LintTests(unittest.TestCase):
 
     def test_a_pattern_parameter_a_workflow_forgets_or_nothing_uses(self):
         import json
-        self.edit("assets/workflows/technical-frame.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
+        self.edit("assets/workflows/tech.json", lambda t: json.dumps({k: v for k, v in json.loads(t).items() if k != "params"} | {
             "params": {k: v for k, v in json.loads(t)["params"].items() if k != "write_task"}}))
         self.assertTrue(any("missing-parameter" in f[3] for f in self.errors("workflow")))
-        for name in ("need", "build", "technical-frame", "design-system", "proto", "wiki-init"):
+        for name in ("need", "build", "tech", "design-system", "proto", "wiki-init"):
             self.edit(f"assets/workflows/{name}.json", lambda t: t.replace('"pattern": "document"', '"pattern": "other"'))
         self.assertTrue(any("unused-pattern" in f[3] for f in self.errors("workflow")))
 
@@ -142,7 +142,7 @@ class LintTests(unittest.TestCase):
         self.assertIn("forward-loop", self.graph("need", forward))
         def gateless(steps):
             steps[:] = [s for s in steps if s["kind"] != "human-gate"]
-        self.assertIn("gate-missing", self.graph("technical-frame", gateless))
+        self.assertIn("gate-missing", self.graph("tech", gateless))
         def then(steps):
             next(s for s in steps if s["id"] == "validate")["on_fail"]["then"] = "nowhere"
         self.assertIn("bad-then", self.graph("need", then))
@@ -150,7 +150,7 @@ class LintTests(unittest.TestCase):
     def test_a_judge_id_shared_by_different_questions(self):
         import json
         wfs = json.loads(json.dumps(lint.load_pilot(self.root).load_workflows()))
-        mine = next(x for x in wfs["technical-frame"]["steps"] if x.get("judge"))
+        mine = next(x for x in wfs["tech"]["steps"] if x.get("judge"))
         mine["judge"] = next(x for x in wfs["need"]["steps"] if x.get("judge"))["judge"]  # two workflows sharing one judge id, with different questions
         mine["questions"] = []
         self.assertIn("ambiguous-judge", {f[2] for f in lint.graph_problems(wfs)})

@@ -1,4 +1,4 @@
-"""Helpers of the technical-frame and design-system checks, and of the wait conditions."""
+"""Helpers of the tech and design-system checks, and of the wait conditions."""
 import datetime
 import glob
 import json
@@ -126,13 +126,13 @@ def frame_rules(ctx):
     return out
 
 
-def frame_gate(ctx, name, always):
+def frame_gate(ctx, name, always, extra=()):
     def why():
         out = record_reasons(ctx)
         if "rule" in frame_rules(ctx).values():
             out.append("rule-by-rule")
-        return out
-    return gate_verdict(ctx, "technical-frame." + name, why, always)
+        return out + list(extra)
+    return gate_verdict(ctx, "tech." + name, why, always)
 
 
 APP_RE = r"[a-z0-9][a-z0-9-]*"  # the name of an app in the overview

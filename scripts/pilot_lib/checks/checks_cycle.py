@@ -1,16 +1,17 @@
 """The code checks of the need and build workflows."""
+import subprocess
 import glob
 import os
 import re
 from .core import problem
 from .registry import check, condition
-from .grammar import read_spec, scenario_lines, spec_section
+from .grammar import read_spec, scenario_lines, spec_section, parse_spec
 from .delta import delta_operations, wiki_requirements
-from .plan import covers_scenarios, critical_tickets, plan_tickets
+from .plan import covers_scenarios, critical_tickets, plan_tickets, decisions_text
 from .docs import vision_problems
 from .project import changes_dir, wiki_specs
 from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, ticket_schedule
-from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit
+from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit, plan_ready_problems
 from .frame import csv, unstated_values
 from .checks_source import spec_change, spec_plan
 
@@ -74,14 +75,16 @@ def need_gate_required(ctx):
 
 @check("build.claim")
 def build_claim(ctx):
-    """--arg change=<CHG id>: the change is eligible for build: a functional change is `approved`, a stacked change's `depends_on` is merged (else `depends-on-open`: the run waits)."""
-    return change_claim_problems(ctx.root, ctx.need("change"))
+    """--arg change=<CHG id>: the change is eligible for build: `approved`, designed by `tech` for its current requirements (`plan-missing`, `plan-stale`), a stacked change's `depends_on` merged (else `depends-on-open`: the run waits)."""
+    cid = ctx.need("change")
+    out = change_claim_problems(ctx.root, cid)
+    return out if any(p["code"] == "change-not-found" for p in out) else out + plan_ready_problems(ctx.root, cid)
 
 
 @condition("build.plan-missing")
 @check("build.plan-missing")
 def plan_missing(ctx):
-    """--arg change=<CHG id>: the plan phase applies (ok) when the change has no valid plan; a valid one (`spec.plan` passes) skips it: `plan-exists`, unless this run wrote it."""
+    """--arg change=<CHG id>: the split into tickets applies (ok) while the plan is not valid (no ticket yet); a valid one skips it: `plan-exists`, unless this run wrote it."""
     cid = ctx.need("change")
     if not os.path.isfile(os.path.join(ctx.root, "changes", cid, "plan.md")):
         return []
@@ -95,29 +98,14 @@ def plan_check_v14(ctx):
     """--arg change=<CHG id>: the plan against the change, the wiki, the overview and the design system (`spec.plan`), a `critical` ticket list as info."""
     out = spec_plan(ctx)
     cid, plan, _change, _deltas = change_docs(ctx)
+    designed = subprocess.run(["git", "show", f"HEAD:changes/{cid}/plan.md"], cwd=ctx.root, capture_output=True, text=True)
+    if plan is not None and designed.returncode == 0 and decisions_text(plan) != decisions_text(parse_spec(designed.stdout)):
+        out.append(problem("decisions-changed", hint="the decisions are `tech`'s: the split only adds tickets"))
     if plan is not None:
         crit = critical_tickets(plan_tickets(plan), critical_paths_of(read_state(ctx.root)))
         if crit:
             out.append(problem("critical-tickets", info=True, tickets=crit))
     return out
-
-
-@condition("build.plan-gate-required")
-@check("build.plan-gate-required")
-def plan_gate_required(ctx):
-    """--arg change=<CHG id>: gate T on the plan. `always` opens; `smart` on an assumption, a rework, more tickets than `smart.tickets`, several layers, or a ticket in `critical_paths`."""
-    def why():
-        out = record_reasons(ctx)
-        _cid, plan, _change, _deltas = change_docs(ctx)
-        tickets = plan_tickets(plan) if plan else []
-        if len(tickets) > smart_limit(read_state(ctx.root), "tickets"):
-            out.append("many-tickets")
-        if len({t["layer"] or t["scope"] for t in tickets}) > 1:
-            out.append("several-layers")
-        if critical_tickets(tickets, critical_paths_of(read_state(ctx.root))):
-            out.append("critical-path")
-        return out
-    return gate_verdict(ctx, "plan", why)
 
 
 @condition("build.tickets-done")

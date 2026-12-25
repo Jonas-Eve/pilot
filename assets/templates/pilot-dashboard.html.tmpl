@@ -427,16 +427,16 @@ function setLang(l,user){
 
 /* ---------- PILOT model (pilot-process.md §2 statuses, §3 runs; `pilot.py contract <workflow>`) ---------- */
 /* the statuses each workflow consumes (c), claims (k) and produces (p): what `pilot.py contract` prints, kept equal by test_pilot.py; it routes an entry to the skill that takes it */
-var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["approved","in_build","planned"],"k":"in_build","p":["failed","merged"]},"design-system":{"c":[],"k":null,"p":[]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"technical-frame":{"c":[],"k":null,"p":[]},"ticket":{"c":["in_build"],"k":null,"p":[]},"wiki-init":{"c":[],"k":null,"p":[]}};
+var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["in_build","planned"],"k":"in_build","p":["failed","merged"]},"design-system":{"c":[],"k":null,"p":[]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["approved"],"k":null,"p":["planned"]},"ticket":{"c":["in_build"],"k":null,"p":[]},"wiki-init":{"c":[],"k":null,"p":[]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient un changement : les exigences de la spec qu’elle ajoute, modifie ou retire, validées par l’humain à un gate, fusionnées par une PR de docs.','A request becomes a change: the spec requirements it adds, modifies or removes, validated by the human at a gate, merged by one docs PR.'],
   ['ticket','/pilot-build',1,'Ticket','Ticket','Un ticket du plan : tests d’abord, puis code dans ses chemins autorisés ; contrôles, juge et validateur ; fusion dans la branche du changement. Mené par la session de réalisation, qui le reprend.','A ticket of the plan: tests first, then code within its allowed paths; checks, judge and validator; merged into the change’s branch. Run by the build session, which also resumes it.'],
-  ['build','/pilot-build',1,'Réalisation','Build','Un changement approuvé : le plan technique (un gate), les tickets en parallèle dans la même session, toute la suite de tests, relecture globale, delta fusionné dans le wiki, une PR qui passe la CI, puis la validation finale.','An approved change: the technical plan (one gate), the tickets in parallel in the same session, the whole test suite, global review, the delta merged into the wiki, one PR that passes the CI, then the final approval.'],
+  ['build','/pilot-build',1,'Réalisation','Build','Un changement conçu : le découpage en tickets, les tickets en parallèle dans la même session, toute la suite de tests, relecture globale, delta fusionné dans le wiki, une PR qui passe la CI, puis la validation finale.','A designed change: the split into tickets, the tickets in parallel in the same session, the whole test suite, global review, the delta merged into the wiki, one PR that passes the CI, then the final approval.'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, que les exigences d’une capacité (ou une exigence) se comportent comme leurs scénarios ; une PR consigne ce qui est passé dans wiki/verified.json, un cas en échec crée un changement de correction.','Verifies on the deployed main, by a human or an AI, that the requirements of a capability (or one requirement) behave as their scenarios state; one PR records what passed in wiki/verified.json, a failed case creates a fix change.'],
   ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
   ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
-  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les guidelines et leurs règles, les composants, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the guidelines (decisions and rules), the components, the runbooks; it takes force when the PR merges.'],
+  ['tech','/pilot-tech',1,'Conception technique','Tech design','Les décisions techniques d’un changement (ou d’une demande technique) et, seulement pour ce qui est transverse, les guidelines, composants et procédures ; une PR.','The technical decisions of a change (or of a technical request) and, only for what is transverse, the guidelines, components and runbooks; one PR.'],
   ['wiki-init','/pilot-wiki-init',1,'Wiki existant','Wiki init','Décrit le wiki d’une zone de produit existante : le PM lit le code, les tests et les docs, un humain valide ; rien n’est à construire.','Writes the wiki of an existing area of the product: the PM reads the code, tests and docs, a human validates; nothing to build.'],
 ];
 /* where each workflow's diagram lives: private claude.ai Artifacts (a page, its steps and typed documents), plus the overview and the generic page of the `document` pattern. An id with no URL gets no "i". Kept equal to the workflow data's ids (+ overview, + the patterns) by test_pilot.py */
@@ -447,7 +447,7 @@ var WF_DOCS={
   accept:'https://claude.ai/artifact/4nVdqhUbsdDSgiWbdN2sct',
   proto:'https://claude.ai/artifact/P7hVttzq4g3w3QZomC3dcK',
   'design-system':'https://claude.ai/artifact/XeBKFW9apsjDcxM4MhznCc',
-  'technical-frame':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
+  'tech':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
   'wiki-init':'https://claude.ai/artifact/LVYYoxPHD56kNZ1HsCS9Wm',
   overview:'https://claude.ai/artifact/LKNQk6QzYRe6JCx39DkQxY',
   document:'https://claude.ai/artifact/2EAJnruoQDuuwNrzbP7evF'
@@ -695,7 +695,7 @@ var REASON_FR={'design-system-missing':['un design system dans le projet','a des
 /* the coded waits whose condition the page can tell is still unmet, by reason */
 var UNMET={'design-system-missing':function(){return !S.design;}};
 /* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
-function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|design-system|technical-frame)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
+function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|design-system|tech)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
 function openLink(cmd,label,primary){return h('a',{class:'btn'+(primary?' primary':''),href:claudeCodeUrl(cmd),target:'_blank',rel:'noopener'},label);}
 function copyCmd(text,btn){
   var orig=btn.textContent;
@@ -1052,7 +1052,7 @@ function vWork(){
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
 var KINDS=[
   {key:'need',wf:'need',tabs:['travail','wiki'],roles:['produit'],label:['Besoin','Need'],prefix:'/pilot-need "',suffix:'"',hint:['Une demande devient un change : les exigences et scénarios qu’elle ajoute, modifie ou retire, validés à un gate puis fusionnés par une PR.','A request becomes a change: the requirements and scenarios it adds, modifies or removes, validated at a gate then merged by one PR.']},
-  {key:'technical-frame',wf:'technical-frame',tabs:['travail','architecture'],roles:['tech'],label:['Cadre technique','Technical frame'],prefix:'/pilot-technical-frame "',suffix:'"',hint:['Comment le code est construit : vue d’ensemble, guidelines (décisions et règles), composants, procédures. Créer une entrée ou la modifier ; une PR.','How the code is built: overview, guidelines (decisions and rules), components, runbooks. Create an entry or change one; one PR.']}
+  {key:'tech',wf:'tech',tabs:['travail','architecture'],roles:['tech'],label:['Conception technique','Tech design'],prefix:'/pilot-tech "',suffix:'"',hint:['Comment le code est construit : vue d’ensemble, guidelines (décisions et règles), composants, procédures. Créer une entrée ou la modifier ; une PR.','How the code is built: overview, guidelines (decisions and rules), components, runbooks. Create an entry or change one; one PR.']}
 ];
 function kindsNow(){return KINDS.filter(function(k){return wfOn(k.wf)&&k.tabs.indexOf(S.tab)>-1&&(S.role==='tous'||k.roles.indexOf(S.role)>-1||S.tab!=='travail');});}
 function kindNow(){var ks=kindsNow(); return ks.filter(function(k){return k.key===S.kind;})[0]||ks[0]||KINDS[0];}
@@ -1285,7 +1285,7 @@ function kindCounts(tab){var c={}; entriesOf(tab).forEach(function(e){var k=kind
 function editActs(e){
   var k=kindOf(e), id=e.id;
   if(WIKI_KINDS.indexOf(k)>-1)return [openLink('/pilot-need "'+L('Modifier ','Change ')+id+' : ',L('Modifier','Edit'),false)];
-  var wf=k==='DESIGN'?'/pilot-design-system':k==='OVERVIEW'||k==='GUIDELINE'||k==='RUNBOOK'?'/pilot-technical-frame':'';
+  var wf=k==='DESIGN'?'/pilot-design-system':k==='OVERVIEW'||k==='GUIDELINE'||k==='RUNBOOK'?'/pilot-tech':'';
   if(!wf)return [];
   var out=[openLink(wf+' --edit '+id+' ',L('Modifier','Edit'),false)];
   if(k==='GUIDELINE'||k==='RUNBOOK')out.push(openLink(wf+' --remove '+id,L('Retirer','Retire'),false));
@@ -1424,7 +1424,7 @@ var AGENTS=[
   ['designer','Designer','Comprend l’usage : design system, prototypes ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes; reviews an interface’s usage and accessibility.']
 ];
 /* persona -> workflow -> role (lead writes, validator checks the deliverable alone): a copy of the workflow data, checked by test_pilot.py */
-var ROLES_IN={"architect":{"build":["lead","validator"],"design-system":["validator"],"need":["validator"],"technical-frame":["lead"],"wiki-init":["validator"]},"designer":{"build":["validator"],"design-system":["lead"],"proto":["lead"]},"dev":{"design-system":["lead"],"technical-frame":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"],"wiki-init":["lead"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"design-system":["validator"],"technical-frame":["validator"],"ticket":["validator"]}};
+var ROLES_IN={"architect":{"build":["validator"],"design-system":["validator"],"need":["validator"],"tech":["lead"],"wiki-init":["validator"]},"designer":{"build":["validator"],"design-system":["lead"],"proto":["lead"]},"dev":{"design-system":["lead"],"tech":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"],"wiki-init":["lead"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"design-system":["validator"],"tech":["validator"],"ticket":["validator"]}};
 var ROLE_WORD={lead:['rédige','leads'],validator:['valide','validates']};
 function L(fr,en){return LANG==='fr'?fr:en;}
 function agentIn(key){var d=ROLES_IN[key]||{};return Object.keys(d).filter(wfOn).map(function(wf){return wf+' ('+d[wf].map(function(r){return L(ROLE_WORD[r][0],ROLE_WORD[r][1]);}).join(', ')+')';}).join(' · ');}
@@ -1458,7 +1458,7 @@ function vHowEntries(){
       [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),'approved → planned → in_build → merged ; failed',L('need (approuvé), build (planifié, construit, fusionné)','need (approved), build (planned, built, merged)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
       [L('Exigence d’une capacité','Capability requirement'),L('non recettée → recettée','unverified → verified'),L('accept (verified.json)','accept (verified.json)')],
-      [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), technical-frame (architecture)','need (wiki), technical-frame (architecture)')]]));
+      [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), tech (architecture)','need (wiki), tech (architecture)')]]));
 }
 function vHowAgents(){
   return h('div',{class:'list'},sec('Agents','Agents'),h('div',{class:'agents'},AGENTS.map(function(a){

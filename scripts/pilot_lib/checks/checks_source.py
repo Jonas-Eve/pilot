@@ -45,7 +45,7 @@ def pr_ci_check(ctx):
         waited += CI_POLL
 
 
-CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
+CHECKS["design-system.pr-ci"] = CHECKS["tech.pr-ci"] = pr_ci_check
 
 
 @check("accept.eligibility")

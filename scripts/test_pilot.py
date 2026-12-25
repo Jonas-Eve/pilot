@@ -551,7 +551,7 @@ class VersionBumpTests(unittest.TestCase):
 class WorkflowDataTests(unittest.TestCase):
     def test_the_seven_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "technical-frame", "ticket", "wiki-init"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "tech", "ticket", "wiki-init"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -563,7 +563,7 @@ class WorkflowDataTests(unittest.TestCase):
 
     def test_each_workflow_that_works_a_target_consumes_a_status(self):
         wfs = pilot.load_workflows()
-        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"ticket", "build", "accept"})
+        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"ticket", "build", "accept", "tech"})
 
     def test_a_step_is_served_one_at_a_time(self):
         code, out = cli("workflow", "show", "ticket", "--step", "claim")
@@ -871,6 +871,44 @@ class BundleTests(unittest.TestCase):
 
 
 
+class TechDesignTests(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(self)
+        self.m = pilot.Machine(None)
+
+    def codes(self, check, **args):
+        return [p["code"] for p in pilot_checks.CHECKS[check](pilot_checks.Ctx(args, ".", {}, None))]
+
+    def test_build_needs_a_plan_written_for_the_current_requirements(self):
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), [])  # a plan with no fingerprint is accepted
+        os.makedirs("changes/CHG-001/specs", exist_ok=True)
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")
+        self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
+        self.assertIn("requirements: sha256:", open("changes/CHG-001/plan.md").read())
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), [])
+        write("changes/CHG-001/specs/extra.md", "## REMOVED Requirements\n")
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), ["plan-stale"])
+        os.remove("changes/CHG-001/plan.md")
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), ["plan-missing"])
+        self.assertEqual(self.m.pool("build", 5)["candidates"], [])
+        self.assertEqual([c["target"] for c in self.m.pool("tech", 5)["candidates"]], ["CHG-001"])
+
+    def test_tech_writes_no_ticket_and_the_split_changes_no_decision(self):
+        subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
+        plan = open("changes/CHG-001/plan.md").read()
+        self.assertNotIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan + "\n### TCK-09 New\n- layer: api\n")
+        self.assertIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan.replace("## Technical Decisions\n", "## Technical Decisions\n\n### D9 Other\n- why: x\n"))
+        self.assertIn("decisions-changed", self.codes("build.plan-check", change="CHG-001"))
+
+    def test_a_tech_run_takes_a_change_or_a_free_request(self):
+        self.assertEqual(self.m.run_start("tech")["ok"], True)
+        self.assertEqual(self.m.run_start("tech", "CHG-001")["run"], "tech/CHG-001")
+        self.assertEqual(self.codes("tech.check", entries=""), ["nothing-written"])
+
+
 class PoolTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self)
@@ -885,7 +923,7 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(out["candidates"], [])
 
     def test_the_gate_of_a_run_overrides_the_gate_of_the_project(self):
-        gate = pilot_checks.CONDITIONS["build.plan-gate-required"]
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
         ask = lambda run: [p["code"] for p in gate(pilot_checks.Ctx({"change": "CHG-001"}, ".", run))]
         self.assertEqual(ask({}), [])  # the default is `always`
         self.assertEqual(ask({"gate": "never"}), ["gate-not-required"])
@@ -1132,7 +1170,7 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(self.p.refs() & {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"}, {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"})
 
     def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
-        parent = self.m.run_start("technical-frame")["run"]
+        parent = self.m.run_start("tech")["run"]
         out = self.m.run_needs(parent, "design-system", "add the FilterChip")
         self.assertEqual(out["launch"]["command"], f'/pilot-design-system "add the FilterChip" --parent {parent}')
         self.assertEqual(self.m.run_spawn_list()["spawn"][0]["launch"], out["launch"]["command"])
@@ -1154,30 +1192,30 @@ class RunStartTests(unittest.TestCase):
 
     def test_the_gate_mode_decides_whether_a_child_session_is_opened_without_asking(self):
         self.assertEqual([pilot.pilot_checks.spawn_decision(m, i) for m, i in (("always", False), ("always", True), ("smart", False), ("smart", True), ("never", True))], ["ask", "ask", "auto", "ask", "auto"])
-        ask = self.m.run_start("technical-frame")["run"]
+        ask = self.m.run_start("tech")["run"]
         self.assertEqual(self.m.run_needs(ask, "design-system", "x")["launch"]["spawn"], "ask")  # project mode always
-        auto = self.m.run_start("technical-frame", data={"gate": "never"})["run"]
+        auto = self.m.run_start("tech", data={"gate": "never"})["run"]
         self.assertEqual(self.m.run_needs(auto, "design-system", "x")["launch"]["spawn"], "auto")
-        smart = self.m.run_start("technical-frame", data={"gate": "smart"})["run"]
+        smart = self.m.run_start("tech", data={"gate": "smart"})["run"]
         self.assertEqual(self.m.run_needs(smart, "design-system", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
 
     def test_the_needs_link_refuses_a_cycle_an_unknown_workflow_and_a_missing_parent(self):
-        parent = self.m.run_start("technical-frame")["run"]
-        for bad, reason in ((("technical-frame", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("design-system", " "), "intent-required")):
+        parent = self.m.run_start("tech")["run"]
+        for bad, reason in ((("tech", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("design-system", " "), "intent-required")):
             with self.assertRaises(pilot.Refused) as caught:
                 self.m.run_needs(parent, *bad)
             self.assertEqual(caught.exception.payload["reason"], reason)
         child = self.m.run_start("design-system", parent=parent)["run"]
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("technical-frame", parent=child)  # the parent's workflow is in the chain
+            self.m.run_start("tech", parent=child)  # the parent's workflow is in the chain
         self.assertEqual(caught.exception.payload["reason"], "needs-cycle")
         with self.assertRaises(pilot.Refused) as caught:
             self.m.run_start("proto", parent="proto/nope")
         self.assertEqual(caught.exception.payload["reason"], "parent-not-found")
 
     def test_a_run_with_no_target_is_named_by_a_random_id_and_claims_nothing(self):
-        out = self.m.run_start("technical-frame")
-        self.assertRegex(out["run"], r"^technical-frame/[0-9a-f]{8}$")
+        out = self.m.run_start("tech")
+        self.assertRegex(out["run"], r"^tech/[0-9a-f]{8}$")
         self.assertEqual(out["claimed"], [])
         self.assertEqual(self.m.claims(), [])
 
@@ -1421,32 +1459,41 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_finished_run_names_what_it_makes_startable(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
-        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("need")], [("/pilot-build CHG-001", None)])
+        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("need")], [("/pilot-tech CHG-001", None)])
         self.assertEqual(m._next("accept"), [])
 
     def test_next_after_need_lists_the_approved_changes_not_held_by_a_claim(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
-        self.assertEqual([n["command"] for n in m._next("need")], ["/pilot-build CHG-001"])
-        m.claims = lambda wf=None: [{"workflow": "build", "target": "CHG-001"}] if wf == "build" else []
+        self.assertEqual([n["command"] for n in m._next("need")], ["/pilot-tech CHG-001"])
+        m.claims = lambda wf=None: [{"workflow": "tech", "target": "CHG-001"}] if wf == "tech" else []
         self.assertEqual(m._next("need"), [])
 
     def test_a_build_offers_accept_for_the_capabilities_with_unverified_requirements(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
         self.assertIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
         m.claims = lambda wf=None: [{"workflow": "accept", "target": "filter"}] if wf == "accept" else []
         self.assertNotIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
 
+    def test_next_after_tech_is_the_build_of_the_designed_change(self):
+        Project(self, remote=False)
+        m = pilot.Machine(None)
+        self.assertEqual([n["command"] for n in m._next("tech")], ["/pilot-build CHG-001"])
+
     def test_only_a_successful_end_offers_a_next(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
         m.run_start("need", "CHG-001")
         self.assertEqual(m.run_end("need/CHG-001", result="rejected")["next"], [])
         for result in (None, "ok"):
             m.run_start("need", "CHG-001")
-            self.assertEqual([n["command"] for n in m.run_end("need/CHG-001", result=result)["next"]], ["/pilot-build CHG-001"])
+            self.assertEqual([n["command"] for n in m.run_end("need/CHG-001", result=result)["next"]], ["/pilot-tech CHG-001"])
         m.run_start("need", "CHG-001")
         self.assertEqual(m.run_end("need/CHG-001", result="failed")["next"], [])
 
@@ -2117,27 +2164,27 @@ applies_to: ["web/**"]
 
     def test_a_value_of_a_guideline_decision_the_intent_does_not_state_is_flagged(self):
         args = self.frame()
-        out = [p for p in self.run_check("technical-frame.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
+        out = [p for p in self.run_check("tech.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
         self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
-        self.assertEqual(self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args), [])
+        self.assertEqual(self.codes("tech.check", intent="retry 7 times and show \"Try again later\"", **args), [])
 
     def test_a_value_of_a_component_the_intent_does_not_state_is_flagged(self):
         write("architecture/guidelines/api-route.md", pilot_checks.formats()["documents"]["component"]["example"]
               .replace("The clients need data no route returns.", "The clients need more than 40 rows.")
               .replace("add the route file to the router", "add the route file with a timeout of 90 seconds"))
-        out = self.run_check("technical-frame.check", entries="architecture/guidelines/api-route.md", intent="add a route component")
+        out = self.run_check("tech.check", entries="architecture/guidelines/api-route.md", intent="add a route component")
         self.assertEqual({p["value"] for p in out if p["code"] == "value-not-in-intent"}, {"40"})
 
     def test_the_frame_rules_are_implemented_one_for_one_and_the_gates_follow_the_mode(self):
         args = self.frame()
-        self.assertEqual(self.codes("technical-frame.rules-required", **args), [])
-        self.assertEqual(self.codes("technical-frame.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
+        self.assertEqual(self.codes("tech.rules-required", **args), [])
+        self.assertEqual(self.codes("tech.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
         args = self.frame()
         res = lambda rules, ok=True: json.dumps({"rules": rules, "examples": [{"id": "e", "of": "retries#R1", "ok": True}], "violation_detected": ok})
-        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
-        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
-        gate = pilot_checks.CONDITIONS["technical-frame.gate-required"]
-        gate2 = pilot_checks.CONDITIONS["technical-frame.gate-2-required"]
+        self.assertEqual(self.codes("tech.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
+        self.assertEqual(self.codes("tech.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
+        gate2 = pilot_checks.CONDITIONS["tech.gate-2-required"]
         ctx = lambda mode: pilot_checks.Ctx(dict(args), ".", {"gate": mode}, {})
         self.assertEqual(gate(ctx("always")), [])
         self.assertEqual(gate(ctx("smart")), [])  # a rule `by: rule` will block every following PR
@@ -2310,8 +2357,8 @@ class ProtoPackTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "invalid-mockup")
 
     def test_only_a_proto_run_is_packed(self):
-        self.m.run_start("technical-frame")
-        other = next(r["run"] for r in self.m.list_runs() if r["run"].startswith("technical-frame/"))
+        self.m.run_start("tech")
+        other = next(r["run"] for r in self.m.list_runs() if r["run"].startswith("tech/"))
         write("mock.html", "<html></html>")
         with self.assertRaises(pilot.Refused) as caught:
             self.m.proto_pack(other, "mock.html", "out")
@@ -3150,9 +3197,9 @@ class GateCardTests(unittest.TestCase):
     def test_a_gate_card_says_why_a_human_decides(self):
         record = self.m.run_show(self.run)
         record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
-        record["data"] = {"gate_why": {"ticket-gate": {"mode": "smart", "reasons": ["several-layers", "critical-path"]}}}
+        record["data"] = {"gate_why": {"ticket-gate": {"mode": "smart", "reasons": ["assumption", "rework"]}}}
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"],
-                         [pilot_checks.GATE_REASONS["several-layers"], pilot_checks.GATE_REASONS["critical-path"]])
+                         [pilot_checks.GATE_REASONS["assumption"], pilot_checks.GATE_REASONS["rework"]])
         record["data"] = {"gate_why": {"ticket-gate": {"mode": "always", "reasons": []}}}
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"], ["the project's gate mode is always"])
         record["data"] = {}
@@ -3161,7 +3208,7 @@ class GateCardTests(unittest.TestCase):
     def test_every_reason_a_gate_can_give_has_its_sentence(self):
         import inspect
         gates = (pilot_checks.record_reasons, pilot_checks.frame_gate, pilot_checks.design_gate, pilot_checks.need_gate_required,
-                 pilot_checks.plan_gate_required, pilot_checks.final_gate_required, pilot_checks.accept_gate_required, pilot_checks.ticket_gate_required)
+                 pilot_checks.design_reasons, pilot_checks.frame_gate_required, pilot_checks.final_gate_required, pilot_checks.accept_gate_required, pilot_checks.ticket_gate_required)
         source = "\n".join(inspect.getsource(f) for f in gates)
         codes = set(re.findall(r'(?:out|why)\.append\("([a-z-]+)"\)', source))
         codes |= {"failed-case", "sensitive", "existing-element-changed", "uncovered"}  # given by a conditional expression, not an append

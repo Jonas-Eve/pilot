@@ -352,7 +352,7 @@ class AdvanceMixin:
         """(what a coded condition returns, the Ctx it ran in): a gate that opens leaves `ctx.gate_opened` (why)."""
         fn = pilot_checks.CONDITIONS.get(condition)
         target = (record.get("target") or [""])[0]
-        ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0]}, ".", record.get("data"), self, record)
+        ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0] or (record.get("data") or {}).get("change", "")}, ".", record.get("data"), self, record)
         return (list(fn(ctx)) if fn else []), ctx
 
     def _wait_condition(self, step, number, record):

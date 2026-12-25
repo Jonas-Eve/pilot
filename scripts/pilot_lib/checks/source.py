@@ -160,7 +160,7 @@ CI_WAIT, CI_POLL = 600, 15  # seconds: how long a `*.pr-ci` check waits for the 
 _sleep = time.sleep  # replaced by the tests
 
 
-NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
+NEEDS_GH.update(("design-system.pr-ci", "tech.pr-ci"))
 
 
 CASES_PATH = os.path.join(".pilot", "accept", "cases.json")

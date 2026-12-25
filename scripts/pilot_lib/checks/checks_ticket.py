@@ -52,7 +52,7 @@ def _checkout_change(root, cid, ref):
 
 @check("build.branch")
 def build_branch(ctx):
-    """--arg change=<CHG id>: an action, after the plan gate. Creates `change/<ID>` from the default branch when it does not exist (resume: it is kept) with `changes/<ID>/plan.md` committed on it, and pushes it
+    """--arg change=<CHG id>: an action, after the split. Creates `change/<ID>` from the default branch when it does not exist (resume: it is kept) with `changes/<ID>/plan.md` committed on it, and pushes it
     (the tickets' trees start from it). On an existing branch, a `plan.md` of this tree that only adds tickets to the branch's (correction tickets) is committed and pushed to it (`plan-updated`)."""
     cid = ctx.need("change")
     root, remote = ctx.root, _remote(ctx.root)

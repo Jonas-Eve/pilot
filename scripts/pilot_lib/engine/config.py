@@ -55,8 +55,8 @@ def config_set(key, value, path=STATE_PATH):
         raise Refused({"ok": False, "reason": "unknown-key", "allowed": list(CONFIG_KEYS), "commands": list(COMMAND_KEYS), "appCommands": list(pilot_checks.PER_APP_KEYS)})
     if head == "gate" and (tail or value not in pilot_checks.GATE_MODES):
         raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"gate": list(pilot_checks.GATE_MODES)}})
-    if head == "smart" and (tail not in ("requirements", "tickets") or not str(value).isdigit()):
-        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"smart.requirements": "a number", "smart.tickets": "a number"}})
+    if head == "smart" and (tail != "requirements" or not str(value).isdigit()):
+        raise Refused({"ok": False, "reason": "bad-value", "key": key, "allowed": {"smart.requirements": "a number"}})
     if head == "critical_paths":
         value = split_csv(value) if isinstance(value, str) else value
     if head == "executant" and value not in ("ai", "human"):

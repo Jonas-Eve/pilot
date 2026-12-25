@@ -97,16 +97,6 @@ def build_no_open_overlap(ctx):
     return out
 
 
-@condition("build.direction-asked")
-def build_direction_asked(ctx):
-    """The plan's direction is asked (ok) only under the mode `always` when none was given at launch (`direction` in the run's data); a given one is used as is, `never` asks nothing, `smart` leaves it to the audit."""
-    if (ctx.run or {}).get("direction"):
-        return [problem("direction-given")]
-    state = read_state(ctx.root)
-    mode = (ctx.run or {}).get("gate") if (ctx.run or {}).get("gate") in GATE_MODES else gate_mode(state)
-    return [] if mode == "always" else [problem("direction-not-asked", mode=mode)]
-
-
 @condition("ticket.entry-points-unexplained")
 def ticket_entry_points(ctx):
     """The ticket judge applies when the source scan found entry points no scenario or decision states."""

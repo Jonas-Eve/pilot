@@ -925,8 +925,8 @@ class ChangeCommandTests(unittest.TestCase):
             self.assertEqual(self.run_cli(root, "config", "get", "gate")[1]["value"], "smart")
             self.assertEqual(self.run_cli(root, "config", "set", "gate", "sometimes")[0], 1)
             self.assertEqual(self.run_cli(root, "config", "set", "critical_paths", "auth/**,billing/**")[1]["value"], ["auth/**", "billing/**"])
-            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "6")[1]["ok"], True)
-            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "many")[0], 1)
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.requirements", "6")[1]["ok"], True)
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.requirements", "many")[0], 1)
 
 
 if __name__ == "__main__":

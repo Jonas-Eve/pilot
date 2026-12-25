@@ -21,8 +21,8 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
   `scripts/pilot.py` serves one step at a time and decides the next from the data;
   `assets/formats.json` holds the document formats the checks validate.
 - **Skills** (`.claude/skills/`), one per command:
-  - Run a workflow: `/pilot-need` (a request becomes a change), `/pilot-build` (plans an approved change, then runs its tickets in parallel in the same session), `/pilot-accept`.
-  - Run an admin workflow: `/pilot-technical-frame` (how the code is built), `/pilot-design-system`, `/pilot-proto` (prototype), `/pilot-wiki-init` (the wiki of an existing area).
+  - Run a workflow: `/pilot-need` (a request becomes a change), `/pilot-tech` (its technical design, or a technical request), `/pilot-build` (splits it into tickets, then runs its tickets in parallel in the same session), `/pilot-accept`.
+  - Run an admin workflow: `/pilot-design-system`, `/pilot-proto` (prototype), `/pilot-wiki-init` (the wiki of an existing area).
   - Bootstrap and maintenance: `/pilot-init`, `/pilot-update`, `/pilot-dashboard`, `/pilot-help`.
 - **Agents** (`.claude/agents/`): seven personas — `pilot-pm`, `pilot-architect`, `pilot-techlead`,
   `pilot-dev`, `pilot-e2e`, `pilot-qa`, `pilot-designer`. Each file is an identity only; its duties are

@@ -10,7 +10,7 @@ Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its plan phase waits for a human), one ready (CHG-005), one in progress with
 tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, technical-frame/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
+  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
   bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on the design system
   carol  need/a1b2c3d4 her discussion, design-system/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
@@ -114,10 +114,10 @@ def live_documents():
                   "needs": ["REPORT: The dossier", "TICKET: The ticket and the PR's link"],
                   "changes": {"total": 14, "branch": "pilot-run/build/CHG-002", "files": [{"path": "src/places.py", "status": "M"}, {"path": "tests/test_limit.py", "status": "A"}, {"path": "changes/CHG-002/plan.md", "status": "M", "title": "Limite du nombre de lieux"}]}, "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "limit-results#R1.1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},
             session=session("bob")),
-        run("77aa", "technical-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "6"}, session=session("alice")),
+        run("77aa", "tech", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "6"}, session=session("alice")),
         run("a1b2c3d4", "need", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge", "wait_id": "7"}, session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run
-        run("c0ffee01", "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
+        run("c0ffee01", "tech", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         run("alerte", "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/proto/alerte", session=session("alice", answered_by="carol")),
         run("vocal", "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
         run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
@@ -140,7 +140,7 @@ def live_documents():
         run("profile", "accept", "gate", "waiting-human", 1.6, "advance:ok", target=["profile"], awaiting={"kind": "gate", "step": "gate", "wait_id": "13"}, session=session("bob")),
         run("help-relay", "accept", "ask", "waiting-human", 0.4, "advance:blocked", target=["help-relay"], awaiting={"kind": "question", "step": "ask", "wait_id": "14"},
             question="L'ascenseur du quai 4 est hors service : compte-t-il comme un échec du cas R1.2 ?", session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123457")),
-        run("5b6c7d8e", "technical-frame", "implement", "running", 0.35, session=session("alice")),
+        run("5b6c7d8e", "tech", "implement", "running", 0.35, session=session("alice")),
         run("9a8b7c6d", "design-system", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
         run("itineraire-2", "proto", "gate", "waiting-human", 1.3, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "16"}, session=session("alice")),
         run("f0e1d2c3", "wiki-init", "write", "running", 0.25, session=session("bob")),
@@ -159,7 +159,7 @@ def live_documents():
         run("CHG-000/TCK-01", "ticket", "end", "done", 72, "end", target=["CHG-000/TCK-01"], result="merged", session=session("bob")),
         run("a0b1c2d3", "need", "end", "done", 75, "end", result="merged", session=session("carol")),
         run("profile-old", "accept", "end", "done", 90, "end", target=["profile"], result="verified", session=session("bob")),
-        run("e7f8a9b0", "technical-frame", "end", "done", 100, "end", result="merged", session=session("alice")),
+        run("e7f8a9b0", "tech", "end", "done", 100, "end", result="merged", session=session("alice")),
         run("1c2d3e4f", "design-system", "end", "done", 110, "end", result="merged", session=session("carol")),
         run("5a6b7c8d", "wiki-init", "end", "done", 120, "end", result="merged", session=session("bob")),
     ]

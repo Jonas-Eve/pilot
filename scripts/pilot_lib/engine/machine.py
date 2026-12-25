@@ -100,7 +100,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
                   'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
         undeclared = pilot_checks.undeclared_apps(".")
         if undeclared:
-            check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
+            check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-tech` writes its `Apps` "
                   "(path included); with it, the guidelines get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
         held = [i["run"] for i in self.list_runs() if self.unpushed(i["record"])]

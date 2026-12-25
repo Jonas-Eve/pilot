@@ -58,7 +58,15 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   session" once, on the build; a finished build keeps its row.
 
 - **Next workflow.** At the end of a workflow the human chooses: here, a new session (`create_session` on the same repository, only
-  on their yes; without the tool, print the command) or later. No report back, no relay. The previous PR must be merged.
+  on their yes; without the tool, print the command) or later. No report back, no relay. Offered only once the finished
+  workflow's PR is merged (never while a PR is open or the run unmerged); a workflow with no PR offers it at its successful end.
+
+- **Conversation.** In `need`, `tech`, `proto` and `drift` (and whenever `build` or `accept` asks), the human brings the choice and
+  the ideas. The AI describes what exists only on request, proposes only on request, and keeps the whole coherent: blockers,
+  inconsistencies and holes, one question at a time, the rest re-evaluated after each answer (kept, reworded or dropped).
+
+  A `build` question states the problem only: no options, no recommendation unless asked. Small details stay recorded
+  assumptions (default taken, shown at the gates), and every run ends by recalling, from the run record (code), those it took.
 
 ## Stages
 
@@ -67,3 +75,5 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 3. `design-system` folds into `proto`.
 4. `drift` replaces `wiki-init`.
 5. Statuses in the cockpit, docs, maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.
+6. The conversation rules above, in every workflow (before the maintainer review).
+7. After the merge: regenerate the workflow diagram pages (`scripts/workflow_pages.py`) and update the published artifacts (and the demo cockpit).

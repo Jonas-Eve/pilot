@@ -6,7 +6,7 @@ Human-only document: no agent reads it.
 
 Audit of the workflows as they now stand: 13 questions, all closed with `fail_on: yes`.
 
-**Not moved to code, on purpose.** A contradiction (need 2, build 1, technical-frame 1 and 2), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
+**Not moved to code, on purpose.** A contradiction (need 2, tech 1, tech 1 and 2), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
 
 **Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (need 1) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
 
@@ -14,17 +14,18 @@ Audit of the workflows as they now stand: 13 questions, all closed with `fail_on
 |---|---|---|---|---|---|---|
 | accept | judge-2 | 0 | Is there a case whose proof (or comment) contains no passage naming the result that the `then` of its scenario states? | yes | closed | the case's proof or comment and the `then` of its scenario (the case file gives the pairing) |
 | build | judge | 0 | Is there a ticket whose `do` serves more than one goal, or whose `exit` has a condition no command or reading can decide? | yes | closed | the ticket's `do` and `exit`, quoted |
-| build | judge | 1 | Is there a decision that contradicts an applicable guideline or component? | yes | closed | the decision and the guideline or component rule it contradicts, quoted |
-| build | judge | 2 | Is there a ticket that implements something no scenario or decision asks for? | yes | closed | the ticket's `do` and the absence of any scenario or decision it serves, quoted |
-| build | judge | 3 | Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted (the change is what the judge is given) |
+| build | judge | 1 | Is there a ticket that implements something no scenario or decision asks for? | yes | closed | the ticket's `do` and the absence of any scenario or decision it serves, quoted |
+| build | judge | 2 | Is there a decision, a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted (the change is what the judge is given) |
 | need | judge | 0 | Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states? | yes | closed | the passage the question names, quoted |
 | need | judge | 1 | Is there a scenario whose THEN contains no phrase naming a text, an element, a state or a count shown to the user? | yes | closed | the scenario's THEN |
 | need | judge | 2 | Is there a pair of scenarios, in the change or between one and an existing requirement, that cannot both hold? | yes | closed | the passage the question names, quoted |
 | need | judge | 3 | Does the change declare `skip_specs: true` while its Intent asks for something a user can observe (a new or different result, message, screen, rule or limit)? | yes | closed | the Intent's sentence that asks for it |
 | proto | judge | 0 | Is there a parcours named in the intent that is absent from the list of parcours? | yes | closed | the parcours in the intent and the list of parcours |
-| technical-frame | judge | 0 | Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)? | yes | closed | the passage the question names, quoted |
-| technical-frame | judge | 1 | Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs? | yes | closed | the passage the question names, quoted |
-| technical-frame | judge | 2 | Is there a pair of rules of these entries that cannot both hold? | yes | closed | the passage the question names, quoted |
+| tech | judge | 0 | Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)? | yes | closed | the passage the question names, quoted |
+| tech | judge | 1 | Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs? | yes | closed | the passage the question names, quoted |
+| tech | judge | 2 | Is there a pair of rules of these entries that cannot both hold? | yes | closed | the passage the question names, quoted |
+| tech | judge | 3 | Is there a decision of the plan that contradicts an applicable guideline or component? | yes | closed | the decision and the guideline or component rule it contradicts, quoted |
+| tech | judge | 4 | Is there a decision of the plan that restates the text of a requirement or scenario of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted |
 | ticket | judge | 0 | Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
 | wiki-init | judge | 0 | Is there a requirement or a scenario for which neither the code, nor a test, nor a document of the area states it (a citation of that evidence is required for each)? | yes | closed | the evidence of the requirement or scenario concerned, quoted |
 
@@ -36,10 +37,10 @@ Question numbers below are those of the earlier audit. The choices are constants
 
 - design-system, former judge question 0 (duplicate component): `component-duplicate` in `design-system.check`, two components with one `category` and the same non-empty `tokens`, one of them new or changed since `origin/main`. A duplicate with other tokens is left to the validator and the gate.
 - design-system, former judge-2 question 0 (captures): `capture-missing` in `design-system.check-2`, each state of each component needs a capture whose file name starts with `<Component>-<state>` (`--arg entry`, `--arg captures`). A capture of the right name that shows something else is left to the human at gate 2.
-- technical-frame question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `technical-frame.check`. A statement that cites a Source and says something else is the judge's question 1.
+- tech question 0 (intent carried; formerly also functional-frame, removed in v13): `intent-sentence-not-in-source` (a sentence of `--arg intent` is contained in no Source sentence, and fewer than 70% of its words are in the Sources together) and `source-without-statement` (a Source sentence no statement cites, except one naming an entry of `replaces`), in `tech.check`. A statement that cites a Source and says something else is the judge's question 1.
 - build former question 0 (a literal no spec text states): `literal-unexplained` in `build.check`, a number (other than 0, 1, 2, -1) or a prose string of the source diff (tests, fixtures, comments, imports left out) that no ticket, change requirement, applicable guideline or declared assumption states. Build is the compiler of the intermediate language: an undeclared constant is an error, `run note --assumption` declares it.
 - build question (an entry point no spec text names): `entry-point-unexplained` in `build.check` lists the added exports, routes, commands and top-level definitions whose name no spec text carries; the judge runs (`only_if` `build.entry-points-unexplained`) only on that list, never on a diff with none.
-- need question 0 and technical-frame question 0, the values: `value-not-in-need` (`need.check`, with `--arg need`) and `value-not-in-intent` (`technical-frame.check`), a number or a quoted text of a criterion, rule, edge case, step, decision or ADR rule that neither the need or the intent nor an existing entry states. The judge keeps the words that assert something without a value.
+- need question 0 and tech question 0, the values: `value-not-in-need` (`need.check`, with `--arg need`) and `value-not-in-intent` (`tech.check`), a number or a quoted text of a criterion, rule, edge case, step, decision or ADR rule that neither the need or the intent nor an existing entry states. The judge keeps the words that assert something without a value.
 - Every judge, the quotes: `pilot.py judge --doc FILE` checks that each quote is found in the documents given (`quote-not-found`), as the task doc says; a quote invented by the judge no longer fails a run.
 - proto question 1 (screen outside the intent): `screen-without-parcours` in `proto.check`, a `data-screen` with no `data-parcours` on or inside it whose name is quoted nowhere else in the page (nothing links to it). A parcours inflated with an unrelated screen passes.
 
@@ -48,11 +49,11 @@ The persona workflow and the design-system workflow have no judge step left (`dr
 ## Removed
 
 - accept judge question 1 (the persona changes the way of playing, not the expectation): redundant with question 0, which already compares each case's expectation with its criterion.
-- technical-frame judge-2 (examples illustrate the statement): `technical-frame.check-2` runs the rule on the examples (`example-fails`, `injected-violation-not-detected`, `statement-without-rule`); a `pass` example unrelated to its statement is the one thing lost. The step is gone.
+- tech judge-2 (examples illustrate the statement): `tech.check-2` runs the rule on the examples (`example-fails`, `injected-violation-not-detected`, `statement-without-rule`); a `pass` example unrelated to its statement is the one thing lost. The step is gone.
 - The build judge's `Diff tests` input: no question reads it.
 
 ## Kept as judge questions on purpose
 
-- plan question 3 (restating the change, `build | judge | 3`): code cannot tell a decision that adds a technical fact from one that paraphrases a requirement; the question quotes both texts.
+- plan question 3 (restating the change, `build | judge | 2`): code cannot tell a decision that adds a technical fact from one that paraphrases a requirement; the question quotes both texts.
 - plan question 1 (the decision covers the criterion): code cannot compare a technical decision with a functional criterion; the question quotes both.
 - proto question 0 (each parcours of the intent is listed): the intent is free text, so code cannot extract its parcours; `parcours-without-screen` already checks the list against the HTML.

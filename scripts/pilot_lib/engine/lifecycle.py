@@ -21,7 +21,7 @@ class LifecycleMixin:
         if (data or {}).get("gate") is not None and data["gate"] not in pilot_checks.GATE_MODES:
             raise Refused({"ok": False, "reason": "bad-gate", "allowed": list(pilot_checks.GATE_MODES)})
         targets = split_csv(target) if target else []
-        if wf_cfg(self.wfs, workflow)["consumes"] and not targets:
+        if wf_cfg(self.wfs, workflow)["consumes"] and not wf_cfg(self.wfs, workflow)["optional_target"] and not targets:
             raise Refused({"ok": False, "reason": "target-required", "workflow": workflow, "hint": "`pilot.py pool` lists what is free"})
         name = targets[0] if len(targets) == 1 else secrets.token_hex(4)
         if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?", name):

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 from .core import problem
+from .plan import requirements_fingerprint
 from .context import BadArg
 from .grammar import read_spec
 from .delta import delta_operations
@@ -14,7 +15,7 @@ from .changemech import GATE_MODES, _git, gate_mode
 
 
 # -- v14 cycle: gates by mode, and the checks of need, build and ticket ------------------------------------------
-SMART_DEFAULTS = {"requirements": 3, "tickets": 4}
+SMART_DEFAULTS = {"requirements": 3}
 
 
 def read_state(root="."):
@@ -58,9 +59,7 @@ GATE_REASONS = {
     "skip-specs": "the change was judged technical (no delta of the wiki): nothing else shows the human that call",
     "modified-or-removed": "the change modifies or removes an existing requirement",
     "many-requirements": "the change touches more requirements than the `smart.requirements` limit",
-    "many-tickets": "the plan has more tickets than the `smart.tickets` limit",
-    "several-layers": "the plan spans several layers",
-    "critical-path": "a ticket touches a path listed in `critical_paths`",
+    "change-amended": "the design amends the change's requirements: compare them with what was asked",
     "judgment": "a scenario is verified `BY judgment`: only a human can check it",
     "rule-by-rule": "the entry has a rule to implement in code",
     "failed-case": "a case of the recette failed",
@@ -126,6 +125,18 @@ def delta_summary(deltas):
             for op, blocks in delta_operations(d).items():
                 counts[op] += len(blocks)
     return counts["ADDED"], counts["MODIFIED"], counts["REMOVED"]
+
+
+def plan_ready_problems(root, cid):
+    """What `build` needs from `tech`: a plan (`plan-missing`) written for the change's current requirements (`plan-stale`; a plan with no recorded fingerprint is accepted)."""
+    folder = os.path.join(root, "changes", cid)
+    path = os.path.join(folder, "plan.md")
+    if not os.path.isfile(path):
+        return [problem("plan-missing", change=cid, hint=f"run /pilot-tech {cid}")]
+    recorded = read_spec(path)["front"].get("requirements")
+    if recorded and recorded != requirements_fingerprint(folder):
+        return [problem("plan-stale", change=cid, hint=f"the requirements moved since the design: run /pilot-tech {cid}")]
+    return []
 
 
 def change_claim_problems(root, cid):
