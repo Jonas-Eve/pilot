@@ -65,7 +65,7 @@ class LifecycleMixin:
 
     def run_park(self, number):
         """Save the working tree on demand (a session that ends with no step to advance). Every `run advance` and `run note` already does it."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         self._touch(record)
         saved = self._run_write(number, cid, record)
         if saved == "nothing-to-park":
@@ -203,7 +203,7 @@ class LifecycleMixin:
     def run_end(self, number, result=None, data=None):
         """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.
         A successful end (no result, or `ok`) also returns `next`: what the finished workflow makes startable."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         if record.get("question"):  # an open question is a human's to answer
             raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"],
                            "hint": "`pilot.py run answer` first"})
@@ -240,8 +240,7 @@ class LifecycleMixin:
     def run_restore(self, number):
         """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
         refused when the working tree holds changes that differ from the parked ones."""
-        _cid, record = self._run_comment(number)
-        self.check_tree(number, record)
+        _cid, record = self._run_to_write(number)
         branch = record.get("branch")
         if not branch:
             raise Refused({"ok": False, "reason": "no-branch", "run": number, "hint": "nothing was parked: `pilot.py run park` first"})
@@ -300,7 +299,7 @@ class LifecycleMixin:
         A run that waits for a human (an open question, a gate, an input, a discussion, an escalation) stays `waiting-human` and
         returns `ask_human`: the caller shows it to the present human, and `run answer` or `run advance` goes on from the answer.
         A run held by a coded wait condition stays `waiting` with its reason until it is met."""
-        cid, record = self._run_comment(number, fresh=True)
+        cid, record = self._run_to_write(number, fresh=True)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         was = self.awaiting(record)
@@ -378,7 +377,7 @@ class LifecycleMixin:
     def run_needs(self, number, workflow, intent):
         """Park run `number` at its current step until a child run of `workflow` (started with `--parent <number>`) ends well: a workflow that needs another.
         Returns the `launch` command; `spawn` is `auto` (invoke the child's skill without asking) only when the run's gate mode is `never`. `needs-cycle` when `workflow` is in the run's chain."""
-        _cid, record = self._run_comment(number, fresh=True)
+        _cid, record = self._run_to_write(number, fresh=True)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         if workflow not in self.wfs or workflow == "ticket":
@@ -435,6 +434,12 @@ class LifecycleMixin:
             elif line.startswith("branch refs/heads/") and path:
                 found[line[len("branch refs/heads/"):]] = path
         return found
+
+    def _run_to_write(self, number, fresh=False):
+        """`_run_comment` for a command that changes the run: refused (`wrong-tree`) before it has done anything."""
+        cid, record = self._run_comment(number, fresh=fresh)
+        self.check_tree(number, record)
+        return cid, record
 
     def check_tree(self, run, record):
         """A ticket run whose branch is checked out in a worktree is written from that worktree only (`wrong-tree`): saving from another tree would put

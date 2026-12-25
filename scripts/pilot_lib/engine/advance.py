@@ -17,7 +17,7 @@ class AdvanceMixin:
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
         when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
         `override` (a non-empty reason, with `ok`) is a human advancing past a recorded failing outcome of a check or judge; it is kept in the history with who and when."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
         index = self._step_index(record, steps)
@@ -184,8 +184,7 @@ class AdvanceMixin:
     def run_ask(self, number, question):
         """A `build` or `ticket` run puts a technical adjustment to the human at whatever step it is (`plan adjust` needs the answer): the run waits, then goes on
         where it was. The card is checked as any question's."""
-        cid, record = self._run_comment(number)
-        self.check_tree(number, record)
+        cid, record = self._run_to_write(number)
         if record["workflow"] not in ("build", "ticket"):
             raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
         if record["state"] == "done":
@@ -208,7 +207,7 @@ class AdvanceMixin:
         the run `answered` at the step the ask step loops to (the one that asked), which receives the answers. The answerer does
         not own the run: only `answered_by` is recorded; the live session that asked goes on (its next advance makes the run
         `running` again), else `run resume` does."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         question = record.get("question")
@@ -294,7 +293,7 @@ class AdvanceMixin:
             raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
         if "gate" in (data or {}):
             raise Refused({"ok": False, "reason": "gate-fixed-at-start", "hint": "`run start build --data '{\"gate\": ...}'` is the only way: a run does not waive its own gate"})
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         if isinstance((data or {}).get("dossier"), str) and record.get("step") == "report":
             _sections, problems = pilot_checks.parse_dossier(data["dossier"])
             tries = (record.get("dossier_refused") or 0) + 1

@@ -224,6 +224,9 @@ const STUB = (docs) => `
   await page.evaluate((b) => window.__push('events', 'live4', { kind: 'run', run: 'build/CHG-004', workflow: 'build', target: ['CHG-004'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', question: 'Sans identifiant', at: b }), at(8000));
   await page.waitForTimeout(250);
   check('a question without wait_id cannot be answered here: a note and the resume button', (await page.$$('[data-decide="build/CHG-004"] [data-reply]')).length === 0 && (await page.$$('[data-decide="build/CHG-004"] [data-noreply]')).length === 1 && (await page.$$('[data-decide="build/CHG-004"] [data-act="resume"]')).length === 1);
+  await page.evaluate((b) => window.__push('events', 'live-gap', { kind: 'run', run: 'proto/gapdemo', workflow: 'proto', step: 'gap', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', awaiting: { kind: 'gate', step: 'gap' }, card: { kind: 'gate', step: 'gap', title: 'Gap with the design system', choices: [{ result: 'ok', label: 'create', note: false }], gap: ['Puce de filtre absente'] }, at: b }), at(7000));
+  await page.waitForTimeout(400);
+  check('the gap gate names the missing elements and offers to create them', /Puce de filtre absente/.test(await text(page, '[data-decide="proto/gapdemo"]')) && /Créer les éléments/.test(await text(page, '[data-decide="proto/gapdemo"]')));
   check('no page errors', page.errors.length === 0, page.errors.join('|'));
   await page.close();
 

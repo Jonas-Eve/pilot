@@ -898,6 +898,18 @@ class TechDesignTests(unittest.TestCase):
         self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
         self.assertIn("status: approved", open("changes/CHG-001/change.md").read())
 
+    def test_the_gap_gate_names_the_elements_it_asks_about(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "gap", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gap"}})
+        record["data"]["gap"] = ["Chip: no component shows a filter"]
+        self.m._run_write(run, cid, record)
+        card = self.m.run_show(run)
+        self.assertEqual(card["card"]["gap"], ["Chip: no component shows a filter"])
+        self.assertEqual(card["card"]["choices"][0], {"result": "ok", "label": "create", "note": False})
+        self.assertIn("Chip: no component shows a filter", card["display"])
+
     def test_keeping_elements_of_a_rejected_prototype_is_recorded_by_the_engine_and_offered_only_with_a_gap(self):
         self.m.run_start("proto")
         run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
@@ -2199,6 +2211,25 @@ class WorktreeTests(unittest.TestCase):
             self.m.run_note("ticket/CHG-001/TCK-01", assumption="x")
         self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
 
+    def test_a_command_refused_for_the_wrong_tree_has_done_nothing(self):
+        tree = self.tree("CHG-001/TCK-01")
+        os.chdir(tree)
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        os.chdir(self.p.root)
+        claimed = lambda: sh("ls-remote", "origin", "pilot-claim/ticket/CHG-001/TCK-01", cwd=self.p.root).stdout
+        held = claimed()
+        self.assertTrue(held)
+        calls = [lambda: self.m.run_end(run, "ok"), lambda: self.m.run_resume(run), lambda: self.m.run_advance(run, "ok"), lambda: self.m.run_answer(run, "x"),
+                 lambda: self.m.run_park(run), lambda: self.m.run_needs(run, "tech", "x")]
+        for call in calls:
+            with unittest.mock.patch.object(self.m, "release") as release, unittest.mock.patch.object(self.m, "sync_design") as sync:
+                with self.assertRaises(pilot.Refused) as caught:
+                    call()
+            self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+            release.assert_not_called()
+            sync.assert_not_called()
+        self.assertEqual(claimed(), held)
+
     def test_a_merge_that_loses_the_push_to_another_ticket_is_run_again(self):
         one = self.tree("CHG-001/TCK-01")
         self.commit_in(one, "web/one.js", "one")
@@ -3460,7 +3491,7 @@ class GateCardTests(unittest.TestCase):
                 continue
             for step in self.m._wf(path.stem)["steps"]:
                 if step.get("kind") == "human-gate":
-                    wanted |= {r["label"] for r in step.get("on_reject") or []}
+                    wanted |= {r["label"] for r in step.get("on_reject") or []} | ({step["ok_label"]} if step.get("ok_label") else set())
         self.assertEqual(wanted - known, set())
 
     def _at_report(self):

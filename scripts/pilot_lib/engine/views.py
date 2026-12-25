@@ -158,6 +158,8 @@ class ViewsMixin:
         out = [f"## {card.get('title') or 'Gate'}"]
         if card.get("why"):
             out += ["", "**Why a human decides**"] + [f"- {t}" for t in card["why"]]
+        if card.get("gap"):
+            out += ["", "**Missing from, or inconsistent with, the design system**"] + [f"- {g}" for g in card["gap"]]
         for doc in card.get("documents") or []:
             if doc.get("touches"):
                 out += ["", "**What each ticket touches**"] + [f"- `{t}`" for t in doc["touches"]]
@@ -170,8 +172,8 @@ class ViewsMixin:
 
     @staticmethod
     def gate_card(record, steps):
-        """What a human decides at a gate or after an escalation, bounded for the event and the run row: assembled by code from the run, never written by an agent
-        except the dossier (checked by `pilot_lib.checks.parse_dossier`). None when the run waits for no gate or escalation."""
+        """What a human decides at a gate or after an escalation, bounded for the event and the run row: assembled by code from the run: the dossier (checked by
+        `pilot_lib.checks.parse_dossier`), the assumptions and the `gap` elements are what the skill noted. None when the run waits for no gate or escalation."""
         awaiting = ViewsMixin.awaiting(record)
         if not awaiting or awaiting["kind"] not in ("gate", "escalation"):
             return None
@@ -185,10 +187,12 @@ class ViewsMixin:
         if step is None:  # the workflow is no longer shipped, or the step is gone: no hollow card
             return None
         card = {"kind": "gate", "step": record.get("step"), "title": step.get("title"),
-                "choices": [{"result": "ok", "label": "validate", "note": False}] + [
+                "choices": [{"result": "ok", "label": step.get("ok_label") or "validate", "note": False}] + [
                     {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or [] if not r.get("if_data") or data.get(r["if_data"])],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
+        if step.get("id") == "gap" and isinstance(data.get("gap"), list) and data["gap"]:  # the gate's subject: no document holds it
+            card["gap"] = [cut(g) for g in data["gap"][:CARD_ITEMS]]
         documents = ViewsMixin.gate_documents(record, step)
         if documents:
             card["documents"] = documents  # what the human validates, verbatim: never a session's account of it

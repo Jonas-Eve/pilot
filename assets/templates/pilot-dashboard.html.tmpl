@@ -629,8 +629,8 @@ function mineMsg(){return L('Êtes-vous sûr qu’aucune session n’est en cour
 function otherMsg(v){return v&&v.s.who?L('Lancé par '+v.s.who+'. Êtes-vous sûr de vouloir reprendre ce workflow ?','Started by '+v.s.who+'. Are you sure you want to resume this workflow?'):L('Êtes-vous sûr de vouloir reprendre ce workflow ?','Are you sure you want to resume this workflow?');}
 /* the buttons of a run (the viewer is the one typed in "Mon identifiant GitHub"); "Reprendre" always asks a confirmation first:
    the viewer's own run: "Ouvrir la session" (a link, or disabled when the session is local) and "Reprendre"; someone else's, none recorded, or no identity: "Reprendre" alone;
-   a CI run: "Voir le run" and "Reprendre"; a coded wait the page can prove unmet (UNMET: today a design system the project lacks) is greyed, any other wait keeps
-   its "Reprendre" (the engine evaluates the condition at the resume); a finished run offers nothing */
+   a CI run: "Voir le run" and "Reprendre"; a coded wait keeps its "Reprendre"
+   (the engine evaluates the condition at the resume); a finished run offers nothing */
 function runActs(n,run){
   var acts=[], v=sess(run), info=run&&wfInfo(run.workflow);
   if(!run||run.state==='done'||!info)return acts;
@@ -640,9 +640,6 @@ function runActs(n,run){
     if(v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));
     acts.push(resume(true));
     return acts;
-  }
-  if(run.state==='waiting'&&UNMET[run.reason]&&UNMET[run.reason]()){
-    acts.push(h('button',{class:'btn ghost','data-act':'blocked',type:'button','aria-disabled':'true'},'En attente : '+REASON_FR[run.reason][2]));return acts;
   }
   if(!mine){acts.push(resume(true));return acts;}
   acts.push(v.s.url?h('a',{class:'btn primary','data-act':'open-session',href:v.s.url,target:'_blank',rel:'noopener'},'Ouvrir la session')
@@ -670,7 +667,7 @@ function wfTimeline(wid,run,t){
     var sub=[h('span',{class:'chip'},KIND_LABEL[x.kind]||String(x.kind))].concat((Array.isArray(x.agents)?x.agents:[]).map(function(a){return h('span',{class:'chip acc'},personaName(a));}));
     if(lp)sub.push(h('span',{class:'chip warn'},lp+' boucle'+(lp>1?'s':'')));
     else if(wait&&q)sub.push(h('span',{class:'note'},'Attendu : '+q));
-    else if(wait&&run.state==='waiting'&&run.reason)sub.push(h('span',{class:'note'},L('Attendu : ','Awaiting: ')+(REASON_FR[run.reason]?L(REASON_FR[run.reason][0],REASON_FR[run.reason][1]):run.reason)));
+    else if(wait&&run.state==='waiting'&&run.reason)sub.push(h('span',{class:'note'},L('Attendu : ','Awaiting: ')+run.reason));
     else if(wait&&AWAITED[x.kind])sub.push(h('span',{class:'note'},'Attendu : '+AWAITED[x.kind]));
     else if(wait)sub.push(h('span',{class:'note'},escText(run.escalated,true)));
     if(st==='cur'&&run&&run.branch&&!done)sub.push(branchNote(run.branch));
@@ -693,9 +690,6 @@ function wfButton(key,wid,dflt){
 }
 /* the runs of a module's admin workflows, at the top of its tab */
 var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
-var REASON_FR={};
-/* the coded waits whose condition the page can tell is still unmet, by reason */
-var UNMET={};
 /* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
 function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|tech)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
 function openLink(cmd,label,primary){return h('a',{class:'btn'+(primary?' primary':''),href:claudeCodeUrl(cmd),target:'_blank',rel:'noopener'},label);}
@@ -939,7 +933,7 @@ function runRow(r){
       h('div',{class:'meta'},h('span',{class:'chip acc'},info?L(info[3],info[4]):r.workflow),wfI(r.workflow),h('span',{class:'chip '+st[0]},st[0]==='warn'?h('span',{class:'dot'}):null,st[1]),sessChip(r),
         r.step?h('span',{class:'chip'},r.step):null,loops?h('span',{class:'chip'},loops+L(' boucle',' loop')+(loops>1?'s':'')):null,h('span',{class:'note'},ago(runAt(r)))),
       waitNote(r),
-      r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),REASON_FR[r.reason]?L(REASON_FR[r.reason][0],REASON_FR[r.reason][1]):r.reason):null,
+      r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),r.reason):null,
       branchNote(r.branch)),
     h('div',{class:'acts'},acts),
     wfOpenOf('r'+r.run,shown)?wfTimeline(r.workflow,r):null);
@@ -1010,6 +1004,7 @@ function vRuns(){
 /* the buttons of a gate belong to the cockpit, so they follow its language: the card carries the workflow's own label (`validate`, `substance`, …), shown here as [fr, en, fr help, en help]; an unknown label is shown as it is */
 var GATE_CHOICE={
   validate:['Valider','Validate','C’est bon tel quel : le run continue.','Good as it is: the run goes on.'],
+  create:['Créer les éléments','Create the elements','Les éléments listés sont créés ou modifiés dans le design system, dans ce run.','The listed elements are created or changed in the design system, in this run.'],
   adapt:['Adapter la maquette','Adapt the mockup','Les éléments manquants ne sont pas créés : la maquette est ajustée avec votre remarque.','The missing elements are not created: the mockup is adjusted with your remark.'],
   keep:['Rejeter en gardant des éléments','Reject, keep elements','Le prototype est rejeté ; seuls les éléments du design system que vous nommez sont gardés.','The prototype is rejected; only the design-system elements you name are kept.'],
   substance:['Revoir le fond','Rework the substance','Ce n’est pas ce qu’il fallait : le run reprend au début, avec votre remarque.','Not what was needed: the run starts again from the beginning, with your remark.'],
@@ -1070,7 +1065,7 @@ function decideCard(r){
   else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
   else body.push(waitNote(r));
   if(esc)body.push(h('div',{class:'dlist'},h('strong',{},escText(esc,true)),listView(L('Problèmes','Problems'),esc.problems)));
-  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Ajustements techniques','Technical adjustments'),c.adjustments),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
+  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),listView(L('Absent ou incohérent avec le design system','Missing from, or inconsistent with, the design system'),c.gap),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Ajustements techniques','Technical adjustments'),c.adjustments),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
   var canReply=(a.kind==='question'||a.kind==='gate')&&(a.kind==='gate'?ch.length>0:true)&&a.wait_id!=null&&!!wfInfo(r.workflow);
   if(canReply){
     var sync=function(){var b=document.querySelector('[data-reply="'+r.run+'"]'); if(b){var ok=replyReady(r,d); b.disabled=!ok; b.setAttribute('aria-disabled',String(!ok));}};

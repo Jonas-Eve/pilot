@@ -212,6 +212,7 @@
    "actor": "Human F",
    "only_if": "proto.gap",
    "after": "validate",
+   "ok_label": "create",
    "on_reject": [
     {
      "label": "adapt",
