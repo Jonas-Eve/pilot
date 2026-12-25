@@ -640,7 +640,7 @@
    "out": [
     [
      "CODE",
-     "`pr merge <n>` (squash): refused unless the diff stays within the union of the plan's `allowed_paths`, the test files, the updated wiki and the change folder; the change and child branches are deleted; stacked changes are woken"
+     "`pr merge <n> --run <run>` (squash): refused unless the diff stays within the union of the plan's `allowed_paths`, the test files, the updated wiki and the change folder; the change and child branches are deleted; stacked changes are woken"
     ]
    ],
    "after": "final-gate"

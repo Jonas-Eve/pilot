@@ -16,8 +16,8 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 ## Decisions
 
 - **Chaining.** A workflow that needs another invokes its skill. Whether in the same session or a new one is the user's choice. Each
-  keeps its own run, claim and cockpit row. PILOT never creates, messages or archives a session: `run relay|told|archivable`,
-  `tell_parent` and every `create_session` / `send_message` instruction go away. `run needs` and `run start --parent` stay (they are
+  keeps its own run, claim and cockpit row. PILOT never messages or archives a session, and creates one only on the human's yes (below): `run relay|told|archivable`,
+  `tell_parent` and every other `create_session` / `send_message` instruction go away. `run needs` and `run start --parent` stay (they are
   what links the two runs); the parent resumes as today.
 - **Build.** One session. It drives one `ticket` run per ready ticket, each in its own git worktree, running the agents of the
   independent ones in parallel; `depends_on` keeps the rest sequential. `ticket` stays a workflow file (its run is what the cockpit

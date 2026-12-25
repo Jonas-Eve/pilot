@@ -13,6 +13,9 @@ class PullRequestsMixin:
         pull = self.gh.get_pull(number)
         if pull.get("merged"):  # merged by hand meanwhile: nothing to merge, the run goes on
             return {"ok": True, "pr": number, "merged": True, "already": True, "sha": pull.get("merge_commit_sha") or ""}
+        branch = (pull.get("head") or {}).get("ref") or ""
+        if re.fullmatch(r"change/CHG-\d+", branch) and run != "build/" + branch.split("/", 1)[1]:
+            raise Refused({"ok": False, "reason": "run-required", "pr": number, "run": "build/" + branch.split("/", 1)[1]})  # else the scope check and the adjustments are skipped
         verdict, waited = self.pr_ci(number), 0
         while verdict.get("ci_reason") and waited < pilot_checks.CI_WAIT:  # no check registered yet (a young PR): wait for the grace period, bounded
             pilot_checks._sleep(pilot_checks.CI_POLL)

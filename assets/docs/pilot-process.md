@@ -23,7 +23,7 @@ Nobody needs GitHub's UI: the cockpit only shows runs, claims and changes (§6);
 
 ## 2. Statuses
 
-A change has one id series `CHG-nnn`. Only `change.md` stores a state (`draft`, then `approved` at the need gate, or by `tech` for a technical request); what a change waits for and what a requirement is are computed from files and git, never written by hand. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
+A change has one id series `CHG-nnn`. Only `change.md` stores a state (`draft`, then `approved` at the need gate, by `tech` for a technical request, or by `accept` for a fix change); what a change waits for and what a requirement is are computed from files and git, never written by hand. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
 
 | Change status | Means | Reached by |
 |---|---|---|

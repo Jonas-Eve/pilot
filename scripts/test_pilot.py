@@ -1890,6 +1890,16 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "ci-not-green")
         self.assertEqual(red.merged_calls, [])
 
+    def test_a_change_branch_pr_is_merged_only_as_its_build_run(self):
+        gh = FakeGh(files=["web/a.js"])
+        read = gh.get_pull
+        gh.get_pull = lambda n: {**read(n), "head": {**(read(n).get("head") or {}), "ref": "change/CHG-001"}}
+        for run in (None, "build/CHG-002"):
+            with self.assertRaises(pilot.Refused) as caught:
+                pilot.Machine(gh).pr_merge(1, run=run)
+            self.assertEqual(caught.exception.payload["reason"], "run-required")
+        self.assertEqual(gh.merged_calls, [])
+
     def test_a_build_pr_stays_within_the_allowed_paths_of_its_plan(self):
         ok = FakeGh(files=["web/a.js", "api/b.py", "changes/CHG-001/plan.md", "wiki/filter.md", "wiki/index.md"])
         self.assertTrue(pilot.Machine(ok).pr_merge(1, run="build/CHG-001")["merged"])
@@ -1929,7 +1939,7 @@ class PullRequestTests(unittest.TestCase):
         gh = FakeGh(files=["wiki/other.md"])
         gh.get_pull = lambda number: {"number": number, "head": {"sha": "s", "ref": "change/CHG-001", "repo": {"full_name": "o/r"}}, "base": {"ref": "main"},
                                       "created_at": "2020-01-01T00:00:00Z", "updated_at": "2020-01-01T00:00:00Z"}
-        self.assertEqual(pilot.Machine(gh).pr_merge(1)["deleted"], "change/CHG-001")
+        self.assertEqual(pilot.Machine(gh).pr_merge(1, run="build/CHG-001")["deleted"], "change/CHG-001")
         self.assertEqual(gh.deleted, ["change/CHG-001"])
 
     def test_the_change_is_still_read_after_its_delta_was_merged_and_the_folder_removed(self):
