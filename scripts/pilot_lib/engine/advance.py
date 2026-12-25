@@ -60,6 +60,9 @@ class AdvanceMixin:
         if result == "ok" and cur.get("needs_data") and not isinstance(record["data"].get(cur["needs_data"]), (str, list) if cur["needs_data"] == "entries" else list):
             raise Refused({"ok": False, "reason": "data-not-noted", "step": cur["id"], "key": cur["needs_data"],
                            "hint": f"`run note <run> --data '{{\"{cur['needs_data']}\": ...}}'` first (a list, `[]` when none; `entries` may be the csv of paths, empty when none)"})
+        for key, kept_as in (cur.get("keeps_data") or {}).items() if result == "ok" else ():  # what the step built on stays true when `key` is noted again
+            if record["data"].get(key):
+                record["data"][kept_as] = record["data"][key]
         if result == "ok" and cur.get("resets_data"):  # what was noted about the step's earlier output no longer holds
             record["data"].pop(cur["resets_data"], None)
         outcome = record.pop("outcome", None)  # what `check`/`judge --run` last recorded: it concerns one step only

@@ -217,9 +217,10 @@ def plan_redesigned(text, designed):
     return text
 
 
-def publish_plan(root, cid, transform, message, extra=None):
+def publish_plan(root, cid, transform, message, extra=None, take_default=False):
     """Apply `transform` to the plan of change `cid` where a build reads it: the main tree's copy, `change/<ID>` (committed, pushed) and every ticket tree (rebased
-    onto it, local work kept). `extra` {path: text or None} are the other files of the change to carry with it. {"branch": bool, "trees": [updated], "stale": [trees
+    onto it, local work kept). `extra` {path: text or None} are the other files of the change to carry with it; `take_default` then merges the default branch into
+    `change/<ID>` (what a needed run merged: the merged tickets stay its ancestors). {"branch": bool, "trees": [updated], "stale": [trees
     that would not rebase]} or {"problems": [...]}."""
     remote = _remote(root)
     def git(*a, at=root):
@@ -248,6 +249,10 @@ def publish_plan(root, cid, transform, message, extra=None):
         if failed:
             return {"problems": failed}
         out["branch"] = True
+    if take_default:
+        failed = _merge_default(root, cid)
+        if failed:
+            return {"problems": failed}
     path = None
     for line in git("worktree", "list", "--porcelain").stdout.splitlines():
         if line.startswith("worktree "):
@@ -259,6 +264,42 @@ def publish_plan(root, cid, transform, message, extra=None):
             else:
                 out["trees"].append(path)
     return out
+
+
+def _merge_default(root, cid):
+    """Merge the default branch into `change/<ID>`, in a throwaway worktree, and push it. A conflict in `architecture/` takes the default branch, in `changes/<ID>/` the
+    branch (it already holds the new design); any other is `merge-conflict`, the human's."""
+    remote = _remote(root)
+    def git(*a, at=root):
+        return subprocess.run(["git", *a], cwd=at, capture_output=True, text=True,
+                              env={**os.environ, "GIT_EDITOR": "true", "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"})
+    base = next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if not git("rev-parse", "--verify", "-q", r).returncode), None)
+    ref = f"origin/change/{cid}" if remote else f"change/{cid}"
+    if base is None or not git("merge-base", "--is-ancestor", base, ref).returncode:
+        return []
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = os.path.join(tmp, "tree")
+        made = git("worktree", "add", "-q", "--detach", tree, ref)
+        if made.returncode:
+            return [problem("git-failed", detail=made.stderr.strip()[-200:])]
+        try:
+            if git("merge", "-q", "--no-ff", "-m", f"chore(pilot): {cid} takes the default branch", base, at=tree).returncode:
+                hit = git("diff", "--name-only", "--diff-filter=U", at=tree).stdout.split()
+                if not hit or any(not p.startswith((f"changes/{cid}/", "architecture/")) for p in hit):
+                    return [problem("merge-conflict", branch=f"change/{cid}", files=hit)]
+                for p in hit:
+                    side = "--theirs" if p.startswith("architecture/") else "--ours"
+                    git("add", "-f", p, at=tree) if not git("checkout", side, p, at=tree).returncode else git("rm", "-q", p, at=tree)
+                if git("commit", "-q", "--no-edit", at=tree).returncode:
+                    return [problem("merge-conflict", branch=f"change/{cid}", files=hit)]
+            if remote:
+                pushed = git("push", "-q", "origin", f"HEAD:refs/heads/change/{cid}", at=tree)
+                if pushed.returncode:
+                    return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+            git("update-ref", f"refs/heads/change/{cid}", "HEAD", at=tree)
+        finally:
+            git("worktree", "remove", "--force", tree)
+    return []
 
 
 def _rebase_keeping_plan(tree, base, cid):

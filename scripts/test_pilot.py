@@ -931,7 +931,7 @@ class TechDesignTests(unittest.TestCase):
         def at_gate(gap):
             cid, record = self.m._run_comment(run)
             record.update({"step": "gate", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gate"}})
-            record["data"].update({"gap": gap})
+            record["data"].update({"gap": gap, "written_gap": gap})  # `design` kept it before the gate
             self.m._run_write(run, cid, record)
             _cid, record = self.m._run_comment(run)
             return [c["result"] for c in pilot.Machine.gate_card(record, self.m._wf("proto")["steps"])["choices"]]
@@ -971,6 +971,22 @@ class TechDesignTests(unittest.TestCase):
             self.assertEqual(refused.exception.payload["reason"], "data-not-noted")
         at("validate", gap=[])
         self.m.run_advance(run, "ok")
+
+    def test_an_entry_once_written_stays_needed_after_the_mockup_is_rebuilt(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "design", "state": "running"})
+        record["data"]["gap"] = ["Chip"]
+        self.m._run_write(run, cid, record)
+        self.m.run_advance(run, "ok")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "build", "state": "running"})
+        self.m._run_write(run, cid, record)
+        self.m.run_advance(run, "ok")
+        data = self.m._load(run)["data"]
+        self.assertNotIn("gap", data)  # the rebuilt mockup is compared with the tree that already holds the entry
+        self.assertEqual(pilot_checks.CONDITIONS["proto.design-needed"](pilot_checks.Ctx({}, ".", data, {})), [])
 
     def _fail_for_the_third_time(self, workflow, step, data):
         self.m.run_start(workflow, data={"gate": "never"} if "gate" not in data else data)
@@ -2535,6 +2551,39 @@ class MidBuildTests(unittest.TestCase):
         self.assertIn("# Design system", self.on_change("architecture/design-system.md"))
         os.chdir(self.root)
         self.assertEqual(self.codes("build.rebase"), [])
+
+    def test_what_a_child_merged_outside_the_design_reaches_the_change_and_the_ticket_trees(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(self.root)
+        self.child("proto", {"web/theme/chip.js": lambda _: "chip"})
+        self.m.run_resume("build/CHG-001")
+        self.assertEqual(self.on_change("web/theme/chip.js"), "chip")
+        self.assertEqual(read(os.path.join(tree, "web/theme/chip.js")), "chip")
+        os.chdir(self.root)
+        tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(self.on_change("changes/CHG-001/plan.md")))
+        self.assertEqual(pilot_checks.git_ticket_states(".", "CHG-001", tickets)[0], {"TCK-01"})  # merged tickets stay done
+        self.assertEqual(self.codes("build.rebase"), [])
+
+    def test_a_childs_merge_that_conflicts_with_the_change_waits_for_the_human(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        self.commit_change("web/a.js", "ours")
+        self.child("tech", {"web/a.js": lambda _: "theirs"})
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.run_resume("build/CHG-001")
+        self.assertEqual(refused.exception.payload["reason"], "merge-conflict")
+        self.assertEqual(self.on_change("web/a.js"), "ours")
+
+    def commit_change(self, path, text):
+        other = self.p.clone(self)
+        sh("checkout", "-q", "change/CHG-001", cwd=other)
+        write(os.path.join(other, path), text)
+        sh("add", "-A", cwd=other)
+        sh("commit", "-qm", "on the change", cwd=other)
+        sh("push", "-q", "origin", "change/CHG-001", cwd=other)
+        os.chdir(self.root)
 
     def test_the_adjustments_of_the_tickets_survive_the_pruning_of_their_runs(self):
         self.to_join()

@@ -179,7 +179,7 @@
    },
    {
     "label": "keep",
-     "if_data": "gap",
+     "if_data": "written_gap",
      "set": {"verdict": "rejected"},
     "to": "design",
     "note": true
@@ -250,6 +250,7 @@
    "kind": "agent",
    "title": "Design-system entry",
    "actor": "AI, with its design-system writing instruction",
+   "keeps_data": {"gap": "written_gap"},
    "only_if": "proto.design-needed",
    "after": "gap",
    "agents": [

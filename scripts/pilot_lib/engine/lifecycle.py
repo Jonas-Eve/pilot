@@ -212,7 +212,7 @@ class LifecycleMixin:
             if decisions or requirements:
                 done, _claimed = pilot_checks.git_ticket_states(".", change, tickets)
                 redesigned = {"decisions": decisions, "requirements": requirements, "done": sorted(done)}
-        out = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}", extra)
+        out = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}", extra, take_default=True)
         if redesigned and not out.get("problems"):
             out["redesigned"] = redesigned
         return out

@@ -230,8 +230,8 @@ def proto_gap(ctx):
 
 @condition("proto.design-needed")
 def proto_design_needed(ctx):
-    """A design-system entry is written: a design-only run, or a gap the human decided to close (`data.gap`)."""
-    return [] if _design_only(ctx) or (ctx.run or {}).get("gap") else [problem("no-design-entry")]
+    """A design-system entry is written: a design-only run, a gap the human decided to close (`data.gap`), or one already written for this run (`data.written_gap`: the mockup rebuilt since is compared with it)."""
+    return [] if _design_only(ctx) or (ctx.run or {}).get("gap") or (ctx.run or {}).get("written_gap") else [problem("no-design-entry")]
 
 
 @condition("proto.gate-required")
