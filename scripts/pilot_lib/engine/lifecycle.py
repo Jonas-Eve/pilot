@@ -200,14 +200,14 @@ class LifecycleMixin:
             body = pilot_checks.block_body
             was, now = pilot_checks.decision_blocks(show(plan_path)), pilot_checks.decision_blocks(designed)
             requirements = []
-            for path, text in files.items():
+            for path, text in extra.items():  # `extra` also holds the spec files the default branch no longer has
                 if "/specs/" not in path or path.endswith("/personas.md"):
                     continue
                 def states(source):
                     ops = pilot_checks.delta_operations(pilot_checks.parse_spec(source))
                     return {b["id"]: f"{op}\n{body(b)}" for op in ("ADDED", "MODIFIED", "REMOVED") for b in ops[op]}
-                before = states(show(path))
-                requirements += [f"{os.path.basename(path)[:-3]}#{rid}" for rid, body in states(text).items() if before.get(rid) != body]
+                before, after = states(show(path)), states(text or "")
+                requirements += [f"{os.path.basename(path)[:-3]}#{rid}" for rid in {**before, **after} if before.get(rid) != after.get(rid)]
             decisions = [d for d, body in now.items() if was.get(d) != body]
             if decisions or requirements:
                 done, _claimed = pilot_checks.git_ticket_states(".", change, tickets)
@@ -487,6 +487,7 @@ class LifecycleMixin:
         change = target.split("/")[0] if parent in ("build", "ticket", "tech") and target.startswith("CHG-") else ""  # a child works its parent's change, never a new one
         if not change and parent == "tech":
             change = ((self._load(number, quiet=True) or {}).get("data") or {}).get("change") or ""  # a free request names the change it wrote
+            change = change if change and self._default_change(change) else ""  # still only on this run's branch: `need` cannot rework it
         if change and waits_on["workflow"] == "tech":
             return f'/pilot-tech {change} --direction "{intent}" --parent {number}'
         if change and waits_on["workflow"] == "need":

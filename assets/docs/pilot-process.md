@@ -72,7 +72,6 @@ Every agent call is its own context. It receives only the typed documents its st
 
 ## 6. Events and the cockpit
 
-
 Every `run` call returns an `event`, which the skill pushes to the project's dashboard (`.pilot/pilot-link-dashboard.md`); best effort, never blocking; the `dashboard` field of a run command says what to push, and `--dashboard pushed|failed` on the next run command acknowledges how it went. A run ends with the push of `pilot-link-dashboard.md` (its event, then the entries that changed); what changes outside a skill shows at the next one.
 
 ## 7. Optional modules

@@ -249,7 +249,7 @@
    "id": "corrections",
    "kind": "agent",
    "title": "Correction tickets",
-   "actor": "AI: the tech lead. Reached only by a failed decision, CI or final gate",
+   "actor": "AI: the tech lead. Reached by a failed suite, decision or CI check, a modification at the final gate, or a redesign",
    "agents": [
     {
      "persona": "techlead"

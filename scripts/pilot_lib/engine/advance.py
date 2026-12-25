@@ -331,7 +331,8 @@ class AdvanceMixin:
             record.pop("turn_refused", None)
             if problems:  # still malformed: the first question found, shown as unchecked
                 found = re.findall(r"(?m)^\s*ASK\s*:\s*(.+)$", data["turn"])
-                turn = {"ask": found[0].strip() if found else data["turn"].strip()[:pilot_checks.QUESTION_OPEN_MAX], "unchecked": True}
+                ask = found[0].strip() if found else data["turn"].strip()[:pilot_checks.QUESTION_OPEN_MAX]
+                turn = {"ask": None if ask.lower().rstrip(".") == "none" else ask, "unchecked": True}
             else:
                 turn = {"ask": ask}
         if record.get("step") in ("audit", "challenge"):  # every turn and reply is kept: the writer's input is the whole exchange

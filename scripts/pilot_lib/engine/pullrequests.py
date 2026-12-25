@@ -9,7 +9,8 @@ from .shell import Refused, git, git_identity, git_out
 class PullRequestsMixin:
     def pr_merge(self, number, method="squash", run=None):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one). A build run's PR is refused
-        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files, and test files)."""
+        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files, and test files).
+        A `change/CHG-nnn` PR is merged only as `--run build/CHG-nnn` (`run-required`)."""
         pull = self.gh.get_pull(number)
         if pull.get("merged"):  # merged by hand meanwhile: nothing to merge, the run goes on
             return {"ok": True, "pr": number, "merged": True, "already": True, "sha": pull.get("merge_commit_sha") or ""}

@@ -1683,6 +1683,10 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "bad-turn")
         self.assertEqual(self.m.run_note(self.run, data={"turn": "gap | cites: x | consequence: y\nASK: a?"})["ask"], "a?")
         self.m.run_note(self.run, assumption="label: Retry")
+        for _ in range(2):
+            with self.assertRaises(pilot.Refused):
+                self.m.run_note(self.run, data={"turn": "RECOMMENDATION: web\nASK: none."})
+        self.assertIsNone(self.m.run_note(self.run, data={"turn": "RECOMMENDATION: web\nASK: none."})["ask"])  # nothing to ask, however malformed
         self.assertEqual(self.m.run_end(self.run, "ko")["assumptions"], ["label: Retry"])
 
     def test_bold_closing_before_or_after_the_colon(self):
@@ -2706,6 +2710,21 @@ class MidBuildTests(unittest.TestCase):
         self.assertTrue(gone)
         ticket = {"id": "TCK-02", "decisions": [], "covers": [], "do": ["remove what " + gone[0] + " asked for"]}
         self.assertEqual(pilot_checks.redesign_not_ticketed(record["data"], [ticket]), [])
+
+    def test_a_requirement_a_redesign_withdraws_from_the_delta_is_to_be_ticketed(self):
+        self.to_join()
+        spec = sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split()[0]
+        ids = [f"{os.path.basename(spec)[:-3]}#{b['id']}" for op in ("ADDED", "MODIFIED") for b in pilot_checks.delta_operations(pilot_checks.parse_spec(read(spec)))[op]]
+        self.assertTrue(ids)
+        self.child("need", {spec: lambda _: "## ADDED Requirements\n"})
+        self.m.run_resume("build/CHG-001")
+        self.assertEqual(sorted(self.m._load("build/CHG-001")["data"]["redesigned"]["requirements"]), sorted(ids))
+
+    def test_a_free_tech_request_does_not_rework_a_change_the_default_branch_lacks(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        self.m.run_note(run, data={"change": "CHG-009"})
+        self.assertNotIn("--rework", self.m.run_needs(run, "need", "rethink")["launch"]["command"])
 
     def merged_delta(self):
         self.to_join()

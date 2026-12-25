@@ -16,7 +16,7 @@ Runs the **`tech`** workflow; `--resume <CHG-nnn>` resumes as the runner says fo
 - **A change.** `CHG-nnn`: `resolve tech <id>`, then `run start tech --target <id>`. It designs an `approved` change, or redesigns one whose plan is stale or has a hole (a `build` waiting on it). `--parent <run>` goes to `run start` as is.
 - **A free request.** `run start tech`. When it needs code, give the writer the next id (`pilot.py change next-id`): it creates the change. A request about an entry alone (`--edit <id>`: `arch show <id>` first, edited in place; `--remove <id>`: the intention is to delete it) creates no change.
 - **Record what was written**, before `check`: `pilot.py run note <run> --data '{"change": "<CHG-nnn or empty>", "entries": "<csv of architecture paths or empty>"}'`, and pass both to the checks as `--arg`. `--direction` is recorded the same way (`direction`) and given to the audit and the writer.
-- **Amending the change.** A light adjustment of the delta is made in this run: show it as `git diff origin/main -- changes/<ID>/specs` at the gate. A rethink of the feature is the human's call: `run needs <run> --workflow need`.
+- **Amending the change.** A light adjustment of the delta is made in this run: show it as `git diff origin/main -- changes/<ID>/specs` at the gate. A rethink of the feature is the human's call: `run needs <run> --workflow need`. A free request's own change is not on the default branch yet, so `need` writes another: on resume remove `changes/<ID>/`, note the new id as `change` and design that one.
 - **End.** The PR holds the entries and the change with its plan.
 
 ## Report
