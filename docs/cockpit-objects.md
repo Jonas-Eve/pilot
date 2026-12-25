@@ -21,6 +21,7 @@ All collections append-only; the page folds them.
 | Collection | One document per | Carries | Page keeps |
 |---|---|---|---|
 | `events` (exists) | run command (`start`, `advance:*`, `answer`, `park`, `resume`, `end`) | the run row (workflow, target, step, state, loops, session, question, card, result) and, when the run has a change, its `change` row | the latest per run → **runs**; the latest `change` per id → **changes** |
+| `events` | a change's content changed, or a run other than a ticket's starts on it; `backfill` | `change-detail`: intent, requirements, decisions (at most 30 kB) | the latest per change → the change's page |
 | `project` (new) | change of the project's configuration | modules, language, gate, workflows, workflowSteps, workflowPatterns, pilotVersion | the latest |
 | `wiki`, `architecture`, `design`, `protos`, `protoHtml` (exist) | unchanged | unchanged | unchanged |
 
@@ -32,7 +33,8 @@ The engine returns, in `dashboard.writes`, the exact documents (`path`, and `fro
 
 - every run command: its event;
 - the first command after `.pilot/state.json` or the workflows changed (hash kept in the ledger): a `project` document;
-- `pilot.py backfill --out-dir DIR` (run by `/pilot-dashboard` at deploy): the `project` document, one `events` document per live run and one per open change (`action: "sync"`), as batches of `{ops}`, so an object that existed before the first event is shown.
+- the change of the event: its `change-detail`, when its content changed or a run other than a ticket's starts;
+- `pilot.py backfill --out-dir DIR` (run by `/pilot-dashboard` at deploy): the `project` document, one `events` document per live run and, per open change, its row (`action: "sync"`) and its `change-detail`, as batches of `{ops}`, so an object that existed before the first event is shown.
 
 No `snapshot` in `push`; the model is the same on every surface.
 
@@ -44,11 +46,12 @@ No `snapshot` in `push`; the model is the same on every surface.
 
 ## Cost to watch
 
-`events` grows by about 10 documents per run. The page reads the latest `EVENT_WINDOW` (1000) and shows a banner when the window is full. Each deploy or `--refresh` runs `backfill` (it restates every live run and open change, a run keeping its own last activity in `lastAt`), then prunes the `events` documents whose id's epoch is below the backfill's `stamp` and every `project` document but the newest. An object that is no longer live (a change merged outside PILOT, deleted by hand) thus leaves at the next deploy.
+`events` grows by about 10 documents per run, plus the `change-detail` of its change (up to 30 kB). The page reads the latest `EVENT_WINDOW` (1000) and shows a banner when the window is full. Each deploy or `--refresh` runs `backfill` (it restates every live run and open change, a run keeping its own last activity in `lastAt`), then prunes the `events` documents whose id's epoch is below the backfill's `stamp` (but the newest `change-detail` of each change of a live run, which `backfill` does not restate and lists in `keep`) and every `project` document but the newest. An object that is no longer live (a change merged outside PILOT, deleted by hand) thus leaves at the next deploy.
 
 ## Decisions
 
 - `touched` is carried by the `change` row of a start, a wait and an end, and by `backfill`; the page keeps the last one seen for a row without it.
+- A `change-detail` write that was never reported is re-emitted only when the content changes or a run other than a ticket's starts on the change.
 - The `project` hash covers the whole configuration (modules, language, gate, workflows and their steps): a `/pilot-update` changes it.
 - The snapshot is removed outright: no compatibility path. A project republishes its page with `/pilot-dashboard` after `/pilot-update`.
 - Claims (beta.46): with a cockpit, a claim is the document `claims/<workflow>__<target>`, which the database creates only where none exists (measured: a second `set` without `ifVersion` is refused with 409), so it is the lock and no branch holds it. The engine cannot reach the database: the session loads the claims into a mirror (`.git/pilot-claims.json`, `pilot.py claims load`), writes the `claim` that `run start` returns first and the `claim_release` that `run end` returns; a run that lost the race releases nothing. A claim document is never rewritten (version 1), so its delete is deterministic. A run's own state stays on its branch (`pilot-run/...`, the work it parks); a project with no cockpit keeps `pilot-claim/...` branches. No lease: a claim whose run is dead is freed by `run end` or `claims release`.

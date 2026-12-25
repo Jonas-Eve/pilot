@@ -187,7 +187,7 @@ def build_parser():
     p.add_argument("--brief")
     p.add_argument("--height", type=int)
     p = sub.add_parser("backfill")
-    p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`backfill-<n>.json`, each `{ops}`): the project document, a `sync` event per run in progress and per open change")
+    p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`backfill-<n>.json`, each `{ops}`): the project document, a `sync` event per run in progress and per open change, each change's `change-detail` (not for a live run's)")
     p = sub.add_parser("sync")
     p.add_argument("--out-dir", required=True, help="directory for the batches of database writes (`sync-<n>.json`, each `{ops}`) and the new `meta/sync` document (`sync-meta.json`)")
     p.add_argument("--have", help="the `meta/sync` document as last written (JSON file); absent: everything is new")
@@ -406,7 +406,7 @@ def _stale(machine):
     return {"claims_stale": why} if why else {}
 
 
-PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitted (the others are runs)
+PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitted (the others are runs and `$detail:<change>` hashes)
 
 
 def _owed_file():
@@ -435,13 +435,12 @@ def _owed(run, reported):
     return before
 
 
-def _project_write(gh, reported):
-    """The `project` document owed to the cockpit: the configuration (modules, language, gate, workflows) when it differs from the one last emitted in this checkout (the
-    ledger keeps its hash; a `failed` report forgets it). Written to a file inside `.git` so that the session passes it on without reading it; None when nothing changed."""
+def _doc_write(key, doc, file_name, doc_path, reported, again=False):
+    """A document owed to the cockpit when it differs from the one last emitted in this checkout under `key` (the ledger keeps its hash; a `failed` report forgets it), or `again`.
+    Written to a file inside `.git` so that the session passes it on without reading it; None when nothing changed."""
     path = _owed_file()
     if not path:
         return None
-    doc = Machine(gh).project_doc()
     digest = project_hash(doc)
     try:
         with open(path) as f:
@@ -449,11 +448,11 @@ def _project_write(gh, reported):
     except (OSError, ValueError):
         ledger = {}
     if reported == "failed":
-        ledger.pop(PROJECT_KEY, None)
-    if ledger.get(PROJECT_KEY) == digest:
+        ledger.pop(key, None)
+    if ledger.get(key) == digest and not again:
         return None
-    ledger[PROJECT_KEY] = digest
-    file = os.path.join(os.path.dirname(path), "pilot-dashboard-project.json")
+    ledger[key] = digest
+    file = os.path.join(os.path.dirname(path), file_name)
     try:
         with open(file, "w", encoding="utf-8") as handle:
             json.dump(doc, handle, ensure_ascii=False, separators=(",", ":"))
@@ -461,12 +460,27 @@ def _project_write(gh, reported):
             json.dump(ledger, handle)
     except OSError:
         return None
-    return {"path": f"project/{int(time.time() * 1000)}-{digest[:8]}", "file": os.path.abspath(file)}
+    return {"path": doc_path(digest), "file": os.path.abspath(file)}
+
+
+def _project_write(gh, reported):
+    """The `project` document: the configuration (modules, language, gate, workflows)."""
+    return _doc_write(PROJECT_KEY, Machine(gh).project_doc(), "pilot-dashboard-project.json", lambda d: f"project/{int(time.time() * 1000)}-{d[:8]}", reported)
+
+
+def _detail_write(gh, event, reported):
+    """The `change-detail` document of the open change the event is about. Owed again, changed or not, at the start of a run other than a ticket's (its build restates it): the page reads only the latest events,
+    and an unchanged change's content must not fall out of them."""
+    cid = (event.get("change") or {}).get("id")
+    if not cid or not os.path.isdir(os.path.join("changes", cid)):
+        return None
+    return _doc_write(f"$detail:{cid}", Machine(gh).detail_doc(cid), f"pilot-dashboard-detail-{cid}.json", lambda d: f"events/{int(time.time() * 1000)}-detail__{cid}", reported,
+                      again=event.get("workflow") != "ticket" and event.get("action") == "start")
 
 
 def dashboard_push(out, cmd, reported, gh=None):
     """What the session owes the dashboard after a run command: the documents to create in the cockpit's database (`pilot-link-dashboard.md`), listed by code so that
-    nothing is left to judgment: the `event` it returns, and the `project` document when the configuration changed. Added only when the project has a `dashboardUrl`
+    nothing is left to judgment: the `event` it returns, the `project` document when the configuration changed, and the change's `change-detail` when its content changed, or again at the start of a run other than a ticket's. Added only when the project has a `dashboardUrl`
     and does not turn the module off, as the first key (a session that cuts the output still sees it). `owed` counts the earlier commands of the run (in this
     checkout) whose pushes no `--dashboard` reported; `run end` also says so when none was."""
     state = read_state()
@@ -479,6 +493,9 @@ def dashboard_push(out, cmd, reported, gh=None):
     project = _project_write(gh, reported)
     if project:
         writes.append(project)
+    detail = _detail_write(gh, event, reported)
+    if detail:
+        writes.append(detail)
     dash = {"url": url, "writes": writes}
     if owed:
         dash["owed"] = owed

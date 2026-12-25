@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 from .core import problem
-from .grammar import BASE_RE, bullet_value, fingerprint, parse_spec, read_spec, spec_section
+from .grammar import BASE_RE, bullet_value, fingerprint, parse_spec, read_spec, spec_blocks, spec_section
 from .delta import apply_delta, delta_operations, next_ids, stamp_base, wiki_requirements
 from .plan import CHG_ID, requirements_fingerprint
 from .docs import is_verified, verified_dump, verified_problems, vision_problems
@@ -93,6 +93,61 @@ def change_summary(root, cid):
         row["title"] = front.get("title") or row["title"]
         row["stale"] = bool(front.get("requirements")) and front["requirements"] != requirements_fingerprint(folder)  # `build` refuses it (`plan-stale`)
     return row
+
+
+DETAIL_MAX, DETAIL_TEXT, DETAIL_NAME, DETAIL_BYTES = 60, 600, 120, 30_000  # the session may have to copy the document into its write
+
+
+def change_detail(root, cid):
+    """What the cockpit's page of one change shows: its intent, the requirements its deltas add, modify or remove, and its technical decisions. Bounded in count and in length."""
+    folder = os.path.join(root, "changes", cid)
+    out = {"intent": "", "vision": [], "requirements": [], "personas": [], "decisions": []}
+    shortened = []  # whether anything was cut: the page says it shows a part only
+
+    def cut(text, length=DETAIL_TEXT):
+        text = (text or "").strip()
+        shortened.extend([True] if len(text) > length else [])
+        return text[:length]
+    if os.path.isfile(os.path.join(folder, "change.md")):
+        out["intent"] = cut((spec_section(read_spec(os.path.join(folder, "change.md")), "Intent") or {}).get("prose"))
+    if os.path.isfile(os.path.join(folder, "VISION.md")):  # the whole vision as the change would have it
+        for section in read_spec(os.path.join(folder, "VISION.md"))["sections"]:
+            text = " · ".join([section["prose"].strip()] * bool(section["prose"].strip()) + [b["name"] for b in section["blocks"]])
+            out["vision"].append({"name": cut(section["name"], DETAIL_NAME), "text": cut(text)})
+    for path in sorted(glob.glob(os.path.join(folder, "specs", "*.md"))):
+        cap = os.path.basename(path)[:-3]
+        for op, blocks in delta_operations(read_spec(path)).items():
+            shortened.extend(True for b in blocks if len(b["children"]) > DETAIL_MAX)
+            if cap == "personas":  # a persona is bullets, not a requirement: its own list
+                out["personas"] += [{"id": b["id"], "op": op, "name": cut(b["name"], DETAIL_NAME), "text": cut(" · ".join(f"{x['key']}: {x['value']}" for x in b["bullets"] if x["key"] != "base"))} for b in blocks]
+                continue
+            out["requirements"] += [{"id": f"{cap}#{b['id']}", "op": op, "name": cut(b["name"], DETAIL_NAME), "text": cut(b["prose"] or bullet_value(b, "REASON")),
+                                     "scenarios": [cut(c["name"], DETAIL_NAME) for c in b["children"]][:DETAIL_MAX]} for b in blocks]
+    if os.path.isfile(os.path.join(folder, "plan.md")):
+        blocks = spec_blocks(read_spec(os.path.join(folder, "plan.md")), "Technical Decisions")
+        out["decisions"] = [{"id": b["id"], "name": cut(b["name"], DETAIL_NAME), "why": cut(bullet_value(b, "why"))} for b in blocks]
+    rows = lambda: sum(len(v) for v in out.values() if isinstance(v, list))
+    total = rows()
+    out = {k: v[:DETAIL_MAX] if isinstance(v, list) else v for k, v in out.items()}
+    size = lambda: len(json.dumps(out, ensure_ascii=False).encode())
+    for r in out["requirements"]:  # too big to be written: the scenarios go first, then the texts
+        if size() <= DETAIL_BYTES:
+            break
+        shortened.extend([True] if r["scenarios"] else [])
+        r["scenarios"] = []
+    for length in (200, 0):
+        if size() > DETAIL_BYTES:
+            for row in out["vision"] + out["requirements"] + out["personas"] + out["decisions"]:
+                for key in ("text", "why"):
+                    if key in row:
+                        row[key] = cut(row[key], length)
+    while size() > DETAIL_BYTES:  # still too big: the last rows of the longer list go
+        max(out["decisions"], out["requirements"], out["personas"], key=len).pop()
+    if total > rows():
+        out["omitted"] = total - rows()  # the page says it shows a part only
+    if shortened:
+        out["shortened"] = True
+    return out
 
 
 def open_changes(root):

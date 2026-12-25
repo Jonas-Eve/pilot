@@ -119,6 +119,10 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         row["tickets"] = [{"id": t["id"], "t": t["title"], "kind": t["kind"], "depends_on": t["depends_on"], "state": "merged" if t["id"] in done else "claimed" if t["id"] in claimed else "open"} for t in tickets]
         return row
 
+    def detail_doc(self, cid):
+        """The content of one open change as the cockpit's page of it shows it (`events/<id>`, kind `change-detail`): kept out of the change row, which rides on every event."""
+        return {"kind": "change-detail", "id": cid, "at": now_iso(), "detail": pilot_checks.change_detail(".", cid)}
+
     def project_doc(self):
         """The project's configuration as the cockpit reads it (`project/<id>`): what its tabs, workflows and gate are. Rewritten when this changes, never else."""
         state = read_state()
@@ -133,12 +137,13 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         return doc
 
     BACKFILL_BATCH_OPS = 50
-    BACKFILL_BATCH_BYTES = 900_000
+    BACKFILL_BATCH_BYTES = 90_000  # the session copies each batch into one database write
 
     def backfill(self, out_dir):
         """What `/pilot-dashboard` writes at deploy so the cockpit shows what existed before its first event: the `project` document, one `sync` event per run in
-        progress (its row, `lastAt` its own last activity: its last history entry, else its session's start) and one per open change (its row, `touched` included). Batches of database writes `backfill-<n>.json` (`{ops}`, new
-        documents only). Every `events` and `project` document with an id below `stamp` is then redundant: the skill prunes them."""
+        progress (its row, `lastAt` its own last activity: its last history entry, else its session's start) and one per open change (its row, `touched` included, and its `change-detail` document). Batches of database writes `backfill-<n>.json` (`{ops}`, new
+        documents only; no `change-detail` for the change of a live run, `keep`). Every `events` and `project` document with an id below `stamp` is then redundant, but the newest
+        `change-detail` of each change of `keep`: the skill prunes the others."""
         shell.fetch_coordination_refs()
         at, stamp = now_iso(), int(time.time() * 1000)
         project = self.project_doc()
@@ -147,8 +152,16 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         for row in runs:
             docs.append((f"events/{stamp}-{row['run'].replace('/', '__')}", {**row, "kind": "run", "action": "sync", "at": at, "lastAt": row.get("at") or (row.get("session") or {}).get("started") or at, "by": self._me()}))  # `at` orders the events, `lastAt` is the run's own last activity
         changes = pilot_checks.change_dirs(".")
+        held = set()  # a live run's change: its own checkout holds the content, this one may hold an older one
+        for item in self.list_runs():
+            cid = re.match(r"CHG-\d+", str((item["record"].get("target") or [""])[0]))
+            cid = cid.group(0) if cid else item["record"].get("change")
+            if cid and item["record"].get("state") != "done":
+                held.add(cid)
         for cid in changes:
             docs.append((f"events/{stamp}-change__{cid}", {"kind": "change", "action": "sync", "at": at, "change": self.change_row(cid)}))
+            if cid not in held:
+                docs.append((f"events/{stamp}-detail__{cid}", self.detail_doc(cid)))
         os.makedirs(out_dir, exist_ok=True)
         batches, ops, used = [], [], 0
         for path, data in docs:
@@ -165,7 +178,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
             with open(file, "w", encoding="utf-8") as handle:
                 json.dump({"ops": batch}, handle, ensure_ascii=False, separators=(",", ":"))
             files.append(file)
-        return {"ok": True, "at": at, "stamp": stamp, "project": docs[0][0], "runs": len(runs), "changes": len(changes), "batches": files}
+        return {"ok": True, "at": at, "stamp": stamp, "project": docs[0][0], "runs": len(runs), "changes": len(changes), "keep": sorted(held), "batches": files}
 
     def prune(self, apply=False, only=None, spare=None):
         """The branches a merged change left on origin: `change/<ID>`, its `ticket/<ID>/*`, and the claim and run branches of its build and tickets, for every change

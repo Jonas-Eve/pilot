@@ -15,7 +15,7 @@
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
   pilot.py change  next-id|list|next-req|stamp|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
-  pilot.py backfill --out-dir DIR                       # the project document, a `sync` event per run in progress and per open change, as ready-made database writes (the dashboard's deploy)
+  pilot.py backfill --out-dir DIR                       # the project document, a `sync` event per run in progress and per open change, each change's `change-detail` (not for a live run's), as ready-made database writes (the dashboard's deploy)
   pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
   pilot.py doctor  [--verbose] [--no-wiki]              # preflight: can the commands above work here?
   pilot.py module  list|enable|disable [NAME] [--with-requires]
