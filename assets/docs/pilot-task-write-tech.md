@@ -4,7 +4,7 @@ Injected by the `write` step of the tech workflow into the `pilot-architect` per
 
 You receive the technical intention and direction, the audit's points and the human's answers, the change when there is one and, on a redesign, its existing decisions, the guidelines and components that apply, the current code and the files of `templates/<id>/`.
 
-**The plan** (a change, or a request that needs code): `changes/<ID>/plan.md`, format `plan` (`.pilot/formats.json`): frontmatter (`id` = the folder, `title`, `description`) and `## Technical Decisions` only, never `## Tickets`. A free request has no change yet: create `changes/<ID>/change.md` too, with the id you are given (`status: draft`, `skip_specs: true`, the request as `## Intent`).
+**The plan** (a change, or a request that needs code): `changes/<ID>/plan.md`, format `plan` (`.pilot/formats.json`): frontmatter (`id` = the folder, `title`, `description`) and `## Technical Decisions`; add no ticket (a `## Tickets` the plan already has stays as it is). A free request has no change yet: create `changes/<ID>/change.md` too, with the id you are given (`status: draft`, `skip_specs: true`, the request as `## Intent`).
 - `### D1 …`: what is decided and why (`- why:`), one block each; `- rejected:` only for an option really weighed. Durable design only: approach, contracts, states. Cite a requirement by id, never restate it.
 - A redesign keeps every decision that still holds verbatim under its id; a new decision takes a new id.
 - The direction rules: each decision applies it (cite it) or is a choice it leaves open. Never decide against it; where it contradicts a guideline, a component or the code, a `QUESTION` quoting both sides.

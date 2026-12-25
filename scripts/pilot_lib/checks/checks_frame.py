@@ -55,7 +55,9 @@ def _designed_change(ctx, cid):
     out += tech_plan_problems(plan, cid)
     before = designed_plan(ctx.root, cid)
     kept = {t["id"] for t in plan_tickets(parse_spec(before))} if before is not None else set()
-    return out + [problem("tickets-in-tech", ticket=t["id"], hint="the split is `build`'s") for t in plan_tickets(plan) if t["id"] not in kept]
+    now = {t["id"] for t in plan_tickets(plan)}
+    return (out + [problem("tickets-in-tech", ticket=t["id"], hint="the split is `build`'s") for t in plan_tickets(plan) if t["id"] not in kept]
+            + [problem("tickets-dropped", ticket=t, hint="a redesign keeps the tickets the plan already has") for t in sorted(kept - now)])
 
 
 @condition("tech.has-change")

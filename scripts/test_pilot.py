@@ -1055,6 +1055,8 @@ class TechDesignTests(unittest.TestCase):
         subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
         plan = open("changes/CHG-001/plan.md").read()
         self.assertNotIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan.split("## Tickets")[0])
+        self.assertIn("tickets-dropped", self.codes("tech.check", change="CHG-001"))
         write("changes/CHG-001/plan.md", plan + "\n### TCK-09 New\n- layer: api\n")
         self.assertIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
         write("changes/CHG-001/plan.md", plan.replace("## Technical Decisions\n", "## Technical Decisions\n\n### D9 Other\n- why: x\n"))
