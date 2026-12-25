@@ -8,7 +8,7 @@ one big context carrying the whole history. PILOT's own skills/agents/docs are c
 | Workflow | Skill | Produces |
 |---|---|---|
 | Need | `/pilot-need` | A change (`changes/CHG-nnn/`): the requirements and scenarios it adds, modifies or removes, validated by a human at one gate, merged by one docs PR |
-| Tech design | `/pilot-tech` | The technical decisions of a change, validated at one gate; guidelines only for what binds beyond it |
+| Tech design | `/pilot-tech` | The technical decisions of a change, validated at a gate (a second one when a rule is implemented); guidelines only for what binds beyond it |
 | Build | `/pilot-build` | The designed change split into tickets, the tickets built in parallel in one session (tests first, then code), a global review, and one PR that merges the code and the change into the wiki once its CI passes |
 | Accept | `/pilot-accept` | The Recette on the deployed main, by a human or an AI, recorded in `wiki/verified.json`; a fix change for what failed |
 

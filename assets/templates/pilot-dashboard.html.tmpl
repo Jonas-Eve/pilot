@@ -691,7 +691,7 @@ function wfButton(key,wid,dflt){
 /* the runs of a module's admin workflows, at the top of its tab */
 var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
 /* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
-function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|tech)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
+function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|build|accept|proto|tech)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
 function openLink(cmd,label,primary){return h('a',{class:'btn'+(primary?' primary':''),href:claudeCodeUrl(cmd),target:'_blank',rel:'noopener'},label);}
 function copyCmd(text,btn){
   var orig=btn.textContent;
@@ -1011,7 +1011,6 @@ var GATE_CHOICE={
   wording:['Revoir la rédaction','Rework the wording','Le fond est bon, la formulation ne va pas : le run refait la rédaction avec votre remarque.','The substance is right, the wording is not: the run redoes the writing with your remark.'],
   execution:['Revoir l’exécution','Rework the execution','Le cadrage est bon, le résultat ne convient pas : le run refait l’étape de travail.','The framing is right, the result is not: the run redoes the work step.'],
   modification:['Demander une modification','Request a change','Le développeur reprend le code avec votre remarque.','The developer takes the code up again with your remark.'],
-  split:['Redécouper le plan','Split the plan','Les tickets ne sont pas bien découpés : le plan est réécrit avec votre remarque.','The tickets are not well split: the plan is rewritten with your remark.'],
   review:['Demander un autre avis','Ask another opinion','Un autre rôle donne son avis avant que vous décidiez : votre remarque est la question posée.','Another role gives an opinion before you decide: your remark is the question asked.']
 };
 /* a card's choices as [value, label, hint]; the question's or the gate's own, plus the free answer where `run reply` takes one */

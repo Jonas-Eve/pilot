@@ -1,7 +1,7 @@
 {
  "id": "tech",
  "title": "Tech design",
- "category": "admin",
+ "category": "run",
  "contract": {
   "consumes": [
    "to_design"
@@ -143,7 +143,7 @@
   "judge_actor": "AI, five fixed questions, citation required",
   "judge_questions": [
    {
-    "q": "Is there a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)?",
+    "q": "Is there, in the proposed entries (the decisions of the plan do not count), a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)?",
     "fail_on": "yes"
    },
    {
@@ -164,6 +164,10 @@
    }
   ],
   "judge_in": [
+   [
+    "WIKI",
+    "The change and its deltas"
+   ],
    [
     "TEXT",
     "Technical intent"
@@ -509,7 +513,7 @@
   }
  ],
  "doc": {
-  "eyebrow": "Admin · tech design",
+  "eyebrow": "Run · tech design",
   "lede": "How a change is built, and how the code is built in general: the technical decisions of a change, and, only for what binds beyond it, the guidelines, components, runbooks and overview.",
   "contract": [
    [

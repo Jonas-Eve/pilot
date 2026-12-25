@@ -251,6 +251,10 @@
      "The entry points the scan found"
     ],
     [
+      "PLAN",
+      "The ticket and the decisions it implements"
+     ],
+    [
      "PLAN",
      "The plan's adjustments: each overrides the decision it names"
     ]
