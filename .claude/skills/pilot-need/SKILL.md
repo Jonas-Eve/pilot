@@ -6,7 +6,7 @@ argument-hint: "\"<request>\" [--proto <prototype run>] [--gate always|smart|nev
 
 # PILOT — need
 
-Read `.pilot/pilot-process.md`, `.pilot/pilot-link-runner.md`, `.pilot/pilot-link-knowledge.md` and `.pilot/pilot-link-wiki.md`, then run workflow `need`: `python3 .pilot/pilot.py run start need` (no target; `--data '{"gate": "<mode>"}'` when `--gate` was given), the change id is `pilot.py change next-id`. Human F decides at the single gate; no human T.
+Read `.pilot/pilot-process.md`, `.pilot/pilot-link-runner.md`, `.pilot/pilot-link-knowledge.md` and `.pilot/pilot-link-wiki.md`, then run workflow `need`: `python3 .pilot/pilot.py run start need` (no target; `--data '{"gate": "<mode>"}'` when `--gate` was given), the change id is `pilot.py change next-id`, except with `--rework <CHG-nnn>`: that id, its `changes/<ID>/` rewritten in place. Human F decides at the single gate; no human T.
 
 **Input.** The request as the human wrote it. `--proto <run>`: the prototype run must have ended `accepted` (`pilot.py run show <run>`); its parcours are the `parcours` the checks read: each must appear in a scenario. `--rework <CHG-nnn>`: the change to reframe (sent back by build or accept) and the reason are the request. Changing or retiring an existing requirement, persona or the vision is an ordinary request: the change MODIFIES or REMOVES it (a REMOVED block carries its reason).
 

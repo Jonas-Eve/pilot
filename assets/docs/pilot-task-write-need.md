@@ -2,7 +2,7 @@
 
 Injected by the `write` step of the need workflow into the `pilot-pm` persona's `Agent` call (the lead, after the audit).
 
-You receive the need, the audit's points and the human's answers, the accepted prototype if there is one, and, on later turns, the gate's returns. Write the change `changes/<ID>/` (`<ID>` is given: `pilot.py change next-id`) in the grammar of `.pilot/formats.json` (`spec`): it becomes true when the docs PR merges after the gate.
+You receive the need, the audit's points and the human's answers, the accepted prototype if there is one, and, on later turns, the gate's returns. Write the change `changes/<ID>/` (`<ID>` is given; a reworked change keeps its id and its `plan.md`, `status: draft` again) in the grammar of `.pilot/formats.json` (`spec`): it becomes true when the docs PR merges after the gate.
 
 Do:
 - **The need rules.** Write what the need states, in the human's words: the capabilities, requirements, scenarios, personas and vision lines it names or implies without a choice. Anything else you add is an `ASSUMPTION:` naming it, or a `QUESTION` when it blocks and its options differ in effect or cost. Never present a point of yours as the human's.
