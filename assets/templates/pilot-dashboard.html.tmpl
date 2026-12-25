@@ -850,7 +850,7 @@ function urgent(a,b){return (+(runFor(b.id)&&runFor(b.id).state==='waiting-human
 var STAGES=[['plan','À concevoir','To design',[['plan','À concevoir','To design']]],
   ['build','En réalisation','In progress',[['design','Conception','Design'],['ready','Prêt','Ready'],['in_progress','En cours','In progress'],['in_review','En relecture','In review'],['blocked','Bloqué','Blocked']]],
   ['accept','À recetter','To verify',[['accept','À recetter','To verify']]]];
-var ROLE_STAGES={produit:['plan','accept'],tech:['build']}; /* the stages a role works on are wide; the others stay in place as narrow columns (one click widens them), "tous" widens all */
+var ROLE_STAGES={produit:['plan','accept'],tech:['plan','build']}; /* the stages a role works on are wide; the others stay in place as narrow columns (one click widens them), "tous" widens all */
 function stageOpen(k,n){
   var o=S.so[S.role]||{}; if(o[k]!==undefined)return o[k];
   if(filtering())return n>0;
