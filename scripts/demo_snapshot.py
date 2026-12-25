@@ -123,7 +123,7 @@ def live_documents():
         run("equipment-tracking", "accept", "run-ai", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
         # the build of CHG-001 drives its tickets (one row on the cockpit), and a finished build keeps its row
-        run("CHG-001", "build", "join", "waiting", 0.45, "advance:ok", target=["CHG-001"], reason="tickets-pending", session=session("alice")),
+        run("CHG-001", "build", "join", "waiting", 0.45, "advance:ok", target=["CHG-001"], reason="tickets-open", session=session("alice")),
         run("CHG-011", "build", "merge", "done", 3.0, "end", target=["CHG-011"], session=session("alice")),
         run("CHG-011/TCK-01", "ticket", "end", "done", 3.5, "end", target=["CHG-011/TCK-01"], session=session("alice")),
         # one example of each case for every workflow (running, question, gate, escalation, coded wait), beside the ones above
@@ -133,9 +133,9 @@ def live_documents():
             card={"kind": "yes-no", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "yes"}, {"label": "no"}]},
             session=session("carol")),
         run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
-        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="child-ended", session=session("alice")),
-        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-change", session=session("bob")),
-        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-ticket", session=session("bob")),
+        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="tickets-open", session=session("alice")),
+        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-open", session=session("bob")),
+        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-open", session=session("bob")),
         run("CHG-008/TCK-04", "ticket", "ticket-gate", "waiting-human", 1.1, "advance:ok", target=["CHG-008/TCK-04"], awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "11"}, session=session("carol")),
         run("CHG-008/TCK-06", "ticket", "implement", "waiting-human", 0.5, "advance:blocked", target=["CHG-008/TCK-06"], awaiting={"kind": "question", "step": "ask", "wait_id": "12"},
             question="Le cache hors-ligne garde-t-il les itinéraires 24 h ou 7 jours ?", session=session("alice")),

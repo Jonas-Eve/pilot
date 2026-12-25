@@ -218,6 +218,7 @@ const STUB = (docs) => `
   check('a gate known from a live event (wait_id at the top) is answered with that wait_id', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-002 --reply '{"step":"final-gate","wait_id":"8","choice":"ok","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   check('a question known from a live event (no awaiting) is a card to decide, not an escalation', (await page.$$('[data-group="decide"] [data-decide="build/CHG-004"]')).length === 1);
+  check('a yes-no card is worded in the page language', /Oui/.test(await text(page, '[data-decide="build/CHG-004"]')) && /Non/.test(await text(page, '[data-decide="build/CHG-004"]')));
   await page.check('[data-decide="build/CHG-004"] [data-choice="no"]'); await page.click('[data-reply="build/CHG-004"]');
   check('its reply carries the yes-no label', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-004 --reply '{"step":"ask","wait_id":"3","choice":"no","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
@@ -227,6 +228,18 @@ const STUB = (docs) => `
   await page.evaluate((b) => window.__push('events', 'live-gap', { kind: 'run', run: 'proto/gapdemo', workflow: 'proto', step: 'gap', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', awaiting: { kind: 'gate', step: 'gap' }, card: { kind: 'gate', step: 'gap', title: 'Gap with the design system', choices: [{ result: 'ok', label: 'create', note: false }], gap: ['Puce de filtre absente'] }, at: b }), at(7000));
   await page.waitForTimeout(400);
   check('the gap gate names the missing elements and offers to create them', /Puce de filtre absente/.test(await text(page, '[data-decide="proto/gapdemo"]')) && /Créer les éléments/.test(await text(page, '[data-decide="proto/gapdemo"]')));
+  const bob = { kind: 'web', who: 'bob', url: null, started: at(0) };
+  await page.evaluate(([a, b, s, c]) => {
+    window.__push('events', 'fix-tech', { kind: 'run', run: 'tech/CHG-005', workflow: 'tech', target: ['CHG-005'], step: 'gate', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', at: a });
+    window.__push('events', 'fix-fail', { kind: 'run', run: 'ticket/CHG-001/TCK-03', workflow: 'ticket', target: ['CHG-001/TCK-03'], step: 'end', state: 'done', result: 'failed', loops: {}, action: 'end', at: b });
+    window.__push('events', 'fix-bob', { kind: 'run', run: 'ticket/CHG-001/TCK-06', workflow: 'ticket', target: ['CHG-001/TCK-06'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', wait_id: '1', question: 'x ?', session: s, at: c });
+  }, [at(9000), at(9100), bob, at(9200)]);
+  await page.waitForTimeout(400);
+  check('a change a tech run works on is in design, whatever its plan', (await col(page, 'design')).indexOf('CHG-005') > -1 && (await col(page, 'ready')).indexOf('CHG-005') < 0);
+  check('an abandoned ticket is shown failed, not done', (await page.$$('[data-ticket="CHG-001/TCK-03"][data-state="failed"]')).length === 1);
+  await page.click('[data-mine]'); await page.waitForTimeout(200);
+  check('a waiting ticket without a decision card offers resuming, not answering', (await page.$$('[data-ticket="CHG-001/TCK-06"] [data-act="resume"]')).length === 1 && (await page.$$('[data-ticket="CHG-001/TCK-06"] [data-act="answer-ticket"]')).length === 0);
+  await page.click('[data-mine]');
   check('no page errors', page.errors.length === 0, page.errors.join('|'));
   await page.close();
 
