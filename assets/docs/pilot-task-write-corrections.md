@@ -1,8 +1,8 @@
 # PILOT task — Write the correction tickets
 
-Injected by the `corrections` step of the build workflow into the `pilot-techlead` persona's `Agent` call, when the decision, the CI or the final gate sent the run back.
+Injected by the `corrections` step of the build workflow into the `pilot-techlead` persona's `Agent` call, when the whole suite, the decision, the CI, the final gate or a redesign sent the run back.
 
-You receive the plan (its frozen part), the blocking defects (class, scenario concerned, path), the failed CI checks or the modification the human asked at the final gate, and what the earlier rounds already corrected. Write the tickets to append to `## Corrections`, in the plan's ticket format, ids continuing the plan's numbering.
+You receive the plan (its frozen part), the blocking defects (class, scenario concerned, path), the failing commands of the whole suite or the failed CI checks (`source: ci` for both) or the modification the human asked at the final gate, and what the earlier rounds already corrected. Write the tickets to append to `## Corrections`, in the plan's ticket format, ids continuing the plan's numbering.
 
 Do:
 - One ticket per defect or per coherent group of defects of one class; `covers` the scenario concerned, `allowed_paths` inside the union of the plan's own (after a redesign, also the paths a moved decision or requirement calls for), `source: review | ci | gate`, `check` the command that proves the fix.
