@@ -394,6 +394,18 @@ class DashboardPushTests(unittest.TestCase):
         _, out = cli("run", "start", "ticket", "--target", "CHG-001/TCK-01")
         self.assertEqual(out["event"]["change"]["id"], "CHG-001")  # a ticket run names its own change, whatever else the checkout holds
 
+    def test_a_need_run_still_carries_its_change_once_the_docs_pr_merged_it(self):
+        write("changes/CHG-002/change.md", CHANGE.format(status="draft"))  # not on origin/main yet
+        _, out = cli("run", "start", "need")
+        _, park = cli("run", "park", out["run"])
+        machine = pilot.Machine(FakeGh())
+        write("changes/CHG-002/change.md", CHANGE.format(status="approved"))
+        with unittest.mock.patch.object(pilot.Machine, "_new_change", lambda self, rec: None):  # origin/main has the folder now
+            record = machine._load(out["run"])
+            self.assertEqual(record["change"], "CHG-002")
+            event = machine._run_event(out["run"], record, "end")
+        self.assertEqual(event["change"]["id"], "CHG-002")  # the cockpit's row moves to `approved` instead of staying at the last wait
+
     def test_a_run_with_no_change_target_carries_no_change(self):
         _, out = cli("run", "start", "need")
         self.assertNotIn("change", out["event"])
