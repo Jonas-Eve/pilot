@@ -930,6 +930,13 @@ class TechDesignTests(unittest.TestCase):
         self.assertIn("reject:keep", at_gate(["Chip"]))
         self.m.run_advance(run, "reject:keep", note="Chip")
         self.assertEqual(self.m._load(run)["data"]["verdict"], "rejected")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "gate-2", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gate-2"}})
+        self.m._run_write(run, cid, record)
+        _cid, record = self.m._run_comment(run)
+        self.assertNotIn("reject:substance", [c["result"] for c in pilot.Machine.gate_card(record, self.m._wf("proto")["steps"])["choices"]])
+        with self.assertRaises(pilot.Refused):
+            self.m.run_advance(run, "reject:substance")
 
     def test_the_design_gap_is_noted_for_the_mockup_that_is_validated(self):
         self.m.run_start("proto")
@@ -2460,6 +2467,20 @@ class MidBuildTests(unittest.TestCase):
         self.assertIn(spec, restored.get("refreshed", []))
         self.assertIn("rethought by need", read(os.path.join(self.root, spec)))
         self.assertNotIn("amended by tech", read(os.path.join(self.root, spec)))
+
+    def test_a_second_redesign_keeps_what_the_first_left_unticketed(self):
+        self.to_join()
+        for n in ("D2", "D3"):  # neither has a ticket
+            self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("## Technical Decisions\n", f"## Technical Decisions\n### {n} Log\n- why: trace\n")})
+            self.m.run_resume("build/CHG-001")
+        self.assertEqual(sorted(self.m._load("build/CHG-001")["data"]["redesigned"]["decisions"]), ["D2", "D3"])
+
+    def test_an_ended_run_takes_no_adjustment(self):
+        self.to_join()
+        self.m.run_end("build/CHG-001", "failed")
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.plan_adjust("build/CHG-001", "paginate", minor=True)
+        self.assertEqual(refused.exception.payload["reason"], "run-done")
 
     def test_what_tech_or_proto_wrote_for_a_build_reaches_the_change_branch(self):
         self.to_join()

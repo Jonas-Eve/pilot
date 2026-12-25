@@ -96,7 +96,7 @@
     "fail_on": "yes"
    },
    {
-    "q": "Is there a ticket that implements something no scenario or decision asks for?",
+    "q": "Is there a ticket that implements something no scenario, decision or plan adjustment asks for?",
     "fail_on": "yes"
    },
    {

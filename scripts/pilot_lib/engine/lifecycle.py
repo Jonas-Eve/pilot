@@ -100,6 +100,8 @@ class LifecycleMixin:
         A question is never ruled by the gate mode."""
         cid, record = self._run_comment(number)
         self.check_tree(number, record)
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
         if record["workflow"] not in ("build", "ticket") or not record.get("target"):
             raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
         # the answer to `run ask`, or to the QUESTION of the step still re-running with it
@@ -236,6 +238,16 @@ class LifecycleMixin:
 
     def _send_back(self, record, redesigned):
         ids = [s["id"] for s in self._wf("build")["steps"]]
+        old = record["data"].get("redesigned")
+        if old:  # what the earlier redesign moved and no ticket took up stays to be ticketed
+            change = record["target"][0].split("/")[0]
+            plan = next((p.stdout for ref in (f"origin/change/{change}", f"change/{change}") if not (p := git("show", f"{ref}:changes/{change}/plan.md")).returncode), "")
+            tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(plan))
+            for p in pilot_checks.redesign_not_ticketed({"redesigned": old}, tickets):
+                key = "decisions" if "decision" in p else "requirements"
+                value = p.get("decision") or p.get("requirement")
+                if value not in redesigned[key]:
+                    redesigned = {**redesigned, key: [*redesigned[key], value]}
         record["data"]["redesigned"] = redesigned
         if ids.index(record["step"]) >= ids.index("join"):
             record["step"], record["state"] = "corrections", "running"

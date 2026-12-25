@@ -132,7 +132,7 @@ class AdvanceMixin:
                 record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
         elif result.startswith("reject:"):
             label = result.split(":", 1)[1]
-            offered = [r for r in cur.get("on_reject", []) if not r.get("if_data") or record["data"].get(r["if_data"])]  # `if_data`: offered only when the run holds it
+            offered = [r for r in cur.get("on_reject", []) if (not r.get("if_data") or record["data"].get(r["if_data"])) and not record["data"].get(r.get("unless_data"))]  # `if_data` / `unless_data`: offered by what the run holds
             rule = next((r for r in offered if r["label"] == label), None)
             if not rule:
                 raise Refused({"ok": False, "reason": "unknown-reject", "step": cur["id"],
