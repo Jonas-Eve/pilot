@@ -2678,6 +2678,16 @@ class MidBuildTests(unittest.TestCase):
         self.m.run_advance("build/CHG-001", "reject:modification", note="shorter label")
         self.correct_and_merge_again()
 
+    def test_the_corrections_step_may_ask_the_human(self):
+        self.merged_delta()
+        self.m.run_advance("build/CHG-001", "fail", problems=["ci-red: unit"])
+        self.assertEqual(self.step(), "corrections")
+        self.m.run_advance("build/CHG-001", "blocked", question="QUESTION [open]: the failing test contradicts the scenario.")
+        self.assertEqual(self.step(), "ask-corrections")
+        self.m.run_answer("build/CHG-001", "the scenario is right")
+        self.assertEqual(self.step(), "corrections")
+        self.correct_and_merge_again()
+
     def test_a_free_tech_request_shows_the_change_it_creates(self):
         os.chdir(self.root)
         run = self.m.run_start("tech")["run"]
@@ -2796,12 +2806,12 @@ class EveryStepServedTests(unittest.TestCase):
 
     def test_need_tech_and_ticket_per_mode(self):
         for mode in ("always", "smart", "never"):
-            gate = "" if mode == "never" else "gate"
+            gate = "gate" if mode == "always" else ""  # smart: a skipped challenge is no reason
             self.expect(self.walk("need", mode), "start audit challenge write check stamp judge validate", gate)
             tech = "start audit challenge write check judge validate"
             self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": ""}}), tech, gate, "stamp pr-ci")
             self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": "architecture/guidelines/api.md"}}, rule=True),
-                        tech, gate, "stamp implement check-2 validate-2 pr-ci", "" if mode == "never" else "gate-2")
+                        tech, "" if mode == "never" else "gate", "stamp implement check-2 validate-2 pr-ci", "" if mode == "never" else "gate-2")  # smart: a rule to implement
             self.expect(self.walk("ticket", mode, "CHG-001/TCK-01", plan=True), "wait-deps claim implement check validate")
 
     def test_tech_refuses_to_leave_its_check_without_the_entries(self):
@@ -2813,9 +2823,9 @@ class EveryStepServedTests(unittest.TestCase):
         for mode in ("always", "smart", "never"):
             mockup = "start audit challenge build check judge validate"
             self.expect(self.walk("proto", mode, notes={"validate": {"gap": []}}), mockup, "gate")
-            self.expect(self.walk("proto", mode, notes={"validate": {"gap": ["x"]}}), mockup, "gap", self.DESIGN, "gate", self.APPLY, "" if mode == "never" else "gate-2")
+            self.expect(self.walk("proto", mode, notes={"validate": {"gap": ["x"]}}), mockup, "gap", self.DESIGN, "gate", self.APPLY, "gate-2" if mode == "always" else "")
             design = self.walk("proto", mode, data={"mode": "design"})  # no entry noted: the design system itself
-            self.expect(design, "start audit challenge", self.DESIGN, "" if mode == "never" else "gate", self.APPLY, "" if mode == "never" else "gate-2")
+            self.expect(design, "start audit challenge", self.DESIGN, "" if mode == "never" else "gate", self.APPLY, "gate-2" if mode == "always" else "")  # smart: the entry itself asks
 
     def test_build_per_mode_with_corrections_and_extra_review(self):
         for mode in ("always", "smart", "never"):
@@ -3953,6 +3963,11 @@ class GateCardTests(unittest.TestCase):
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"], ["the project's gate mode is always"])
         record["data"] = {}
         self.assertNotIn("why", pilot.Machine.gate_card(record, self.steps))
+
+    def test_a_skipped_challenge_is_no_reason_for_a_gate(self):
+        def why(result):
+            return pilot_checks.record_reasons(pilot_checks.Ctx({}, ".", {}, None, {"history": [{"step": "challenge", "result": result}]}))
+        self.assertEqual((why("skip"), why("ok")), ([], ["challenge"]))
 
     def test_every_reason_a_gate_can_give_has_its_sentence(self):
         import inspect

@@ -256,6 +256,7 @@
     }
    ],
    "task": "write-corrections",
+   "ask": "ask-corrections",
    "jump_only": true,
    "in": [
     [
@@ -278,6 +279,27 @@
     ]
    ],
    "after": "wait-overlap"
+  },
+  {
+   "id": "ask-corrections",
+   "kind": "human-optional",
+   "title": "Question (corrections)",
+   "actor": "Human T, only if the tech lead is blocked",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the problem only"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the tech lead"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "corrections",
+   "after": "corrections"
   },
   {
    "id": "join",

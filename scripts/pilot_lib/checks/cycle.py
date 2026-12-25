@@ -84,7 +84,7 @@ def record_reasons(ctx):
         why.append("assumption")
     if any((rec.get("loops") or {}).get(step) for step in ("judge", "validate")):
         why.append("rework")
-    if any(h.get("step") == "challenge" for h in rec.get("history") or []):
+    if any(h.get("step") == "challenge" and h.get("result") != "skip" for h in rec.get("history") or []):
         why.append("challenge")
     return why
 
