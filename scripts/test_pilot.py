@@ -2608,6 +2608,90 @@ class MidBuildTests(unittest.TestCase):
         for part in ("less data, cached", "### D2 Cache", "TCK-03", "TCK-01"):
             self.assertIn(part, final)
 
+class EveryStepServedTests(unittest.TestCase):
+    """Each workflow walked through `run start|advance` alone, per gate mode: the conditions get their inputs from what the engine really passes."""
+
+    RULE = "---\nid: api\ntitle: t\ndescription: d\n---\n## Rules\n### Rule: R1 x\n- by: rule\n"
+    BUILD = "wait-deps claim branch suite review decision rebase merge-delta pr-ci"
+    DESIGN = "design design-check design-validate"
+    APPLY = "theme implement check-2 validate-2 pr-ci"
+
+    def walk(self, workflow, gate, target=None, data=None, notes=None, reject=(), plan=False, rule=False, dossier=None):
+        p = Project(self, plan=plan)
+        write(".pilot/state.json", json.dumps({"modules": {"wiki": True, "architecture": True, "proto": True, "design": True, "dashboard": True}, "commands": {"test": "true", "rules": "true", "e2e": "true"}}))
+        for args in (("add", "-A"), ("commit", "-qm", "config"), ("push", "-q", "origin", "HEAD:main")):
+            sh(*args, cwd=p.root)
+        if rule:
+            write("architecture/guidelines/api.md", self.RULE)
+        machine, served, reject = pilot.Machine(None), [], list(reject)
+        run = machine.run_start(workflow, target, {"gate": gate, **(data or {})})["run"]
+        for _ in range(60):
+            record = machine._load(run)
+            step = record["step"]
+            if record["state"] == "waiting" and step == "join":
+                for ref in ("change/CHG-001", "ticket/CHG-001/TCK-01", "ticket/CHG-001/TCK-02"):
+                    sh("push", "-q", "-f", "origin", "HEAD:refs/heads/" + ref, cwd=p.root)
+                machine.run_resume(run)
+                continue
+            if record["state"] == "done" or step in ("end", "merge"):
+                return " ".join(served)
+            served.append(step)
+            if (notes or {}).get(step):
+                machine.run_note(run, data=notes[step])
+            if step == "dossier" and dossier:
+                write(".pilot/accept/cases.json", json.dumps({"target": target, "cases": [{"id": "K1"}]}))
+                record_file = {"target": target, "version": "1", "ref_hash": "h", "executant": "ai", "results": [{"case": "K1", "result": dossier, "proof": "K1.png"}]}
+                self.assertEqual(pilot_checks.CHECKS["accept.dossier"](pilot_checks.Ctx({"record": json.dumps(record_file)})), [])
+            if reject and reject[0][0] == step:
+                label = reject.pop(0)[1]
+                served.append(":" + label)
+                machine.run_advance(run, "reject:" + label, note="x")
+            else:
+                machine.run_advance(run, "skip" if step.startswith("ask") or step == "challenge" else "ok")
+        self.fail("never ended: " + " ".join(served))
+
+    def expect(self, got, *parts):
+        self.assertEqual(got, " ".join(x for x in parts if x))
+
+    def test_need_tech_and_ticket_per_mode(self):
+        for mode in ("always", "smart", "never"):
+            gate = "" if mode == "never" else "gate"
+            self.expect(self.walk("need", mode), "start audit challenge write check stamp judge validate", gate)
+            tech = "start audit challenge write check judge validate"
+            self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": ""}}), tech, gate, "stamp pr-ci")
+            self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": "architecture/guidelines/api.md"}}, rule=True),
+                        tech, gate, "stamp implement check-2 validate-2 pr-ci", "" if mode == "never" else "gate-2")
+            self.expect(self.walk("ticket", mode, "CHG-001/TCK-01", plan=True), "wait-deps claim implement check validate")
+
+    def test_tech_refuses_to_leave_its_check_without_the_entries(self):
+        with self.assertRaises(pilot.Refused) as refused:
+            self.walk("tech", "always", "CHG-001")
+        self.assertEqual(refused.exception.payload["reason"], "data-not-noted")
+
+    def test_proto_per_mode_and_branch(self):
+        for mode in ("always", "smart", "never"):
+            mockup = "start audit challenge build check judge validate"
+            self.expect(self.walk("proto", mode, notes={"validate": {"gap": []}}), mockup, "gate")
+            self.expect(self.walk("proto", mode, notes={"validate": {"gap": ["x"]}}), mockup, "gap", self.DESIGN, "gate", self.APPLY, "" if mode == "never" else "gate-2")
+            design = self.walk("proto", mode, data={"mode": "design"})  # no entry noted: the design system itself
+            self.expect(design, "start audit challenge", self.DESIGN, "" if mode == "never" else "gate", self.APPLY, "" if mode == "never" else "gate-2")
+
+    def test_build_per_mode_with_corrections_and_extra_review(self):
+        for mode in ("always", "smart", "never"):
+            self.expect(self.walk("build", mode, "CHG-001", plan=True), self.BUILD, "report final-gate" if mode == "always" else "")
+        again = self.walk("build", "always", "CHG-001", plan=True, reject=[("final-gate", "modification"), ("final-gate", "review")])
+        self.expect(again, self.BUILD, "report final-gate :modification corrections", self.BUILD.split("branch ")[1],
+                    "report final-gate :review extra-review report final-gate")
+
+    def test_accept_per_mode_executant_and_result(self):
+        head = "eligibility cases plan-cases check"
+        for mode in ("always", "smart", "never"):
+            for result in ("ok", "ko"):
+                gate = "gate" if mode == "always" or (mode, result) == ("smart", "ko") else ""
+                self.expect(self.walk("accept", mode, "filter", {"executant": "ai"}, dossier=result), head, "run-ai dossier judge-2", gate, "record")
+            self.expect(self.walk("accept", mode, "filter", {"executant": "human"}, dossier="ko"), head, "run-human dossier judge-2 record")
+
+
 class AmbiguousWordTests(unittest.TestCase):
     def test_a_word_in_a_code_span_is_not_ambiguous(self):
         word = pilot_checks.formats()["ambiguous"][0]

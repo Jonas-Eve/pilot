@@ -1,4 +1,5 @@
 """Advancing a run: the step after a result, its waits and holds, answers, replies, notes and the events it emits."""
+import json
 import os
 import re
 from pilot_lib import checks as pilot_checks
@@ -6,6 +7,8 @@ from .shell import Refused, step_following, trim_problems
 from .config import HUMAN_WAITS, now_iso
 from . import shell
 
+
+CONDITION_DATA = ("entries", "entry", "executant")  # the run data a coded `only_if` also gets as its arguments
 
 class AdvanceMixin:
     def run_advance(self, number, result, note=None, question=None, problems=None, override=None):
@@ -54,9 +57,9 @@ class AdvanceMixin:
         if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
             raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
                            "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
-        if result == "ok" and cur.get("needs_data") and not isinstance(record["data"].get(cur["needs_data"]), list):
+        if result == "ok" and cur.get("needs_data") and not isinstance(record["data"].get(cur["needs_data"]), (str, list) if cur["needs_data"] == "entries" else list):
             raise Refused({"ok": False, "reason": "data-not-noted", "step": cur["id"], "key": cur["needs_data"],
-                           "hint": f"`run note <run> --data '{{\"{cur['needs_data']}\": [...]}}'` first (`[]` when none)"})
+                           "hint": f"`run note <run> --data '{{\"{cur['needs_data']}\": ...}}'` first (a list, `[]` when none; `entries` may be the csv of paths, empty when none)"})
         if result == "ok" and cur.get("resets_data"):  # what was noted about the step's earlier output no longer holds
             record["data"].pop(cur["resets_data"], None)
         outcome = record.pop("outcome", None)  # what `check`/`judge --run` last recorded: it concerns one step only
@@ -417,7 +420,10 @@ class AdvanceMixin:
         """(what a coded condition returns, the Ctx it ran in): a gate that opens leaves `ctx.gate_opened` (why)."""
         fn = pilot_checks.CONDITIONS.get(condition)
         target = (record.get("target") or [""])[0]
-        ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0] or (record.get("data") or {}).get("change", "")}, ".", record.get("data"), self, record)
+        data = record.get("data") or {}
+        args = {k: data[k] if isinstance(data[k], str) else ",".join(data[k]) if k == "entries" else json.dumps(data[k]) for k in CONDITION_DATA if data.get(k)}
+        args.update({"ticket": target, "change": target.split("/")[0] or data.get("change", "")})
+        ctx = pilot_checks.Ctx(args, ".", record.get("data"), self, record)
         return (list(fn(ctx)) if fn else []), ctx
 
     def _wait_condition(self, step, number, record):

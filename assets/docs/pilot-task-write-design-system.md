@@ -2,7 +2,7 @@
 
 Injected by the `design` step of the `proto` workflow into the `pilot-designer` persona.
 
-You receive the design intention, the audit's points and the human's answers, and the files the design applies to. You write one entry in format `design-entry`; each field and its checks are in `.pilot/formats.json`.
+You receive the design intention, the audit's points and the human's answers, and the files the design applies to. You write one entry in format `design-entry`; each field and its checks are in `.pilot/formats.json`. When the input lists elements to keep (a rejected prototype), the entry adds or changes only those: put every other token and component back as `origin/main` has it, or remove it when it is new.
 
 1. **Derive, never invent.** Take values from the existing design system, the sources the intention points to and the human's words. A value none supports is an `ASSUMPTION:` with its default. Never replace a value the existing system fixes unless the human's intention or answers say so, and then say what it replaces.
 2. **Tokens.** One line per token, named by role (`color.text.primary`), never by appearance. Always a `light` and a `dark` value, and `on:` the token it is displayed on for every foreground token. Each pair reaches WCAG AA: 4.5:1 for text, 3:1 for large text and interface borders, in both themes. A pair that fails is fixed before you write it, or listed as a defect you could not fix.

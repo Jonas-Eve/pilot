@@ -549,6 +549,9 @@
   ]
  },
  "patch": {
+  "check": {
+   "needs_data": "entries"
+  },
   "gate": {
    "only_if": "tech.gate-required"
   }

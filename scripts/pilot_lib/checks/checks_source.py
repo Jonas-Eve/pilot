@@ -14,7 +14,7 @@ from .docs import fresh_entry_problems, guideline_problems, overview_problems, v
 from .project import changes_dir, component_entries, design_ids, overview_app_paths, persona_ids, spec_read, wiki_specs
 from .changemech import _git, change_next_id, read_text, verified_update, write_text
 from .cycle import gate_verdict, record_reasons
-from .source import CASES_PATH, CI_POLL, CI_WAIT, _sleep, accept_scope, component_duplicates, design_entry_changed, design_gate, fix_texts, run_name, scenario_case
+from .source import CASES_PATH, RECORD_PATH, CI_POLL, CI_WAIT, _sleep, accept_scope, component_duplicates, design_entry_changed, design_gate, fix_texts, run_name, scenario_case
 from .frame import PROTO_BYTES, PROTO_FORBIDDEN, _results_problems, committed_raw, csv, jsonarg, project_command
 
 
@@ -111,6 +111,7 @@ def accept_dossier(ctx):
     problems = validate_json(rec, formats()["formats"]["recipe-record"]["json"])
     if problems:
         return problems
+    write_text(os.path.join(ctx.root, RECORD_PATH), json.dumps(rec, ensure_ascii=False) + "\n")  # what the gate's condition reads
     plan = json.loads(read_text(os.path.join(ctx.root, CASES_PATH)))
     done = {r["case"]: r for r in rec["results"]}
     for case in plan["cases"]:
@@ -129,6 +130,9 @@ def accept_gate_required(ctx):
     if ctx.args.get("executant") == "human":
         return [problem("gate-not-required", gate="accept", reason="a human executor decides")]
     rec = jsonarg(ctx, "record", {}) or {}
+    kept = os.path.join(ctx.root, RECORD_PATH)
+    if not rec and os.path.isfile(kept):
+        rec = json.loads(read_text(kept))
     failed = any(r.get("result") == "ko" for r in rec.get("results", []))
     return gate_verdict(ctx, "accept", lambda: (["failed-case"] if failed else []) + record_reasons(ctx))
 
@@ -233,7 +237,7 @@ def proto_design_needed(ctx):
 @condition("proto.gate-required")
 @check("proto.gate-required")
 def design_gate_required(ctx):
-    """[--arg entry=<path>]: the acceptance gate. A prototype always has it, unless already rejected (`data.verdict`). A design-only run follows the mode: under `smart`,
+    """[--arg entry=<path>, else the design system]: the acceptance gate. A prototype always has it, unless already rejected (`data.verdict`). A design-only run follows the mode: under `smart`,
     on a challenge, an assumption, a rework, or a change to an existing token or component (a plain addition passes)."""
     if (ctx.run or {}).get("verdict") == "rejected":
         return [problem("gate-not-required", gate="gate", reason="the prototype is rejected: only the kept elements go on")]
