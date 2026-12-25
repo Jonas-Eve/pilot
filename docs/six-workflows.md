@@ -11,7 +11,7 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 | `proto` | prototype and design system | `proto`, `design-system` |
 | `build` | tickets, run in one session, then one PR | `build`, `ticket` |
 | `accept` | QA on the deployed main | `accept` |
-| `drift` | finds where code and documents disagree and fixes it by PR | `wiki-init` |
+| `drift` (TODO) | finds where code and documents disagree and fixes it by PR | |
 
 ## Decisions
 
@@ -40,7 +40,7 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 - **Drift.** Scope: `functional`, `technical` or both, on an area or everything. The audit lists each gap with its evidence; the
   human decides per gap: fix the code, write the wiki, write a guideline / component / runbook, or leave it. No change object: the
   run makes the edits itself (code test-first, documents through the existing format checks) and opens one PR, or several as the
-  human groups them. Documenting an area with no wiki is a functional drift (what `wiki-init` did).
+  human groups them. TODO, not built. `wiki-init` is removed without replacement.
 - **Design system.** `proto` can update it from a prototype, or alone (`--edit`, `--remove`).
 
 - **Change statuses** (never "planned", which is a requirement's): `to design` (created by `need`), `ready to build` (plan
@@ -84,7 +84,7 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 1. One session: `build` drives the tickets; `pilot-ticket` skill and cross-session mechanics removed; whole-suite step.
 2. `technical-frame` becomes `tech`, with the technical change.
 3. `design-system` folds into `proto`; `build` adjusts the design itself.
-4. TODO, later: `drift` replaces `wiki-init` (to be validated with the user first). Until then `wiki-init` stays as it is.
+4. `wiki-init` is removed, without replacement (user decision). TODO, later: `drift`, to be validated with the user first.
 5. Statuses in the cockpit, docs, maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.
 6. The conversation rules above, in every workflow (before the maintainer review).
 7. After the merge: regenerate the workflow diagram pages (`scripts/workflow_pages.py`) and update the published artifacts (and the demo cockpit).

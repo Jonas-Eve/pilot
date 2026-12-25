@@ -427,7 +427,7 @@ function setLang(l,user){
 
 /* ---------- PILOT model (pilot-process.md §2 statuses, §3 runs; `pilot.py contract <workflow>`) ---------- */
 /* the statuses each workflow consumes (c), claims (k) and produces (p): what `pilot.py contract` prints, kept equal by test_pilot.py; it routes an entry to the skill that takes it */
-var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["in_build","planned"],"k":"in_build","p":["failed","merged"]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["approved"],"k":null,"p":["planned"]},"ticket":{"c":["in_build"],"k":null,"p":[]},"wiki-init":{"c":[],"k":null,"p":[]}};
+var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["in_build","planned"],"k":"in_build","p":["failed","merged"]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["approved"],"k":null,"p":["planned"]},"ticket":{"c":["in_build"],"k":null,"p":[]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient un changement : les exigences de la spec qu’elle ajoute, modifie ou retire, validées par l’humain à un gate, fusionnées par une PR de docs.','A request becomes a change: the spec requirements it adds, modifies or removes, validated by the human at a gate, merged by one docs PR.'],
@@ -436,7 +436,6 @@ var WFS=[
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, que les exigences d’une capacité (ou une exigence) se comportent comme leurs scénarios ; une PR consigne ce qui est passé dans wiki/verified.json, un cas en échec crée un changement de correction.','Verifies on the deployed main, by a human or an AI, that the requirements of a capability (or one requirement) behave as their scenarios state; one PR records what passed in wiki/verified.json, a failed case creates a fix change.'],
   ['proto','/pilot-proto',1,'Prototype et design system','Prototype and design system','Une maquette cliquable pour décider avant tout besoin, et le design system : charte, couleurs, typographie, composants.','A clickable mockup to decide before any need, and the design system: charter, colors, typography, components.'],
   ['tech','/pilot-tech',1,'Conception technique','Tech design','Les décisions techniques d’un changement (ou d’une demande technique) et, seulement pour ce qui est transverse, les guidelines, composants et procédures ; une PR.','The technical decisions of a change (or of a technical request) and, only for what is transverse, the guidelines, components and runbooks; one PR.'],
-  ['wiki-init','/pilot-wiki-init',1,'Wiki existant','Wiki init','Décrit le wiki d’une zone de produit existante : le PM lit le code, les tests et les docs, un humain valide ; rien n’est à construire.','Writes the wiki of an existing area of the product: the PM reads the code, tests and docs, a human validates; nothing to build.'],
 ];
 /* where each workflow's diagram lives: private claude.ai Artifacts (a page, its steps and typed documents), plus the overview and the generic page of the `document` pattern. An id with no URL gets no "i". Kept equal to the workflow data's ids (+ overview, + the patterns) by test_pilot.py */
 var WF_DOCS={
@@ -446,7 +445,6 @@ var WF_DOCS={
   accept:'https://claude.ai/artifact/4nVdqhUbsdDSgiWbdN2sct',
   proto:'https://claude.ai/artifact/P7hVttzq4g3w3QZomC3dcK',
   'tech':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
-  'wiki-init':'https://claude.ai/artifact/LVYYoxPHD56kNZ1HsCS9Wm',
   overview:'https://claude.ai/artifact/LKNQk6QzYRe6JCx39DkQxY',
   document:'https://claude.ai/artifact/2EAJnruoQDuuwNrzbP7evF'
 };
@@ -1424,7 +1422,7 @@ var AGENTS=[
   ['designer','Designer','Comprend l’usage : design system, prototypes ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes; reviews an interface’s usage and accessibility.']
 ];
 /* persona -> workflow -> role (lead writes, validator checks the deliverable alone): a copy of the workflow data, checked by test_pilot.py */
-var ROLES_IN={"architect":{"build":["validator"],"need":["validator"],"tech":["lead"],"wiki-init":["validator"],"proto":["validator"]},"designer":{"build":["validator"],"proto":["lead"]},"dev":{"proto":["lead"],"tech":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"],"wiki-init":["lead"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"proto":["validator"],"tech":["validator"],"ticket":["validator"]}};
+var ROLES_IN={"architect":{"build":["validator"],"need":["validator"],"tech":["lead"],"proto":["validator"]},"designer":{"build":["validator"],"proto":["lead"]},"dev":{"proto":["lead"],"tech":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"proto":["validator"],"tech":["validator"],"ticket":["validator"]}};
 var ROLE_WORD={lead:['rédige','leads'],validator:['valide','validates']};
 function L(fr,en){return LANG==='fr'?fr:en;}
 function agentIn(key){var d=ROLES_IN[key]||{};return Object.keys(d).filter(wfOn).map(function(wf){return wf+' ('+d[wf].map(function(r){return L(ROLE_WORD[r][0],ROLE_WORD[r][1]);}).join(', ')+')';}).join(' · ');}

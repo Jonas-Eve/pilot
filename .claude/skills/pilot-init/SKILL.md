@@ -76,7 +76,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 8. **State.** Write `.pilot/state.json` (schema above; set the commands with `config set`).
 
 9. **Wiki** (module on). If there is no `wiki/VISION.md`, create it from the vision the human gives, in format `vision`
-   (`.pilot/formats.json`, `spec`: prose sections `## Problem`, `## Value`, `## Non-goals`, optionally `## Principles`), in the wiki's language. Nothing else is created: `changes/`, `wiki/personas.md` and the capabilities appear with the first change. Project-owned afterwards; suggest `/pilot-need` for the first requirements, or `/pilot-wiki-init <area>` for a product that already has code.
+   (`.pilot/formats.json`, `spec`: prose sections `## Problem`, `## Value`, `## Non-goals`, optionally `## Principles`), in the wiki's language. Nothing else is created: `changes/`, `wiki/personas.md` and the capabilities appear with the first change. Project-owned afterwards; suggest `/pilot-need` for the first requirements.
 
 10. **Architecture** (module on). Create nothing: `/pilot-tech` writes the overview, the guidelines, the components and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
 

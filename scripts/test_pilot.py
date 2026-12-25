@@ -551,7 +551,7 @@ class VersionBumpTests(unittest.TestCase):
 class WorkflowDataTests(unittest.TestCase):
     def test_the_seven_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "need", "proto", "tech", "ticket", "wiki-init"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "need", "proto", "tech", "ticket"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -2261,11 +2261,6 @@ applies_to: ["web/**"]
         self.assertEqual((codes("proto.gap", {"gap": []}), codes("proto.design-needed", {"gap": []})), (["no-design-gap"], ["no-design-entry"]))
         self.assertEqual((codes("proto.gap", {"gap": ["Chip"]}), codes("proto.design-needed", {"gap": ["Chip"]})), ([], []))
         self.assertEqual((codes("proto.mockup-needed", {"mode": "design"}), codes("proto.gap", {"mode": "design", "gap": ["Chip"]}), codes("proto.design-needed", {"mode": "design"})), (["design-only"], ["no-design-gap"], []))
-
-    def test_wiki_init_writes_capabilities_only_and_never_a_verified_entry(self):
-        self.assertEqual(self.codes("wiki-init.check", entries="wiki/filter.md"), [])
-        self.assertEqual(self.codes("wiki-init.check", entries="wiki/verified.json"), ["verified-written"])
-        self.assertEqual(self.codes("wiki-init.check", entries="changes/CHG-001/change.md"), ["not-a-capability"])
 
     def test_the_ticket_claim_needs_its_dependencies_merged_and_refuses_a_done_ticket(self):
         self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-01"), [])

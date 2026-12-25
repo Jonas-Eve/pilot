@@ -120,25 +120,6 @@ def design_reasons(ctx):
     return out
 
 
-@check("wiki-init.check")
-def wiki_init_check(ctx):
-    """--arg entries=<csv of wiki capability paths>: each is a valid capability (`spec.capability`), under `wiki/` and not `verified.json` (`verified-written`: nothing is verified before a recette), each requirement has a scenario."""
-    rels = csv(ctx, "entries")
-    out = [problem("verified-written", entry=r) for r in rels if os.path.basename(r) == "verified.json"]
-    rels = [r for r in rels if os.path.basename(r) != "verified.json"]
-    out += [problem("not-a-capability", entry=r) for r in rels if not re.fullmatch(r"wiki/[a-z0-9-]+\.md", r)]
-    rels = [r for r in rels if re.fullmatch(r"wiki/[a-z0-9-]+\.md", r)]
-    out += spec_capability(Ctx({"entries": ",".join(rels)}, ctx.root, {}, None))
-    return out
-
-
-@condition("wiki-init.gate-required")
-@check("wiki-init.gate-required")
-def wiki_init_gate_required(ctx):
-    """Gate: under `always` it opens; under `smart` on an assumption, a rework or an escalation (the judge already demands the evidence of each requirement)."""
-    return gate_verdict(ctx, "wiki-init", lambda: record_reasons(ctx))
-
-
 @check("tech.check-2")
 def rule_check(ctx):
     """--arg entries=<csv of guideline or component paths> --arg results=<json: rules [{id, of}], examples [{id, of, ok}], violation_detected>: each rule `by: rule` (`api-errors#R1`) has a rule of the project"""

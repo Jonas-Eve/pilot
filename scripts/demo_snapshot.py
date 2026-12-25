@@ -15,7 +15,7 @@ The runs cover every row of the cockpit's button table. Type an identity in "Mon
   carol  need/a1b2c3d4 her discussion, proto/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
 Every workflow has an example of each case beside those: running, a question, a gate, an escalation, a coded wait (build/ticket `wait-deps`, `join`), a finished run;
-wiki-init has its own (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
+need also has a second set (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """
@@ -143,11 +143,11 @@ def live_documents():
         run("5b6c7d8e", "tech", "implement", "running", 0.35, session=session("alice")),
         run("9a8b7c6d", "proto", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
         run("itineraire-2", "proto", "gate", "waiting-human", 1.3, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "16"}, session=session("alice")),
-        run("f0e1d2c3", "wiki-init", "write", "running", 0.25, session=session("bob")),
-        run("0a1b2c3d", "wiki-init", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
+        run("f0e1d2c3", "need", "write", "running", 0.25, session=session("bob")),
+        run("0a1b2c3d", "need", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
             question="La zone « paiement » fait-elle partie du périmètre à documenter ?", session=session("carol")),
-        run("4d5e6f70", "wiki-init", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
-        run("81920a3b", "wiki-init", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
+        run("4d5e6f70", "need", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
+        run("81920a3b", "need", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["ambiguous-word: « rapidement »"]}, session=session("bob")),
         run("c3d4e5f6", "need", "judge", "waiting-human", 1.7, "advance:fail", escalated={"from": "judge", "failures": 3}, card={"kind": "escalation", "from": "judge", "failures": 3, "problems": ["judge: un scénario n'a aucun THEN observable"]}, session=session("alice")),
         # finished runs: no button
@@ -161,7 +161,7 @@ def live_documents():
         run("profile-old", "accept", "end", "done", 90, "end", target=["profile"], result="verified", session=session("bob")),
         run("e7f8a9b0", "tech", "end", "done", 100, "end", result="merged", session=session("alice")),
         run("1c2d3e4f", "proto", "end", "done", 110, "end", result="merged", session=session("carol")),
-        run("5a6b7c8d", "wiki-init", "end", "done", 120, "end", result="merged", session=session("bob")),
+        run("5a6b7c8d", "need", "end", "done", 120, "end", result="merged", session=session("bob")),
     ]
     return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 

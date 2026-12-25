@@ -259,7 +259,7 @@ const STUB = (docs) => `
   check('Help: principles, and the language switch', /Principes/.test(await text(page, '#subtabs')) && !!(await page.$('#langSeg')));
   await page.click('nav.sub >> text=Workflows'); await page.waitForTimeout(150);
   const wf = await text(page, '#view');
-  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-tech', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
+  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-tech'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
   await page.close();
 
   // ---- no data, escaping ----

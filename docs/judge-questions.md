@@ -27,7 +27,6 @@ Audit of the workflows as they now stand: 13 questions, all closed with `fail_on
 | tech | judge | 3 | Is there a decision of the plan that contradicts an applicable guideline or component? | yes | closed | the decision and the guideline or component rule it contradicts, quoted |
 | tech | judge | 4 | Is there a decision of the plan that restates the text of a requirement or scenario of the change instead of citing its id? | yes | closed | the restating sentence and the requirement or scenario text it repeats, both quoted |
 | ticket | judge | 0 | Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario or decision of the ticket states? | yes | closed | the added entry point, quoted, and the scenarios and decisions of the ticket |
-| wiki-init | judge | 0 | Is there a requirement or a scenario for which neither the code, nor a test, nor a document of the area states it (a citation of that evidence is required for each)? | yes | closed | the evidence of the requirement or scenario concerned, quoted |
 
 ## Moved to code checks
 
