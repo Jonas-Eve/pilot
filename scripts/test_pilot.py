@@ -893,6 +893,32 @@ class TechDesignTests(unittest.TestCase):
         self.assertEqual(self.m.pool("build", 5)["candidates"], [])
         self.assertEqual([c["target"] for c in self.m.pool("tech", 5)["candidates"]], ["CHG-001"])
 
+    def test_the_stamp_approves_a_change_the_design_created(self):
+        write("changes/CHG-001/change.md", CHANGE.format(status="draft").replace("status: draft", "status: draft\nskip_specs: true"))
+        self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
+        self.assertIn("status: approved", open("changes/CHG-001/change.md").read())
+
+    def test_keeping_elements_of_a_rejected_prototype_is_recorded_by_the_engine_and_offered_only_with_a_gap(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        gate = next(s for s in self.m._wf("proto")["steps"] if s["id"] == "gate")
+
+        def at_gate(gap):
+            cid, record = self.m._run_comment(run)
+            record.update({"step": "gate", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gate"}})
+            record["data"].update({"gap": gap})
+            self.m._run_write(run, cid, record)
+            _cid, record = self.m._run_comment(run)
+            return [c["result"] for c in pilot.Machine.gate_card(record, self.m._wf("proto")["steps"])["choices"]]
+
+        self.assertIn("reject:keep", [f"reject:{r['label']}" for r in gate["on_reject"]])
+        self.assertNotIn("reject:keep", at_gate([]))
+        with self.assertRaises(pilot.Refused):
+            self.m.run_advance(run, "reject:keep", note="Chip")
+        self.assertIn("reject:keep", at_gate(["Chip"]))
+        self.m.run_advance(run, "reject:keep", note="Chip")
+        self.assertEqual(self.m._load(run)["data"]["verdict"], "rejected")
+
     def test_tech_writes_no_ticket_and_the_split_changes_no_decision(self):
         subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
         subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
@@ -2066,6 +2092,21 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.m.adjustments(run), ["rename the helper"])
         self.assertIn("technical adjustment: rename the helper", self.m._load(run)["assumptions"])
 
+    def test_the_answer_to_a_steps_question_allows_one_adjustment_while_that_step_reruns(self):
+        self.push_plan()
+        os.chdir(self.tree("CHG-001/TCK-01"))
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        while self.m._load(run)["step"] != "implement":
+            self.m.run_advance(run, "ok")
+        self.m.run_advance(run, "blocked", question="QUESTION [open]: the list is slow, the design does not say what to do.")
+        self.m.run_answer(run, "cache it")
+        self.assertEqual(self.m.plan_adjust(run, "cache the list")["adjustment"], "cache the list")
+        self.m.run_advance(run, "blocked", question="QUESTION [open]: the label has two readings in the design.")
+        self.m.run_answer(run, "the short one")
+        self.m.run_advance(run, "ok")  # the step is over: its answer no longer covers an adjustment
+        with self.assertRaises(pilot.Refused):
+            self.m.plan_adjust(run, "use the short label")
+
     def test_a_redesign_during_a_build_rebases_without_a_plan_conflict(self):
         os.chdir(self.p.root)
         def main_plan(text):
@@ -2996,6 +3037,20 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(out["steps"]["wiki_lint"]["problems"], [], out["steps"]["wiki_lint"])
         self.assertEqual(out["steps"]["arch_lint"]["problems"], [], out["steps"]["arch_lint"])
         self.assertTrue(out["steps"]["wiki_lint"]["ok"] and out["steps"]["arch_lint"]["ok"])
+
+    def test_the_runs_in_progress_of_a_version_14_project_are_listed_before_an_update(self):
+        root = self.project("14.0.0-beta.47")
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t"), ("add", "-A"), ("commit", "-qm", "init")):
+            sh(*args, cwd=root)
+        for name, state in (("technical-frame/a1", "running"), ("need/b2", "done")):
+            sh("checkout", "-qb", f"pilot-run/{name}", cwd=root)
+            write(os.path.join(root, f".pilot/runs/{name.replace('/', '__')}.json"), json.dumps({"state": state}))
+            sh("add", "-f", ".pilot/runs", cwd=root)
+            sh("commit", "-qm", name, cwd=root)
+            sh("checkout", "-q", "main", cwd=root)
+        out = self.boot(root, dry_run=True)
+        self.assertEqual(out["runs_in_progress"], ["technical-frame/a1"])
+        self.assertIn("technical-frame/a1", " ".join(out["todo"]))
 
     def test_the_todo_says_what_is_left_to_the_human(self):
         todo = " ".join(self.boot(self.project())["todo"])

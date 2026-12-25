@@ -177,7 +177,7 @@ class ViewsMixin:
             return None
         card = {"kind": "gate", "step": record.get("step"), "title": step.get("title"),
                 "choices": [{"result": "ok", "label": "validate", "note": False}] + [
-                    {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
+                    {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or [] if not r.get("if_data") or data.get(r["if_data"])],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
         documents = ViewsMixin.gate_documents(record, step)

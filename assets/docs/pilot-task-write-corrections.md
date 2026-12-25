@@ -9,6 +9,8 @@ Do:
 - `do` names the defect and the path; `exit` states the observable condition that shows it is gone.
 - A defect that needs a human decision (an impossible scenario, a decision the code contradicts, a change outside the plan's scope) is not a ticket: write an open `QUESTION`.
 
+An entry of the plan's `## Adjustments` overrides the decision it names.
+
 Never: touch the frozen part of the plan; widen the plan's paths; fix by weakening a test or a scenario; restate what the human already answered.
 
 After a redesign the input lists the decisions and requirements that moved: one correction ticket per piece of work they call for, naming each in `decisions` or `covers`, including work already merged.

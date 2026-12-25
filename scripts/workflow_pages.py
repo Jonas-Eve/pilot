@@ -147,7 +147,7 @@ def render_pattern(pat):
 
 def render_overview(datas):
     rows = ""
-    for d in datas:
+    for d in (x for x in datas if not x.get("internal")):  # an internal workflow has no command
         c = {"consumes": [], "claims": None, "produces": [], **(d.get("contract") or {})}
         rows += (f'<tr><td><code>/pilot-{e(d["id"])}</code></td><td>{e(d["title"])}</td><td>{e(d.get("category", ""))}</td><td>{e(", ".join(c["consumes"]) or "—")}</td>'
                  f'<td>{e(c.get("claims") or "—")}</td><td>{e(", ".join(c["produces"]) or "—")}</td><td>{len(d["steps"])}</td></tr>')
@@ -175,6 +175,7 @@ def main():
     datas = [json.loads(subprocess.check_output([sys.executable, script, "workflow", "show", wid], cwd=args.out)) for wid in sorted(wfs)]
     for d in datas:
         d["id"] = d["workflow"]
+        d["internal"] = raw_all[d["id"]].get("internal")
         with open(os.path.join(args.out, d["id"] + ".html"), "w", encoding="utf-8") as fh:
             fh.write(render_workflow(d, raw_all[d["id"]]))
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "workflows", "_patterns.json"), encoding="utf-8") as fh:

@@ -76,6 +76,11 @@ def tech_stamp(ctx):
     if not cid:
         return []
     change_stamp(ctx.root, cid)
+    change = os.path.join(ctx.root, "changes", cid, "change.md")
+    if os.path.isfile(change):  # a change this design created: its gate is the validation, `build` takes only an approved one
+        text = read_text(change)
+        if re.search(r"(?m)^skip_specs: *true", text):
+            write_text(change, re.sub(r"(?m)^status: *draft *$", "status: approved", text))
     folder = os.path.join(ctx.root, "changes", cid)
     value, path = requirements_fingerprint(folder), os.path.join(folder, "plan.md")
     if value and os.path.isfile(path):

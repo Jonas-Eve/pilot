@@ -359,6 +359,7 @@ def ticket_check(ctx):
         text = [d["name"] + " " + d["prose"] for d in spec_blocks(plan, "Technical Decisions")] + [" ".join(t["do"] + t["exit"]) for t in plan_tickets(plan)]
         for info in scenarios.values():
             text += [v for _k, v in scenario_lines(info["block"])] if info["block"] else []
+        text.append(_section(read_text(os.path.join(ctx.root, "changes", cid, "plan.md")), "Adjustments"))
         spec = "\n".join(text + [str(a) for a in (ctx.record.get("assumptions") or [])]).lower()
         problems += [problem("literal-unexplained", path=p, line=ln, value=v, hint="state it in a scenario or a decision, or declare it: `run note --assumption`") for p, ln, v in unexplained_literals(added, spec)]
         problems += [problem("entry-point-unexplained", info=True, path=p, name=n) for p, n in unexplained_entry_points(added, spec)]

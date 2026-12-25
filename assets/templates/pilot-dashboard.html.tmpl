@@ -384,7 +384,7 @@ var EN={
 "fait":"done",
 "à venir":"upcoming",
 "Runs de ce module":"Runs of this module",
-"Cadre technique":"Technical frame",
+"Conception technique":"Technical design",
 "Parcours utilisateur":"User flow",
 "Prototype":"Prototype",
 "Tickets":"Tickets",
@@ -1024,7 +1024,7 @@ function decideChoices(r){
   var c=r.card||{}, a=awOf(r);
   if(a.kind==='gate')return (c.choices||[]).map(function(x){var g=GATE_CHOICE[x.label]; return [x.result,g?L(g[0],g[1]):x.label,[g&&L(g[2],g[3]),x.note?L('remarque requise','remark required'):''].filter(Boolean).join(' · '),!!x.note];});
   if(!c.kind||c.kind==='open')return [];
-  var rec=c.recommendation&&c.recommendation.option, out=(c.options||[]).map(function(o){return [o.label,o.label,[o.effect&&L('effet : ','effect: ')+o.effect,o.cost&&L('coût : ','cost: ')+o.cost,o.label===rec?L('recommandé','recommended'):''].filter(Boolean).join(' · '),false];});
+  var out=(c.options||[]).map(function(o){return [o.label,o.label,'',false];});
   out.push(['other',L('Autre…','Other…'),'',true]);
   return out;
 }
@@ -1468,9 +1468,9 @@ function vDetail(){
 /* ---------- reference panel ("i"): principles, workflows, entries, agents ---------- */
 var AGENTS=[
   ['pm','PM','Comprend le besoin : rédige les entrées de wiki, valide un prototype et la couverture des critères par un plan, relit un diff fonctionnel.','Understands the need: writes the wiki entries, validates a prototype and a plan’s coverage of the criteria, reviews a functional diff.'],
-  ['architect','Architecte','Comprend les décisions techniques : cadre technique et décisions du plan ; relit structure, performance et sécurité.','Understands the technical decisions: technical frame and the decisions of a plan; reviews structure, performance and security.'],
-  ['techlead','Tech lead','Comprend le code et son découpage : découpe en tickets, valide un cadre technique, une implémentation, un design system.','Understands the code and its split: splits into tickets, validates a technical frame, an implementation, a design system.'],
-  ['dev','Dev','Implémente un ticket test d’abord, dans ses fichiers autorisés, ainsi que les règles d’un cadre technique et les composants d’un design system.','Implements a ticket test-first within its allowed files, as well as the rules of a technical frame and the components of a design system.'],
+  ['architect','Architecte','Comprend les décisions techniques : décisions d’un changement, guidelines et composants ; relit structure, performance et sécurité.','Understands the technical decisions: the decisions of a change, guidelines and components; reviews structure, performance and security.'],
+  ['techlead','Tech lead','Comprend le code et son découpage : découpe en tickets, valide une conception technique, une implémentation, un design system.','Understands the code and its split: splits into tickets, validates a technical design, an implementation, a design system.'],
+  ['dev','Dev','Implémente un ticket test d’abord, dans ses fichiers autorisés, ainsi que les règles des guidelines et les composants d’un design system.','Implements a ticket test-first within its allowed files, as well as the rules of the guidelines and the components of a design system.'],
   ['e2e','E2E','Écrit le test de bout en bout de chaque critère vérifié par e2e et classe un échec en défaut de code ou de test.','Writes the end-to-end test of each criterion verified by e2e and classifies a failure as a code or a test defect.'],
   ['qa','QA','Comprend ce qui est testé : prépare le plan d’une recette et le joue ou y guide un humain.','Understands what is tested: prepares a recette’s test plan and plays it or guides a human through it.'],
   ['designer','Designer','Comprend l’usage : design system, prototypes ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes; reviews an interface’s usage and accessibility.']

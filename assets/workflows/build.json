@@ -265,6 +265,10 @@
     [
      "PLAN",
      "The plan"
+    ],
+    [
+     "REPORT",
+     "After a redesign: the decisions and requirements that moved (`data.redesigned` of `run show`)"
     ]
    ],
    "out": [
@@ -354,6 +358,10 @@
     [
      "PLAN",
      "The plan"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [
@@ -498,6 +506,10 @@
     [
      "TEXT",
      "The question to ask, the human's required remark"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [

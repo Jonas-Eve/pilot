@@ -54,10 +54,6 @@
    [
     "REPORT",
     "The points still open (kept, never shown), then one `ASK:` line"
-   ],
-   [
-    "REPORT",
-    "When the change itself needs amending: the amendment, and whether it is light (amended here) or a rethink of the feature (back to `need`, the human's call)"
    ]
   ],
   "write_task": "write-tech",
@@ -80,7 +76,7 @@
    ],
    [
     "REPORT",
-    "Delta"
+    "The audit's points and the human's answers"
    ]
   ],
   "write_out": [

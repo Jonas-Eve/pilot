@@ -175,6 +175,8 @@
    },
    {
     "label": "keep",
+     "if_data": "gap",
+     "set": {"verdict": "rejected"},
     "to": "design",
     "note": true
    }
@@ -262,7 +264,7 @@
     ],
     [
      "REPORT",
-     "Delta"
+     "The audit's points and the human's answers"
     ]
    ],
    "out": [
@@ -393,7 +395,7 @@
    "out": [
     [
      "CODE",
-     "Components, per the technical frame's choices, using only the generated theme's tokens"
+     "Components, per the interface guidelines' choices, using only the generated theme's tokens"
     ],
     [
      "RULE",

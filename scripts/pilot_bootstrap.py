@@ -265,6 +265,21 @@ def call(src, project, repo, *args):
     return {"ran": True, **data}
 
 
+def runs_in_progress(project):
+    """The unfinished runs of a version 14 project, read from their branches: a new workflow set may not resume them."""
+    out = []
+    for name in pilot_migrate.git_refs(project, "refs/remotes/origin/pilot-run", "refs/heads/pilot-run"):
+        workflow, _, run = name.partition("/")[2].partition("/")
+        for ref in (f"origin/{name}", name):
+            shown = subprocess.run(["git", "show", f"{ref}:.pilot/runs/{workflow}__{run.replace('/', '__')}.json"], cwd=project, capture_output=True, text=True)
+            if shown.returncode:
+                continue
+            if json.loads(shown.stdout).get("state") != "done":
+                out.append(f"{workflow}/{run}")
+            break
+    return out
+
+
 def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     project = os.path.abspath(project)
@@ -307,9 +322,12 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         report = call(src, project, None, "doctor")
         steps["doctor"] = {k: report.get(k) for k in ("ran", "error", "ok")} | {"failed": [c["name"] for c in report.get("failed", [])],
                                                                                 "notes": report.get("notes", [])}  # each note: name and detail (the action)
+    running = runs_in_progress(project)
     removed_skills = sorted({p.split("/")[2] for p in [d["path"] for d in files["delete"]] + [k["path"] for k in files["keep"]] if p.startswith(".claude/skills/")})
     replaced = {s: SUCCESSORS[s] for s in removed_skills if s in SUCCESSORS}
     todo = []
+    if running:
+        todo.append("runs in progress may not resume on the new workflows: finish or abandon them before updating (" + ", ".join(running) + ")")
     for item in files["keep"]:
         todo.append(f"{item['path']}: {item['why']}")
     todo += [f"{b['file']} PILOT:{b['block']}: {b['why']}" for b in blocks if b["action"] == "kept"]
@@ -333,4 +351,4 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         todo.append("lint findings on the converted entries (" + ", ".join(f"{k}: {n}" for k, n in findings.items()) + "): `python3 .pilot/pilot.py wiki lint` and `arch lint` list them (ambiguous words, empty fields); the text is the project's own, so they are fixed by hand or through the workflows")
     return {"ok": True, "dry_run": dry_run, "source": src, "project": project, "version": {"from": state_report["from"], "to": state_report["to"]},
             "files": files, "state": {k: v for k, v in state_report.items() if k not in ("from", "to")}, "blocks": blocks, "steps": steps,
-            "replaced_by": replaced, "todo": todo}
+            "replaced_by": replaced, "runs_in_progress": running, "todo": todo}

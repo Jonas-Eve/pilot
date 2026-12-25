@@ -55,10 +55,6 @@
    [
     "REPORT",
     "The points still open (kept, never shown), then one `ASK:` line"
-   ],
-   [
-    "REPORT",
-    "Existing: the behavior the need depends on, as the wiki states it today (one line per entry, with its source)"
    ]
   ],
   "challenge_out": [

@@ -84,6 +84,10 @@
     [
      "CODE",
      "The project's test conventions, and current code"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [
@@ -154,6 +158,10 @@
     [
      "CODE",
      "The project's test conventions"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [
@@ -225,7 +233,7 @@
    "judge": "ticket.judge",
    "questions": [
     {
-     "q": "Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario or decision of the ticket states?",
+     "q": "Is there an entry point (route, command, handler, exported API) among those the scan found that no scenario, decision or plan adjustment of the ticket states?",
      "fail_on": "yes"
     }
    ],
@@ -241,6 +249,10 @@
     [
      "REPORT",
      "The entry points the scan found"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [
@@ -287,6 +299,10 @@
     [
      "WIKI",
      "The scenarios"
+    ],
+    [
+     "PLAN",
+     "The plan's adjustments: each overrides the decision it names"
     ]
    ],
    "out": [

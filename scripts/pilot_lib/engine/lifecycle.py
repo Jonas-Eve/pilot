@@ -90,7 +90,8 @@ class LifecycleMixin:
         self.check_tree(number, record)
         if record["workflow"] not in ("build", "ticket") or not record.get("target"):
             raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
-        asked = next((a for a in reversed(record.get("answers") or []) if a.get("adjust") and not a.get("used")), None)
+        # the answer to `run ask`, or to the QUESTION of the step still re-running with it
+        asked = next((a for a in reversed(record.get("answers") or []) if a.get("question") and not a.get("used") and (a.get("adjust") or a.get("to") == record["step"])), None)
         if not minor and (record.get("question") or not asked):
             raise Refused({"ok": False, "reason": "no-human-answer", "run": number,
                            "hint": "put it to the human (`run ask`) and record the answer (`run answer`) first: one answer, one adjustment; `--minor` only for a change with no impact"})

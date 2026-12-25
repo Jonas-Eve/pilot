@@ -285,7 +285,7 @@ APP_HOMES = ("apps", "packages", "services")  # the folders a monorepo usually k
 
 def app_candidates(root):
     """{path: how found} of the folders that look like apps of a monorepo: the `workspaces` of package.json, the packages of pnpm-workspace.yaml, else the folders under
-    `apps/`, `packages/` and `services/`. Only a hint: whether one is an app is the human's, at the technical frame's gate."""
+    `apps/`, `packages/` and `services/`. Only a hint: whether one is an app is the human's, at the technical design's gate."""
     patterns, how = [], {}
     try:
         with open(os.path.join(root, "package.json"), encoding="utf-8") as handle:

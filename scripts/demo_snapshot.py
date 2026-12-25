@@ -11,11 +11,11 @@ The data covers every place of the board: a change to plan (CHG-004), one being 
 tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
   alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
-  bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on the design system
+  bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on a needed run
   carol  need/a1b2c3d4 her discussion, proto/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
 Every workflow has an example of each case beside those: running, a question, a gate, an escalation, a coded wait (build/ticket `wait-deps`, `join`), a finished run;
-need also has a second set (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
+need also has a second set (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre).
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """

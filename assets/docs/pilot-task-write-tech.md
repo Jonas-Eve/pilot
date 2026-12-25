@@ -2,7 +2,7 @@
 
 Injected by the `write` step of the tech workflow into the `pilot-architect` persona's `Agent` call.
 
-You receive the technical intention and direction, the audit's delta, the change when there is one, the guidelines and components that apply, the current code and the files of `templates/<id>/`.
+You receive the technical intention and direction, the audit's points and the human's answers, the change when there is one, the guidelines and components that apply, the current code and the files of `templates/<id>/`.
 
 **The plan** (a change, or a request that needs code): `changes/<ID>/plan.md`, format `plan` (`.pilot/formats.json`): frontmatter (`id` = the folder, `title`, `description`) and `## Technical Decisions` only, never `## Tickets`. A free request has no change yet: create `changes/<ID>/change.md` too, with the id you are given (`status: draft`, `skip_specs: true`, the request as `## Intent`).
 - `### D1 …`: what is decided and why (`- why:`), one block each; `- rejected:` only for an option really weighed. Durable design only: approach, contracts, states. Cite a requirement by id, never restate it.

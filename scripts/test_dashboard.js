@@ -251,7 +251,7 @@ const STUB = (docs) => `
   page = await open({ hash: '#architecture' });
   check('Architecture: overview, design system, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 6);
   check('Architecture: a runbook is labelled by its kind', /runbook/.test(await text(page, '[data-entry="silent-feed"]')));
-  check('Architecture: a guideline is edited or retired through the technical frame, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
+  check('Architecture: a guideline is edited or retired through the technical design, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
   check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-proto --edit design-system ');
   await page.close();
   page = await open({ hash: '#prototypes' });

@@ -123,14 +123,16 @@ class AdvanceMixin:
                 record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
         elif result.startswith("reject:"):
             label = result.split(":", 1)[1]
-            rule = next((r for r in cur.get("on_reject", []) if r["label"] == label), None)
+            offered = [r for r in cur.get("on_reject", []) if not r.get("if_data") or record["data"].get(r["if_data"])]  # `if_data`: offered only when the run holds it
+            rule = next((r for r in offered if r["label"] == label), None)
             if not rule:
                 raise Refused({"ok": False, "reason": "unknown-reject", "step": cur["id"],
-                               "expected": [r["label"] for r in cur.get("on_reject", [])]})
+                               "expected": [r["label"] for r in offered]})
             if rule.get("note") and not (note or "").strip():
                 raise Refused({"ok": False, "reason": "note-required", "step": cur["id"], "label": label,
                                "hint": "`--note` carries the human's remark to the step it returns to"})
             target = jump(rule["to"])
+            record["data"].update(rule.get("set") or {})
             if (note or "").strip():  # the human's remark goes with the work, to the step it returns to
                 kept = [a for a in record.get("answers", []) if (a.get("to"), a.get("from")) != (rule["to"], cur["id"])]  # the latest remark replaces the earlier one for the same return
                 record["answers"] = kept + [{"step": rule["to"], "to": rule["to"], "from": cur["id"], "text": note.strip(), "at": now_iso()}]
