@@ -460,12 +460,16 @@
      "id",
      "title",
      "description"
+    ],
+    "optional": [
+     "requirements"
     ]
    },
    "sections": [
     "Technical Decisions",
     "Tickets",
-    "Corrections"
+    "Corrections",
+    "Adjustments"
    ],
    "blocks": {
     "Decision": {

@@ -141,6 +141,16 @@ class ViewsMixin:
                 out.append(entry)
         return out
 
+    def gate_of(self, number, record, steps):
+        """`gate_card` with the assumptions and technical adjustments of the run and its tickets: what the conversation, the event and the run row show the human."""
+        card = self.gate_card(record, steps)
+        if card and card["kind"] == "gate":
+            found = self.carried(number, record)
+            card["assumptions"] = [a[:CARD_ITEM_MAX] for a in found["assumptions"][:CARD_ITEMS]]
+            if found["adjustments"]:
+                card["adjustments"] = [a[:CARD_ITEM_MAX] for a in found["adjustments"][-CARD_ITEMS:]]
+        return card
+
     @staticmethod
     def gate_display(card):
         """The gate as the human reads it, in markdown, to print verbatim: the title, why a human decides, what each ticket touches, the documents to validate in full, the assumptions."""
@@ -149,18 +159,22 @@ class ViewsMixin:
         out = [f"## {card.get('title') or 'Gate'}"]
         if card.get("why"):
             out += ["", "**Why a human decides**"] + [f"- {t}" for t in card["why"]]
+        if card.get("gap"):
+            out += ["", "**Missing from, or inconsistent with, the design system**"] + [f"- {g}" for g in card["gap"]]
         for doc in card.get("documents") or []:
             if doc.get("touches"):
                 out += ["", "**What each ticket touches**"] + [f"- `{t}`" for t in doc["touches"]]
             out += ["", f"### {doc['path']}" + (" (truncated)" if doc.get("truncated") else ""), "", "````markdown", doc["text"].rstrip("\n"), "````"]
         if card.get("assumptions"):
             out += ["", "**Assumptions**"] + [f"- {a}" for a in card["assumptions"]]
+        if card.get("adjustments"):
+            out += ["", "**Technical adjustments**"] + [f"- {a}" for a in card["adjustments"]]
         return "\n".join(out)
 
     @staticmethod
     def gate_card(record, steps):
-        """What a human decides at a gate or after an escalation, bounded for the event and the run row: assembled by code from the run, never written by an agent
-        except the dossier (checked by `pilot_lib.checks.parse_dossier`). None when the run waits for no gate or escalation."""
+        """What a human decides at a gate or after an escalation, bounded for the event and the run row: assembled by code from the run: the dossier (checked by
+        `pilot_lib.checks.parse_dossier`), the assumptions and the `gap` elements are what the skill noted. None when the run waits for no gate or escalation."""
         awaiting = ViewsMixin.awaiting(record)
         if not awaiting or awaiting["kind"] not in ("gate", "escalation"):
             return None
@@ -174,10 +188,12 @@ class ViewsMixin:
         if step is None:  # the workflow is no longer shipped, or the step is gone: no hollow card
             return None
         card = {"kind": "gate", "step": record.get("step"), "title": step.get("title"),
-                "choices": [{"result": "ok", "label": "validate", "note": False}] + [
-                    {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or []],
+                "choices": [{"result": "ok", "label": step.get("ok_label") or "validate", "note": False}] + [
+                    {"result": "reject:" + r["label"], "label": r["label"], "to": r.get("to"), "note": bool(r.get("note"))} for r in step.get("on_reject") or [] if (not r.get("if_data") or data.get(r["if_data"])) and not data.get(r.get("unless_data"))],
                 "needs": [cut(": ".join(map(str, n))) for n in (step.get("in") or [])[:CARD_ITEMS]],
                 "assumptions": [cut(a) for a in (record.get("assumptions") or [])[:CARD_ITEMS]]}
+        if step.get("id") == "gap" and isinstance(data.get("gap"), list) and data["gap"]:  # the gate's subject: no document holds it
+            card["gap"] = [cut(g) for g in data["gap"][:CARD_ITEMS]]
         documents = ViewsMixin.gate_documents(record, step)
         if documents:
             card["documents"] = documents  # what the human validates, verbatim: never a session's account of it
@@ -201,8 +217,7 @@ class ViewsMixin:
             card["dossier"] = sections if sections else {"unchecked": str(data["dossier"])[:pilot_checks.DOSSIER_SECTION_MAX * 2]}
         return card
 
-    @staticmethod
-    def _run_row(number, record, steps=None):
+    def _run_row(self, number, record, steps=None):
         """A run in progress as the cockpit needs it (compact, never the private session `token`); None for a finished run."""
         if record.get("state") in (None, "done"):
             return None
@@ -223,7 +238,7 @@ class ViewsMixin:
             row["question"] = cut(asked)
             if record["question"].get("card"):
                 row["card"] = record["question"]["card"]  # the checked card (bounded by the parser): what the cockpit will render as buttons
-        gate = ViewsMixin.gate_card(record, steps)
+        gate = self.gate_of(number, record, steps)
         if gate:
             row["card"] = gate  # the gate's or escalation's dossier, assembled by code (bounded): what the cockpit shows the human
         escalated = (record.get("data") or {}).get("escalated")
@@ -249,6 +264,7 @@ class ViewsMixin:
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
-        gate = self.gate_card(record, self._wf(record["workflow"])["steps"])
-        return {"ok": True, "run": number, "overrides": overrides, **record, **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
+        gate = self.gate_of(number, record, self._wf(record["workflow"])["steps"])
+        found = self.carried(number, record)
+        return {"ok": True, "run": number, "overrides": overrides, **record, "assumptions": found["assumptions"], **({"adjustments": found["adjustments"]} if found["adjustments"] else {}), **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
                 "current": self.step_out(record, step) if step else None}

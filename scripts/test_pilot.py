@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests for scripts/pilot.py. Run: python3 -m unittest scripts/test_pilot.py"""
+import argparse
 import contextlib
 import io
 import json
@@ -190,7 +191,7 @@ def read_json(path):
         return json.load(handle)
 
 
-CARD_CHOICE = "QUESTION [choice]: web or api?\n- web | effect: one page, fast | cost: no mobile\n- api | effect: any client | cost: a week more\nRECOMMENDATION: web | why: the criterion names a page"
+CARD_YES_NO = "QUESTION [yes-no]: does the page also serve mobile?"
 CARD_OPEN = "QUESTION [open]: the criterion names no limit. I understood a daily one; what is missing is the unit."
 
 
@@ -338,6 +339,18 @@ class DashboardPushTests(unittest.TestCase):
             out = pilot.dashboard_push({"event": {"run": "need/a", "state": "running", "action": "start"}}, "start", None, FakeGh())
         self.assertEqual([w["from"] for w in out["dashboard"]["writes"]], ["event"])
         self.assertEqual(pilot.dashboard_push({"ok": True}, "list", "failed", FakeGh()), {"ok": True})  # no event: nothing to push, nothing forgotten
+
+    def test_every_worktree_of_a_checkout_shares_one_ledger(self):
+        from pilot_lib.engine import cli as engine_cli
+        here = os.path.realpath(engine_cli._owed_file())
+        tree = os.path.join(tempfile.mkdtemp(), "tree")
+        self.addCleanup(shutil.rmtree, os.path.dirname(tree), True)
+        sh("commit", "-qm", "x", "--allow-empty", cwd=os.getcwd())
+        sh("worktree", "add", "-q", "--detach", tree, cwd=os.getcwd())
+        before = os.getcwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(tree)
+        self.assertEqual(os.path.realpath(engine_cli._owed_file()), here)
 
     def test_the_end_needs_the_report(self):
         self.state(dashboardUrl="https://claude.ai/artifact/x")
@@ -491,7 +504,8 @@ class DashboardTemplateTests(unittest.TestCase):
     def test_workflow_table_and_diagrams_match_the_workflows(self):
         text = self.TEMPLATE.read_text(encoding="utf-8")
         wfs = pilot.load_workflows()
-        listed = re.findall(r"^  \['([a-z-]+)','/pilot-\1',", text, re.M)
+        listed = [wid for wid, skill in re.findall(r"^  \['([a-z-]+)','/pilot-([a-z-]+)',", text, re.M)
+                  if skill == ((wfs.get(wid) or {}).get("driven_by") or wid)]  # an internal workflow shows the command of its driver
         self.assertEqual(sorted(listed), sorted(wfs))
         docs = set(re.findall(r"^  '?([a-z-]+)'?:'https://claude\.ai/artifact/", text, re.M))
         patterns = {w["built_on"] for w in wfs.values() if w.get("built_on")}
@@ -548,9 +562,9 @@ class VersionBumpTests(unittest.TestCase):
 
 
 class WorkflowDataTests(unittest.TestCase):
-    def test_the_seven_workflows_check_and_their_contracts_compose(self):
+    def test_the_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "technical-frame", "ticket", "wiki-init"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "need", "proto", "tech", "ticket"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -562,7 +576,7 @@ class WorkflowDataTests(unittest.TestCase):
 
     def test_each_workflow_that_works_a_target_consumes_a_status(self):
         wfs = pilot.load_workflows()
-        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"ticket", "build", "accept"})
+        self.assertEqual({w for w in wfs if pilot.wf_cfg(wfs, w)["consumes"]}, {"ticket", "build", "accept", "tech"})
 
     def test_a_step_is_served_one_at_a_time(self):
         code, out = cli("workflow", "show", "ticket", "--step", "claim")
@@ -870,6 +884,209 @@ class BundleTests(unittest.TestCase):
 
 
 
+class TechDesignTests(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(self)
+        self.m = pilot.Machine(None)
+
+    def codes(self, check, **args):
+        return [p["code"] for p in pilot_checks.CHECKS[check](pilot_checks.Ctx(args, ".", {}, None))]
+
+    def test_build_needs_a_plan_written_for_the_current_requirements(self):
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), [])  # a plan with no fingerprint is accepted
+        os.makedirs("changes/CHG-001/specs", exist_ok=True)
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")
+        self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
+        self.assertIn("requirements: sha256:", open("changes/CHG-001/plan.md").read())
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), [])
+        write("changes/CHG-001/specs/extra.md", "## REMOVED Requirements\n")
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), ["plan-stale"])
+        os.remove("changes/CHG-001/plan.md")
+        self.assertEqual(self.codes("build.claim", change="CHG-001"), ["plan-missing"])
+        self.assertEqual(self.m.pool("build", 5)["candidates"], [])
+        self.assertEqual([c["target"] for c in self.m.pool("tech", 5)["candidates"]], ["CHG-001"])
+
+    MODIFIED = "## MODIFIED Requirements\n### Requirement: R1 Filter\nThe system SHALL filter {how}.\n#### Scenario: R1.1 All\n- **WHEN** I filter\n- **THEN** it is filtered\n- **BY** test\n"
+
+    def moved_under_the_change(self):
+        """A MODIFIED R1 stamped by `need` and on main, then R1 moved on main by another change."""
+        path = "changes/CHG-001/specs/filter.md"
+        write(path, self.MODIFIED.format(how="by status"))
+        self.codes("need.stamp", change="CHG-001")
+        sh("commit", "-qam", "the need")
+        write("wiki/filter.md", read("wiki/filter.md").replace("accessible journeys", "accessible journeys by owner"))
+        sh("commit", "-qam", "another change")
+        sh("push", "-q", "origin", "main")
+        return path
+
+    def refused(self):
+        return [p["code"] for p in pilot_checks.change_merge(".", "CHG-001", dry_run=True).get("problems", [])]
+
+    def test_the_design_stamp_keeps_the_base_the_need_wrote(self):
+        path = self.moved_under_the_change()
+        stamped = read(path)
+        self.assertIn("base-changed", self.refused())
+        write(path, self.MODIFIED.format(how="by state"))  # amended, its base dropped
+        self.codes("tech.stamp", change="CHG-001")
+        self.assertIn(next(l for l in stamped.splitlines() if l.startswith("- base:")), read(path))
+        self.assertIn("base-changed", self.refused())
+        self.assertIn("base-changed", self.codes("tech.check", change="CHG-001", entries=""))
+
+    def test_a_need_rework_rebases_only_the_blocks_it_rewrote(self):
+        path = self.moved_under_the_change()
+        self.codes("need.stamp", change="CHG-001")
+        self.assertIn("base-changed", self.refused())
+        self.assertIn("base-changed", self.codes("need.check", change="CHG-001"))
+        write(path, self.MODIFIED.format(how="by status and owner"))
+        self.codes("need.stamp", change="CHG-001")
+        self.assertNotIn("base-changed", self.refused())
+        self.assertNotIn("base-changed", self.codes("need.check", change="CHG-001"))
+
+    def test_the_design_checks_take_the_change_from_the_runs_target(self):
+        os.makedirs("changes/CHG-001/specs", exist_ok=True)
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")
+        ctx = lambda: pilot_checks.Ctx({}, ".", {}, None, {"workflow": "tech", "target": ["CHG-001"]})
+        self.assertEqual(pilot_checks.CHECKS["tech.has-change"](ctx()), [])
+        self.assertEqual(pilot_checks.CHECKS["tech.stamp"](ctx()), [])
+        self.assertIn("requirements: sha256:", read("changes/CHG-001/plan.md"))
+        self.assertNotIn("nothing-written", [p["code"] for p in pilot_checks.CHECKS["tech.check"](ctx())])
+
+    def test_the_stamp_approves_a_change_the_design_created(self):
+        write("changes/CHG-001/change.md", CHANGE.format(status="draft").replace("status: draft", "status: draft\nskip_specs: true"))
+        self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
+        self.assertIn("status: approved", open("changes/CHG-001/change.md").read())
+
+    def test_the_gap_gate_names_the_elements_it_asks_about(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "gap", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gap"}})
+        record["data"]["gap"] = ["Chip: no component shows a filter"]
+        self.m._run_write(run, cid, record)
+        card = self.m.run_show(run)
+        self.assertEqual(card["card"]["gap"], ["Chip: no component shows a filter"])
+        self.assertEqual(card["card"]["choices"][0], {"result": "ok", "label": "create", "note": False})
+        self.assertIn("Chip: no component shows a filter", card["display"])
+
+    def test_keeping_elements_of_a_rejected_prototype_is_recorded_by_the_engine_and_offered_only_with_a_gap(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        gate = next(s for s in self.m._wf("proto")["steps"] if s["id"] == "gate")
+
+        def at_gate(gap):
+            cid, record = self.m._run_comment(run)
+            record.update({"step": "gate", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gate"}})
+            record["data"].update({"gap": gap, "written_gap": gap})  # `design` kept it before the gate
+            self.m._run_write(run, cid, record)
+            _cid, record = self.m._run_comment(run)
+            return [c["result"] for c in pilot.Machine.gate_card(record, self.m._wf("proto")["steps"])["choices"]]
+
+        self.assertIn("reject:keep", [f"reject:{r['label']}" for r in gate["on_reject"]])
+        self.assertNotIn("reject:keep", at_gate([]))
+        with self.assertRaises(pilot.Refused):
+            self.m.run_advance(run, "reject:keep", note="Chip")
+        self.assertIn("reject:keep", at_gate(["Chip"]))
+        self.m.run_advance(run, "reject:keep", note="Chip")
+        self.assertEqual(self.m._load(run)["data"]["verdict"], "rejected")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "gate-2", "state": "waiting-human", "awaiting": {"kind": "gate", "step": "gate-2"}})
+        self.m._run_write(run, cid, record)
+        _cid, record = self.m._run_comment(run)
+        self.assertNotIn("reject:substance", [c["result"] for c in pilot.Machine.gate_card(record, self.m._wf("proto")["steps"])["choices"]])
+        with self.assertRaises(pilot.Refused):
+            self.m.run_advance(run, "reject:substance")
+
+    def test_the_design_gap_is_noted_for_the_mockup_that_is_validated(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+
+        def at(step, **data):
+            cid, record = self.m._run_comment(run)
+            record.update({"step": step, "state": "running"})
+            record["data"].update(data)
+            self.m._run_write(run, cid, record)
+
+        at("build", gap=["Chip"])
+        self.m.run_advance(run, "ok")
+        self.assertNotIn("gap", self.m._load(run)["data"])  # a new mockup: the list is noted again
+        for noted in ({}, {"gap": "Chip"}):
+            at("validate", **noted)
+            with self.assertRaises(pilot.Refused) as refused:
+                self.m.run_advance(run, "ok")
+            self.assertEqual(refused.exception.payload["reason"], "data-not-noted")
+        at("validate", gap=[])
+        self.m.run_advance(run, "ok")
+
+    def test_an_entry_once_written_stays_needed_after_the_mockup_is_rebuilt(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "design", "state": "running"})
+        record["data"]["gap"] = ["Chip"]
+        self.m._run_write(run, cid, record)
+        self.m.run_advance(run, "ok")
+        cid, record = self.m._run_comment(run)
+        record.update({"step": "build", "state": "running"})
+        self.m._run_write(run, cid, record)
+        self.m.run_advance(run, "ok")
+        data = self.m._load(run)["data"]
+        self.assertNotIn("gap", data)  # the rebuilt mockup is compared with the tree that already holds the entry
+        self.assertEqual(pilot_checks.CONDITIONS["proto.design-needed"](pilot_checks.Ctx({}, ".", data, {})), [])
+
+    def _fail_for_the_third_time(self, workflow, step, data):
+        self.m.run_start(workflow, data={"gate": "never"} if "gate" not in data else data)
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == workflow)
+        cid, record = self.m._run_comment(run)
+        record.update({"step": step, "state": "running", "loops": {step: 2}})
+        record["data"].update(data)
+        self.m._run_write(run, cid, record)
+        out = self.m.run_advance(run, "fail", problems=["broken: it is"])
+        return out, self.m._load(run)
+
+    def test_an_escalation_whose_gate_does_not_open_waits_for_the_human(self):
+        for workflow, step, data in (("need", "check", {}), ("proto", "design-check", {"verdict": "rejected", "gap": ["Chip"]})):
+            out, record = self._fail_for_the_third_time(workflow, step, data)
+            self.assertEqual((record["state"], record["step"]), ("waiting-human", step), workflow)
+            self.assertEqual(out["waiting"]["kind"], "escalation")
+            self.assertEqual(record["data"]["escalated"]["from"], step)
+
+    def test_smart_opens_the_design_gate_for_a_technical_or_amended_change_only(self):
+        subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "change"], capture_output=True)
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
+        ask = lambda: [p["code"] for p in gate(pilot_checks.Ctx({"change": "CHG-001", "entries": ""}, ".", {"gate": "smart"}, {}))]
+        self.assertEqual(ask(), ["gate-not-required"])
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")  # untracked
+        self.assertEqual(ask(), [])
+        os.remove("changes/CHG-001/specs/extra.md")
+        tracked = subprocess.run(["git", "ls-files", "changes/CHG-001/specs"], capture_output=True, text=True).stdout.split()[0]
+        text = read(tracked)
+        write(tracked, text + "\namended\n")
+        self.assertEqual(ask(), [])
+        write(tracked, text)
+        change = read("changes/CHG-001/change.md")
+        write("changes/CHG-001/change.md", change.replace("---\n", "---\nskip_specs: true\n", 1))
+        self.assertEqual(ask(), [])
+
+    def test_tech_writes_no_ticket_and_the_split_changes_no_decision(self):
+        subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "plan"], capture_output=True)
+        plan = open("changes/CHG-001/plan.md").read()
+        self.assertNotIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan.split("## Tickets")[0])
+        self.assertIn("tickets-dropped", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan + "\n### TCK-09 New\n- layer: api\n")
+        self.assertIn("tickets-in-tech", self.codes("tech.check", change="CHG-001"))
+        write("changes/CHG-001/plan.md", plan.replace("## Technical Decisions\n", "## Technical Decisions\n\n### D9 Other\n- why: x\n"))
+        self.assertIn("decisions-changed", self.codes("build.plan-check", change="CHG-001"))
+
+    def test_a_tech_run_takes_a_change_or_a_free_request(self):
+        self.assertEqual(self.m.run_start("tech")["ok"], True)
+        self.assertEqual(self.m.run_start("tech", "CHG-001")["run"], "tech/CHG-001")
+        self.assertEqual(self.codes("tech.check", entries=""), ["nothing-written"])
+        self.assertEqual(self.codes("tech.check", entries="architecture/guidelines/removed.md", intent="delete it"), [])  # a removal: the deleted path is what was written
+
+
 class PoolTests(unittest.TestCase):
     def setUp(self):
         self.p = Project(self)
@@ -884,7 +1101,7 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(out["candidates"], [])
 
     def test_the_gate_of_a_run_overrides_the_gate_of_the_project(self):
-        gate = pilot_checks.CONDITIONS["build.plan-gate-required"]
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
         ask = lambda run: [p["code"] for p in gate(pilot_checks.Ctx({"change": "CHG-001"}, ".", run))]
         self.assertEqual(ask({}), [])  # the default is `always`
         self.assertEqual(ask({"gate": "never"}), ["gate-not-required"])
@@ -951,10 +1168,8 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "not-found")
         code, out = cli("pool", "ticket", "--of", "CHG-001")
         self.assertEqual((code, out["reason"]), (1, "of-is-for-build"))
-        code, out = cli("pool", "build", "--of", "CHG-001", "--gate", "never")  # the argparse wiring the skill relies on
-        self.assertEqual((code, out["spawn"]), (0, "auto"))
-        code, out = cli("pool", "build", "--gate", "never")
-        self.assertEqual((code, out["reason"]), (1, "gate-is-for-of"))
+        code, out = cli("pool", "build", "--of", "CHG-001")  # the argparse wiring the skill relies on
+        self.assertEqual((code, [t["target"] for t in out["launch"]]), (0, ["CHG-001/TCK-01"]))
 
     def test_a_ticket_waits_on_an_open_dependency_and_a_merged_one_is_done(self):
         self.assertEqual(self.m.resolve("ticket", "CHG-001/TCK-02")["waits_on"], ["TCK-01"])
@@ -1133,19 +1348,20 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(self.p.refs() & {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"}, {"pilot-claim/build/CHG-009", "pilot-run/build/CHG-009"})
 
     def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
-        parent = self.m.run_start("technical-frame")["run"]
-        out = self.m.run_needs(parent, "design-system", "add the FilterChip")
-        self.assertEqual(out["launch"]["command"], f'/pilot-design-system "add the FilterChip" --parent {parent}')
+        parent = self.m.run_start("tech")["run"]
+        out = self.m.run_needs(parent, "proto", "add the FilterChip")
+        self.assertEqual(out["launch"]["command"], f'/pilot-proto --edit "add the FilterChip" --parent {parent}')
         self.assertEqual(self.m.run_spawn_list()["spawn"][0]["launch"], out["launch"]["command"])
         self.assertEqual(self.m._load(parent)["state"], "waiting")
         held = self.m.run_resume(parent)  # no child yet: stays parked
         self.assertEqual(held["waiting"]["reason"], "child-not-started")
-        child = self.m.run_start("design-system", parent=parent)["run"]
+        child = self.m.run_start("proto", parent=parent)["run"]
         self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-running")
         self.assertNotIn("launch", self.m.run_spawn_list()["spawn"][0])
+        self.assertEqual(self.m._load(child)["data"]["mode"], "design")  # a needed prototype run is its design-system entry
         self.m.run_end(child, result="rejected")
         self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-not-accepted")
-        other = self.m.run_start("design-system", parent=parent)["run"]
+        other = self.m.run_start("proto", parent=parent)["run"]
         self.m.run_end(other, result="accepted")
         resumed = self.m.run_resume(parent)
         self.assertNotIn("waiting", resumed)
@@ -1153,35 +1369,49 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual((record["state"], "waits_on" in record, "wait" in record), ("waiting-human", False, False))  # a human start
         self.assertEqual(self.m.run_list()["runs"][0].get("parent"), None)
 
+    def test_the_whole_exchange_of_an_audit_is_kept_for_the_writer(self):
+        run = self.m.run_start("tech")["run"]
+        self.m.run_advance(run, "ok")
+        self.m.run_note(run, data={"turn": "ASK: a?"})
+        self.m.run_note(run, data={"reply": "yes"})
+        data = self.m.run_note(run, data={"turn": "ASK: b?"})["data"]
+        self.assertEqual(data["discussion"], [{"auditor": "ASK: a?"}, {"human": "yes"}, {"auditor": "ASK: b?"}])
+        self.assertNotIn("reply", data)
+
+    def test_what_the_human_asked_for_is_accepted_after_the_first_turn_even_back_at_the_audit(self):
+        run = self.m.run_start("tech")["run"]
+        self.m.run_advance(run, "ok")
+        with self.assertRaises(pilot.Refused):
+            self.m.run_note(run, data={"turn": "existing | cites: x | says: y\nASK: a?"})
+        self.m.run_note(run, data={"turn": "ASK: a?"})
+        self.assertEqual(self.m.run_note(run, data={"turn": "existing | cites: x | says: y\nASK: a?"})["ask"], "a?")
+
     def test_the_gate_mode_decides_whether_a_child_session_is_opened_without_asking(self):
         self.assertEqual([pilot.pilot_checks.spawn_decision(m, i) for m, i in (("always", False), ("always", True), ("smart", False), ("smart", True), ("never", True))], ["ask", "ask", "auto", "ask", "auto"])
-        ask = self.m.run_start("technical-frame")["run"]
-        self.assertEqual(self.m.run_needs(ask, "design-system", "x")["launch"]["spawn"], "ask")  # project mode always
-        auto = self.m.run_start("technical-frame", data={"gate": "never"})["run"]
-        self.assertEqual(self.m.run_needs(auto, "design-system", "x")["launch"]["spawn"], "auto")
-        smart = self.m.run_start("technical-frame", data={"gate": "smart"})["run"]
-        self.assertEqual(self.m.run_needs(smart, "design-system", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
-        self.assertEqual([self.m.build_scope("CHG-001", g)["spawn"] for g in ("always", "smart", "never")], ["ask", "auto", "auto"])  # no sensitive ticket
-        write(".pilot/state.json", json.dumps({"critical_paths": ["web/**"]}))  # TCK-01, the ticket to launch, edits web/**
-        self.assertEqual([self.m.build_scope("CHG-001", g)["spawn"] for g in ("always", "smart", "never")], ["ask", "ask", "auto"])
+        ask = self.m.run_start("tech")["run"]
+        self.assertEqual(self.m.run_needs(ask, "proto", "x")["launch"]["spawn"], "ask")  # project mode always
+        auto = self.m.run_start("tech", data={"gate": "never"})["run"]
+        self.assertEqual(self.m.run_needs(auto, "proto", "x")["launch"]["spawn"], "auto")
+        smart = self.m.run_start("tech", data={"gate": "smart"})["run"]
+        self.assertEqual(self.m.run_needs(smart, "proto", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
 
     def test_the_needs_link_refuses_a_cycle_an_unknown_workflow_and_a_missing_parent(self):
-        parent = self.m.run_start("technical-frame")["run"]
-        for bad, reason in ((("technical-frame", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("design-system", " "), "intent-required")):
+        parent = self.m.run_start("tech")["run"]
+        for bad, reason in ((("tech", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("proto", " "), "intent-required")):
             with self.assertRaises(pilot.Refused) as caught:
                 self.m.run_needs(parent, *bad)
             self.assertEqual(caught.exception.payload["reason"], reason)
-        child = self.m.run_start("design-system", parent=parent)["run"]
+        child = self.m.run_start("proto", parent=parent)["run"]
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("technical-frame", parent=child)  # the parent's workflow is in the chain
+            self.m.run_start("tech", parent=child)  # the parent's workflow is in the chain
         self.assertEqual(caught.exception.payload["reason"], "needs-cycle")
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("proto", parent="proto/nope")
+            self.m.run_start("tech", parent="proto/nope")
         self.assertEqual(caught.exception.payload["reason"], "parent-not-found")
 
     def test_a_run_with_no_target_is_named_by_a_random_id_and_claims_nothing(self):
-        out = self.m.run_start("technical-frame")
-        self.assertRegex(out["run"], r"^technical-frame/[0-9a-f]{8}$")
+        out = self.m.run_start("tech")
+        self.assertRegex(out["run"], r"^tech/[0-9a-f]{8}$")
         self.assertEqual(out["claimed"], [])
         self.assertEqual(self.m.claims(), [])
 
@@ -1208,58 +1438,10 @@ class RunStartTests(unittest.TestCase):
         self.assertEqual(self.m.run_show("ticket/CHG-001/TCK-01")["state"], "done")
         self.assertEqual(self.m.run_start("ticket", "CHG-001/TCK-01")["ok"], True)  # a finished run may start again
 
-    def test_a_child_that_ends_gets_its_message_to_the_parent_composed_by_code_and_doctor_lists_it_until_told(self):
+    def test_a_ticket_of_a_change_being_built_is_linked_to_that_build_without_a_parent_flag(self):
         self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
-        self.m.run_start("ticket", "CHG-001/TCK-01", parent="build/CHG-001")
-        self.m.run_note("ticket/CHG-001/TCK-01", assumption="a default")
-        out = self.m.run_end("ticket/CHG-001/TCK-01", "ok")
-        tell = out["tell_parent"]
-        self.assertEqual((tell["parent"], tell["session_id"]), ("build/CHG-001", "session_PARENT1"))
-        self.assertIn("ticket/CHG-001/TCK-01 ended: ok", tell["message"])
-        self.assertIn("parent-not-told", [n["name"] for n in self.m.doctor()["notes"]])
-        self.assertEqual(self.m.run_told("ticket/CHG-001/TCK-01")["parent_told"], True)
-        self.assertNotIn("parent-not-told", [n["name"] for n in self.m.doctor()["notes"]])
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_told("ticket/CHG-001/TCK-01")
-        self.assertEqual(caught.exception.payload["reason"], "nothing-to-tell")
-
-    def test_a_ticket_of_a_change_being_built_reports_to_that_build_without_a_parent_flag(self):
-        self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
-        self.m.run_start("ticket", "CHG-001/TCK-01")  # a session opened with `/pilot-ticket`, no `--parent`
+        self.m.run_start("ticket", "CHG-001/TCK-01")  # started with no `--parent`
         self.assertEqual(self.m._load("ticket/CHG-001/TCK-01")["parent"], "build/CHG-001")
-        self.assertEqual(self.m.run_end("ticket/CHG-001/TCK-01", "ok")["tell_parent"]["session_id"], "session_PARENT1")
-
-    def test_a_parent_may_archive_only_the_session_of_a_child_that_ended_ok_and_reported(self):
-        self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
-        self.m.run_start("ticket", "CHG-001/TCK-01", session_url="https://claude.ai/code/session_CHILD1")
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_archivable("ticket/CHG-001/TCK-01")
-        self.assertEqual(caught.exception.payload["reason"], "not-ended-ok")
-        self.m.run_end("ticket/CHG-001/TCK-01", "ok")
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_archivable("ticket/CHG-001/TCK-01")
-        self.assertEqual(caught.exception.payload["reason"], "parent-not-told")
-        self.m.run_told("ticket/CHG-001/TCK-01")
-        self.assertEqual(self.m.run_archivable("ticket/CHG-001/TCK-01")["session_id"], "session_CHILD1")
-        self.m.run_start("ticket", "CHG-001/TCK-02", parent="build/CHG-001")  # a session with no claude.ai URL has no id `archive_session` can use
-        self.m.run_end("ticket/CHG-001/TCK-02", "ok")
-        self.m.run_told("ticket/CHG-001/TCK-02")
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_archivable("ticket/CHG-001/TCK-02")
-        self.assertEqual(caught.exception.payload["reason"], "no-session")
-        ds = self.m.run_start("design-system", parent="build/CHG-001", session_url="https://claude.ai/code/session_DS1")["run"]
-        self.m.run_end(ds, "accepted")
-        self.m.run_told(ds)
-        self.assertEqual(self.m.run_archivable(ds)["session_id"], "session_DS1")  # ended `accepted`, like a result the parent resumes on
-        top = self.m.run_start("need", session_url="https://claude.ai/code/session_TOP1")["run"]  # no parent: a human's own session
-        self.m.run_end(top, "ok")
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_archivable(top)
-        self.assertEqual(caught.exception.payload["reason"], "no-parent")
-
-    def test_a_run_without_a_parent_has_no_one_to_tell(self):
-        self.m.run_start("ticket", "CHG-001/TCK-01")
-        self.assertNotIn("tell_parent", self.m.run_end("ticket/CHG-001/TCK-01", "ok"))
 
     def test_without_a_remote_the_claims_stay_local(self):
         sh("remote", "remove", "origin", cwd=self.p.root)
@@ -1449,7 +1631,7 @@ class RunEngineTests(unittest.TestCase):
         self.assertEqual(m.run_wake(), {"ok": True, "wake": [], "waiting": [{"run": "ticket/CHG-001/TCK-02", "reason": "depends-on-open"}]})
         p.merge_ticket("TCK-01")
         out = m.run_wake()
-        self.assertEqual(out["wake"], [{"run": "ticket/CHG-001/TCK-02", "workflow": "ticket", "session_id": "session_ABC", "resume": "/pilot-ticket --resume CHG-001/TCK-02"}])
+        self.assertEqual(out["wake"], [{"run": "ticket/CHG-001/TCK-02", "workflow": "ticket", "resume": "/pilot-build --resume CHG-001/TCK-02"}])
         self.assertEqual(out["waiting"], [])
         self.assertEqual(pilot.Machine(FakeGh()).pr_merge(1)["wake"], out["wake"])  # a merge answers what it unblocks
         shutil.rmtree(os.path.join(p.root, "changes/CHG-001"))  # a parked run whose change the default branch no longer has
@@ -1461,44 +1643,53 @@ class RunEngineTests(unittest.TestCase):
         broken.run_wake = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
         self.assertEqual((lambda o: (o["merged"], o["wake"], o["wake_error"]))(broken.pr_merge(1)), (True, [], "boom"))
 
-    def test_wake_names_no_session_for_a_local_run_and_drops_a_resumed_one(self):
+    def test_wake_drops_a_resumed_run(self):
         p = Project(self, remote=False)
         m = pilot.Machine(None)
         m.run_start("ticket", "CHG-001/TCK-02")
         m.run_advance("ticket/CHG-001/TCK-02", "ok")
         p.merge_ticket("TCK-01")
-        self.assertEqual([w["session_id"] for w in m.run_wake()["wake"]], [None])
+        self.assertEqual([w["run"] for w in m.run_wake()["wake"]], ["ticket/CHG-001/TCK-02"])
         m.run_resume("ticket/CHG-001/TCK-02")
         self.assertEqual(m.run_wake()["wake"], [])
 
     def test_a_finished_run_names_what_it_makes_startable(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
-        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("need")], [("/pilot-build CHG-001", None)])
+        self.assertEqual([(n["command"], n.get("waits_on")) for n in m._next("need")], [("/pilot-tech CHG-001", None)])
         self.assertEqual(m._next("accept"), [])
 
     def test_next_after_need_lists_the_approved_changes_not_held_by_a_claim(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
-        self.assertEqual([n["command"] for n in m._next("need")], ["/pilot-build CHG-001"])
-        m.claims = lambda wf=None: [{"workflow": "build", "target": "CHG-001"}] if wf == "build" else []
+        self.assertEqual([n["command"] for n in m._next("need")], ["/pilot-tech CHG-001"])
+        m.claims = lambda wf=None: [{"workflow": "tech", "target": "CHG-001"}] if wf == "tech" else []
         self.assertEqual(m._next("need"), [])
 
     def test_a_build_offers_accept_for_the_capabilities_with_unverified_requirements(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
         self.assertIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
         m.claims = lambda wf=None: [{"workflow": "accept", "target": "filter"}] if wf == "accept" else []
         self.assertNotIn("/pilot-accept filter", [n["command"] for n in m._next("build")])
 
+    def test_next_after_tech_is_the_build_of_the_designed_change(self):
+        Project(self, remote=False)
+        m = pilot.Machine(None)
+        self.assertEqual([n["command"] for n in m._next("tech")], ["/pilot-build CHG-001"])
+
     def test_only_a_successful_end_offers_a_next(self):
         Project(self, remote=False)
+        os.remove("changes/CHG-001/plan.md")
         m = pilot.Machine(None)
         m.run_start("need", "CHG-001")
         self.assertEqual(m.run_end("need/CHG-001", result="rejected")["next"], [])
         for result in (None, "ok"):
             m.run_start("need", "CHG-001")
-            self.assertEqual([n["command"] for n in m.run_end("need/CHG-001", result=result)["next"]], ["/pilot-build CHG-001"])
+            self.assertEqual([n["command"] for n in m.run_end("need/CHG-001", result=result)["next"]], ["/pilot-tech CHG-001"])
         m.run_start("need", "CHG-001")
         self.assertEqual(m.run_end("need/CHG-001", result="failed")["next"], [])
 
@@ -1516,64 +1707,53 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_question_waits_for_the_answer_then_the_step_reruns_with_it(self):
         self.advance()  # at `implement`, which carries `ask`
-        out = self.advance("blocked", question=CARD_CHOICE)
+        out = self.advance("blocked", question=CARD_YES_NO)
         self.assertEqual((out["state"], out["waiting"]["kind"]), ("waiting-human", "question"))
-        self.assertEqual(out["event"]["card"]["kind"], "choice")
-        self.assertEqual(self.m.run_show(self.run)["question"]["card"]["kind"], "choice")
+        self.assertEqual(out["event"]["card"]["kind"], "yes-no")
+        self.assertEqual(self.m.run_show(self.run)["question"]["card"]["kind"], "yes-no")
         with self.assertRaises(pilot.Refused) as caught:
             self.advance()
         self.assertEqual(caught.exception.payload["reason"], "question-open")
         with self.assertRaises(pilot.Refused):
             self.m.run_end(self.run)  # an open question is a human's to answer
-        back = self.m.run_answer(self.run, "web")
+        back = self.m.run_answer(self.run, "yes")
         self.assertEqual((back["state"], back["step"]["id"]), ("answered", "implement"))
-        self.assertEqual(back["step"]["answers"][0]["answer"], "web")
-
-    def test_a_childs_question_is_relayed_to_its_parent_with_what_the_change_knows(self):
-        self.m.run_start("build", "CHG-001")
-        self.advance()  # at `implement`
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_relay(self.run)
-        self.assertEqual(caught.exception.payload["reason"], "no-question")
-        self.advance("blocked", question=CARD_CHOICE)
-        cid, record = self.m._run_comment(self.run)
-        record["parent"] = "build/CHG-001"
-        self.m._run_write(self.run, cid, record)
-        out = self.m.run_relay(self.run)
-        self.assertEqual(out["parent"], "build/CHG-001")
-        self.assertEqual(out["question"]["card"]["kind"], "choice")
-        self.assertIn("plan D1", [k["source"] for k in out["known"]])  # what the plan already decides
-        self.m.run_answer(self.run, "web")  # the first answer wins, from either session
-        with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_answer(self.run, "api")
-        self.assertEqual(caught.exception.payload["reason"], "no-question")
-
-    def test_a_run_with_no_parent_has_nothing_to_relay_to(self):
-        self.advance()
-        self.advance("blocked", question=CARD_CHOICE)
-        out = self.m.run_relay(self.run)
-        self.assertEqual((out["parent"], out["session"], out["known"]), (None, None, []))
+        self.assertEqual(back["step"]["answers"][0]["answer"], "yes")
 
     def test_the_question_is_kept_as_a_card_and_a_malformed_one_is_refused(self):
         self.advance()
         with self.assertRaises(pilot.Refused) as caught:
             self.advance("blocked", question="web or api?")
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["problems"][0]["code"]), ("bad-question", "question-tag-missing"))
-        out = self.advance("blocked", question=CARD_CHOICE)
-        self.assertEqual(out["question"]["card"]["options"][1]["label"], "api")
-        self.assertEqual(self.m.run_list()["runs"][0]["card"]["kind"], "choice")
+        out = self.advance("blocked", question=CARD_YES_NO)
+        self.assertEqual(out["question"]["card"]["options"][1]["label"], "no")
+        self.assertEqual(self.m.run_list()["runs"][0]["card"]["kind"], "yes-no")
 
     def test_the_card_is_cut_from_its_question_line_by_the_script(self):
         self.advance()
-        out = self.advance("blocked", question="- web/page.html\nASSUMPTION: a | question: b | default: c\n" + CARD_CHOICE)
-        self.assertEqual(out["question"]["card"]["kind"], "choice")
-        self.assertTrue(out["question"]["text"].startswith("QUESTION [choice]"))
+        out = self.advance("blocked", question="- web/page.html\nASSUMPTION: a | question: b | default: c\n" + CARD_YES_NO)
+        self.assertEqual(out["question"]["card"]["kind"], "yes-no")
+        self.assertTrue(out["question"]["text"].startswith("QUESTION [yes-no]"))
 
-    def test_markdown_around_the_tag_and_a_bar_inside_a_field(self):
+    def test_markdown_around_the_tag(self):
         self.advance()
-        out = self.advance("blocked", question="- web/page.html\n**QUESTION [choice]:** web or api?\n- web | effect: a | b | cost: c\n- api | effect: d | cost: e\nRECOMMENDATION: web | why: x | y")
-        card = out["question"]["card"]
-        self.assertEqual((card["kind"], card["point"], card["options"][0]["effect"], card["recommendation"]["why"]), ("choice", "web or api?", "a | b", "x | y"))
+        out = self.advance("blocked", question="- web/page.html\n**QUESTION [yes-no]:** web or api?")
+        self.assertEqual((out["question"]["card"]["kind"], out["question"]["card"]["point"]), ("yes-no", "web or api?"))
+
+    def test_an_audit_turn_is_noted_as_one_question_and_the_end_recalls_the_assumptions(self):
+        cid, record = self.m._run_comment(self.run)
+        record["step"] = "audit"
+        self.m._run_write(self.run, cid, record)
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_note(self.run, data={"turn": "ASK: a?\nASK: b?"})
+        self.assertEqual(caught.exception.payload["reason"], "bad-turn")
+        self.assertEqual(self.m.run_note(self.run, data={"turn": "gap | cites: x | consequence: y\nASK: a?"})["ask"], "a?")
+        self.m.run_note(self.run, assumption="label: Retry")
+        for _ in range(2):
+            with self.assertRaises(pilot.Refused):
+                self.m.run_note(self.run, data={"turn": "RECOMMENDATION: web\nASK: none."})
+        self.assertIsNone(self.m.run_note(self.run, data={"turn": "RECOMMENDATION: web\nASK: none."})["ask"])  # nothing to ask, however malformed
+        self.assertEqual(self.m.run_end(self.run, "ko")["assumptions"], ["label: Retry"])
 
     def test_bold_closing_before_or_after_the_colon(self):
         for text in ("**QUESTION [open]: what is missing?**\nIt is the limit.", "**QUESTION [open]**: what is missing?\nIt is the limit."):
@@ -1589,9 +1769,9 @@ class RunEngineTests(unittest.TestCase):
         self.advance()
         for attempt in (1, 2):
             with self.assertRaises(pilot.Refused) as caught:
-                self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+                self.advance("blocked", question="QUESTION [yes-no]: which?\n- a | effect: e | cost: c")
             self.assertEqual(caught.exception.payload["attempt"], attempt)
-        out = self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+        out = self.advance("blocked", question="QUESTION [yes-no]: which?\n- a | effect: e | cost: c")
         card = out["question"]["card"]
         self.assertEqual((card["kind"], card["fallback"], card["point"]), ("open", True, "which?"))
         _cid, record = self.m._run_comment(self.run)
@@ -1599,7 +1779,7 @@ class RunEngineTests(unittest.TestCase):
 
     def test_the_refusal_count_starts_over_when_the_step_is_left_and_the_open_fallback_is_bounded(self):
         self.advance()
-        bad = "QUESTION [choice]: which?\n- a | effect: e | cost: c"
+        bad = "QUESTION [yes-no]: which?\n- a | effect: e | cost: c"
         for _ in (1, 2):
             with self.assertRaises(pilot.Refused):
                 self.advance("blocked", question=bad)
@@ -1610,7 +1790,7 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_run_waiting_on_a_question_without_a_card_still_works(self):
         self.advance()
-        self.advance("blocked", question=CARD_CHOICE)
+        self.advance("blocked", question=CARD_YES_NO)
         cid, record = self.m._run_comment(self.run)
         del record["question"]["card"]  # a run recorded before the card existed
         self.m._run_write(self.run, cid, record)
@@ -1715,7 +1895,7 @@ class WaitConditionTests(unittest.TestCase):
         m = pilot.Machine(None)
         wfs = {"w": {"title": "t", "category": "c", "contract": {}, "steps": [
             {"id": "a", "n": "1", "kind": "agent", "title": "a"},
-            {"id": "w", "n": "2", "kind": "wait", "title": "w", "condition": "design-system-exists"},
+            {"id": "w", "n": "2", "kind": "wait", "title": "w", "condition": "proto.gap"},
             {"id": "z", "n": "3", "kind": "end", "title": "z"}]}}
         m.wfs = wfs
         m.run_start("w")
@@ -1796,6 +1976,16 @@ class PullRequestTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "ci-not-green")
         self.assertEqual(red.merged_calls, [])
 
+    def test_a_change_branch_pr_is_merged_only_as_its_build_run(self):
+        gh = FakeGh(files=["web/a.js"])
+        read = gh.get_pull
+        gh.get_pull = lambda n: {**read(n), "head": {**(read(n).get("head") or {}), "ref": "change/CHG-001"}}
+        for run in (None, "build/CHG-002"):
+            with self.assertRaises(pilot.Refused) as caught:
+                pilot.Machine(gh).pr_merge(1, run=run)
+            self.assertEqual(caught.exception.payload["reason"], "run-required")
+        self.assertEqual(gh.merged_calls, [])
+
     def test_a_build_pr_stays_within_the_allowed_paths_of_its_plan(self):
         ok = FakeGh(files=["web/a.js", "api/b.py", "changes/CHG-001/plan.md", "wiki/filter.md", "wiki/index.md"])
         self.assertTrue(pilot.Machine(ok).pr_merge(1, run="build/CHG-001")["merged"])
@@ -1835,7 +2025,7 @@ class PullRequestTests(unittest.TestCase):
         gh = FakeGh(files=["wiki/other.md"])
         gh.get_pull = lambda number: {"number": number, "head": {"sha": "s", "ref": "change/CHG-001", "repo": {"full_name": "o/r"}}, "base": {"ref": "main"},
                                       "created_at": "2020-01-01T00:00:00Z", "updated_at": "2020-01-01T00:00:00Z"}
-        self.assertEqual(pilot.Machine(gh).pr_merge(1)["deleted"], "change/CHG-001")
+        self.assertEqual(pilot.Machine(gh).pr_merge(1, run="build/CHG-001")["deleted"], "change/CHG-001")
         self.assertEqual(gh.deleted, ["change/CHG-001"])
 
     def test_the_change_is_still_read_after_its_delta_was_merged_and_the_folder_removed(self):
@@ -1954,6 +2144,23 @@ class BuildBranchTests(unittest.TestCase):
         shutil.rmtree("changes")
         self.assertEqual(run(), ["branch-exists"])
 
+    def test_correction_tickets_reach_the_change_branch_and_an_untracked_plan_does_not_block_the_checkout(self):
+        p = Project(self, remote=True)
+        check = lambda name: [x["code"] for x in pilot_checks.CHECKS[name](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))]
+        plan = read("changes/CHG-001/plan.md")
+        sh("rm", "-q", "--cached", "changes/CHG-001/plan.md", cwd=p.root)  # as in a run: the plan this tree wrote is in no commit of its branch
+        sh("commit", "-qm", "untrack", cwd=p.root)
+        self.assertEqual(check("build.branch"), ["branch-created"])
+        self.assertEqual(check("build.rebase"), [])
+        sh("checkout", "-q", "main", cwd=p.root)
+        block = PLAN_TICKET.format(id="TCK-09", deps="-", files="web/**")
+        write("changes/CHG-001/plan.md", plan.rstrip() + "\n\n## Corrections\n\n" + block)
+        self.assertEqual(check("build.branch"), ["plan-updated"])
+        sh("fetch", "-q", "origin", cwd=p.root)
+        self.assertIn("TCK-09", sh("show", "origin/change/CHG-001:changes/CHG-001/plan.md", cwd=p.root).stdout)
+        write("changes/CHG-001/plan.md", plan)  # a stale plan never takes tickets away
+        self.assertEqual(check("build.branch"), ["branch-exists"])
+
     def test_without_a_remote_and_without_a_plan(self):
         Project(self, remote=False)
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.branch"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))], ["branch-created"])
@@ -2005,6 +2212,848 @@ class BuildBranchTests(unittest.TestCase):
         sh("push", "-q", "origin", "main", cwd=other)
         sh("checkout", "-q", "main", cwd=p.root)
         self.assertEqual([x["code"] for x in pilot_checks.CHECKS["build.rebase"](ctx)], ["rebase-conflict"])
+
+
+class WorktreeTests(unittest.TestCase):
+    """One session, several ticket runs: each in its own worktree."""
+
+    def setUp(self):
+        self.p = Project(self, remote=True)
+        self.m = pilot.Machine(None)
+        sh("push", "-q", "origin", "main:refs/heads/change/CHG-001", cwd=self.p.root)
+        self.addCleanup(shutil.rmtree, self.p.root + ".trees", True)
+        self.addCleanup(os.chdir, os.getcwd())
+
+    def tree(self, ticket):
+        os.chdir(self.p.root)
+        return self.m.tree_add(ticket)["path"]
+
+    def commit_in(self, tree, path, text):
+        write(os.path.join(tree, path), text)
+        sh("add", "--", path, cwd=tree)
+        sh("commit", "-qm", path, cwd=tree)
+
+    def merge(self, tree, ticket):
+        os.chdir(tree)
+        return [p["code"] for p in pilot_checks.CHECKS["ticket.merge"](pilot_checks.Ctx({"ticket": ticket}, ".", {}, None))]
+
+    PLAN = "---\nid: CHG-001\nrequirements: sha256:old\n---\n## Technical Decisions\n### D1 Old\n- why: a\n## Tickets\n### TCK-01 Web\n"
+
+    def plan_on(self, ref):
+        sh("fetch", "-q", "origin", cwd=self.p.root)
+        return sh("show", f"{ref}:changes/CHG-001/plan.md", cwd=self.p.root).stdout
+
+    def push_plan(self):
+        os.chdir(self.p.root)
+        self.assertEqual(pilot_checks.commit_plan(".", "CHG-001", self.PLAN, True, "plan"), [])
+
+    def test_a_build_adjustment_needs_the_humans_answer_unless_minor_and_reaches_the_branch_and_the_trees(self):
+        self.push_plan()
+        tree = self.tree("CHG-001/TCK-01")
+        os.chdir(tree)
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.plan_adjust(run, "cache the list")
+        self.assertEqual(caught.exception.payload["reason"], "no-human-answer")
+        write(os.path.join(tree, "web/wip.js"), "uncommitted")
+        out = self.m.plan_adjust(run, "rename the helper", minor=True)
+        self.assertEqual((out["branch"], out["stale"], len(out["trees"])), (True, [], 1))
+        there = self.plan_on("origin/change/CHG-001")
+        self.assertIn("## Adjustments\n- rename the helper", there)
+        self.assertIn("### D1 Old", there)
+        with open(os.path.join(tree, "changes/CHG-001/plan.md"), encoding="utf-8") as handle:
+            self.assertIn("rename the helper", handle.read())
+        self.assertTrue(os.path.isfile(os.path.join(tree, "web/wip.js")))
+        self.assertEqual(self.m.adjustments(run), ["rename the helper"])
+        self.assertIn("technical adjustment: rename the helper", self.m._load(run)["assumptions"])
+
+    def test_a_gates_event_and_row_carry_the_technical_adjustments(self):
+        self.push_plan()
+        os.chdir(self.tree("CHG-001/TCK-01"))
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        self.m.plan_adjust(run, "rename the helper", minor=True)
+        record = self.m._load(run)
+        record.update(state="waiting-human", step="ticket-gate", awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "1"})
+        steps = self.m._wf("ticket")["steps"]
+        self.assertEqual(self.m._run_event(run, record, "advance")["card"]["adjustments"], ["rename the helper"])
+        self.assertEqual(self.m._run_row(run, record, steps)["card"]["adjustments"], ["rename the helper"])
+
+    def test_the_answer_to_a_steps_question_allows_one_adjustment_while_that_step_reruns(self):
+        self.push_plan()
+        os.chdir(self.tree("CHG-001/TCK-01"))
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        while self.m._load(run)["step"] != "implement":
+            self.m.run_advance(run, "ok")
+        self.m.run_advance(run, "blocked", question="QUESTION [open]: the list is slow, the design does not say what to do.")
+        self.m.run_answer(run, "cache it")
+        self.assertEqual(self.m.plan_adjust(run, "cache the list")["adjustment"], "cache the list")
+        self.m.run_advance(run, "blocked", question="QUESTION [open]: the label has two readings in the design.")
+        self.m.run_answer(run, "the short one")
+        self.m.run_advance(run, "ok")  # the step is over: its answer no longer covers an adjustment
+        with self.assertRaises(pilot.Refused):
+            self.m.plan_adjust(run, "use the short label")
+
+    def test_a_redesign_during_a_build_rebases_without_a_plan_conflict(self):
+        os.chdir(self.p.root)
+        def main_plan(text):
+            write(os.path.join(self.p.root, "changes/CHG-001/plan.md"), text)
+            sh("add", "-f", "changes/CHG-001/plan.md", cwd=self.p.root)
+            sh("commit", "-qm", "design", cwd=self.p.root)
+            sh("push", "-q", "origin", "HEAD:main", cwd=self.p.root)
+        designed = self.PLAN.split("## Tickets")[0]
+        main_plan(designed)
+        sh("push", "-q", "origin", "HEAD:change/CHG-001", cwd=self.p.root)
+        self.assertEqual(pilot_checks.commit_plan(".", "CHG-001", self.PLAN, True, "tickets"), [])
+        main_plan(designed.replace("D1 Old", "D1 New").replace("why: a", "why: b"))
+        self.m.sync_design({"workflow": "build", "target": ["CHG-001"]})
+        sh("checkout", "-q", "--", ".", cwd=self.p.root)
+        self.assertEqual(pilot_checks.CHECKS["build.rebase"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None)), [])
+        there = self.plan_on("origin/change/CHG-001")
+        self.assertIn("D1 New", there)
+        self.assertIn("### TCK-01 Web", there)
+
+    def test_a_builds_child_works_the_builds_change(self):
+        self.assertEqual(self.m.spawn_command("build/CHG-001", {"workflow": "tech", "intent": "a queue"}), '/pilot-tech CHG-001 --direction "a queue" --parent build/CHG-001')
+        self.assertEqual(self.m.spawn_command("ticket/CHG-001/TCK-01", {"workflow": "need", "intent": "a limit"}), '/pilot-need "a limit" --rework CHG-001 --parent ticket/CHG-001/TCK-01')
+
+    def test_setup_is_a_command_a_project_can_set(self):
+        os.chdir(self.p.root)
+        self.assertIn("setup", pilot.COMMAND_KEYS)
+
+    def test_the_decisions_tech_rewrote_replace_the_branch_ones_and_keep_its_tickets(self):
+        designed = "---\nid: CHG-001\nrequirements: sha256:new\n---\n## Technical Decisions\n### D1 New\n- why: b\n"
+        out = pilot_checks.plan_redesigned(pilot_checks.plan_adjusted(self.PLAN, "D1: old tweak"), designed)
+        self.assertIn("### D1 New", out)
+        self.assertNotIn("D1 Old", out)
+        self.assertNotIn("old tweak", out)
+        self.assertIn("requirements: sha256:new", out)
+        self.assertIn("### TCK-01 Web", out)
+
+    def test_a_build_resumed_after_tech_gets_the_new_decisions_on_the_branch_by_code(self):
+        self.push_plan()
+        write(os.path.join(self.p.root, "changes/CHG-001/plan.md"), self.PLAN.replace("D1 Old", "D1 New"))
+        sh("add", "-f", "changes/CHG-001/plan.md", cwd=self.p.root)
+        sh("commit", "-qm", "new design", cwd=self.p.root)
+        sh("push", "-q", "origin", "HEAD:main", cwd=self.p.root)
+        synced = self.m.sync_design({"workflow": "build", "target": ["CHG-001"]})
+        self.assertTrue(synced["branch"])
+        self.assertIn("D1 New", self.plan_on("origin/change/CHG-001"))
+
+    def test_two_ticket_runs_work_side_by_side_and_both_merge_into_the_change(self):
+        one, two = self.tree("CHG-001/TCK-01"), self.tree("CHG-001/TCK-02")
+        self.assertNotEqual(one, two)
+        self.assertEqual(self.tree("CHG-001/TCK-01"), one)  # idempotent
+        for tree, tid, path in ((one, "TCK-01", "web/one.js"), (two, "TCK-02", "web/two.js")):
+            os.chdir(tree)
+            self.m.run_start("ticket", f"CHG-001/{tid}")
+            write(os.path.join(tree, path), tid)
+            self.m.run_note(f"ticket/CHG-001/{tid}", assumption="a default")  # a checkpoint: this tree, on this run's branch
+        for tid, mine, other in (("TCK-01", "web/one.js", "web/two.js"), ("TCK-02", "web/two.js", "web/one.js")):
+            saved = sh("ls-tree", "-r", "--name-only", f"pilot-run/ticket/CHG-001/{tid}", cwd=self.p.root).stdout
+            self.assertIn(mine, saved)
+            self.assertNotIn(other, saved)
+        os.chdir(self.p.root)
+        self.assertEqual({r["run"] for r in self.m.run_list()["runs"]}, {"ticket/CHG-001/TCK-01", "ticket/CHG-001/TCK-02"})
+        self.commit_in(one, "web/one.js", "one")
+        self.commit_in(two, "web/two.js", "two")
+        self.assertEqual(self.merge(one, "CHG-001/TCK-01"), [])
+        self.assertEqual(self.merge(two, "CHG-001/TCK-02"), [])  # rebased over the first
+        sh("fetch", "-q", "origin", cwd=self.p.root)
+        merged = sh("ls-tree", "-r", "--name-only", "origin/change/CHG-001", cwd=self.p.root).stdout
+        self.assertTrue("web/one.js" in merged and "web/two.js" in merged)
+
+    def test_a_ticket_run_is_written_from_its_own_tree_only(self):
+        tree = self.tree("CHG-001/TCK-01")
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        os.chdir(self.p.root)
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_note("ticket/CHG-001/TCK-01", assumption="x")
+        self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+
+    def test_a_command_refused_for_the_wrong_tree_has_done_nothing(self):
+        tree = self.tree("CHG-001/TCK-01")
+        os.chdir(tree)
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        os.chdir(self.p.root)
+        check = argparse.Namespace(id="ticket.check", arg=[], run=run)
+        with unittest.mock.patch.dict(pilot_checks.CHECKS, {"ticket.check": unittest.mock.Mock(return_value=[])}) as checks:
+            with self.assertRaises(pilot.Refused) as caught:
+                pilot.run_check(check, self.m.gh)
+            self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+            checks["ticket.check"].assert_not_called()
+        self.assertFalse(os.path.exists(self.m.record_path(run)))  # no local copy that would hide the run branch's record
+        with self.assertRaises(pilot.Refused):
+            self.m.run_outcome(run, "ticket.check", True, [])
+        claimed = lambda: sh("ls-remote", "origin", "pilot-claim/ticket/CHG-001/TCK-01", cwd=self.p.root).stdout
+        held = claimed()
+        self.assertTrue(held)
+        calls = [lambda: self.m.run_end(run, "ok"), lambda: self.m.run_resume(run), lambda: self.m.run_advance(run, "ok"), lambda: self.m.run_answer(run, "x"),
+                 lambda: self.m.run_park(run), lambda: self.m.run_needs(run, "tech", "x")]
+        for call in calls:
+            with unittest.mock.patch.object(self.m, "release") as release, unittest.mock.patch.object(self.m, "sync_design") as sync:
+                with self.assertRaises(pilot.Refused) as caught:
+                    call()
+            self.assertEqual(caught.exception.payload["reason"], "wrong-tree")
+            release.assert_not_called()
+            sync.assert_not_called()
+        self.assertEqual(claimed(), held)
+
+    def test_a_merge_that_loses_the_push_to_another_ticket_is_run_again(self):
+        one = self.tree("CHG-001/TCK-01")
+        self.commit_in(one, "web/one.js", "one")
+        other = self.p.clone(self)
+        hook = os.path.join(self.p.root, ".git", "hooks", "pre-push")  # another ticket merges between the rebase and the push
+        write(hook, f"#!/bin/sh\nrm \"{hook}\"\ncd \"{other}\" && unset GIT_DIR && git fetch -q origin && git checkout -q origin/change/CHG-001 && echo x > late.txt && git add late.txt && git commit -qm late && git push -q origin HEAD:change/CHG-001\n")
+        os.chmod(hook, 0o755)
+        self.assertEqual(self.merge(one, "CHG-001/TCK-01"), ["push-rejected"])
+        self.assertEqual(self.merge(one, "CHG-001/TCK-01"), [])
+
+    def test_a_tree_with_uncommitted_work_is_not_removed_and_a_needed_workflow_gets_a_clean_one(self):
+        tree = self.tree("CHG-001/TCK-01")
+        write(os.path.join(tree, "web/one.js"), "one")
+        os.chdir(self.p.root)
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.tree_remove("CHG-001/TCK-01")
+        self.assertEqual(caught.exception.payload["reason"], "tree-dirty")
+        os.remove(os.path.join(tree, "web/one.js"))
+        self.assertTrue(self.m.tree_remove("CHG-001/TCK-01")["removed"])
+        write("draft.md", "the parent's unsaved work")
+        clean = self.m.tree_add(name="needs-need")["path"]
+        self.assertFalse(os.path.exists(os.path.join(clean, "draft.md")))
+        os.remove("draft.md")
+        write("later.md", "merged after the tree was made")
+        sh("add", "later.md", cwd=self.p.root)
+        sh("commit", "-qm", "later", cwd=self.p.root)
+        sh("push", "-q", "origin", "HEAD:main", cwd=self.p.root)
+        self.assertTrue(os.path.isfile(os.path.join(self.m.tree_add(name="needs-need")["path"], "later.md")))  # reused, never stale
+
+    def test_the_setup_command_runs_in_a_new_tree_and_its_failure_is_reported(self):
+        write(".pilot/state.json", json.dumps({"commands": {"setup": "exit 3"}}))
+        sh("add", "-A", cwd=self.p.root)
+        sh("commit", "-qm", "setup", cwd=self.p.root)
+        sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-001", cwd=self.p.root)
+        for _ in range(2):  # no half-made tree is left to be reused without its dependencies
+            with self.assertRaises(pilot.Refused) as refused:  # exit 1: a `cd <path> && …` must not go on
+                self.m.tree_add("CHG-001/TCK-01")
+            self.assertEqual(refused.exception.payload["reason"], "setup-failed")
+
+    def test_the_whole_suite_runs_on_the_assembled_branch(self):
+        one = self.tree("CHG-001/TCK-01")
+        self.commit_in(one, "web/one.js", "one")
+        self.assertEqual(self.merge(one, "CHG-001/TCK-01"), [])
+        os.chdir(self.p.root)
+        def suite(commands):
+            write(".pilot/state.json", json.dumps({"commands": commands}))
+            found = pilot_checks.CHECKS["build.suite"](pilot_checks.Ctx({"change": "CHG-001"}, ".", {}, None))
+            sh("checkout", "-q", "--", ".pilot", cwd=self.p.root)
+            sh("checkout", "-q", "main", cwd=self.p.root)
+            return [p["code"] for p in found]
+        green = {"test": "test -f web/one.js", "e2e": "true"}  # the ticket's file is there: the assembled branch is checked out
+        self.assertEqual(suite(green), [])
+        self.assertIn("tests-failing", suite({**green, "test": "false"}))
+        self.assertIn("command-unconfigured", suite({}))
+        write("web/one.js", "a local edit in the way of the checkout")
+        sh("add", "web/one.js", cwd=self.p.root)
+        self.assertEqual(suite(green), ["checkout-failed"])
+
+
+class MidBuildTests(unittest.TestCase):
+    """The whole path of a build whose design moves under it, on real git, the run driven through `pilot.py`."""
+
+    DESIGN = "---\nid: CHG-001\ntitle: t\ndescription: d\n---\n## Technical Decisions\n### D1 Filter on the API\n- why: less data\n"
+    TICKET = "### {id} Web\n- layer: web\n- kind: code\n- decisions: D1\n- allowed_paths: web/**\n- check: true\n- do: it\n- exit: it\n"
+
+    def setUp(self):
+        self.p = Project(self, remote=True, plan=False)
+        self.root = self.p.root
+        write("changes/CHG-001/plan.md", self.DESIGN)
+        write(".pilot/state.json", json.dumps({"modules": {"wiki": True, "architecture": True}, "commands": {"test": "true", "rules": "true", "e2e": "true"}}))
+        self.main_commit("design")
+        self.m = pilot.Machine(None)
+        self.addCleanup(shutil.rmtree, self.root + ".trees", True)
+
+    def main_commit(self, message, root=None):
+        for args in (("add", "-A"), ("commit", "-qm", message), ("push", "-q", "origin", "HEAD:main")):
+            sh(*args, cwd=root or self.root)
+
+    def codes(self, check, **args):
+        os.chdir(self.root)
+        record = self.m._load("build/CHG-001", quiet=True) if getattr(self, "started", False) else None
+        found = pilot_checks.CHECKS[check](pilot_checks.Ctx({"change": "CHG-001", **args}, ".", {}, self.m, record))
+        return [x["code"] for x in found if not x.get("info")]
+
+    def step(self):
+        return self.m._load("build/CHG-001")["step"]
+
+    def walk_to(self, want):
+        for _ in range(20):
+            if self.step() == want:
+                return
+            out = self.m.run_advance("build/CHG-001", "skip" if self.step() == "ask" else "ok")
+            self.assertNotIn("escalated", out)
+        self.fail(f"stuck at {self.step()}")
+
+    def tickets(self, section, *ids):
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        head, mark, adjustments = read(path).partition("## Adjustments")  # tickets go to their own section, never under the adjustments
+        write(path, head + (f"## {section}\n" if section else "") + "".join(self.TICKET.format(id=i) for i in ids) + mark + adjustments)
+        self.assertEqual(self.codes("build.branch"), [])
+
+    def build_ticket(self, tid):
+        os.chdir(self.root)
+        tree = self.m.tree_add(f"CHG-001/{tid}")["path"]
+        write(os.path.join(tree, f"web/{tid}.js"), tid)
+        sh("add", "web", cwd=tree)
+        sh("commit", "-qm", tid, cwd=tree)
+        os.chdir(tree)
+        self.assertEqual([x["code"] for x in pilot_checks.CHECKS["ticket.merge"](pilot_checks.Ctx({"ticket": f"CHG-001/{tid}"}, ".", {}, None))], [])
+        os.chdir(self.root)
+        self.m.tree_remove(f"CHG-001/{tid}")
+
+    def on_change(self, path):
+        sh("fetch", "-q", "origin", cwd=self.root)
+        return sh("show", f"origin/change/CHG-001:{path}", cwd=self.root).stdout
+
+    def child(self, workflow, edit, parent="build/CHG-001", at=None):
+        """A needed run: parked on, its work merged on main from its own clone, ended."""
+        os.chdir(at or self.root)
+        self.m.run_needs(parent, workflow, "it moved")
+        os.chdir(self.root)
+        kid = self.m.run_start(workflow, "CHG-001" if workflow == "tech" else None, parent=parent)["run"]
+        other = self.p.clone(self)
+        for path, change in edit.items():
+            full = os.path.join(other, path)
+            write(full, change(read(full) if os.path.isfile(full) else ""))
+        self.main_commit(workflow, root=other)
+        os.chdir(self.root)
+        self.m.run_end(kid, "ok")
+
+    def to_join(self):
+        os.chdir(self.root)
+        self.m.run_start("build", "CHG-001")
+        self.started = True
+        self.walk_to("write")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path) + "## Tickets\n" + self.TICKET.format(id="TCK-01"))
+        self.walk_to("branch")
+        self.assertEqual(self.codes("build.branch"), [])
+        self.walk_to("join")
+
+    def test_redesign_from_a_ticket_tree_writes_the_build_from_the_main_tree(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        write(os.path.join(tree, "web/unfinished.js"), "x")
+        self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("less data", "a cache")}, parent="ticket/CHG-001/TCK-01", at=tree)
+        os.chdir(tree)
+        self.m.run_resume("ticket/CHG-001/TCK-01")
+        os.chdir(self.root)
+        record = self.m._load("build/CHG-001")
+        self.assertEqual(record["step"], "corrections")
+        self.assertEqual(record["data"]["redesigned"]["decisions"], ["D1"])
+        saved = sh("ls-tree", "-r", "--name-only", "pilot-run/build/CHG-001", cwd=self.root).stdout.split()
+        self.assertNotIn("web/unfinished.js", saved)
+
+    def test_a_redesign_drops_only_the_adjustments_of_the_decisions_that_moved(self):
+        plan = self.DESIGN + "### D2 Cache\n- why: fast\n## Adjustments\n- D1: paginate\n- D2: a longer cache\n- log the queries\n"
+        same = pilot_checks.plan_redesigned(plan, self.DESIGN + "### D2 Cache\n- why: fast\n")
+        self.assertIn("D1: paginate", same)
+        self.assertIn("D2: a longer cache", same)
+        moved = pilot_checks.plan_redesigned(plan, self.DESIGN.replace("less data", "a cache") + "### D2 Cache\n- why: fast\n")
+        self.assertNotIn("D1: paginate", moved)
+        self.assertIn("D2: a longer cache", moved)
+        self.assertIn("log the queries", moved)
+
+    def test_a_redesign_takes_a_dropped_adjustment_off_the_runs_too(self):
+        self.to_join()
+        self.m.plan_adjust("build/CHG-001", "D1: paginate", minor=True)
+        self.m.plan_adjust("build/CHG-001", "log the queries", minor=True)
+        self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("less data", "a cache")})
+        self.m.run_resume("build/CHG-001")
+        self.assertNotIn("D1: paginate", self.m.adjustments("build/CHG-001"))
+        self.assertIn("log the queries", self.m.adjustments("build/CHG-001"))
+        self.m.plan_adjust("build/CHG-001", "D1: paginate", minor=True)  # taken again under the new decision
+        self.assertIn("D1: paginate", self.m.adjustments("build/CHG-001"))
+
+    def test_a_suite_failure_no_ticket_can_fix_waits_for_the_human(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        self.walk_to("suite")
+        out = self.m.run_advance("build/CHG-001", "fail", problems=["command-unconfigured: test", "checkout-failed: local changes"])
+        self.assertEqual(self.step(), "suite")
+        self.assertEqual(self.m._load("build/CHG-001")["state"], "waiting-human")
+        self.assertIn("command-unconfigured", str(out.get("waiting")))
+        self.assertIn("checkout-failed", str(out.get("waiting")))
+        self.m.run_advance("build/CHG-001", "fail", problems=["tests-failing: exit 1", "setup-failed: x"])
+        self.assertEqual(self.step(), "corrections")
+
+    def test_a_change_whose_requirements_moved_is_marked_stale(self):
+        self.assertFalse(pilot_checks.change_summary(self.root, "CHG-001")["stale"])
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path).replace("---\nid", "---\nrequirements: 000000000000\nid"))
+        self.assertTrue(pilot_checks.change_summary(self.root, "CHG-001")["stale"])
+
+    def test_a_tech_run_that_needs_a_rethink_reworks_its_change_and_gets_it_back(self):
+        spec = next(p for p in sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split())
+        self.m.run_start("tech", "CHG-001")
+        out = self.m.run_needs("tech/CHG-001", "need", "rethink")
+        self.assertEqual(out["launch"]["command"], '/pilot-need "rethink" --rework CHG-001 --parent tech/CHG-001')
+        write(os.path.join(self.root, spec), read(os.path.join(self.root, spec)) + "\namended by tech\n")
+        self.m.run_park("tech/CHG-001")
+        self.child("need", {spec: lambda text: text + "\nrethought by need\n"}, parent="tech/CHG-001")
+        self.m.run_resume("tech/CHG-001")
+        restored = self.m.run_restore("tech/CHG-001")
+        self.assertIn(spec, restored.get("refreshed", []))
+        self.assertIn("rethought by need", read(os.path.join(self.root, spec)))
+        self.assertNotIn("amended by tech", read(os.path.join(self.root, spec)))
+
+    def test_a_free_tech_request_gets_the_change_need_wrote_under_a_new_id(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        self.m.run_note(run, data={"change": "CHG-009"})
+        self.m.run_needs(run, "need", "rethink")
+        self.m.run_park(run)
+        new = "changes/CHG-010/change.md"
+        self.child("need", {new: lambda _: "rethought by need\n"}, parent=run)
+        self.m.run_resume(run)
+        restored = self.m.run_restore(run)
+        self.assertIn(new, restored.get("refreshed", []))
+        self.assertIn("rethought by need", read(os.path.join(self.root, new)))
+
+    def test_a_second_redesign_keeps_what_the_first_left_unticketed(self):
+        self.to_join()
+        for n in ("D2", "D3"):  # neither has a ticket
+            self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("## Technical Decisions\n", f"## Technical Decisions\n### {n} Log\n- why: trace\n")})
+            self.m.run_resume("build/CHG-001")
+        self.assertEqual(sorted(self.m._load("build/CHG-001")["data"]["redesigned"]["decisions"]), ["D2", "D3"])
+
+    def test_an_ended_run_takes_no_adjustment(self):
+        self.to_join()
+        self.m.run_end("build/CHG-001", "failed")
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.plan_adjust("build/CHG-001", "paginate", minor=True)
+        self.assertEqual(refused.exception.payload["reason"], "run-done")
+
+    def test_what_tech_or_proto_wrote_for_a_build_reaches_the_change_branch(self):
+        self.to_join()
+        self.child("tech", {"architecture/design-system.md": lambda _: "# Design system\n"})
+        self.m.run_resume("build/CHG-001")
+        self.assertIn("# Design system", self.on_change("architecture/design-system.md"))
+        os.chdir(self.root)
+        self.assertEqual(self.codes("build.rebase"), [])
+
+    def test_what_a_child_merged_outside_the_design_reaches_the_change_and_the_ticket_trees(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(self.root)
+        self.child("proto", {"web/theme/chip.js": lambda _: "chip"})
+        self.m.run_resume("build/CHG-001")
+        self.assertEqual(self.on_change("web/theme/chip.js"), "chip")
+        self.assertEqual(read(os.path.join(tree, "web/theme/chip.js")), "chip")
+        os.chdir(self.root)
+        tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(self.on_change("changes/CHG-001/plan.md")))
+        self.assertEqual(pilot_checks.git_ticket_states(".", "CHG-001", tickets)[0], {"TCK-01"})  # merged tickets stay done
+        self.assertEqual(self.codes("build.rebase"), [])
+
+    def test_a_childs_merge_that_conflicts_with_the_change_waits_for_the_human(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        self.commit_change("web/a.js", "ours")
+        self.child("tech", {"web/a.js": lambda _: "theirs"})
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.run_resume("build/CHG-001")
+        self.assertEqual(refused.exception.payload["reason"], "merge-conflict")
+        self.assertEqual(self.on_change("web/a.js"), "ours")
+
+    def commit_change(self, path, text):
+        other = self.p.clone(self)
+        sh("checkout", "-q", "change/CHG-001", cwd=other)
+        write(os.path.join(other, path), text)
+        sh("add", "-A", cwd=other)
+        sh("commit", "-qm", "on the change", cwd=other)
+        sh("push", "-q", "origin", "change/CHG-001", cwd=other)
+        os.chdir(self.root)
+
+    def test_the_adjustments_of_the_tickets_survive_the_pruning_of_their_runs(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.m.plan_adjust("ticket/CHG-001/TCK-01", "rename the helper", minor=True)
+        self.m.run_end("ticket/CHG-001/TCK-01", "ok")
+        os.chdir(self.root)
+
+        class Merged:
+            repo = "o/r"
+            get_pull = lambda self, n: {"head": {"ref": "change/CHG-001", "repo": {"full_name": "o/r"}}, "base": {"ref": "main"}}
+            pull_files = lambda self, n: []
+            merge_pull = lambda self, n, method: {"merged": True, "sha": "abc"}
+            delete_branch = lambda self, ref: None
+        other = self.p.clone(self)  # what the merge leaves on main: the change folder is gone, so its branches are spent
+        shutil.rmtree(os.path.join(other, "changes/CHG-001"))
+        self.main_commit("merged", root=other)
+        os.chdir(self.root)
+        self.m.gh, self.m.pr_ci = Merged(), lambda n: {"ci": "green"}
+        out = self.m.pr_merge(1, run="build/CHG-001")
+        self.assertIn("pilot-run/ticket/CHG-001/TCK-01", out["pruned"])
+        self.assertEqual(self.m.adjustments("build/CHG-001"), ["rename the helper"])
+
+    def test_the_build_carries_the_assumptions_and_smart_signals_of_its_tickets(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        child = "ticket/CHG-001/TCK-01"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.m.run_note(child, assumption="page size 20")
+        self.m.run_end(child, "ok")
+        os.chdir(self.root)
+        run = "build/CHG-001"
+        record = self.m._load(run)
+        record.update(step="final-gate", state="waiting-human",
+                      awaiting={"kind": "gate"})
+        self.assertIn("page size 20", self.m.run_show(run)["assumptions"])
+        card = self.m._run_event(run, record, "advance")["card"]
+        self.assertIn("page size 20", card["assumptions"])
+        self.assertIn("page size 20", self.m.gate_display(card))
+        ctx = pilot_checks.Ctx({}, ".", record["data"], self.m, record)
+        self.assertIn("assumption", pilot_checks.record_reasons(ctx))
+        self.m.keep_carried(run)
+        self.assertIn("page size 20", self.m._load(run)["assumptions"])
+        self.assertIn("page size 20", self.m.run_end(run, "ok")["assumptions"])
+
+    def test_resume_says_an_answered_adjustment_still_to_make(self):
+        self.to_join()
+        self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design does not say what page size.")
+        self.m.run_answer("build/CHG-001", "twenty")
+        self.assertEqual(self.m.run_resume("build/CHG-001")["adjust_pending"][0]["answer"], "twenty")
+        self.m.plan_adjust("build/CHG-001", "pages of twenty")
+        self.assertNotIn("adjust_pending", self.m.run_resume("build/CHG-001"))
+
+    def test_a_declined_adjustment_is_no_longer_pending_and_changes_no_plan(self):
+        self.to_join()
+        self.m.run_ask("build/CHG-001", "QUESTION [yes-no]: the list is slow, should the page size change?")
+        self.m.run_answer("build/CHG-001", "no")
+        before = self.on_change("changes/CHG-001/plan.md")
+        self.assertTrue(self.m.plan_adjust("build/CHG-001", decline=True)["declined"])
+        self.assertNotIn("adjust_pending", self.m.run_resume("build/CHG-001"))
+        self.assertEqual(self.on_change("changes/CHG-001/plan.md"), before)
+        with self.assertRaises(pilot.Refused):
+            self.m.plan_adjust("build/CHG-001", "pages of twenty")
+
+    def waiting_ticket(self):
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        os.chdir(self.root)
+        return tree
+
+    def redesigned_from(self, tree):
+        self.child("tech", {"changes/CHG-001/plan.md": lambda t: t.replace("less data", "a cache")}, parent="ticket/CHG-001/TCK-01", at=tree)
+        os.chdir(tree)
+        self.m.run_resume("ticket/CHG-001/TCK-01")
+        os.chdir(self.root)
+
+    def test_a_redesign_keeps_the_builds_open_question(self):
+        self.to_join()
+        tree = self.waiting_ticket()
+        self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design is silent.")
+        self.redesigned_from(tree)
+        record = self.m._load("build/CHG-001")
+        self.assertEqual((record["step"], record["state"], record["question"]["step"]), ("corrections", "waiting-human", "corrections"))
+        self.m.run_answer("build/CHG-001", "cache it")
+        record = self.m._load("build/CHG-001")
+        self.assertEqual((record["step"], record["state"], record.get("awaiting")), ("corrections", "running", None))
+
+    def test_a_redesign_leaves_an_ended_build_alone(self):
+        self.to_join()
+        record = self.m._load("build/CHG-001")
+        record.update({"state": "done", "result": "abandoned"})
+        before = json.dumps(record, sort_keys=True)
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual(json.dumps(record, sort_keys=True), before)
+
+    def test_a_redesign_reaches_a_build_at_its_corrections_question(self):
+        ids = [s["id"] for s in self.m._wf("build")["steps"]]
+        self.assertLess(ids.index("ask-corrections"), ids.index("join"))
+        self.to_join()
+        record = self.m._load("build/CHG-001")
+        record["step"] = "ask-corrections"
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual(record["step"], "corrections")
+
+    def test_a_redesign_keeps_the_builds_wait_on_its_own_child(self):
+        self.to_join()
+        os.chdir(self.root)
+        self.m.run_needs("build/CHG-001", "tech", "it moved")
+        record = self.m._load("build/CHG-001")
+        self.m._send_back(record, {"decisions": ["D1"], "requirements": [], "done": []})
+        self.assertEqual((record["step"], record["state"], record["wait"]["condition"]), ("corrections", "waiting", "child-ended"))
+
+    def test_no_build_command_writes_from_a_ticket_tree(self):
+        self.to_join()
+        tree = self.waiting_ticket()
+        os.chdir(tree)
+        write(os.path.join(tree, "web/unfinished.js"), "x")
+        with self.assertRaises(pilot.Refused) as refused:
+            self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design is silent.")
+        self.assertEqual(refused.exception.payload["reason"], "wrong-tree")
+        saved = sh("ls-tree", "-r", "--name-only", "pilot-run/build/CHG-001", cwd=self.root).stdout.split()
+        self.assertNotIn("web/unfinished.js", saved)
+
+    def test_a_split_that_rewrote_a_decision_is_refused_even_once_committed(self):
+        os.chdir(self.root)
+        self.m.run_start("build", "CHG-001")
+        self.started = True
+        self.walk_to("write")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path).replace("less data", "rewritten") + "## Tickets\n" + self.TICKET.format(id="TCK-01"))
+        sh("add", "-A", cwd=self.root)
+        sh("commit", "-qm", "as a restore's merge does", cwd=self.root)
+        self.assertIn("decisions-changed", self.codes("build.plan-check"))
+
+    def test_a_fresh_clone_resumes_a_redesigned_build(self):
+        self.to_join()
+        os.chdir(self.root)
+        write("web/wip.js", "wip")
+        self.child("tech", {"changes/CHG-001/plan.md": lambda t: t.replace("less data", "a cache")})
+        new = self.p.clone(self)
+        os.chdir(new)
+        write(".pilot/state.json", read(os.path.join(self.root, ".pilot/state.json")))
+        out = pilot.Machine(None).run_resume("build/CHG-001")
+        self.assertEqual(out["design_synced"]["redesigned"]["decisions"], ["D1"])
+        self.assertNotIn("restore", out)
+        self.assertIn("a cache", read(os.path.join(new, "changes/CHG-001/plan.md")))
+        self.assertEqual(read(os.path.join(new, "web/wip.js")), "wip")
+
+    def test_a_requirement_a_redesign_removes_is_to_be_ticketed(self):
+        self.to_join()
+        spec = sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split()[0]
+        self.child("need", {spec: lambda t: t + "\n## REMOVED Requirements\n### Requirement: R9 Old filter\nReason: gone\n"})
+        self.m.run_resume("build/CHG-001")
+        record = self.m._load("build/CHG-001")
+        gone = [r for r in record["data"]["redesigned"]["requirements"] if r.endswith("#R9")]
+        self.assertTrue(gone)
+        ticket = {"id": "TCK-02", "decisions": [], "covers": [], "do": ["remove what " + gone[0] + " asked for"]}
+        self.assertEqual(pilot_checks.redesign_not_ticketed(record["data"], [ticket]), [])
+
+    def test_a_requirement_a_redesign_withdraws_from_the_delta_is_to_be_ticketed(self):
+        self.to_join()
+        spec = sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split()[0]
+        ids = [f"{os.path.basename(spec)[:-3]}#{b['id']}" for op in ("ADDED", "MODIFIED") for b in pilot_checks.delta_operations(pilot_checks.parse_spec(read(spec)))[op]]
+        self.assertTrue(ids)
+        self.child("need", {spec: lambda _: "## ADDED Requirements\n"})
+        self.m.run_resume("build/CHG-001")
+        self.assertEqual(sorted(self.m._load("build/CHG-001")["data"]["redesigned"]["requirements"]), sorted(ids))
+
+    def test_a_free_tech_request_does_not_rework_a_change_the_default_branch_lacks(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        self.m.run_note(run, data={"change": "CHG-009"})
+        self.assertNotIn("--rework", self.m.run_needs(run, "need", "rethink")["launch"]["command"])
+
+    def merged_delta(self):
+        self.to_join()
+        self.build_ticket("TCK-01")
+        self.walk_to("rebase")
+        self.assertEqual(self.codes("build.rebase"), [])
+        self.walk_to("merge-delta")
+        self.assertEqual(self.codes("build.merge-delta"), [])
+        sh("add", "-A", cwd=self.root)
+        sh("commit", "-qm", "the wiki update", cwd=self.root)
+        sh("push", "-q", "origin", "HEAD:change/CHG-001", cwd=self.root)
+        self.walk_to("pr-ci")
+
+    def correct_and_merge_again(self):
+        self.assertEqual(self.step(), "corrections")
+        self.assertIn("## Technical Decisions", self.on_change("changes/CHG-001/plan.md"))
+        self.tickets("Corrections", "TCK-02")
+        self.build_ticket("TCK-02")
+        self.assertIn("TCK-02", self.on_change("changes/CHG-001/plan.md"))
+        self.walk_to("rebase")
+        self.assertEqual(self.codes("build.rebase"), [])
+        self.walk_to("merge-delta")
+        self.assertEqual(self.codes("build.merge-delta"), [])
+
+    def test_a_red_ci_after_the_wiki_update_gets_the_change_back_for_corrections(self):
+        self.merged_delta()
+        self.m.run_advance("build/CHG-001", "fail", problems=["ci-red: unit"])
+        self.correct_and_merge_again()
+
+    def test_a_modification_at_the_final_gate_gets_the_change_back(self):
+        self.merged_delta()
+        self.walk_to("final-gate")
+        self.m.run_advance("build/CHG-001", "reject:modification", note="shorter label")
+        self.correct_and_merge_again()
+
+    def test_the_corrections_step_may_ask_the_human(self):
+        self.merged_delta()
+        self.m.run_advance("build/CHG-001", "fail", problems=["ci-red: unit"])
+        self.assertEqual(self.step(), "corrections")
+        self.m.run_advance("build/CHG-001", "blocked", question="QUESTION [open]: the failing test contradicts the scenario.")
+        self.assertEqual(self.step(), "ask-corrections")
+        self.m.run_answer("build/CHG-001", "the scenario is right")
+        self.assertEqual(self.step(), "corrections")
+        self.correct_and_merge_again()
+
+    def test_a_free_tech_request_shows_the_change_it_creates(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        write("changes/CHG-002/change.md", "---\nid: CHG-002\ntitle: t\nstatus: approved\nskip_specs: true\n---\n## Intent\nx\n")
+        self.m.run_note(run, data={"change": "CHG-002", "entries": ""})
+        self.assertEqual(self.m._run_event(run, self.m._load(run), "advance:ok")["change"]["id"], "CHG-002")
+
+    def test_suite_corrections_question_redesign_and_rebase(self):
+        os.chdir(self.root)
+        self.m.run_start("build", "CHG-001")
+        self.started = True
+        self.walk_to("write")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path) + "## Tickets\n" + self.TICKET.format(id="TCK-01"))
+        self.walk_to("branch")
+        self.assertEqual(self.codes("build.branch"), [])
+        self.walk_to("join")
+        self.build_ticket("TCK-01")
+        self.walk_to("suite")
+        # suite, a correction round, the suite again: the tree is on the change branch and its plan is modified
+        self.assertEqual(self.codes("build.suite"), [])
+        self.tickets("Corrections", "TCK-02")
+        self.build_ticket("TCK-02")
+        self.assertEqual(self.codes("build.suite"), [])
+        # an adjustment asked where the step has no `ask`
+        with self.assertRaises(pilot.Refused):
+            self.m.plan_adjust("build/CHG-001", "cache it")
+        self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow on the API, the design does not say what to do.")
+        with self.assertRaises(pilot.Refused):
+            self.m.run_advance("build/CHG-001", "ok")
+        self.m.run_answer("build/CHG-001", "cache it")
+        self.assertEqual(self.step(), "suite")
+        self.m.plan_adjust("build/CHG-001", "cache it")
+        with self.assertRaises(pilot.Refused):  # one answer, one adjustment
+            self.m.plan_adjust("build/CHG-001", "and a queue")
+        self.assertIn("cache it", self.on_change("changes/CHG-001/plan.md"))
+        # `need` moves the requirements: the build goes to `tech`, not on
+        self.assertEqual(self.codes("build.suite"), [])
+        stamp = lambda folder: pilot_checks.requirements_fingerprint(os.path.join(folder, "changes/CHG-001"))
+        before = stamp(self.p.clone(self))
+        other = self.p.clone(self)
+        plan = os.path.join(other, "changes/CHG-001/plan.md")
+        write(plan, read(plan).replace("---\nid:", f"---\nrequirements: {before}\nid:", 1))
+        self.main_commit("stamp", root=other)
+        self.child("need", {"changes/CHG-001/specs/filter.md": lambda t: t.replace("WHEN**", "WHEN** quickly", 1)})
+        parked = self.m.run_resume("build/CHG-001")
+        self.assertEqual((parked["reason"], parked["waits_on"]["workflow"]), ("plan-stale", "tech"))
+        moved = stamp(self.p.clone(self))
+        self.assertNotEqual(before, moved)
+        self.child("tech", {"changes/CHG-001/plan.md": lambda t: t.replace(before, moved).replace("less data", "less data, cached") + "### D2 Cache\n- why: speed\n"})
+        resumed = self.m.run_resume("build/CHG-001")
+        self.assertEqual(sorted(resumed["design_synced"]["redesigned"]["decisions"]), ["D1", "D2"])
+        self.assertEqual(self.step(), "corrections")
+        self.assertIn("quickly", self.on_change("changes/CHG-001/specs/filter.md"))
+        self.assertIn("### D2 Cache", self.on_change("changes/CHG-001/plan.md"))
+        # what moved needs a ticket still open: the merged ones do not count
+        held = self.m.run_advance("build/CHG-001", "ok")
+        self.assertEqual(held["waiting"]["reason"], "redesign-not-ticketed")
+        self.tickets(None, "TCK-03")
+        path = os.path.join(self.root, "changes/CHG-001/plan.md")
+        write(path, read(path).replace("### TCK-03 Web\n- layer: web\n- kind: code\n- decisions: D1\n", "### TCK-03 Web\n- layer: web\n- kind: code\n- decisions: D1, D2\n- covers: " + ", ".join(self.m._load("build/CHG-001")["data"]["redesigned"]["requirements"]) + "\n"))
+        sh("fetch", "-q", "origin", cwd=self.root)
+        self.assertEqual(pilot_checks.commit_plan(".", "CHG-001", read(path), True, "cover"), [])
+        self.build_ticket("TCK-03")
+        self.walk_to("suite")
+        self.assertEqual(self.codes("build.suite"), [])
+        self.assertEqual(self.codes("build.rebase"), [])
+        final = self.on_change("changes/CHG-001/plan.md")
+        for part in ("less data, cached", "### D2 Cache", "TCK-03", "TCK-01"):
+            self.assertIn(part, final)
+
+class EveryStepServedTests(unittest.TestCase):
+    """Each workflow walked through `run start|advance` alone, per gate mode: the conditions get their inputs from what the engine really passes."""
+
+    RULE = "---\nid: api\ntitle: t\ndescription: d\n---\n## Rules\n### Rule: R1 x\n- by: rule\n"
+    BUILD = "wait-deps claim branch suite review decision rebase merge-delta pr-ci"
+    DESIGN = "design design-check design-validate"
+    APPLY = "theme implement check-2 validate-2 pr-ci"
+
+    def walk(self, workflow, gate, target=None, data=None, notes=None, reject=(), plan=False, rule=False, dossier=None):
+        p = Project(self, plan=plan)
+        write(".pilot/state.json", json.dumps({"modules": {"wiki": True, "architecture": True, "proto": True, "design": True, "dashboard": True}, "commands": {"test": "true", "rules": "true", "e2e": "true"}}))
+        for args in (("add", "-A"), ("commit", "-qm", "config"), ("push", "-q", "origin", "HEAD:main")):
+            sh(*args, cwd=p.root)
+        if rule:
+            write("architecture/guidelines/api.md", self.RULE)
+        machine, served, reject = pilot.Machine(None), [], list(reject)
+        run = machine.run_start(workflow, target, {"gate": gate, **(data or {})})["run"]
+        for _ in range(60):
+            record = machine._load(run)
+            step = record["step"]
+            if record["state"] == "waiting" and step == "join":
+                for ref in ("change/CHG-001", "ticket/CHG-001/TCK-01", "ticket/CHG-001/TCK-02"):
+                    sh("push", "-q", "-f", "origin", "HEAD:refs/heads/" + ref, cwd=p.root)
+                machine.run_resume(run)
+                continue
+            if record["state"] == "done" or step in ("end", "merge"):
+                return " ".join(served)
+            served.append(step)
+            if (notes or {}).get(step):
+                machine.run_note(run, data=notes[step])
+            if step == "dossier" and dossier:
+                write(".pilot/accept/cases.json", json.dumps({"target": target, "cases": [{"id": "K1"}]}))
+                record_file = {"target": target, "version": "1", "ref_hash": "h", "executant": "ai", "results": [{"case": "K1", "result": dossier, "proof": "K1.png"}]}
+                self.assertEqual(pilot_checks.CHECKS["accept.dossier"](pilot_checks.Ctx({"record": json.dumps(record_file)})), [])
+            if reject and reject[0][0] == step:
+                label = reject.pop(0)[1]
+                served.append(":" + label)
+                machine.run_advance(run, "reject:" + label, note="x")
+            else:
+                machine.run_advance(run, "skip" if step.startswith("ask") or step == "challenge" else "ok")
+        self.fail("never ended: " + " ".join(served))
+
+    def expect(self, got, *parts):
+        self.assertEqual(got, " ".join(x for x in parts if x))
+
+    def test_need_tech_and_ticket_per_mode(self):
+        for mode in ("always", "smart", "never"):
+            gate = "gate" if mode == "always" else ""  # smart: a skipped challenge is no reason
+            self.expect(self.walk("need", mode), "start audit challenge write check stamp judge validate", gate)
+            tech = "start audit challenge write check judge validate"
+            self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": ""}}), tech, gate, "stamp pr-ci")
+            self.expect(self.walk("tech", mode, "CHG-001", notes={"check": {"entries": "architecture/guidelines/api.md"}}, rule=True),
+                        tech, "" if mode == "never" else "gate", "stamp implement check-2 validate-2 pr-ci", "" if mode == "never" else "gate-2")  # smart: a rule to implement
+            self.expect(self.walk("ticket", mode, "CHG-001/TCK-01", plan=True), "wait-deps claim implement check validate")
+
+    def test_tech_refuses_to_leave_its_check_without_the_entries(self):
+        with self.assertRaises(pilot.Refused) as refused:
+            self.walk("tech", "always", "CHG-001")
+        self.assertEqual(refused.exception.payload["reason"], "data-not-noted")
+
+    def test_proto_per_mode_and_branch(self):
+        for mode in ("always", "smart", "never"):
+            mockup = "start audit challenge build check judge validate"
+            self.expect(self.walk("proto", mode, notes={"validate": {"gap": []}}), mockup, "gate")
+            self.expect(self.walk("proto", mode, notes={"validate": {"gap": ["x"]}}), mockup, "gap", self.DESIGN, "gate", self.APPLY, "gate-2" if mode == "always" else "")
+            design = self.walk("proto", mode, data={"mode": "design"})  # no entry noted: the design system itself
+            self.expect(design, "start audit challenge", self.DESIGN, "" if mode == "never" else "gate", self.APPLY, "gate-2" if mode == "always" else "")  # smart: the entry itself asks
+
+    def test_build_per_mode_with_corrections_and_extra_review(self):
+        for mode in ("always", "smart", "never"):
+            self.expect(self.walk("build", mode, "CHG-001", plan=True), self.BUILD, "report final-gate" if mode == "always" else "")
+        again = self.walk("build", "always", "CHG-001", plan=True, reject=[("final-gate", "modification"), ("final-gate", "review")])
+        self.expect(again, self.BUILD, "report final-gate :modification corrections", self.BUILD.split("branch ")[1],
+                    "report final-gate :review extra-review report final-gate")
+
+    def test_accept_per_mode_executant_and_result(self):
+        head = "eligibility cases plan-cases check"
+        for mode in ("always", "smart", "never"):
+            for result in ("ok", "ko"):
+                gate = "gate" if mode == "always" or (mode, result) == ("smart", "ko") else ""
+                self.expect(self.walk("accept", mode, "filter", {"executant": "ai"}, dossier=result), head, "run-ai dossier judge-2", gate, "record")
+            self.expect(self.walk("accept", mode, "filter", {"executant": "human"}, dossier="ko"), head, "run-human dossier judge-2 record")
 
 
 class AmbiguousWordTests(unittest.TestCase):
@@ -2071,27 +3120,27 @@ applies_to: ["web/**"]
 
     def test_a_value_of_a_guideline_decision_the_intent_does_not_state_is_flagged(self):
         args = self.frame()
-        out = [p for p in self.run_check("technical-frame.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
+        out = [p for p in self.run_check("tech.check", intent="retry the call", **args) if p["code"] == "value-not-in-intent"]
         self.assertEqual({p["value"] for p in out}, {"7", "Try again later"})
-        self.assertEqual(self.codes("technical-frame.check", intent="retry 7 times and show \"Try again later\"", **args), [])
+        self.assertEqual(self.codes("tech.check", intent="retry 7 times and show \"Try again later\"", **args), [])
 
     def test_a_value_of_a_component_the_intent_does_not_state_is_flagged(self):
         write("architecture/guidelines/api-route.md", pilot_checks.formats()["documents"]["component"]["example"]
               .replace("The clients need data no route returns.", "The clients need more than 40 rows.")
               .replace("add the route file to the router", "add the route file with a timeout of 90 seconds"))
-        out = self.run_check("technical-frame.check", entries="architecture/guidelines/api-route.md", intent="add a route component")
+        out = self.run_check("tech.check", entries="architecture/guidelines/api-route.md", intent="add a route component")
         self.assertEqual({p["value"] for p in out if p["code"] == "value-not-in-intent"}, {"40"})
 
     def test_the_frame_rules_are_implemented_one_for_one_and_the_gates_follow_the_mode(self):
         args = self.frame()
-        self.assertEqual(self.codes("technical-frame.rules-required", **args), [])
-        self.assertEqual(self.codes("technical-frame.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
+        self.assertEqual(self.codes("tech.rules-required", **args), [])
+        self.assertEqual(self.codes("tech.rules-required", **self.frame(by="judgment")), ["no-rule-to-implement"])
         args = self.frame()
         res = lambda rules, ok=True: json.dumps({"rules": rules, "examples": [{"id": "e", "of": "retries#R1", "ok": True}], "violation_detected": ok})
-        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
-        self.assertEqual(self.codes("technical-frame.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
-        gate = pilot_checks.CONDITIONS["technical-frame.gate-required"]
-        gate2 = pilot_checks.CONDITIONS["technical-frame.gate-2-required"]
+        self.assertEqual(self.codes("tech.check-2", results=res([{"id": "lint", "of": "retries#R1"}]), **args), [])
+        self.assertEqual(self.codes("tech.check-2", results=res([{"id": "lint", "of": "retries#R9"}]), **args), ["rule-without-implementation", "implementation-without-rule"])
+        gate = pilot_checks.CONDITIONS["tech.gate-required"]
+        gate2 = pilot_checks.CONDITIONS["tech.gate-2-required"]
         ctx = lambda mode: pilot_checks.Ctx(dict(args), ".", {"gate": mode}, {})
         self.assertEqual(gate(ctx("always")), [])
         self.assertEqual(gate(ctx("smart")), [])  # a rule `by: rule` will block every following PR
@@ -2105,16 +3154,19 @@ applies_to: ["web/**"]
     def test_the_design_gates_follow_the_mode_and_smart_opens_gate_1_only_on_a_changed_element(self):
         entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
         write("architecture/design-system.md", entry)
-        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "always"}, {})), [])
-        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-2-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "never"}, {}))[0]["code"], "gate-not-required")
-        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None)), [])
-        os.remove("architecture/design-system.md")
-        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None))[0]["code"], "design-system-missing")
+        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", data, {}))]
+        self.assertEqual(codes("proto.gate-required", {"gate": "always", "mode": "design"}), [])
+        self.assertEqual(codes("proto.gate-required", {"gate": "never", "mode": "design"}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-required", {"gate": "never"}), [])  # a prototype is always accepted by a human
+        self.assertEqual(codes("proto.gate-required", {"verdict": "rejected", "gap": ["Chip"]}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-2-required", {"gate": "never", "mode": "design"}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-2-required", {"gate": "always"}), ["no-design-entry"])
 
-    def test_wiki_init_writes_capabilities_only_and_never_a_verified_entry(self):
-        self.assertEqual(self.codes("wiki-init.check", entries="wiki/filter.md"), [])
-        self.assertEqual(self.codes("wiki-init.check", entries="wiki/verified.json"), ["verified-written"])
-        self.assertEqual(self.codes("wiki-init.check", entries="changes/CHG-001/change.md"), ["not-a-capability"])
+    def test_a_prototype_asks_about_a_design_gap_and_writes_an_entry_only_when_there_is_one(self):
+        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({}, ".", data, {}))]
+        self.assertEqual((codes("proto.gap", {"gap": []}), codes("proto.design-needed", {"gap": []})), (["no-design-gap"], ["no-design-entry"]))
+        self.assertEqual((codes("proto.gap", {"gap": ["Chip"]}), codes("proto.design-needed", {"gap": ["Chip"]})), ([], []))
+        self.assertEqual((codes("proto.mockup-needed", {"mode": "design"}), codes("proto.gap", {"mode": "design", "gap": ["Chip"]}), codes("proto.design-needed", {"mode": "design"})), (["design-only"], ["no-design-gap"], []))
 
     def test_the_ticket_claim_needs_its_dependencies_merged_and_refuses_a_done_ticket(self):
         self.assertEqual(self.codes("ticket.claim", ticket="CHG-001/TCK-01"), [])
@@ -2264,8 +3316,8 @@ class ProtoPackTests(unittest.TestCase):
         self.assertEqual(caught.exception.payload["reason"], "invalid-mockup")
 
     def test_only_a_proto_run_is_packed(self):
-        self.m.run_start("technical-frame")
-        other = next(r["run"] for r in self.m.list_runs() if r["run"].startswith("technical-frame/"))
+        self.m.run_start("tech")
+        other = next(r["run"] for r in self.m.list_runs() if r["run"].startswith("tech/"))
         write("mock.html", "<html></html>")
         with self.assertRaises(pilot.Refused) as caught:
             self.m.proto_pack(other, "mock.html", "out")
@@ -2667,10 +3719,25 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(out["steps"]["arch_lint"]["problems"], [], out["steps"]["arch_lint"])
         self.assertTrue(out["steps"]["wiki_lint"]["ok"] and out["steps"]["arch_lint"]["ok"])
 
+    def test_the_runs_in_progress_of_a_version_14_project_are_listed_before_an_update(self):
+        root = self.project("14.0.0-beta.47")
+        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@t"), ("config", "user.name", "t"), ("add", "-A"), ("commit", "-qm", "init")):
+            sh(*args, cwd=root)
+        for name, state in (("technical-frame/a1", "running"), ("need/b2", "done")):
+            sh("checkout", "-qb", f"pilot-run/{name}", cwd=root)
+            write(os.path.join(root, f".pilot/runs/{name.replace('/', '__')}.json"), json.dumps({"state": state}))
+            sh("add", "-f", ".pilot/runs", cwd=root)
+            sh("commit", "-qm", name, cwd=root)
+            sh("checkout", "-q", "main", cwd=root)
+        out = self.boot(root, dry_run=True)
+        self.assertEqual(out["runs_in_progress"], ["technical-frame/a1"])
+        self.assertIn("technical-frame/a1", " ".join(out["todo"]))
+
     def test_the_todo_says_what_is_left_to_the_human(self):
         todo = " ".join(self.boot(self.project())["todo"])
         for needle in ("/pilot-build CHG", "polish", "open version 13 PRs"):
             self.assertIn(needle.replace("/pilot-build CHG", "/pilot-build <CHG-nnn>"), todo)
+            self.assertTrue("/pilot-build" not in needle or "`/pilot-tech <CHG-nnn>` first when it has no plan" in todo)
 
     def test_the_state_follows_the_new_version(self):
         root = self.project()
@@ -2899,23 +3966,23 @@ class ReplyTests(unittest.TestCase):
             self.reply(*args, **kw)
         return caught.exception.payload
 
-    def test_an_option_of_the_card_answers_the_question(self):
-        step = self.ask(CARD_CHOICE)
-        out = self.reply(step, "web", "keep it light")
+    def test_a_reply_of_the_card_answers_the_question(self):
+        step = self.ask(CARD_YES_NO)
+        out = self.reply(step, "yes", "keep it light")
         self.assertEqual(out["state"], "answered")
-        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "web — keep it light")
+        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "yes — keep it light")
 
     def test_other_and_an_open_answer_need_a_text(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         self.assertEqual(self.refused(step, "other")["reason"], "text-required")
         self.assertEqual(self.reply(step, "other", "a third way")["state"], "answered")
         step = self.ask(CARD_OPEN)
         self.assertEqual(self.refused(step, "answer")["reason"], "text-required")
-        self.assertEqual(self.refused(step, "web")["expected"], ["answer"])
+        self.assertEqual(self.refused(step, "yes")["expected"], ["answer"])
         self.assertEqual(self.reply(step, "answer", "daily")["state"], "answered")
 
     def test_the_wait_id_is_on_the_event_the_row_and_resume(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         row = next(r for r in self.m.run_list()["runs"] if r["run"] == self.run)
         _cid, record = self.m._run_comment(self.run)
         wait_id = self.wait_id()
@@ -2923,16 +3990,16 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.m.run_resume(self.run)["ask_human"]["wait_id"], wait_id)
 
     def test_a_choice_that_is_not_on_the_card_is_refused(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         payload = self.refused(step, "mobile")
-        self.assertEqual((payload["reason"], payload["expected"]), ("bad-choice", ["web", "api", "other"]))
+        self.assertEqual((payload["reason"], payload["expected"]), ("bad-choice", ["yes", "no", "other"]))
 
     def test_a_reply_written_for_another_step_is_stale(self):
-        step = self.ask(CARD_CHOICE)
-        payload = self.refused("ticket-gate", "web")
+        step = self.ask(CARD_YES_NO)
+        payload = self.refused("ticket-gate", "yes")
         self.assertEqual((payload["reason"], payload["awaiting"]["step"]), ("stale-reply", step))
-        self.reply(step, "web")  # the run moved on: the same reply is now refused
-        self.assertEqual(self.refused(step, "web")["reason"], "not-waiting")
+        self.reply(step, "yes")  # the run moved on: the same reply is now refused
+        self.assertEqual(self.refused(step, "yes")["reason"], "not-waiting")
 
     def test_a_run_not_waiting_or_done_takes_no_reply(self):
         self.assertEqual(self.refused("implement", "ok")["reason"], "not-waiting")
@@ -2940,15 +4007,14 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.refused("implement", "ok")["reason"], "run-done")
 
     def test_the_wait_id_does_not_change_while_the_run_only_parks_or_resumes(self):
-        self.ask(CARD_CHOICE)
+        self.ask(CARD_YES_NO)
         before = self.wait_id()
         self.m.run_resume(self.run)
         self.m.run_park(self.run)
         self.assertEqual(self.wait_id(), before)
 
     def test_a_yes_no_card_is_answered_by_yes_or_no(self):
-        yes_no = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
-        step = self.ask(yes_no)
+        step = self.ask(CARD_YES_NO)
         self.assertEqual(self.refused(step, "maybe")["expected"], ["yes", "no", "other"])
         self.reply(step, "yes")
         self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "yes")
@@ -3009,7 +4075,7 @@ class GateCardTests(unittest.TestCase):
                 continue
             for step in self.m._wf(path.stem)["steps"]:
                 if step.get("kind") == "human-gate":
-                    wanted |= {r["label"] for r in step.get("on_reject") or []}
+                    wanted |= {r["label"] for r in step.get("on_reject") or []} | ({step["ok_label"]} if step.get("ok_label") else set())
         self.assertEqual(wanted - known, set())
 
     def _at_report(self):
@@ -3104,18 +4170,23 @@ class GateCardTests(unittest.TestCase):
     def test_a_gate_card_says_why_a_human_decides(self):
         record = self.m.run_show(self.run)
         record.update({"state": "waiting-human", "step": "ticket-gate", "awaiting": {"kind": "gate", "step": "ticket-gate"}})
-        record["data"] = {"gate_why": {"ticket-gate": {"mode": "smart", "reasons": ["several-layers", "critical-path"]}}}
+        record["data"] = {"gate_why": {"ticket-gate": {"mode": "smart", "reasons": ["assumption", "rework"]}}}
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"],
-                         [pilot_checks.GATE_REASONS["several-layers"], pilot_checks.GATE_REASONS["critical-path"]])
+                         [pilot_checks.GATE_REASONS["assumption"], pilot_checks.GATE_REASONS["rework"]])
         record["data"] = {"gate_why": {"ticket-gate": {"mode": "always", "reasons": []}}}
         self.assertEqual(pilot.Machine.gate_card(record, self.steps)["why"], ["the project's gate mode is always"])
         record["data"] = {}
         self.assertNotIn("why", pilot.Machine.gate_card(record, self.steps))
 
+    def test_a_skipped_challenge_is_no_reason_for_a_gate(self):
+        def why(result):
+            return pilot_checks.record_reasons(pilot_checks.Ctx({}, ".", {}, None, {"history": [{"step": "challenge", "result": result}]}))
+        self.assertEqual((why("skip"), why("ok")), ([], ["challenge"]))
+
     def test_every_reason_a_gate_can_give_has_its_sentence(self):
         import inspect
         gates = (pilot_checks.record_reasons, pilot_checks.frame_gate, pilot_checks.design_gate, pilot_checks.need_gate_required,
-                 pilot_checks.plan_gate_required, pilot_checks.final_gate_required, pilot_checks.accept_gate_required, pilot_checks.ticket_gate_required)
+                 pilot_checks.design_reasons, pilot_checks.frame_gate_required, pilot_checks.final_gate_required, pilot_checks.accept_gate_required, pilot_checks.ticket_gate_required)
         source = "\n".join(inspect.getsource(f) for f in gates)
         codes = set(re.findall(r'(?:out|why)\.append\("([a-z-]+)"\)', source))
         codes |= {"failed-case", "sensitive", "existing-element-changed", "uncovered"}  # given by a conditional expression, not an append
@@ -3211,41 +4282,46 @@ class QuestionCardTests(unittest.TestCase):
     def codes(self, text):
         return [p["code"] for p in self.parse(text)[1]]
 
-    def test_the_three_kinds_parse(self):
-        yn = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
-        self.assertEqual(self.parse(yn)[0]["recommendation"]["option"], "yes")
-        self.assertEqual(self.parse(CARD_CHOICE)[0]["kind"], "choice")
+    def test_the_two_kinds_parse(self):
+        card = self.parse(CARD_YES_NO)[0]
+        self.assertEqual((card["kind"], card["options"], "recommendation" in card), ("yes-no", [{"label": "yes"}, {"label": "no"}], False))
         self.assertEqual(self.parse(CARD_OPEN)[0]["kind"], "open")
+        self.assertEqual(self.codes("QUESTION [choice]: which?"), ["question-tag-missing"])
 
-    def test_a_closed_question_stays_simple(self):
-        four = "QUESTION [choice]: which?\n" + "".join(f"- o{i} | effect: e{i} | cost: c{i}\n" for i in range(4)) + "RECOMMENDATION: o0 | why: x"
-        self.assertIn("too-many-options", self.codes(four))
-        same = "QUESTION [choice]: which?\n- a | effect: e | cost: c\n- b | effect: e | cost: c\nRECOMMENDATION: a | why: x"
-        self.assertIn("options-not-distinct", self.codes(same))
-        same_yes_no = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: e | cost: c\nRECOMMENDATION: yes | why: x"
-        self.assertIn("options-not-distinct", self.codes(same_yes_no))
-        three_in_yes_no = "QUESTION [yes-no]: which?\n- yes | effect: e | cost: c\n- maybe | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
-        self.assertIn("yes-no-options", self.codes(three_in_yes_no))
-        long = "QUESTION [yes-no]: " + "x" * 200 + "\n- yes | effect: e | cost: c\n- no | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
-        self.assertIn("field-too-long", self.codes(long))
+    def test_a_card_states_the_problem_only(self):
+        self.assertEqual(self.codes(CARD_YES_NO + "\n- yes | effect: e | cost: c"), ["unasked-options"])
+        self.assertEqual(self.codes(CARD_YES_NO + "\nRECOMMENDATION: yes | why: x"), ["unasked-recommendation"])
+        self.assertEqual(self.codes(CARD_OPEN + "\nRECOMMENDATION: a | why: x"), ["unasked-recommendation"])
+        self.assertEqual(self.codes(CARD_YES_NO + "\nand some context"), ["extra-text"])
+        self.assertIn("field-too-long", self.codes("QUESTION [yes-no]: " + "x" * 200))
+        self.assertNotIn("RECOMMENDATION", str(pilot_checks.open_card("which?\nRECOMMENDATION: a | why: x")))
 
-    def test_an_option_cannot_take_a_reserved_reply_as_its_label(self):
-        card = "QUESTION [choice]: which?\n- other | effect: e | cost: c\n- api | effect: f | cost: d\nRECOMMENDATION: api | why: x"
-        self.assertIn("option-label-reserved", self.codes(card))
-
-    def test_a_recommendation_is_required_and_names_an_option(self):
-        base = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: f | cost: d"
-        self.assertIn("recommendation-missing", self.codes(base))
-        self.assertIn("recommendation-unknown", self.codes(base + "\nRECOMMENDATION: later | why: x"))
-        self.assertIn("recommendation-twice", self.codes(base + "\nRECOMMENDATION: yes | why: x\nRECOMMENDATION: no | why: y"))
-        self.assertIn("recommendation-why-missing", self.codes(base + "\nRECOMMENDATION: yes"))
-        self.assertIn("field-too-long", self.codes(base + "\nRECOMMENDATION: yes | why: " + "x" * 300))
-
-    def test_an_open_question_has_no_options_and_the_tag_is_required(self):
-        self.assertIn("open-has-recommendation", self.codes(CARD_OPEN + "\nRECOMMENDATION: a | why: x"))
+    def test_an_open_question_keeps_its_body_and_the_tag_is_required(self):
         self.assertEqual(self.parse(CARD_OPEN + "\n- the unit\n- the window")[0]["body"], ["- the unit", "- the window"])
         self.assertEqual(self.codes("web or api?"), ["question-tag-missing"])
         self.assertEqual(self.codes("QUESTION [maybe]: x"), ["question-tag-missing"])
+
+
+class TurnTests(unittest.TestCase):
+    """An auditor raises one question per turn, and nothing unasked."""
+    def codes(self, text, first=True):
+        return [p["code"] for p in pilot_checks.parse_turn(text, first)[1]]
+
+    def test_one_question_is_put_to_the_human_and_the_points_are_not(self):
+        turn = "gap | cites: recherche#R4 | consequence: no limit\ncontradicts | cites: api-errors#D1 | consequence: two formats\nASK: Which limit applies?"
+        self.assertEqual(pilot_checks.parse_turn(turn, True), ("Which limit applies?", []))
+        self.assertEqual(pilot_checks.parse_turn("ASK: none", True), (None, []))
+
+    def test_a_turn_with_no_or_several_questions_is_refused(self):
+        self.assertEqual(self.codes("gap | cites: x | consequence: y"), ["no-ask"])
+        self.assertEqual(self.codes("ASK: a?\nASK: b?"), ["several-questions"])
+        self.assertEqual(self.codes("ASK: a? and b?"), ["several-questions"])
+
+    def test_the_existing_and_proposals_come_only_when_asked(self):
+        described = "existing | cites: x | says: y\nASK: a?"
+        self.assertEqual(self.codes(described), ["unasked-existing"])
+        self.assertEqual(self.codes(described, first=False), [])
+        self.assertEqual(self.codes("RECOMMENDATION: web\nASK: a?", first=False), ["unasked-recommendation"])
 
 
 class DatabaseClaimsTests(unittest.TestCase):
@@ -3391,11 +4467,11 @@ class DatabaseClaimsTests(unittest.TestCase):
             os.chdir(previous)
         self.assertEqual(self.m.run_show(self.TICKET)["state"], "running")  # the loser's clone sees the winner's run, not a `done`
 
-    def test_a_child_that_lost_the_race_still_tells_its_parent_and_lost_race_is_refused_after_a_write(self):
+    def test_a_child_that_lost_the_race_leaves_no_record_and_lost_race_is_refused_after_a_write(self):
         self.m.run_start("build", "CHG-001", session_url="https://claude.ai/code/session_PARENT1")
         self.m.run_start("ticket", "CHG-001/TCK-01")
         out = self.m.run_end(self.TICKET, "lost-race")
-        self.assertEqual(out["tell_parent"]["parent"], "build/CHG-001")
+        self.assertTrue(out["dropped"])
         self.m.run_start("ticket", "CHG-001/TCK-02")
         self.m.run_park("ticket/CHG-001/TCK-02")  # a write: the claim was won
         with self.assertRaises(pilot.Refused) as caught:
@@ -3475,6 +4551,19 @@ class DatabaseClaimsTests(unittest.TestCase):
         self.assertNotIn("claim", out)
         self.assertIn("pilot-claim/ticket/CHG-001/TCK-01", self.p.refs())
 
+
+
+class DemoDataTests(unittest.TestCase):
+    """The demo cockpit's data must be states the shipped workflows can be in."""
+
+    def test_every_demo_run_and_change_is_a_state_the_workflows_reach(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import demo_snapshot
+        steps = {k: {s["id"] for s in v["steps"]} for k, v in pilot.load_workflows().items()}
+        documents = demo_snapshot.live_documents()
+        runs = documents.values() if isinstance(documents, dict) else documents
+        self.assertEqual([(r["run"], r["step"]) for r in runs if r.get("step") and r["step"] not in steps.get(r["workflow"], ())], [])
+        self.assertEqual([c[0] for c in demo_snapshot.CHANGES if c[2] not in ("draft", "approved", "in_build")], [])
 
 if __name__ == "__main__":
     unittest.main()

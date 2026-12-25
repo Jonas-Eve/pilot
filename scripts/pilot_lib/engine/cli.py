@@ -129,6 +129,8 @@ def run_check(args, gh):
         raise Refused({"ok": False, "reason": "bad-arg", "arg": next(a for a in args.arg if "=" not in a), "detail": "expected key=value"})
     given = dict(a.split("=", 1) for a in args.arg)
     machine = Machine(gh) if (gh or args.run) else None
+    if args.run:
+        machine._run_to_write(args.run)  # refused (`wrong-tree`) before the check reads this tree's files
     shown = machine.run_show(args.run) if machine and args.run else {}
     try:
         problems = fn(pilot_checks.Ctx(given, ".", shown.get("data") or {}, machine, shown))
@@ -168,7 +170,6 @@ def build_parser():
     p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for a change (CHG-nnn), instead of the next one")
-    p.add_argument("--gate", choices=pilot_checks.GATE_MODES, help="with --of: the run's gate mode, which decides whether the sessions are opened without asking (`spawn`)")
     p = sub.add_parser("claims", help="the claims held in the cockpit's database: `load` their mirror from a `db_list` file, `release` a stale one")
     cs = p.add_subparsers(dest="claims_cmd", required=True)
     w = cs.add_parser("load", help="replace the mirror by the claims a session listed from the database (one JSON document a line)")
@@ -205,6 +206,17 @@ def build_parser():
     p.add_argument("id", nargs="?")
     p.add_argument("--step", help="show: one step, in the form a runner needs (id or number)")
     p.add_argument("--raw", action="store_true", help="show: the source (pattern, params, own steps) instead of the expanded workflow")
+    p = sub.add_parser("tree", help="the git worktrees that let several runs work at once")
+    p.add_argument("action", choices=("add", "remove"))
+    p.add_argument("--ticket", help="CHG-nnn/TCK-nn: the tree of that ticket, on its branch")
+    p.add_argument("--name", help="the tree of a needed workflow's run, on the default branch")
+    p = sub.add_parser("plan", help="a build's plan")
+    ps = p.add_subparsers(dest="plan_cmd", required=True)
+    w = ps.add_parser("adjust", parents=[common], help="record a light technical adjustment of a build, in the plan, on change/<ID> and in the ticket trees")
+    w.add_argument("--run", required=True)
+    w.add_argument("--text")
+    w.add_argument("--decline", action="store_true", help="the human's answer approves no change: use it up")
+    w.add_argument("--minor", action="store_true", help="no impact: not asked to the human, recorded as an assumption too")
     p = sub.add_parser("run", help="a run of a workflow: its record is one file, saved on the branch pilot-run/<workflow>/<name>")
     rs = p.add_subparsers(dest="run_cmd", required=True)
     w = rs.add_parser("start", parents=[common])
@@ -222,7 +234,7 @@ def build_parser():
     w.add_argument("--workflow", required=True)
     w.add_argument("--intent", required=True, help="the child's prefilled intent")
     rs.add_parser("spawn-list", parents=[common], help="the runs waiting for a child, with the command that launches it")
-    rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
+    rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the `resume` command")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("run")
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
@@ -236,15 +248,12 @@ def build_parser():
     w.add_argument("--override", help="with --result ok: a human's reason to advance past the recorded failing outcome of a check or judge (kept in the history)")
     w.add_argument("--question", help="with --result blocked: the QUESTION card from its QUESTION line on (pilot-link-agent-contract.md; only a step that carries `ask`); refused `bad-question` up to twice, then kept as an open question")
     w.add_argument("--problem", action="append", help="with --result fail: a `code: message` of the failing check, judge or validator (repeatable)")
+    w = rs.add_parser("ask", parents=[common, dash], help="a build or ticket run puts a technical adjustment to the human, at any step (`plan adjust` needs the answer)")
+    w.add_argument("run")
+    w.add_argument("--question", required=True, help="the card: QUESTION [yes-no|open], the problem only")
     w = rs.add_parser("answer", parents=[common, dash], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
     w.add_argument("--text", required=True)
-    w = rs.add_parser("relay", parents=[common], help="where a child run's open question goes first: its parent run, with what the change already knows (plan decisions, earlier answers)")
-    w.add_argument("run")
-    w = rs.add_parser("told", parents=[common], help="record that the parent's session received the `tell_parent` message of this ended run")
-    w.add_argument("run")
-    w = rs.add_parser("archivable", parents=[common], help="the session of an ended child run that its parent may archive (refused: why it must not)")
-    w.add_argument("run")
     w = rs.add_parser("reply", parents=[common, dash], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
     w.add_argument("run")
     w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
@@ -401,7 +410,7 @@ PROJECT_KEY = "$project"  # the ledger's entry for the configuration last emitte
 
 
 def _owed_file():
-    git_dir = git_out("rev-parse", "--git-dir")
+    git_dir = git_out("rev-parse", "--git-common-dir")  # one ledger for every worktree of the checkout
     return os.path.join(git_dir, "pilot-dashboard-owed.json") if git_dir else None
 
 
@@ -507,16 +516,12 @@ def _run_runs(args, gh):
         return machine.run_note(args.run, args.assumption, json.loads(args.data) if args.data else None)
     if cmd == "advance":
         return machine.run_advance(args.run, args.result, args.note, args.question, args.problem, args.override)
+    if cmd == "ask":
+        return machine.run_ask(args.run, args.question)
     if cmd == "answer":
         return machine.run_answer(args.run, args.text)
-    if cmd == "relay":
-        return machine.run_relay(args.run)
-    if cmd == "told":
-        return machine.run_told(args.run)
     if cmd == "prune":
         return machine.prune(apply=args.apply, only=args.change)
-    if cmd == "archivable":
-        return machine.run_archivable(args.run)
     if cmd == "reply":
         return machine.run_reply(args.run, args.step, args.wait_id, args.choice, args.text)
     if cmd == "park":
@@ -598,6 +603,8 @@ def run(args, gh):
                 docs = " ".join(" ".join(open(path, encoding="utf-8").read().split()) for path in args.doc)
             except OSError as err:
                 raise Refused({"ok": False, "reason": "doc-unreadable", "error": str(err)[:200]})
+        if args.run:
+            Machine(gh)._run_to_write(args.run)
         out = judge_check(load_workflows(), args.id, read_json_arg(args.input, "input"), docs)
         if args.run:
             judge_run_outcome(args, gh, out)
@@ -609,12 +616,14 @@ def run(args, gh):
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
     machine = Machine(gh)
-    if args.cmd == "pool" and args.gate and not args.of:
-        raise Refused({"ok": False, "reason": "gate-is-for-of"})
+    if args.cmd == "plan":
+        return machine.plan_adjust(args.run, args.text, args.minor, args.decline)
+    if args.cmd == "tree":
+        return (machine.tree_add if args.action == "add" else machine.tree_remove)(args.ticket, args.name)
     if args.cmd == "pool" and args.of:
         if args.phase != "build":
             raise Refused({"ok": False, "reason": "of-is-for-build"})
-        return {**machine.build_scope(args.of, args.gate), **_stale(machine)}
+        return {**machine.build_scope(args.of), **_stale(machine)}
     if args.cmd == "pool":
         return {"phase": args.phase, **machine.pool(args.phase, args.limit), **_stale(machine)}
     if args.cmd == "resolve":
@@ -624,7 +633,7 @@ def run(args, gh):
     if args.cmd == "pr":
         if args.pr_cmd == "open":
             if args.run:
-                _cid, record = machine._run_comment(args.run)  # refused for an absent run, before any PR is opened
+                _cid, record = machine._run_to_write(args.run)  # refused for an absent run or the wrong tree, before any PR is opened
                 if record["state"] == "done":
                     raise Refused({"ok": False, "reason": "run-done", "run": args.run})
             out = machine.pr_open(args.branch, args.title, args.body, args.base)

@@ -245,7 +245,7 @@ def wf_cfg(wfs, wid):
         raise Refused({"ok": False, "reason": "unknown-workflow", "expected": sorted(wfs)})
     c = wfs[wid].get("contract") or {}
     return {"consumes": list(c.get("consumes") or []), "claims": c.get("claims"), "gate": bool(c.get("gate")),
-            "resumable": set(c.get("resumable") or ())}
+            "resumable": set(c.get("resumable") or ()), "optional_target": bool(c.get("optional_target"))}
 
 
 def workflow_contract(wfs, wid):

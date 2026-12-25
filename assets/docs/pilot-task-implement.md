@@ -1,9 +1,9 @@
 # PILOT task — Implement a ticket test-first
-Injected by the `implement` step of the build workflow into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the ticket workflow into the `pilot-dev` persona's prompt.
 
-You receive a ticket of the plan (`do`, `exit`, `allowed_paths`, `check`), the plan's decisions it names, the scenarios it covers (from the delta), the guidelines (decisions and rules) named by its `context` or whose `applies_to` meets its paths (the `kind: component` entries of its `components` among them), the project's test conventions and the current code, on the change's branch.
+You receive a ticket of the plan (`do`, `exit`, `allowed_paths`, `check`), the plan's decisions it names and its adjustments, the scenarios it covers (from the delta), the guidelines (decisions and rules) named by its `context` or whose `applies_to` meets its paths (the `kind: component` entries of its `components` among them), the project's test conventions and the current code, on the change's branch.
 
-1. Read the decisions, the scenarios, the guidelines and the components first. `allowed_paths` plus the test, mock and fixture files are the only places you may change; any other file is never touched, even to fix it.
+1. An entry of the plan's `## Adjustments` overrides the decision it names. Read the decisions, the adjustments, the scenarios, the guidelines and the components first. `allowed_paths` plus the test, mock and fixture files are the only places you may change; any other file is never touched, even to fix it.
    For each `components` of the ticket, first run `python3 .pilot/pilot.py arch scaffold <component> --name <name>` (`no-template`: follow the entry's steps; `file-exists`: nothing was written; keep the existing files and write the `missing` ones from `templates/<component>/`), commit the generated files on their own, then follow its steps (`arch show <component>`), the logic coming after its failing test (step 2); what it cannot express is step 6.
 2. Tests first. For each covered scenario whose `BY` is `test`, write the test from its `GIVEN`/`WHEN`/`THEN`, naming the scenario id (`recherche#R4.1`) in the test's name, run it, and confirm it fails for the expected reason (not a typo or a setup error). Commit the failing tests on their own before the code.
 3. A scenario whose `BY` is `e2e`, `human` or `judgment` gets no test from you: never write, edit or delete an e2e test.

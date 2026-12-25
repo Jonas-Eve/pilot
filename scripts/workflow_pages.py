@@ -147,15 +147,15 @@ def render_pattern(pat):
 
 def render_overview(datas):
     rows = ""
-    for d in datas:
+    for d in (x for x in datas if not x.get("internal")):  # an internal workflow has no command
         c = {"consumes": [], "claims": None, "produces": [], **(d.get("contract") or {})}
         rows += (f'<tr><td><code>/pilot-{e(d["id"])}</code></td><td>{e(d["title"])}</td><td>{e(d.get("category", ""))}</td><td>{e(", ".join(c["consumes"]) or "—")}</td>'
                  f'<td>{e(c.get("claims") or "—")}</td><td>{e(", ".join(c["produces"]) or "—")}</td><td>{len(d["steps"])}</td></tr>')
-    chain = "need → build → accept"
-    body = (f'<section><p class="eyebrow">Overview</p><h1>The workflows</h1><p class="sub">A request becomes a change (<b>need</b>), then a plan and its tickets and the code (<b>build</b>), then a recette on the deployed main (<b>accept</b>). '
-            f'The admin workflows (<b>technical-frame</b>, <b>design-system</b>, <b>proto</b>, <b>wiki-init</b>) keep the technical frame, the design system, the prototypes and the wiki of an existing area.</p><p class="chips" style="margin-top:8px"><span class="chip">{chain}</span></p></section>'
+    chain = "need → tech → build → accept"
+    body = (f'<section><p class="eyebrow">Overview</p><h1>The workflows</h1><p class="sub">A request becomes a change (<b>need</b>), then its technical design (<b>tech</b>), then tickets and code (<b>build</b>), then a recette on the deployed main (<b>accept</b>). '
+            f'The admin workflow (<b>proto</b>) keeps the prototypes and the design system.</p><p class="chips" style="margin-top:8px"><span class="chip">{chain}</span></p></section>'
             f'<section class="box" style="overflow-x:auto"><table style="width:100%;font-size:.85rem;border-collapse:collapse"><thead><tr><th align=left>Command</th><th align=left>Title</th><th align=left>Kind</th><th align=left>Takes</th><th align=left>Claims into</th><th align=left>Produces</th><th align=left>Steps</th></tr></thead><tbody>{rows}</tbody></table></section>'
-            f'<section class="box"><h2>Statuses</h2><ul class="sub" style="margin-top:6px;padding-left:1.2em"><li><code>CHG</code>: approved → planned → in_build → merged; failed</li><li>capability requirements: verified or not (<code>wiki/verified.json</code>)</li>'
+            f'<section class="box"><h2>Statuses</h2><ul class="sub" style="margin-top:6px;padding-left:1.2em"><li><code>CHG</code>: to_design → ready → in_build → built; failed</li><li>capability requirements: planned → implemented → verified (<code>wiki/verified.json</code>)</li>'
             f'<li><code>TCK</code>: ready → in_progress → in_review → merged; blocked, failed</li></ul></section>')
     return page("The workflows", body)
 
@@ -175,6 +175,7 @@ def main():
     datas = [json.loads(subprocess.check_output([sys.executable, script, "workflow", "show", wid], cwd=args.out)) for wid in sorted(wfs)]
     for d in datas:
         d["id"] = d["workflow"]
+        d["internal"] = raw_all[d["id"]].get("internal")
         with open(os.path.join(args.out, d["id"] + ".html"), "w", encoding="utf-8") as fh:
             fh.write(render_workflow(d, raw_all[d["id"]]))
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "workflows", "_patterns.json"), encoding="utf-8") as fh:

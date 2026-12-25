@@ -1,5 +1,5 @@
 # PILOT task — Implement the rules of a guideline or a component
-Injected by the `implement` step of the technical-frame workflow into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the tech workflow into the `pilot-dev` persona's prompt.
 
 You receive a validated guideline or component (its rules), the guidelines, components and tooling whose `applies_to` meets its own, and the project's current configuration.
 

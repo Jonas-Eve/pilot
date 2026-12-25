@@ -1,16 +1,17 @@
 """The code checks of the need and build workflows."""
+import subprocess
 import glob
 import os
 import re
 from .core import problem
 from .registry import check, condition
-from .grammar import read_spec, scenario_lines, spec_section
+from .grammar import read_spec, scenario_lines, spec_section, parse_spec
 from .delta import delta_operations, wiki_requirements
-from .plan import covers_scenarios, critical_tickets, plan_tickets
+from .plan import covers_scenarios, critical_tickets, plan_tickets, decisions_text
 from .docs import vision_problems
 from .project import changes_dir, wiki_specs
-from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, ticket_schedule
-from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit
+from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, stale_bases, ticket_schedule
+from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit, plan_ready_problems, designed_plan
 from .frame import csv, unstated_values
 from .checks_source import spec_change, spec_plan
 
@@ -23,7 +24,7 @@ def need_check(ctx):
     doc = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
     if doc is None:
         return [problem("change-not-found", id=cid)]
-    problems = spec_change(ctx)
+    problems = spec_change(ctx) + stale_bases(ctx.root, cid, rewritten=True)
     if doc["front"].get("status") != "draft":
         problems.append(problem("status-not-draft", status=doc["front"].get("status")))
     vision = os.path.join(folder, "VISION.md")
@@ -50,7 +51,7 @@ def need_check(ctx):
 @check("need.stamp")
 def need_stamp(ctx):
     """--arg change=<CHG id>: writes the `base` fingerprints of the change's MODIFIED / REMOVED blocks from the current wiki (an action: the only writer of them)."""
-    change_stamp(ctx.root, ctx.need("change"))
+    change_stamp(ctx.root, ctx.need("change"), rewritten=True)
     return []
 
 
@@ -74,14 +75,16 @@ def need_gate_required(ctx):
 
 @check("build.claim")
 def build_claim(ctx):
-    """--arg change=<CHG id>: the change is eligible for build: a functional change is `approved`, a stacked change's `depends_on` is merged (else `depends-on-open`: the run waits)."""
-    return change_claim_problems(ctx.root, ctx.need("change"))
+    """--arg change=<CHG id>: the change is eligible for build: `approved`, designed by `tech` for its current requirements (`plan-missing`, `plan-stale`), a stacked change's `depends_on` merged (else `depends-on-open`: the run waits)."""
+    cid = ctx.need("change")
+    out = change_claim_problems(ctx.root, cid)
+    return out if any(p["code"] == "change-not-found" for p in out) else out + plan_ready_problems(ctx.root, cid)
 
 
 @condition("build.plan-missing")
 @check("build.plan-missing")
 def plan_missing(ctx):
-    """--arg change=<CHG id>: the plan phase applies (ok) when the change has no valid plan; a valid one (`spec.plan` passes) skips it: `plan-exists`, unless this run wrote it."""
+    """--arg change=<CHG id>: the split into tickets applies (ok) while the plan is not valid (no ticket yet); a valid one skips it: `plan-exists`, unless this run wrote it."""
     cid = ctx.need("change")
     if not os.path.isfile(os.path.join(ctx.root, "changes", cid, "plan.md")):
         return []
@@ -95,6 +98,9 @@ def plan_check_v14(ctx):
     """--arg change=<CHG id>: the plan against the change, the wiki, the overview and the design system (`spec.plan`), a `critical` ticket list as info."""
     out = spec_plan(ctx)
     cid, plan, _change, _deltas = change_docs(ctx)
+    designed = designed_plan(ctx.root, cid)
+    if plan is not None and designed is not None and decisions_text(plan) != decisions_text(parse_spec(designed)):
+        out.append(problem("decisions-changed", hint="the decisions are `tech`'s: the split only adds tickets"))
     if plan is not None:
         crit = critical_tickets(plan_tickets(plan), critical_paths_of(read_state(ctx.root)))
         if crit:
@@ -102,37 +108,32 @@ def plan_check_v14(ctx):
     return out
 
 
-@condition("build.plan-gate-required")
-@check("build.plan-gate-required")
-def plan_gate_required(ctx):
-    """--arg change=<CHG id>: gate T on the plan. `always` opens; `smart` on an assumption, a rework, more tickets than `smart.tickets`, several layers, or a ticket in `critical_paths`."""
-    def why():
-        out = record_reasons(ctx)
-        _cid, plan, _change, _deltas = change_docs(ctx)
-        tickets = plan_tickets(plan) if plan else []
-        if len(tickets) > smart_limit(read_state(ctx.root), "tickets"):
-            out.append("many-tickets")
-        if len({t["layer"] or t["scope"] for t in tickets}) > 1:
-            out.append("several-layers")
-        if critical_tickets(tickets, critical_paths_of(read_state(ctx.root))):
-            out.append("critical-path")
-        return out
-    return gate_verdict(ctx, "plan", why)
-
-
 @condition("build.tickets-done")
 @check("build.tickets-done")
 def tickets_done(ctx):
     """--arg change=<CHG id> [--arg failed=<csv>]: every ticket of the plan is merged on the change branch (ok), else `tickets-open` lists those not done, `tickets-failed` those the run records say failed."""
     _cid, plan, _change, _deltas = change_docs(ctx)
+    if plan is None:
+        return [problem("plan-missing", change=ctx.need("change"))]
     tickets = plan_tickets(plan) if plan else []
     done, claimed = git_ticket_states(ctx.root, ctx.need("change"), tickets)
     sched = ticket_schedule(tickets, done, csv(ctx, "failed"), claimed)
+    late = redesign_not_ticketed((ctx.record or {}).get("data") or {}, tickets)
     if sched["complete"]:
-        return []
+        return late
     out = [problem("tickets-open", tickets=[t["id"] for t in tickets if t["id"] not in sched["done"]], launch=sched["launch"], running=sched["running"])]
     if sched["failed"] or sched["blocked"]:
         out.append(problem("tickets-failed", failed=sched["failed"], blocked=sorted(sched["blocked"])))
+    return out + late
+
+
+def redesign_not_ticketed(data, tickets):
+    """What a redesign during the build changed (`data.redesigned`) that no ticket still open then takes up: each needs a correction ticket."""
+    new = data.get("redesigned") or {}
+    live = [t for t in tickets if t["id"] not in new.get("done", [])]
+    out = [problem("redesign-not-ticketed", decision=d) for d in new.get("decisions", []) if not any(d in t["decisions"] for t in live)]
+    out += [problem("redesign-not-ticketed", requirement=r) for r in new.get("requirements", []) if not any(c == r or c.startswith(r + ".") for t in live for c in t["covers"])
+            and not any(re.search(re.escape(r) + r"(?!\d)", " ".join(t["do"])) for t in live)]  # a removed requirement has nothing to cover: `do` names it
     return out
 
 

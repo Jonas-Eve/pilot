@@ -1,5 +1,6 @@
 """The change and its plan."""
 import hashlib
+import os
 import re
 from .core import problem
 from .context import has_cycle
@@ -92,16 +93,44 @@ def depends_closure(tickets):
     return out
 
 
-def plan_fingerprint(text):
-    """`sha256:…` of a plan with its `## Corrections` section left out: recorded at the gate T, checked again at the closing."""
-    kept, skip = [], False
-    for line in text.splitlines():
-        m = re.match(r"^##\s+(.*?)\s*$", line)
-        if m:
-            skip = m.group(1) == "Corrections"
-        if not skip:
-            kept.append(line)
-    return "sha256:" + hashlib.sha256(" ".join(" ".join(kept).split()).encode("utf-8")).hexdigest()
+def requirements_fingerprint(folder):
+    """`sha256:…` of the requirements a change states (its deltas, whitespace folded): what `tech.stamp` records on the plan and `build` compares. None without a delta."""
+    specs = os.path.join(folder, "specs")
+    names = sorted(n for n in os.listdir(specs) if n.endswith(".md")) if os.path.isdir(specs) else []
+    if not names:
+        return None
+    parts = []
+    for name in names:
+        with open(os.path.join(specs, name), encoding="utf-8") as handle:
+            parts.append(name + " " + " ".join(handle.read().split()))
+    return "sha256:" + hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
+def tech_plan_problems(doc, folder):
+    """The plan as `tech` leaves it: frontmatter and `## Technical Decisions` (each with its why); the tickets are `build`'s."""
+    out, front = [], doc["front"]
+    if not CHG_ID.fullmatch(front.get("id", "")):
+        out.append(problem("bad-id", id=front.get("id")))
+    elif front["id"] != folder:
+        out.append(problem("id-not-folder", id=front["id"], folder=folder))
+    out += [problem("missing-frontmatter", key=k) for k in ("title", "description") if not front.get(k)]
+    if spec_section(doc, "Technical Decisions") is None:
+        out.append(problem("missing-decisions-section"))
+    seen = set()
+    for b in spec_blocks(doc, "Technical Decisions"):
+        if not re.fullmatch(r"D\d+", b["id"]):
+            out.append(problem("bad-decision-id", id=b["id"]))
+        if b["id"] in seen:
+            out.append(problem("duplicate-decision-id", id=b["id"]))
+        seen.add(b["id"])
+        if not (bullet_value(b, "why") or "").strip():
+            out.append(problem("decision-without-why", id=b["id"]))
+    return out
+
+
+def decisions_text(doc):
+    """The decisions of a plan as one comparable string."""
+    return "|".join(" ".join(" ".join([b["id"], b["name"], b["prose"]] + [f"{x.get('key')}={x.get('value')}" for x in b["bullets"]]).split()) for b in spec_blocks(doc, "Technical Decisions"))
 
 
 def critical_tickets(tickets, critical_paths):

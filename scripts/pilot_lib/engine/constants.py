@@ -9,12 +9,12 @@ BOOTSTRAP_COMMAND = ('PILOT_SRC=$(mktemp -d) && git clone https://github.com/Jon
 
 
 # The model (assets/docs/pilot-process.md §2): one status vocabulary, written in the files and read by the contracts.
-STATUSES = ("approved", "planned", "in_build", "merged", "verified", "failed")  # the lifecycle of a change, derived (nothing stores it but `change.md`'s draft / approved)
+STATUSES = ("to_design", "ready", "in_build", "built", "verified", "failed")  # the lifecycle of a change, derived (nothing stores it but `change.md`'s draft / approved)
 EXTERNAL = ()  # transitions no workflow makes: none, every status change is a workflow's
 SINKS = ("verified", "failed")  # statuses nothing consumes
 PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md
 STEP_KINDS = ("human-start", "human-gate", "human-optional", "agent", "validator", "judge", "check", "wait", "end")
-OPEN_IF = ("delta-not-empty", "delta-not-empty-or-overcost", "blocked")  # when an optional human step opens
+OPEN_IF = ("delta-not-empty", "blocked")  # when an optional human step opens
 
 
 def split_csv(text):
@@ -30,10 +30,10 @@ WIKI_DIR, ARCH_DIR = pilot_checks.INDEX_ROOTS
 # The optional modules a project turns on in .pilot/state.json (`modules`): the skills each owns, the modules
 # it needs, the command that turns it on at first use (`use`) and the folder (if any) `doctor` expects.
 MODULES = {
-    "wiki": {"skills": ["pilot-need", "pilot-wiki-init"], "requires": [], "use": "/pilot-need", "dir": WIKI_DIR},
-    "architecture": {"skills": ["pilot-technical-frame"], "requires": [], "use": "/pilot-technical-frame", "dir": ARCH_DIR},
+    "wiki": {"skills": ["pilot-need"], "requires": [], "use": "/pilot-need", "dir": WIKI_DIR},
+    "architecture": {"skills": ["pilot-tech"], "requires": [], "use": "/pilot-tech", "dir": ARCH_DIR},
     "dashboard": {"skills": ["pilot-dashboard"], "requires": [], "use": "/pilot-dashboard"},
-    "design": {"skills": ["pilot-design-system"], "requires": ["dashboard"], "use": "/pilot-design-system"},
+    "design": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto --edit"},
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 RUN_TEXT_MAX = 300  # a text of a run row (question, branch, reason)

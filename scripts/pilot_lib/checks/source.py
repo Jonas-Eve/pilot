@@ -160,9 +160,10 @@ CI_WAIT, CI_POLL = 600, 15  # seconds: how long a `*.pr-ci` check waits for the 
 _sleep = time.sleep  # replaced by the tests
 
 
-NEEDS_GH.update(("design-system.pr-ci", "technical-frame.pr-ci"))
+NEEDS_GH.update(("proto.pr-ci", "tech.pr-ci"))
 
 
+RECORD_PATH = ".pilot/accept/record.json"  # the record `accept.dossier` passed
 CASES_PATH = os.path.join(".pilot", "accept", "cases.json")
 SCENARIO_KEY = re.compile(r"[a-z][a-z0-9-]*#R\d+\.\d+")
 
@@ -232,7 +233,7 @@ def design_gate(ctx, name, always, extra):
         if extra(ctx):
             out.append("existing-element-changed" if name == "gate" else "uncovered")
         return out
-    return gate_verdict(ctx, "design-system." + name, why, always)
+    return gate_verdict(ctx, "proto." + name, why, always)
 
 
 def design_elements(doc):
@@ -246,6 +247,9 @@ def design_elements(doc):
 
 def design_entry_changed(ctx):
     """Whether the entry modifies or removes a token or a component that `main` already has."""
+    ctx.args.setdefault("entry", "architecture/design-system.md")  # the engine passes none unless the run noted one
+    if not os.path.isfile(ctx.path("entry")):
+        return True
     before = design_elements(ctx.previous("entry"))
     now = design_elements(ctx.doc("entry"))
     return any(now.get(i) != v for i, v in before.items())

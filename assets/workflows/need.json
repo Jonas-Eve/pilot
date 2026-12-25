@@ -6,7 +6,7 @@
   "consumes": [],
   "claims": null,
   "produces": [
-   "approved"
+   "to_design"
   ]
  },
  "pattern": "document",
@@ -23,7 +23,7 @@
    ],
    [
     "QUESTION",
-    "If reframing: the question card, with its costed options, and the change to rework"
+    "If reframing: the question and its answer, and the change to rework"
    ]
   ],
   "start_out": [
@@ -54,11 +54,7 @@
   "audit_out": [
    [
     "REPORT",
-    "Delta: duplicate, contradiction, impact on an existing requirement or flow, gap with the vision, hole. Empty if nothing to report"
-   ],
-   [
-    "REPORT",
-    "Existing: the behavior the need depends on, as the wiki states it today (one line per entry, with its source)"
+    "The points still open (kept, never shown), then one `ASK:` line"
    ]
   ],
   "challenge_out": [
@@ -84,7 +80,7 @@
    ],
    [
     "REPORT",
-    "Delta and existing behavior"
+    "The audit's points and the human's answers"
    ],
    [
     "PROTO",
@@ -132,7 +128,7 @@
     "Grammar of every block, ADDED ids absent and MODIFIED or REMOVED ids present in the wiki, one spec file per capability touched, status `draft`, ambiguous words, each parcours of the accepted prototype named in a scenario, no number or quote the need does not state"
    ]
   ],
-  "judge_actor": "AI, three fixed questions, citation required",
+  "judge_actor": "AI, four fixed questions, citation required",
   "judge_questions": [
    {
     "q": "Is there a scenario whose WHEN or THEN asserts something (a condition, a value, a result) that neither the need nor the request states?",
@@ -220,7 +216,7 @@
    "in": [
     [
      "QUESTION",
-     "Card: the blocking point, the options, the writer's recommendation"
+     "Card: the problem only"
     ]
    ],
    "out": [
@@ -293,7 +289,7 @@
   "notes": [
    [
     "When the challenge opens",
-    "A script opens it only if the auditor's delta is not empty. The discussion is a loop between the human and the auditor with no maximum number of rounds."
+    "It opens only if the auditor asked a question. The discussion is a loop between the human and the auditor with no maximum number of rounds."
    ],
    [
     "What blocks the writer",

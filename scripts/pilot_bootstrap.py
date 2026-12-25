@@ -26,10 +26,11 @@ import pilot_migrate  # noqa: E402
 BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
 OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml", ".pilot/pilot_checks.py", ".github/workflows/pilot-cockpit.yml")  # the merge is the workflow's now (`pr merge`, `reconcile`); the cockpit reads the database only
-SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-build", "pilot-plan": "/pilot-build (its plan phase)", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
-              "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
+SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-build", "pilot-plan": "/pilot-tech (the design), then /pilot-build", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
+              "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-proto --edit",
               "pilot-flow": "/pilot-need", "pilot-functional-frame": "/pilot-need", "pilot-user-flow": "/pilot-need", "pilot-persona": "/pilot-need",
-              "pilot-express": "/pilot-need then /pilot-build", "pilot-report": "/pilot-need (a request) or a fix change from /pilot-accept",
+              "pilot-technical-frame": "/pilot-tech", "pilot-design-system": "/pilot-proto --edit", "pilot-ticket": "/pilot-build (it runs the tickets)", "pilot-wiki-init": "nothing for now",
+              "pilot-express": "/pilot-need, /pilot-tech, then /pilot-build", "pilot-report": "/pilot-need (a request) or a fix change from /pilot-accept",
               "pilot-wiki": "the reading rules in CLAUDE.md (wiki index, search, show)", "pilot-architecture": "the reading rules in CLAUDE.md (arch index, search, show)"}
 
 
@@ -264,6 +265,21 @@ def call(src, project, repo, *args):
     return {"ran": True, **data}
 
 
+def runs_in_progress(project):
+    """The unfinished runs of a version 14 project, read from their branches: a new workflow set may not resume them."""
+    out = []
+    for name in pilot_migrate.git_refs(project, "refs/remotes/origin/pilot-run", "refs/heads/pilot-run"):
+        workflow, _, run = name.partition("/")[2].partition("/")
+        for ref in (f"origin/{name}", name):
+            shown = subprocess.run(["git", "show", f"{ref}:.pilot/runs/{workflow}__{run.replace('/', '__')}.json"], cwd=project, capture_output=True, text=True)
+            if shown.returncode:
+                continue
+            if json.loads(shown.stdout).get("state") != "done":
+                out.append(f"{workflow}/{run}")
+            break
+    return out
+
+
 def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     src = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     project = os.path.abspath(project)
@@ -306,9 +322,12 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         report = call(src, project, None, "doctor")
         steps["doctor"] = {k: report.get(k) for k in ("ran", "error", "ok")} | {"failed": [c["name"] for c in report.get("failed", [])],
                                                                                 "notes": report.get("notes", [])}  # each note: name and detail (the action)
+    running = runs_in_progress(project)
     removed_skills = sorted({p.split("/")[2] for p in [d["path"] for d in files["delete"]] + [k["path"] for k in files["keep"]] if p.startswith(".claude/skills/")})
     replaced = {s: SUCCESSORS[s] for s in removed_skills if s in SUCCESSORS}
     todo = []
+    if running:
+        todo.append("runs in progress may not resume on the new workflows: finish or abandon them before updating (" + ", ".join(running) + ")")
     for item in files["keep"]:
         todo.append(f"{item['path']}: {item['why']}")
     todo += [f"{b['file']} PILOT:{b['block']}: {b['why']}" for b in blocks if b["action"] == "kept"]
@@ -316,7 +335,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
              "it predates them; PILOT leaves it alone unless you add the markers (assets/templates/CLAUDE.md.tmpl, README.md.tmpl)"
              for f in sorted({b["file"] for b in blocks if b["action"] == "no-marker"})]
     if content["changes"]:
-        todo.append(f"{len(content['changes'])} change(s) migrated from the pending features and RFCs ({', '.join(c['id'] + ' <- ' + c['from'] for c in content['changes'])}): run `/pilot-build <CHG-nnn>` on each; "
+        todo.append(f"{len(content['changes'])} change(s) migrated from the pending features and RFCs ({', '.join(c['id'] + ' <- ' + c['from'] for c in content['changes'])}): run `/pilot-build <CHG-nnn>` on each, `/pilot-tech <CHG-nnn>` first when it has no plan; "
                     "a plan converted from an RFC keeps its decisions and tickets (merged ones are `done: legacy`), `plan.check` is the first thing the build runs")
     if content["write"]:
         todo.append("the mechanical statements of the converted requirements (one `R1` per feature: \"The system SHALL satisfy this feature: ...\") are to polish with `/pilot-need --rework`; a verified feature carries over as verified (legacy)")
@@ -332,4 +351,4 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
         todo.append("lint findings on the converted entries (" + ", ".join(f"{k}: {n}" for k, n in findings.items()) + "): `python3 .pilot/pilot.py wiki lint` and `arch lint` list them (ambiguous words, empty fields); the text is the project's own, so they are fixed by hand or through the workflows")
     return {"ok": True, "dry_run": dry_run, "source": src, "project": project, "version": {"from": state_report["from"], "to": state_report["to"]},
             "files": files, "state": {k: v for k, v in state_report.items() if k not in ("from", "to")}, "blocks": blocks, "steps": steps,
-            "replaced_by": replaced, "todo": todo}
+            "replaced_by": replaced, "runs_in_progress": running, "todo": todo}

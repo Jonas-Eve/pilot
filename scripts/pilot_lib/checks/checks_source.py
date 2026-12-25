@@ -14,7 +14,7 @@ from .docs import fresh_entry_problems, guideline_problems, overview_problems, v
 from .project import changes_dir, component_entries, design_ids, overview_app_paths, persona_ids, spec_read, wiki_specs
 from .changemech import _git, change_next_id, read_text, verified_update, write_text
 from .cycle import gate_verdict, record_reasons
-from .source import CASES_PATH, CI_POLL, CI_WAIT, _sleep, accept_scope, component_duplicates, design_entry_changed, design_gate, fix_texts, run_name, scenario_case
+from .source import CASES_PATH, RECORD_PATH, CI_POLL, CI_WAIT, _sleep, accept_scope, component_duplicates, design_entry_changed, design_gate, fix_texts, run_name, scenario_case
 from .frame import PROTO_BYTES, PROTO_FORBIDDEN, _results_problems, committed_raw, csv, jsonarg, project_command
 
 
@@ -45,7 +45,7 @@ def pr_ci_check(ctx):
         waited += CI_POLL
 
 
-CHECKS["design-system.pr-ci"] = CHECKS["technical-frame.pr-ci"] = pr_ci_check
+CHECKS["proto.pr-ci"] = CHECKS["tech.pr-ci"] = pr_ci_check
 
 
 @check("accept.eligibility")
@@ -111,6 +111,7 @@ def accept_dossier(ctx):
     problems = validate_json(rec, formats()["formats"]["recipe-record"]["json"])
     if problems:
         return problems
+    write_text(os.path.join(ctx.root, RECORD_PATH), json.dumps(rec, ensure_ascii=False) + "\n")  # what the gate's condition reads
     plan = json.loads(read_text(os.path.join(ctx.root, CASES_PATH)))
     done = {r["case"]: r for r in rec["results"]}
     for case in plan["cases"]:
@@ -129,6 +130,9 @@ def accept_gate_required(ctx):
     if ctx.args.get("executant") == "human":
         return [problem("gate-not-required", gate="accept", reason="a human executor decides")]
     rec = jsonarg(ctx, "record", {}) or {}
+    kept = os.path.join(ctx.root, RECORD_PATH)
+    if not rec and os.path.isfile(kept):
+        rec = json.loads(read_text(kept))
     failed = any(r.get("result") == "ko" for r in rec.get("results", []))
     return gate_verdict(ctx, "accept", lambda: (["failed-case"] if failed else []) + record_reasons(ctx))
 
@@ -170,7 +174,7 @@ def accept_record(ctx):
     return out
 
 
-@check("design-system.check")
+@check("proto.design-check")
 def design_check(ctx):
     """--arg entry=<path>"""
     doc = ctx.doc("entry")
@@ -208,21 +212,46 @@ def design_check(ctx):
     return problems
 
 
-@condition("design-system.gate-required")
-@check("design-system.gate-required")
+def _design_only(ctx):
+    return (ctx.run or {}).get("mode") == "design"
+
+
+@condition("proto.mockup-needed")
+def proto_mockup_needed(ctx):
+    """A prototype run builds a mockup; a design-only run (`data.mode` = `design`) does not."""
+    return [problem("design-only")] if _design_only(ctx) else []
+
+
+@condition("proto.gap")
+def proto_gap(ctx):
+    """The mockup has elements outside the design system (`data.gap`, noted after `proto.check`): the human is asked, whatever the gate mode."""
+    return [] if not _design_only(ctx) and (ctx.run or {}).get("gap") else [problem("no-design-gap")]
+
+
+@condition("proto.design-needed")
+def proto_design_needed(ctx):
+    """A design-system entry is written: a design-only run, a gap the human decided to close (`data.gap`), or one already written for this run (`data.written_gap`: the mockup rebuilt since is compared with it)."""
+    return [] if _design_only(ctx) or (ctx.run or {}).get("gap") or (ctx.run or {}).get("written_gap") else [problem("no-design-entry")]
+
+
+@condition("proto.gate-required")
+@check("proto.gate-required")
 def design_gate_required(ctx):
-    """--arg entry=<path>: gate 1. Under `always` it opens; under `smart` on a challenge, an assumption, a rework, or a change to an existing token or component (a plain addition passes)."""
-    return design_gate(ctx, "gate", True, design_entry_changed)
+    """[--arg entry=<path>, else the design system]: the acceptance gate. A prototype always has it, unless already rejected (`data.verdict`). A design-only run follows the mode: under `smart`,
+    on a challenge, an assumption, a rework, or a change to an existing token or component (a plain addition passes)."""
+    if (ctx.run or {}).get("verdict") == "rejected":
+        return [problem("gate-not-required", gate="gate", reason="the prototype is rejected: only the kept elements go on")]
+    return design_gate(ctx, "gate", True, design_entry_changed) if _design_only(ctx) else []
 
 
-@condition("design-system.gate-2-required")
-@check("design-system.gate-2-required")
+@condition("proto.gate-2-required")
+@check("proto.gate-2-required")
 def design_gate_2_required(ctx):
-    """--arg entry=<path>: gate 2. Under `always` it opens; under `smart` on a challenge, an assumption or a rework."""
-    return design_gate(ctx, "gate-2", True, lambda _ctx: False)
+    """[--arg entry=<path>]: the gate on the implementation, when there is an entry. Under `always` it opens; under `smart` on a challenge, an assumption or a rework."""
+    return proto_design_needed(ctx) or design_gate(ctx, "gate-2", True, lambda _ctx: False)
 
 
-@check("design-system.check-2")
+@check("proto.check-2")
 def design_results_check(ctx):
     """--arg results=<json: build_ok, theme_identical, a11y_violations [], rules_ok, examples_ok, rule_nonempty> --arg entry=<path> --arg captures=<json list of the capture file names>:
     `capture-missing` for each state of each component of the entry with no capture whose name starts with `<Component>-<state>` (any case, any extension)"""

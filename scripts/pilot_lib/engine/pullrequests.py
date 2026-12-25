@@ -9,10 +9,14 @@ from .shell import Refused, git, git_identity, git_out
 class PullRequestsMixin:
     def pr_merge(self, number, method="squash", run=None):
         """Merge a PR whose CI is green (the only way a PR is merged: the workflow's, after its final gate when there is one). A build run's PR is refused
-        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files, and test files)."""
+        (`outside-allowed-files`) when it changes a file outside the `allowed_paths` of its plan's tickets (and the change's own files, and test files).
+        A `change/CHG-nnn` PR is merged only as `--run build/CHG-nnn` (`run-required`)."""
         pull = self.gh.get_pull(number)
         if pull.get("merged"):  # merged by hand meanwhile: nothing to merge, the run goes on
             return {"ok": True, "pr": number, "merged": True, "already": True, "sha": pull.get("merge_commit_sha") or ""}
+        branch = (pull.get("head") or {}).get("ref") or ""
+        if re.fullmatch(r"change/CHG-\d+", branch) and run != "build/" + branch.split("/", 1)[1]:
+            raise Refused({"ok": False, "reason": "run-required", "pr": number, "run": "build/" + branch.split("/", 1)[1]})  # else the scope check and the adjustments are skipped
         verdict, waited = self.pr_ci(number), 0
         while verdict.get("ci_reason") and waited < pilot_checks.CI_WAIT:  # no check registered yet (a young PR): wait for the grace period, bounded
             pilot_checks._sleep(pilot_checks.CI_POLL)
@@ -24,6 +28,8 @@ class PullRequestsMixin:
             problems = pilot_checks.merge_scope_problems(".", run.split("/", 1)[1], self.gh.pull_files(number))
             if problems:
                 raise Refused({"ok": False, "reason": "outside-allowed-files", "pr": number, "problems": problems})
+        if run and run.startswith("build/"):
+            self.keep_carried(run)  # the tickets' run branches, where theirs are read, are pruned below
         done = self.gh.merge_pull(number, method)
         out = {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
         if out["merged"]:

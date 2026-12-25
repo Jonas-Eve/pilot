@@ -1,5 +1,5 @@
 # PILOT task — Implement a design system
-Injected by the `implement` step of the design-system workflow into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the proto workflow into the `pilot-dev` persona's prompt.
 
 You receive a validated design entry (tokens, components with their category, states and tokens), the generated theme, and the guidelines and tooling of the interface (component library, token format).
 
@@ -11,6 +11,8 @@ You receive a validated design entry (tokens, components with their category, st
 6. Each component has a test per state (rendered, accessible name and role present, focus visible where the category has focus), and one capture per state of each component, named `<Component>-<state>` (a theme suffix and any extension allowed).
 7. Run the rule on the existing interface code inside `applies_to`. A pre-existing hard-coded value is not fixed by you: list it as an ASSUMPTION with its paths.
 8. A choice the entry, the guidelines and `kind: component` entries do not cover whose options differ in effect or cost: a `QUESTION` (the card of the contract); otherwise ASSUMPTION.
+
+A removed element: delete its component, tests and captures; list as an ASSUMPTION each screen still using it.
 
 Never: edit the entry, the theme, a guideline or a `kind: component` entry, invent a token, widen `applies_to`, open a PR.
 

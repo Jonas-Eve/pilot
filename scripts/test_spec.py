@@ -420,10 +420,8 @@ class PlanTests(unittest.TestCase):
         self.assertIn("bad-skip-specs", run("skip_specs: yes\n"))
         self.assertIn("change-without-delta", run(""))  # no delta and no `skip_specs`: a forgotten delta
 
-    def test_corrections_and_fingerprint(self):
+    def test_corrections(self):
         corr = PLAN + "## Corrections\n### TCK-03 Fix\n- layer: api\n- source: review\n- covers: recherche#R3\n- allowed_paths: src/api/**\n- check: c\n- depends_on: TCK-01\n- do:\n  - x\n- exit:\n  - y\n"
-        self.assertEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(corr))
-        self.assertNotEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(PLAN.replace("add the filter", "add it")))
         self.assertIn("bad-correction-source", codes(self.check(corr.replace("source: review", "source: whim"))))
 
     def test_critical_tickets(self):
@@ -925,8 +923,8 @@ class ChangeCommandTests(unittest.TestCase):
             self.assertEqual(self.run_cli(root, "config", "get", "gate")[1]["value"], "smart")
             self.assertEqual(self.run_cli(root, "config", "set", "gate", "sometimes")[0], 1)
             self.assertEqual(self.run_cli(root, "config", "set", "critical_paths", "auth/**,billing/**")[1]["value"], ["auth/**", "billing/**"])
-            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "6")[1]["ok"], True)
-            self.assertEqual(self.run_cli(root, "config", "set", "smart.tickets", "many")[0], 1)
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.requirements", "6")[1]["ok"], True)
+            self.assertEqual(self.run_cli(root, "config", "set", "smart.requirements", "many")[0], 1)
 
 
 if __name__ == "__main__":

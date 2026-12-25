@@ -7,8 +7,8 @@ write the change. The gate is `scripts/hooks/repo_hook.py` (`pr-gate`, `review-t
 
 ## How to run it
 
-Spawn one agent (any read-only capable type) **in the foreground** (`run_in_background: false`: the hook reads the verdict from
-the answer it is handed, and a background agent returns only a launch notice) with this prompt, and nothing that argues for the change:
+Spawn one agent (any read-only capable type), in the foreground or not (the hook reads the verdict from the answer it is
+handed, or, for a background agent, from the first report in its transcript; open the PR once it has answered) with this prompt, and nothing that argues for the change:
 
 > Read `docs/maintainer-review.md` and `CLAUDE.md` §3-§4, then review the diff `git diff $(git merge-base HEAD origin/main)`
 > plus untracked files, as that document says. Read-only: change nothing. Reply in its output format.

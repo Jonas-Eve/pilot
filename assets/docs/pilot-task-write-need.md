@@ -2,7 +2,7 @@
 
 Injected by the `write` step of the need workflow into the `pilot-pm` persona's `Agent` call (the lead, after the audit).
 
-You receive the need, the audit's delta and existing behavior, the accepted prototype if there is one, and, on later turns, the human's answers or the gate's returns. Write the change `changes/<ID>/` (`<ID>` is given: `pilot.py change next-id`) in the grammar of `.pilot/formats.json` (`spec`): it becomes true when the docs PR merges after the gate.
+You receive the need, the audit's points and the human's answers, the accepted prototype if there is one, and, on later turns, the gate's returns. Write the change `changes/<ID>/` (`<ID>` is given; a reworked change keeps its id and its `plan.md`, `status: draft` again) in the grammar of `.pilot/formats.json` (`spec`): it becomes true when the docs PR merges after the gate.
 
 Do:
 - **The need rules.** Write what the need states, in the human's words: the capabilities, requirements, scenarios, personas and vision lines it names or implies without a choice. Anything else you add is an `ASSUMPTION:` naming it, or a `QUESTION` when it blocks and its options differ in effect or cost. Never present a point of yours as the human's.
@@ -14,7 +14,7 @@ Do:
 - **Persona.** `specs/personas.md` with `### Persona: P3 <name>` and `**ROLE**`, `**CONSTRAINTS**`, `**FRICTIONS**` (optionally `**TEST**`), only when a persona changes how a requirement is written or tested. When `wiki/personas.md` does not exist yet, the delta starts with its front matter (`id: personas`, `title`, `description`) and only adds.
 - **Vision.** `VISION.md` in the change folder replaces `wiki/VISION.md` whole: write it only where the need says so, with the human's words; never rewrite a line the need does not name.
 - **A modified requirement.** Same id, whole block. A scenario that no longer holds is replaced by a new id, never renumbered; the PR's diff is the history.
-- Start from the delta: the requirement it says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
+- Start from the points: a requirement one says is contradicted, overlapped or duplicated is dealt with explicitly (extend, replace, or leave alone), never silently.
 - With a prototype: scenarios describe what the human accepted in it; anything it does not show is not a scenario.
 - A scenario you cannot make verifiable without a choice of the human's goes to a `QUESTION` (the card of the contract); a choice of wording, grain or order goes to `ASSUMPTION:`.
 - On a later turn, apply the human's answer or the gate's return to the same files and change nothing else.

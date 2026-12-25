@@ -96,17 +96,13 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
         if not pilot_checks.has_command(".", "test"):
-            check("test-command", True, "`commands.test` is not configured (does not fail): the build then trusts the agent's `tests_ok` instead of running the tests; "
+            check("test-command", True, "`commands.test` is not configured (does not fail): the tickets then trust the agent's `tests_ok` instead of running the tests, and the build's whole-suite step stops until it is set; "
                   'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
         undeclared = pilot_checks.undeclared_apps(".")
         if undeclared:
-            check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
+            check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-tech` writes its `Apps` "
                   "(path included); with it, the guidelines get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
-        untold = [i["run"] for i in self.list_runs() if i["record"].get("parent_told") is False]
-        if untold:
-            check("parent-not-told", True, f"{len(untold)} ended runs never reported to their parent's session (does not fail): the parent waits; send each `tell_parent` message of "
-                  "`run end`, then `run told <run>`: " + ", ".join(untold[:10]))
         held = [i["run"] for i in self.list_runs() if self.unpushed(i["record"])]
         if held:
             check("run-not-pushed", True, f"{len(held)} runs started here whose branch no write has pushed yet (does not fail): their work exists only in this clone until the next run command: " + ", ".join(held[:10]))

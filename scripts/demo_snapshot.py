@@ -7,15 +7,15 @@ Usage:
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
-The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its plan phase waits for a human), one ready (CHG-005), one in progress with
+The data covers every place of the board: a change to design (CHG-004), one being designed (CHG-003, its `tech` run asks a question), one ready (CHG-005), one in progress with
 tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, technical-frame/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
-  bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on the design system
-  carol  need/a1b2c3d4 her discussion, design-system/9f8e her run
+  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, tech/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
+  bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on a needed run
+  carol  need/a1b2c3d4 her discussion, proto/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
 Every workflow has an example of each case beside those: running, a question, a gate, an escalation, a coded wait (build/ticket `wait-deps`, `join`), a finished run;
-wiki-init has its own (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre). proto/vocal resumes since the demo has a design system: delete design.json to see it greyed.
+need also has a second set (write, ask, gate, check escalation, done). accept/equipment-tracking is a CI run (Voir le run and Reprendre).
 The alice, bob and carol sessions are fictitious: the buttons depend only on who started the run versus the identifier typed (the cockpit cannot know
 whether a session still exists).
 """
@@ -46,11 +46,11 @@ CHANGES = [
      [("TCK-01", "Flux d'état des équipements", "code", [], "merged"), ("TCK-02", "Carte des équipements", "code", ["TCK-01"], "merged")]),
     ("CHG-003", "Relais vers un conseiller", "approved", [], False, ["help-relay"], ["help-relay#R1", "help-relay#R2"], []),
     ("CHG-004", "Export du trajet en PDF", "approved", [], False, ["journey-planning", "pdf-export"], ["journey-planning#R4", "pdf-export#R1"], []),
-    ("CHG-005", "Alertes ascenseur", "planned", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
+    ("CHG-005", "Alertes ascenseur", "approved", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
      [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
     ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
     # no delta of the wiki (`skip_specs`): a technical change, here with its plan
-    ("CHG-010", "Mise à jour du client HTTP", "planned", [], True, [], [],
+    ("CHG-010", "Mise à jour du client HTTP", "approved", [], True, [], [],
      [("TCK-01", "Remplacer le client HTTP", "code", [], "open")]),
 ]
 
@@ -96,17 +96,17 @@ def live_documents():
         # running: alice's live sessions (hers to open), bob's, carol's
         run("CHG-001/TCK-02", "ticket", "implement", "running", 0.4, "start", target=["CHG-001/TCK-02"], session=session("alice")),
         run("itineraire", "proto", "build", "running", 0.3, session=session("alice")),
-        run("9f8e", "design-system", "build", "running", 0.6, loops={"check": 1}, session=session("carol")),
+        run("9f8e", "proto", "design", "running", 0.6, loops={"check": 1}, session=session("carol")),
         # a question: alice's session still waits for her
-        run("CHG-003", "build", "plan-ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
-            awaiting={"kind": "question", "step": "ask", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-            card={"kind": "choice", "point": "Découper par parcours ou par écran ?", "options": [{"label": "parcours", "effect": "livre plus tôt", "cost": "plus de dépendances"}, {"label": "écran", "effect": "évite les doublons", "cost": "livre plus tard"}], "recommendation": {"option": "parcours", "why": "le besoin est décrit par parcours"}},
-            branch="pilot-run/build/CHG-003", session=session("alice")),
+        run("CHG-003", "tech", "ask-write", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
+            awaiting={"kind": "question", "step": "ask-write", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
+            card={"kind": "yes-no", "point": "Faut-il découper par parcours plutôt que par écran ?", "options": [{"label": "yes"}, {"label": "no"}]},
+            branch="pilot-run/tech/CHG-003", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
         run("CHG-001/TCK-05", "ticket", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["CHG-001/TCK-05"], escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["tests-failing: test_limit_zero"]}, session=session("bob")),
         run("CHG-002", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["CHG-002"], awaiting={"kind": "gate", "step": "final-gate", "wait_id": "5"},
-            card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"],
+            card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"], "adjustments": ["D1 : pagination côté serveur"],
                   "documents": [{"path": "changes/CHG-002/change.md", "text": "---\nid: CHG-002\n---\n\n## Why\nLimiter le nombre de lieux affichés.\n", "truncated": False},
                                 {"path": "changes/CHG-002/plan.md", "text": "## Tickets\n### TCK-01 Limite\n", "truncated": False, "touches": ["TCK-01: api (src/**, tests/**)"]}],
                   "why": ["the run recorded an assumption a human should confirm", "a scenario is verified `BY judgment`: only a human can check it"],
@@ -114,25 +114,28 @@ def live_documents():
                   "needs": ["REPORT: The dossier", "TICKET: The ticket and the PR's link"],
                   "changes": {"total": 14, "branch": "pilot-run/build/CHG-002", "files": [{"path": "src/places.py", "status": "M"}, {"path": "tests/test_limit.py", "status": "A"}, {"path": "changes/CHG-002/plan.md", "status": "M", "title": "Limite du nombre de lieux"}]}, "dossier": {"Change": "Le CLI affiche au plus N lieux.", "Criteria": "limit-results#R1.1 couvert par test_limit.", "Checks": "Tests, règles et CI verts.", "Assumptions": "La limite s'applique après le tri.", "Risks": "L'e2e n'a pas tourné sur les lieux sans coordonnées.", "PR": "#12"}},
             session=session("bob")),
-        run("77aa", "technical-frame", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "6"}, session=session("alice")),
+        run("77aa", "tech", "gate", "waiting-human", 2.6, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "6"}, session=session("alice")),
         run("a1b2c3d4", "need", "challenge", "waiting-human", 0.3, "advance:ok", awaiting={"kind": "discussion", "step": "challenge", "wait_id": "7"}, session=session("carol")),
         # an escalation with no session recorded (an inactive run), an answer recorded and the asking session still waiting, a coded wait, a CI run
-        run("c0ffee01", "technical-frame", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
+        run("c0ffee01", "tech", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         run("alerte", "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/proto/alerte", session=session("alice", answered_by="carol")),
-        run("vocal", "proto", "wait-design-system", "waiting", 0.2, "advance:ok", reason="design-system-missing", session=session("bob")),
-        run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
+        run("vocal", "proto", "build", "waiting", 0.2, "advance:ok", reason="needs", session=session("bob")),
+        run("equipment-tracking", "accept", "run-ai", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+        # the build of CHG-001 drives its tickets (one row on the cockpit), and a finished build keeps its row
+        run("CHG-001", "build", "join", "waiting", 0.45, "advance:ok", target=["CHG-001"], reason="tickets-open", session=session("alice")),
+        run("CHG-011", "build", "merge", "done", 3.0, "end", target=["CHG-011"], session=session("alice")),
+        run("CHG-011/TCK-01", "ticket", "end", "done", 3.5, "end", target=["CHG-011/TCK-01"], session=session("alice")),
         # one example of each case for every workflow (running, question, gate, escalation, coded wait), beside the ones above
         run("CHG-004", "need", "write", "running", 0.2, session=session("bob")),
         run("e5f6a7b8", "need", "ask", "waiting-human", 0.7, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "8"},
             question="Le profil aidant doit-il voir le trajet du voyageur en temps réel ?",
-            card={"kind": "choice", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "oui", "effect": "rassure l'aidant", "cost": "consentement à recueillir"}, {"label": "non", "effect": "plus simple", "cost": "l'aidant reste dans le doute"}]},
+            card={"kind": "yes-no", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "yes"}, {"label": "no"}]},
             session=session("carol")),
         run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
-        run("CHG-007", "build", "gate", "waiting-human", 2.0, "advance:ok", target=["CHG-007"], awaiting={"kind": "gate", "step": "gate", "wait_id": "10"}, session=session("alice")),
-        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="child-ended", session=session("alice")),
-        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-change", session=session("bob")),
-        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-ticket", session=session("bob")),
+        run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="tickets-open", session=session("alice")),
+        run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-open", session=session("bob")),
+        run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-open", session=session("bob")),
         run("CHG-008/TCK-04", "ticket", "ticket-gate", "waiting-human", 1.1, "advance:ok", target=["CHG-008/TCK-04"], awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "11"}, session=session("carol")),
         run("CHG-008/TCK-06", "ticket", "implement", "waiting-human", 0.5, "advance:blocked", target=["CHG-008/TCK-06"], awaiting={"kind": "question", "step": "ask", "wait_id": "12"},
             question="Le cache hors-ligne garde-t-il les itinéraires 24 h ou 7 jours ?", session=session("alice")),
@@ -140,14 +143,14 @@ def live_documents():
         run("profile", "accept", "gate", "waiting-human", 1.6, "advance:ok", target=["profile"], awaiting={"kind": "gate", "step": "gate", "wait_id": "13"}, session=session("bob")),
         run("help-relay", "accept", "ask", "waiting-human", 0.4, "advance:blocked", target=["help-relay"], awaiting={"kind": "question", "step": "ask", "wait_id": "14"},
             question="L'ascenseur du quai 4 est hors service : compte-t-il comme un échec du cas R1.2 ?", session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123457")),
-        run("5b6c7d8e", "technical-frame", "implement", "running", 0.35, session=session("alice")),
-        run("9a8b7c6d", "design-system", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
+        run("5b6c7d8e", "tech", "implement", "running", 0.35, session=session("alice")),
+        run("9a8b7c6d", "proto", "gate-2", "waiting-human", 1.8, "advance:ok", awaiting={"kind": "gate", "step": "gate-2", "wait_id": "15"}, session=session("carol")),
         run("itineraire-2", "proto", "gate", "waiting-human", 1.3, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "16"}, session=session("alice")),
-        run("f0e1d2c3", "wiki-init", "write", "running", 0.25, session=session("bob")),
-        run("0a1b2c3d", "wiki-init", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
+        run("f0e1d2c3", "need", "write", "running", 0.25, session=session("bob")),
+        run("0a1b2c3d", "need", "ask", "waiting-human", 0.6, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "17"},
             question="La zone « paiement » fait-elle partie du périmètre à documenter ?", session=session("carol")),
-        run("4d5e6f70", "wiki-init", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
-        run("81920a3b", "wiki-init", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
+        run("4d5e6f70", "need", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
+        run("81920a3b", "need", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["ambiguous-word: « rapidement »"]}, session=session("bob")),
         run("c3d4e5f6", "need", "judge", "waiting-human", 1.7, "advance:fail", escalated={"from": "judge", "failures": 3}, card={"kind": "escalation", "from": "judge", "failures": 3, "problems": ["judge: un scénario n'a aucun THEN observable"]}, session=session("alice")),
         # finished runs: no button
@@ -159,9 +162,9 @@ def live_documents():
         run("CHG-000/TCK-01", "ticket", "end", "done", 72, "end", target=["CHG-000/TCK-01"], result="merged", session=session("bob")),
         run("a0b1c2d3", "need", "end", "done", 75, "end", result="merged", session=session("carol")),
         run("profile-old", "accept", "end", "done", 90, "end", target=["profile"], result="verified", session=session("bob")),
-        run("e7f8a9b0", "technical-frame", "end", "done", 100, "end", result="merged", session=session("alice")),
-        run("1c2d3e4f", "design-system", "end", "done", 110, "end", result="merged", session=session("carol")),
-        run("5a6b7c8d", "wiki-init", "end", "done", 120, "end", result="merged", session=session("bob")),
+        run("e7f8a9b0", "tech", "end", "done", 100, "end", result="merged", session=session("alice")),
+        run("1c2d3e4f", "proto", "end", "done", 110, "end", result="merged", session=session("carol")),
+        run("5a6b7c8d", "need", "end", "done", 120, "end", result="merged", session=session("bob")),
     ]
     return {"run-" + r["run"].replace("/", "__"): r for r in runs}
 
@@ -217,7 +220,7 @@ def architecture_document():
 
 
 def design_document():
-    """The `design/Jonas-Eve__pilot` document a /pilot-design-system session would have written."""
+    """The `design/Jonas-Eve__pilot` document a /pilot-proto --edit session would have written."""
     return {
         "kind": "design", "repo": REPO, "at": iso(5),
         "charter": {

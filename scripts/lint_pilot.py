@@ -267,8 +267,16 @@ class Linter:
                 self.add("error", "agent-duties", p, f"lists {sorted(listed - duties.get(persona, set())) or 'nothing extra'} not given to it by a workflow and misses "
                          f"{sorted(duties.get(persona, set()) - listed) or 'nothing'}")
         have = {p.parent.name for p in skills}
-        for wid in wfs:
-            if f"pilot-{wid}" not in have:
+        for wid, wf in wfs.items():
+            if wf.get("internal"):  # no skill of its own: another workflow's skill drives it
+                driver = wf.get("driven_by")
+                if driver not in wfs or wfs[driver].get("internal") or f"pilot-{driver}" not in have:
+                    self.add("error", "workflow", f"assets/workflows/{wid}.json", f"internal: `driven_by` must name a workflow with a skill, not {driver!r}")
+                elif f"`{wid}`" not in (self.root / f".claude/skills/pilot-{driver}/SKILL.md").read_text():
+                    self.add("error", "workflow", f"assets/workflows/{wid}.json", f"the skill pilot-{driver} that drives it never names `{wid}`")
+                if f"pilot-{wid}" in have:
+                    self.add("error", "workflow", f"assets/workflows/{wid}.json", f"internal, yet a skill pilot-{wid} exists")
+            elif f"pilot-{wid}" not in have:
                 self.add("error", "workflow", f"assets/workflows/{wid}.json", f"no skill runs it (pilot-{wid})")
         for name, meta in mod.MODULES.items():
             for skill in meta["skills"]:
@@ -336,6 +344,10 @@ class Linter:
                 for flag in re.findall(r"--[a-z][a-z-]*", tail):
                     if flag not in flags:
                         self.add("error", "run-call", p, f"`pilot.py run {sub}` has no {flag}")
+                if "--" in tail:  # a command to run, not a mention of its name
+                    for action in subs[sub]._actions:
+                        if action.required and action.option_strings and not set(action.option_strings) & set(re.findall(r"--[a-z][a-z-]*", tail)):
+                            self.add("error", "run-call", p, f"`pilot.py run {sub}{tail}` lacks the required {action.option_strings[0]}")
                 if sub == "advance":
                     for value in RESULT_RE.findall(tail):
                         if value not in ("ok", "skip", "loop", "fail", "blocked", "reject:<label>") and not value.startswith("reject:"):

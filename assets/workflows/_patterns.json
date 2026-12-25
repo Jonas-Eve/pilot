@@ -105,15 +105,15 @@
     "id": "challenge",
     "kind": "human-optional",
     "title": "Challenge",
-    "actor": "${human}, opened by script only if the delta is not empty",
+    "actor": "${human}, opened only if the audit asked a question",
     "in": [
      [
       "REPORT",
-      "The delta, short and in fixed form"
+      "The auditor's question, one at a time, never the points"
      ],
      [
       "TEXT",
-      "On request: a question to the auditor about a line of the delta"
+      "On request: what exists, or a proposal"
      ]
     ],
     "out": "${challenge_out}",

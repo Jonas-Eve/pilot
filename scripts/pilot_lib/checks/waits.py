@@ -31,17 +31,6 @@ def child_ended(ctx):
     return [problem("child-not-accepted", run=last["run"], result=last["record"].get("result"))]
 
 
-@condition("design-system-exists")
-def design_system_exists(ctx):
-    """The project has a design system: `architecture/design-system.md` with at least one token."""
-    try:
-        if read_doc(os.path.join(ctx.root, "architecture", "design-system.md"))["sections"].get("Tokens"):
-            return []
-    except (OSError, ValueError, KeyError):
-        pass
-    return [problem("design-system-missing")]
-
-
 @condition("ticket.implement-applies")
 def ticket_implement_applies(ctx):
     """A code ticket with no `from` branch starts at `implement`; one whose branch already carries work (a `from` branch, a replay) starts at `check`."""
@@ -95,16 +84,6 @@ def build_no_open_overlap(ctx):
         if int(other[4:]) < int(cid[4:]):
             out += [problem("overlap-with-open-change", change=other, ticket=t["id"]) for t in mine if any(globs_overlap(x, y) for x in t["paths"] for y in globs)]
     return out
-
-
-@condition("build.direction-asked")
-def build_direction_asked(ctx):
-    """The plan's direction is asked (ok) only under the mode `always` when none was given at launch (`direction` in the run's data); a given one is used as is, `never` asks nothing, `smart` leaves it to the audit."""
-    if (ctx.run or {}).get("direction"):
-        return [problem("direction-given")]
-    state = read_state(ctx.root)
-    mode = (ctx.run or {}).get("gate") if (ctx.run or {}).get("gate") in GATE_MODES else gate_mode(state)
-    return [] if mode == "always" else [problem("direction-not-asked", mode=mode)]
 
 
 @condition("ticket.entry-points-unexplained")

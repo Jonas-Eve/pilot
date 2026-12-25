@@ -80,7 +80,7 @@ const STUB = (docs) => `
   await bad.close();
   check('only the database capability is requested', JSON.stringify(await page.evaluate(() => window.__uses)) === '["db"]');
   check('footer: version, deployment date, one resync link', (await text(page, '#version')) === 'Cockpit PILOT · v1.2.3 · déployé le 2026-01-02T03:04:05Z' && (await page.$$('#sync a')).length === 1);
-  check('À planifier: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
+  check('À concevoir: an approved change without a plan', JSON.stringify(await col(page, 'plan')) === JSON.stringify(['CHG-004']), JSON.stringify(await col(page, 'plan')));
   check('Conception: a change whose plan phase runs', JSON.stringify(await col(page, 'design')) === JSON.stringify(['CHG-003']), JSON.stringify(await col(page, 'design')));
   check('Prêt: a change with a plan nobody took', JSON.stringify(await col(page, 'ready')) === JSON.stringify(['CHG-005','CHG-010']), JSON.stringify(await col(page, 'ready')));
   check('En cours: tickets claimed or merged, the rest open', JSON.stringify(await col(page, 'in_progress')) === JSON.stringify(['CHG-001']), JSON.stringify(await col(page, 'in_progress')));
@@ -94,12 +94,12 @@ const STUB = (docs) => `
   check('an in-progress change lists its tickets with their state', (await page.$$('[data-id="CHG-001"] ul[data-tickets] li')).length === 6);
 
   // ---- what a card launches ----
-  check('a change to plan launches /pilot-build through a confirmation', (await launch(page, '[data-id="CHG-004"]')) === '/pilot-build CHG-004');
+  check('a change to design launches /pilot-tech, never /pilot-build', /claude/.test(await page.$eval('[data-id="CHG-004"]', (e) => e.innerHTML)) && !(await page.$('[data-id="CHG-004"] [data-act="launch-build"]')) && decodeURIComponent(await page.$eval('[data-id="CHG-004"] a[href*="claude"]', (a) => a.href)).includes('/pilot-tech CHG-004'));
   check('a change with a plan builds its open tickets and offers only always, smart, never', (await (async () => { await page.click('[data-id="CHG-005"] [data-act="launch-build"]'); const o = await page.$$eval('.dlg select[data-gate] option', (os) => os.map((x) => x.value)); const n = (await page.$$('.dlg ul[data-tickets] li')).length; await page.click('[data-act="cancel-build"]'); return JSON.stringify(o) === JSON.stringify(['', 'always', 'smart', 'never']) && n === 2; })()));
   check('a build confirmation carries the chosen gate', (await launch(page, '[data-id="CHG-005"]', 'never')) === '/pilot-build CHG-005 --gate never');
   check('a capability to verify launches /pilot-accept', (await hrefOf(page, '[data-id="journey-planning"] a.btn')) === '/pilot-accept journey-planning');
   check('every launch opens claude.ai/code/new for the repository, in a new tab', (await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 0 && as.every((a) => a.target === '_blank'))));
-  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à planifier/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
 
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');
@@ -127,7 +127,15 @@ const STUB = (docs) => `
 
   // ---- the runs ----
   const runs = await page.$$eval('[data-run]', (r) => r.map((x) => x.getAttribute('data-run')));
-  check('the runs in progress are listed folded, with no finished run and none of those shown as a decision card', runs.length === 13 && runs.indexOf('proto/relais') < 0 && runs.indexOf('ticket/CHG-001/TCK-02') > -1 && runs.indexOf('build/CHG-002') < 0, JSON.stringify(runs));
+  check('the runs in progress are listed folded, with no finished run, none shown as a decision card and none of a build', runs.indexOf('proto/relais') < 0 && runs.indexOf('proto/itineraire') > -1 && (await page.$$('.runsfold [data-run^="build/"], .runsfold [data-run^="ticket/CHG-001/"]')).length === 0, JSON.stringify(runs));
+  { // one row per build, its tickets folded under it, the one that waits for the human first
+    const builds = await page.$$eval('[data-build]', (bs) => bs.map((b) => [b.getAttribute('data-build'), b.querySelector('details.tickets') ? b.querySelector('details.tickets').open : null]));
+    const one = await text(page, '[data-build="CHG-001"]');
+    check('a build holds its tickets, with progress n/m', /1\/6 tickets/.test(one) && (await page.$$('[data-build="CHG-001"] [data-ticket]')).length === 6, one);
+    check('a build with a waiting ticket is sorted first, unfolded, its question also on the folded line', builds[0][1] !== false && (await page.$$('[data-build="CHG-001"] [data-ticket="CHG-001/TCK-05"][data-state="waiting"] [data-act="answer-ticket"]')).length === 1 && /TCK-05/.test(await text(page, '[data-build="CHG-001"] summary')), JSON.stringify(builds));
+    check('a finished build keeps its row, folded', (await page.$$('[data-build="CHG-011"]')).length === 1 && (await page.$$('[data-build="CHG-011"] details.tickets[open]')).length === 0);
+    check('a ticket line has no session button', (await page.$$('[data-ticket] [data-act="open-session"]')).length === 0);
+  }
   check('the decisions come first, then the runs under way (open), then the board', await page.evaluate(() => { const v = document.querySelector('#view'); const d = v.querySelector('.decisions'), b = v.querySelector('.board'), r = v.querySelector('.runsfold'); return !!d && !!b && !!r && !!(d.compareDocumentPosition(r) & 4) && !!(r.compareDocumentPosition(b) & 4) && r.open && d.open; }));
   { // a run under way shows its workflow steps with the current one marked; a run that waits does not, and a reader's own toggle wins
     const row = (sel) => page.$(`.runsfold [data-run="${sel}"]`);
@@ -141,17 +149,17 @@ const STUB = (docs) => `
   check('the identity banner sits above the decisions, outside the folded runs', await page.evaluate(() => { const b = document.querySelectorAll('[data-banner="identity"]'); const d = document.querySelector('.decisions'); return b.length === 1 && !b[0].closest('.runsfold') && !!(b[0].compareDocumentPosition(d) & 4); }));
   await page.click('.runsfold summary');
 
-  check('a run waiting for a human flags its card and the tally', await page.$eval('[data-id="CHG-002"]', (c) => c.classList.contains('g-human')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('a run waiting for a human flags its card and the tally', await page.$eval('[data-id="CHG-002"]', (c) => c.classList.contains('g-human')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
   check('no identity: a banner asks for one and every session counts as someone else’s (no "Ouvrir la session")', /Indiquez votre identifiant/.test(await text(page, '#view')) && (await page.$$('[data-run] [data-act="open-session"]')).length === 0);
   check('no identity: the “Mes runs” filter is disabled', await page.$eval('[data-mine]', (b) => b.disabled));
   await page.close();
   page = await open({ me: 'alice' });
-  check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="resume"]')).length === 1);
+  check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-build="CHG-001"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-build="CHG-001"] [data-act="resume"]')).length === 1);
   check('a plan to validate says what each ticket touches', (await text(page, '[data-decide="build/CHG-002"]')).indexOf('TCK-01: api (src/**, tests/**)') > -1, await text(page, '[data-decide="build/CHG-002"]'));
   check('someone else’s run: "Reprendre" alone', (await page.$$('[data-decide="build/CHG-002"] [data-act="open-session"]')).length === 0 && (await page.$$('[data-decide="build/CHG-002"] [data-act="resume"]')).length === 1);
   check('“Mes runs” is off at first and not kept', (await page.$eval('[data-mine]', (b) => !b.disabled && b.getAttribute('aria-pressed'))) === 'false');
   await page.click('[data-mine]');
-  check('“Mes runs” keeps the cards and the runs of the viewer’s own sessions only', (await page.$$('[data-id="CHG-001"]')).length === 1 && (await page.$$('[data-id="CHG-002"]')).length === 0 && (await page.$$('[data-run="ticket/CHG-001/TCK-02"]')).length === 1 && (await page.$$('[data-decide="build/CHG-002"]')).length === 0);
+  check('“Mes runs” keeps the cards and the runs of the viewer’s own sessions only', (await page.$$('[data-id="CHG-001"]')).length === 1 && (await page.$$('[data-id="CHG-002"]')).length === 0 && (await page.$$('[data-build="CHG-001"]')).length === 1 && (await page.$$('[data-decide="build/CHG-002"]')).length === 0);
   await page.fill('#meInput', '');
   check('emptying the identity lifts “Mes runs” and shows the board again', (await page.$eval('[data-mine]', (b) => b.disabled)) && (await page.$$('[data-id="CHG-002"]')).length === 1);
   await page.fill('#meInput', 'alice'); await page.click('[data-mine]'); await page.click('[data-mine]');
@@ -164,14 +172,14 @@ const STUB = (docs) => `
   await page.click('[data-decide="ticket/CHG-001/TCK-05"] button:has-text("Workflow")');
   check('the steps of a run’s workflow, the current one marked', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li')).length > 5 && (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li.cur')).length === 1);
   // ---- the decisions: cards answered here, resumed in a session ----
-  check('three groups: to decide (5 questions), to validate (9 gates), to unblock (4 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:5","validate:9","unblock:5"]');
-  check('a question card shows its options with effect, cost and the recommendation', /parcours/.test(await text(page, '[data-decide="build/CHG-003"]')) && /recommandé/.test(await text(page, '[data-decide="build/CHG-003"]')) && (await page.$$('[data-decide="build/CHG-003"] input[type=radio]')).length === 3);
-  check('a decision card names the branch where its work is parked', /pilot-run\/build\/CHG-003/.test(await text(page, '[data-decide="build/CHG-003"]')));
-  check('the reply button waits for a choice', await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled));
-  await page.check('[data-decide="build/CHG-003"] [data-choice="parcours"]');
-  check('a chosen option enables it', !(await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled)));
-  await page.click('[data-reply="build/CHG-003"]');
-  check('it asks a confirmation, then prefills /pilot-build --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-003 --reply '{"step":"ask","wait_id":"4","choice":"parcours","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('three groups: to decide (5 questions), to validate (8 gates), to unblock (4 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:5","validate:8","unblock:5"]');
+  check('a question card states the problem, its replies and no recommendation', /parcours/.test(await text(page, '[data-decide="tech/CHG-003"]')) && !/recommandé/.test(await text(page, '[data-decide="tech/CHG-003"]')) && (await page.$$('[data-decide="tech/CHG-003"] input[type=radio]')).length === 3);
+  check('a decision card names the branch where its work is parked', /pilot-run\/tech\/CHG-003/.test(await text(page, '[data-decide="tech/CHG-003"]')));
+  check('the reply button waits for a choice', await page.$eval('[data-reply="tech/CHG-003"]', (b) => b.disabled));
+  await page.check('[data-decide="tech/CHG-003"] [data-choice="yes"]');
+  check('a chosen option enables it', !(await page.$eval('[data-reply="tech/CHG-003"]', (b) => b.disabled)));
+  await page.click('[data-reply="tech/CHG-003"]');
+  check('it asks a confirmation, then prefills /pilot-tech --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-tech --resume CHG-003 --reply '{"step":"ask-write","wait_id":"4","choice":"yes","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.check('[data-decide="build/CHG-002"] [data-choice="reject:modification"]');
   check('a gate choice that needs a remark keeps the button disabled until one is typed', await page.$eval('[data-reply="build/CHG-002"]', (b) => b.disabled));
@@ -184,12 +192,13 @@ const STUB = (docs) => `
   check('a gate’s buttons follow the cockpit language (French here) and explain themselves; the value sent stays the workflow’s result', await page.evaluate(() => { const d = document.querySelector('[data-decide="build/CHG-002"]'); const lab = (v) => d.querySelector('[data-choice="' + v + '"]').closest('label').textContent; return /^\s*Valider/.test(lab('ok')) && /^\s*Demander une modification/.test(lab('reject:modification')) && /^\s*Demander un autre avis/.test(lab('reject:review')) && /Le développeur reprend le code/.test(lab('reject:modification')) && [...d.querySelectorAll('.dopt strong')].every((x) => !['validate', 'modification', 'review', 'substance', 'wording', 'execution'].includes(x.textContent)); }));
   check('a gate shows its dossier', /Le CLI affiche au plus N lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('a gate says why a human decides', /Pourquoi une validation humaine/.test(await text(page, '[data-decide="build/CHG-002"]')) && /BY judgment/.test(await text(page, '[data-decide="build/CHG-002"]')));
+  check('a gate lists the technical adjustments of its build', /Ajustements techniques/.test(await text(page, '[data-decide="build/CHG-002"]')) && /pagination côté serveur/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('a gate shows the exact document to validate', /À valider \(texte exact\)/.test(await text(page, '[data-decide="build/CHG-002"]')) && /changes\/CHG-002\/change\.md/.test(await text(page, '[data-decide="build/CHG-002"]')) && /Limiter le nombre de lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('an escalation or a discussion offers resuming in a session, no reply', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] [data-reply]')).length === 0 && (await page.$$('[data-decide="need/a1b2c3d4"] [data-act="resume"]')).length === 1 && /tests-failing/.test(await text(page, '[data-decide="ticket/CHG-001/TCK-05"]')));
-  check('a gate without a card cannot be answered here', (await page.$$('[data-decide="technical-frame/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="technical-frame/77aa"] [data-act="resume"]')).length === 1);
-  await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'ticket/CHG-001/TCK-02', workflow: 'build', target: ['CHG-001'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
+  check('a gate without a card cannot be answered here', (await page.$$('[data-decide="tech/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="tech/77aa"] [data-act="resume"]')).length === 1);
+  await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'ticket/CHG-001/TCK-02', workflow: 'ticket', target: ['CHG-001/TCK-02'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
   await page.waitForTimeout(200);
-  check('a live "done" event removes the run', (await page.$$('[data-run="ticket/CHG-001/TCK-02"]')).length === 0);
+  check('a live "done" event marks the ticket done in its build', (await page.$$('[data-ticket="CHG-001/TCK-02"][data-state="done"]')).length === 1);
   await page.evaluate(() => window.__push('events', 'live-ip', { kind: 'run', run: 'ticket/CHG-005/TCK-01', workflow: 'ticket', target: ['CHG-005/TCK-01'], step: 'implement', state: 'running', loops: {}, action: 'advance:ok', at: new Date(Date.now() + 6000).toISOString() }));
   await page.waitForTimeout(200);
   check('a ready ticket with a running run is in progress, not ready, and no longer launchable', (await col(page, 'in_progress')).indexOf('CHG-005') > -1 && (await col(page, 'ready')).indexOf('CHG-005') < 0 && (await page.$$('[data-id="CHG-005"] [data-act="launch-build"]')).length === 0);
@@ -209,12 +218,28 @@ const STUB = (docs) => `
   check('a gate known from a live event (wait_id at the top) is answered with that wait_id', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-002 --reply '{"step":"final-gate","wait_id":"8","choice":"ok","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   check('a question known from a live event (no awaiting) is a card to decide, not an escalation', (await page.$$('[data-group="decide"] [data-decide="build/CHG-004"]')).length === 1);
+  check('a yes-no card is worded in the page language', /Oui/.test(await text(page, '[data-decide="build/CHG-004"]')) && /Non/.test(await text(page, '[data-decide="build/CHG-004"]')));
   await page.check('[data-decide="build/CHG-004"] [data-choice="no"]'); await page.click('[data-reply="build/CHG-004"]');
   check('its reply carries the yes-no label', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-004 --reply '{"step":"ask","wait_id":"3","choice":"no","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.evaluate((b) => window.__push('events', 'live4', { kind: 'run', run: 'build/CHG-004', workflow: 'build', target: ['CHG-004'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', question: 'Sans identifiant', at: b }), at(8000));
   await page.waitForTimeout(250);
   check('a question without wait_id cannot be answered here: a note and the resume button', (await page.$$('[data-decide="build/CHG-004"] [data-reply]')).length === 0 && (await page.$$('[data-decide="build/CHG-004"] [data-noreply]')).length === 1 && (await page.$$('[data-decide="build/CHG-004"] [data-act="resume"]')).length === 1);
+  await page.evaluate((b) => window.__push('events', 'live-gap', { kind: 'run', run: 'proto/gapdemo', workflow: 'proto', step: 'gap', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', awaiting: { kind: 'gate', step: 'gap' }, card: { kind: 'gate', step: 'gap', title: 'Gap with the design system', choices: [{ result: 'ok', label: 'create', note: false }], gap: ['Puce de filtre absente'] }, at: b }), at(7000));
+  await page.waitForTimeout(400);
+  check('the gap gate names the missing elements and offers to create them', /Puce de filtre absente/.test(await text(page, '[data-decide="proto/gapdemo"]')) && /Créer les éléments/.test(await text(page, '[data-decide="proto/gapdemo"]')));
+  const bob = { kind: 'web', who: 'bob', url: null, started: at(0) };
+  await page.evaluate(([a, b, s, c]) => {
+    window.__push('events', 'fix-tech', { kind: 'run', run: 'tech/CHG-005', workflow: 'tech', target: ['CHG-005'], step: 'gate', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', at: a });
+    window.__push('events', 'fix-fail', { kind: 'run', run: 'ticket/CHG-001/TCK-03', workflow: 'ticket', target: ['CHG-001/TCK-03'], step: 'end', state: 'done', result: 'failed', loops: {}, action: 'end', at: b });
+    window.__push('events', 'fix-bob', { kind: 'run', run: 'ticket/CHG-001/TCK-06', workflow: 'ticket', target: ['CHG-001/TCK-06'], step: 'ask', state: 'waiting-human', loops: {}, action: 'advance:blocked', wait_id: '1', question: 'x ?', session: s, at: c });
+  }, [at(9000), at(9100), bob, at(9200)]);
+  await page.waitForTimeout(400);
+  check('a change a tech run works on is in design, whatever its plan', (await col(page, 'design')).indexOf('CHG-005') > -1 && (await col(page, 'ready')).indexOf('CHG-005') < 0);
+  check('an abandoned ticket is shown failed, not done', (await page.$$('[data-ticket="CHG-001/TCK-03"][data-state="failed"]')).length === 1);
+  await page.click('[data-mine]'); await page.waitForTimeout(200);
+  check('a waiting ticket without a decision card offers resuming, not answering', (await page.$$('[data-ticket="CHG-001/TCK-06"] [data-act="resume"]')).length === 1 && (await page.$$('[data-ticket="CHG-001/TCK-06"] [data-act="answer-ticket"]')).length === 0);
+  await page.click('[data-mine]');
   check('no page errors', page.errors.length === 0, page.errors.join('|'));
   await page.close();
 
@@ -227,7 +252,7 @@ const STUB = (docs) => `
   check('search filters the cards on id, title and description', found.length > 0 && found.every((id) => ['CHG-005', 'equipment-tracking'].indexOf(id) > -1), JSON.stringify(found));
   await page.close();
   page = await open({ lang: 'en' });
-  check('English: the stages, the counts and the buttons are translated', /To plan/.test(await text(page, '.board')) && /to plan/.test(await text(page, '.tally')) && /Resume/.test(await text(page, '#view')) && !/Reprendre|À planifier/.test(await text(page, '.board')), (await text(page, '.board')).slice(0, 200));
+  check('English: the stages, the counts and the buttons are translated', /To design/.test(await text(page, '.board')) && /to design/.test(await text(page, '.tally')) && /Resume/.test(await text(page, '#view')) && !/Reprendre|À planifier/.test(await text(page, '.board')), (await text(page, '.board')).slice(0, 200));
   check('English: a gate’s buttons are translated too', await page.evaluate(() => { const d = document.querySelector('[data-decide="build/CHG-002"]'); const lab = (v) => d.querySelector('[data-choice="' + v + '"]').closest('label').textContent; return /^\s*Validate/.test(lab('ok')) && /^\s*Request a change/.test(lab('reject:modification')) && /^\s*Ask another opinion/.test(lab('reject:review')); }));
   await page.close();
 
@@ -243,8 +268,8 @@ const STUB = (docs) => `
   page = await open({ hash: '#architecture' });
   check('Architecture: overview, design system, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 6);
   check('Architecture: a runbook is labelled by its kind', /runbook/.test(await text(page, '[data-entry="silent-feed"]')));
-  check('Architecture: a guideline is edited or retired through the technical frame, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-technical-frame --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-technical-frame --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
-  check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-design-system --edit design-system ');
+  check('Architecture: a guideline is edited or retired through the technical design, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
+  check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-proto --edit design-system ');
   await page.close();
   page = await open({ hash: '#prototypes' });
   check('Prototypes: in progress and finished, a prototype is its run’s name', /itineraire/.test(await text(page, '#view')) && (await hrefOf(page, '[data-run="proto/itineraire"] [data-act="resume"]').catch(() => null)) !== undefined);
@@ -259,7 +284,7 @@ const STUB = (docs) => `
   check('Help: principles, and the language switch', /Principes/.test(await text(page, '#subtabs')) && !!(await page.$('#langSeg')));
   await page.click('nav.sub >> text=Workflows'); await page.waitForTimeout(150);
   const wf = await text(page, '#view');
-  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-ticket', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-design-system', '/pilot-technical-frame', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-plan|express|report|functional-frame|user-flow/.test(wf));
+  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-tech'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
   await page.close();
 
   // ---- no data, escaping ----
@@ -366,6 +391,8 @@ const STUB = (docs) => `
     check('a row without `touched` keeps the last one seen', chipBefore && /exigence/i.test(await pg.textContent('[data-id="CHG-005"]')));
     await pg.evaluate((e) => window.__push('events', 'chg3', e), ev({ id: 'CHG-099', kind: 'technical', status: 'approved', title: 'New by an event', targets: [], has_plan: true, tickets: [{ id: 'TCK-01', t: 'x', kind: 'code', depends_on: [], state: 'open' }] }, 7000)); await pg.waitForTimeout(250);
     check('a change no earlier event had is added by an event', (await pg.$$('[data-id="CHG-099"]')).length === 1);
+    await pg.evaluate((e) => window.__push('events', 'chg5', e), ev({ id: 'CHG-098', kind: 'functional', status: 'approved', title: 'Stale design', targets: [], has_plan: true, stale: true, tickets: [] }, 8000)); await pg.waitForTimeout(250);
+    check('a change whose design is stale is to design again, not to build', (await pg.$$('[data-id="CHG-098"]')).length === 1 && !(await pg.$('[data-id="CHG-098"] [data-act="launch-build"]')) && /pilot-tech/.test(decodeURIComponent(await pg.$eval('[data-id="CHG-098"]', (e) => e.innerHTML))));
     await pg.evaluate((e) => window.__push('events', 'chg4', e), ev({ id: 'CHG-005', gone: true }, 9000)); await pg.waitForTimeout(250);
     check('a change reported gone leaves the board', (await pg.$$('[data-id="CHG-005"]')).length === 0 && pg.errors.length === 0, JSON.stringify(pg.errors));
     await pg.close();

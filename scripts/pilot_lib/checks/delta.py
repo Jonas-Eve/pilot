@@ -89,14 +89,15 @@ def _replace_lines(text, block, new_text):
     return "".join(lines[:start]) + (new_text if new_text is not None else "") + "".join(lines[end:])
 
 
-def stamp_base(delta_text, wiki, kind="Requirement"):
-    """The delta's text with the `- base: <fingerprint>` line written under each MODIFIED / REMOVED heading (replacing a previous one), from the current wiki. Written by code, never by the agent."""
+def stamp_base(delta_text, wiki, kind="Requirement", kept=None):
+    """The delta's text with the `- base: <fingerprint>` line written under each MODIFIED / REMOVED heading (replacing a previous one), from the current wiki. `kept` {id: base} are written as given. Written by code, never by the agent."""
     doc = parse_spec(delta_text)
     existing = wiki_requirements(wiki, kind) if wiki else {}
-    todo = [b for op in ("MODIFIED", "REMOVED") for b in delta_operations(doc)[op] if b["id"] in existing]
+    kept = kept or {}
+    todo = [b for op in ("MODIFIED", "REMOVED") for b in delta_operations(doc)[op] if b["id"] in existing or b["id"] in kept]
     for b in sorted(todo, key=lambda x: -x["line"]):  # bottom first: the line numbers above stay valid
         body = [l for l in b["text"].splitlines() if not BASE_RE.match(l)]
-        head = [body[0], "- base: " + fingerprint(existing[b["id"]])]
+        head = [body[0], "- base: " + (kept.get(b["id"]) or fingerprint(existing[b["id"]]))]
         delta_text = _replace_lines(delta_text, b, "\n".join(head + body[1:]) + "\n")
     return delta_text
 

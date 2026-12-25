@@ -1,4 +1,5 @@
-"""Advancing a run: the step after a result, its waits and holds, answers, relays, replies, notes and the events it emits."""
+"""Advancing a run: the step after a result, its waits and holds, answers, replies, notes and the events it emits."""
+import json
 import os
 import re
 from pilot_lib import checks as pilot_checks
@@ -7,17 +8,19 @@ from .config import HUMAN_WAITS, now_iso
 from . import shell
 
 
+CONDITION_DATA = ("entries", "entry", "executant")  # the run data a coded `only_if` also gets as its arguments
+
 class AdvanceMixin:
     def run_advance(self, number, result, note=None, question=None, problems=None, override=None):
         """The next step after the current one, decided by the workflow's data: ok, skip, loop (a human revised: back to the
         step that audits), fail (a check, judge or validator: back to the producer, twice at most, then the gate or a wait),
         reject:<label> (a gate sends the work back where its label says) or blocked (the agent step's `ask` is open: the run
-        waits for `run answer`; only a step that carries `ask`; its `question` is a `QUESTION [yes-no|choice|open]` card checked by code,
+        waits for `run answer`; only a step that carries `ask`; its `question` is a `QUESTION [yes-no|open]` card checked by code (the problem only),
         refused `bad-question` twice per step, the next malformed one kept as an open question). A human-optional step opened only by `blocked` is skipped here.
         `problems` (with `fail`: the failing check's, judge's or validator's, `code: message`) are kept, truncated, in the escalation
         when the loops are spent; `failures` there is the retries spent (`loops`) plus the failure that escalated.
         `override` (a non-empty reason, with `ok`) is a human advancing past a recorded failing outcome of a check or judge; it is kept in the history with who and when."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         wf = self._wf(record["workflow"])
         steps = wf["steps"]
         index = self._step_index(record, steps)
@@ -45,7 +48,7 @@ class AdvanceMixin:
                     refused[cur["id"]] = tries
                     self._run_write(number, cid, record)
                     raise Refused({"ok": False, "reason": "bad-question", "step": cur["id"], "problems": card_problems, "attempt": tries,
-                                   "hint": "write the card as `pilot-link-agent-contract.md` says: QUESTION [yes-no|choice|open], its options, a RECOMMENDATION; in doubt, open. "
+                                   "hint": "write the card as `pilot-link-agent-contract.md` says: QUESTION [yes-no|open], the problem only, no option and no recommendation; in doubt, open. "
                                            + ("The next card that fails is kept as an open question." if tries == pilot_checks.QUESTION_RETRIES else "")})
                 card = pilot_checks.open_card(question)
             refused.pop(cur["id"], None)
@@ -54,6 +57,14 @@ class AdvanceMixin:
         if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
             raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
                            "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
+        if result == "ok" and cur.get("needs_data") and not isinstance(record["data"].get(cur["needs_data"]), (str, list) if cur["needs_data"] == "entries" else list):
+            raise Refused({"ok": False, "reason": "data-not-noted", "step": cur["id"], "key": cur["needs_data"],
+                           "hint": f"`run note <run> --data '{{\"{cur['needs_data']}\": ...}}'` first (a list, `[]` when none; `entries` may be the csv of paths, empty when none)"})
+        for key, kept_as in (cur.get("keeps_data") or {}).items() if result == "ok" else ():  # what the step built on stays true when `key` is noted again
+            if record["data"].get(key):
+                record["data"][kept_as] = record["data"][key]
+        if result == "ok" and cur.get("resets_data"):  # what was noted about the step's earlier output no longer holds
+            record["data"].pop(cur["resets_data"], None)
         outcome = record.pop("outcome", None)  # what `check`/`judge --run` last recorded: it concerns one step only
         if outcome and outcome.get("step") != cur["id"]:
             outcome = None
@@ -110,7 +121,11 @@ class AdvanceMixin:
             if not rule:
                 raise Refused({"ok": False, "reason": "no-on-fail", "step": cur["id"]})
             count = record["loops"].get(cur["id"], 0)
-            if count < rule.get("max", 2):
+            codes = {p.split(":", 1)[0].strip() for p in kept or []}
+            if rule.get("codes") and codes and not codes & set(rule["codes"]):  # nothing `to` can fix: a human's, at once
+                record["state"] = "waiting-human"
+                record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, "problems": kept}
+            elif count < rule.get("max", 2):
                 record["loops"][cur["id"]] = count + 1
                 target = jump(rule["to"])
             elif rule.get("then") == "gate":
@@ -123,22 +138,29 @@ class AdvanceMixin:
                 record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
         elif result.startswith("reject:"):
             label = result.split(":", 1)[1]
-            rule = next((r for r in cur.get("on_reject", []) if r["label"] == label), None)
+            offered = [r for r in cur.get("on_reject", []) if (not r.get("if_data") or record["data"].get(r["if_data"])) and not record["data"].get(r.get("unless_data"))]  # `if_data` / `unless_data`: offered by what the run holds
+            rule = next((r for r in offered if r["label"] == label), None)
             if not rule:
                 raise Refused({"ok": False, "reason": "unknown-reject", "step": cur["id"],
-                               "expected": [r["label"] for r in cur.get("on_reject", [])]})
+                               "expected": [r["label"] for r in offered]})
             if rule.get("note") and not (note or "").strip():
                 raise Refused({"ok": False, "reason": "note-required", "step": cur["id"], "label": label,
                                "hint": "`--note` carries the human's remark to the step it returns to"})
             target = jump(rule["to"])
+            record["data"].update(rule.get("set") or {})
             if (note or "").strip():  # the human's remark goes with the work, to the step it returns to
                 kept = [a for a in record.get("answers", []) if (a.get("to"), a.get("from")) != (rule["to"], cur["id"])]  # the latest remark replaces the earlier one for the same return
                 record["answers"] = kept + [{"step": rule["to"], "to": rule["to"], "from": cur["id"], "text": note.strip(), "at": now_iso()}]
         else:
             raise Refused({"ok": False, "reason": "unknown-result", "expected": ["ok", "skip", "loop", "fail", "blocked", "reject:<label>"]})
         if record["state"] == "running" and target is not None:
+            passed = len(record["history"])
             target, problems = self._pass_waits(number, record, steps, target)
-            if problems:
+            if result == "fail" and (record["data"].get("escalated") or {}).get("from") == cur["id"] \
+                    and (target is None or target >= len(steps) or steps[target]["kind"] != "human-gate"):  # no gate opened: the run must not go on past the failure
+                del record["history"][passed:]
+                record["state"], target = "waiting-human", None
+            elif problems:
                 held = self._hold(record, steps[target], problems)
         if target is not None and target >= len(steps):
             record["state"], target = "done", None
@@ -175,12 +197,33 @@ class AdvanceMixin:
                 out["waiting"] = {"kind": "escalation", "from": cur["id"], **(record["data"].get("escalated") or {})}
         return out
 
+    def run_ask(self, number, question):
+        """A `build` or `ticket` run puts a technical adjustment to the human at whatever step it is (`plan adjust` needs the answer): the run waits, then goes on
+        where it was. The card is checked as any question's."""
+        cid, record = self._run_to_write(number)
+        if record["workflow"] not in ("build", "ticket"):
+            raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
+        if record["state"] == "done":
+            raise Refused({"ok": False, "reason": "run-done", "run": number})
+        if record.get("question"):
+            raise Refused({"ok": False, "reason": "question-open", "run": number, "question": record["question"]})
+        question = pilot_checks.question_from(question or "")
+        card, problems = pilot_checks.parse_question(question)
+        if problems:
+            raise Refused({"ok": False, "reason": "bad-question", "run": number, "problems": problems, "hint": "QUESTION [yes-no|open], the problem only"})
+        record["question"] = {"step": record["step"], "text": question.strip(), "card": card, "at": now_iso(), "adjust": True,
+                              "back": {"state": record["state"], "awaiting": record.get("awaiting")}}
+        record["state"], record["awaiting"] = "waiting-human", {"kind": "question", "step": record["step"]}
+        self._touch(record)
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "question": record["question"], "event": self._run_event(number, record, "advance:blocked")}
+
     def run_answer(self, number, text):
         """The human's answer to the open question: kept in the run's `answers`, the question cleared and its signal removed,
         the run `answered` at the step the ask step loops to (the one that asked), which receives the answers. The answerer does
         not own the run: only `answered_by` is recorded; the live session that asked goes on (its next advance makes the run
         `running` again), else `run resume` does."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
         question = record.get("question")
@@ -188,6 +231,19 @@ class AdvanceMixin:
             raise Refused({"ok": False, "reason": "no-question", "run": number})
         if not (text or "").strip():
             raise Refused({"ok": False, "reason": "text-required"})
+        if question.get("adjust"):  # asked by `run ask`: the run goes on at the step it was
+            record["answers"] = record.get("answers", []) + [{"step": question["step"], "to": question["step"], "question": question["text"],
+                                                               "answer": text.strip(), "at": now_iso(), "adjust": True}]
+            record["history"].append({"step": question["step"], "result": "answer", "at": now_iso()})
+            back = question["back"]
+            del record["question"]
+            record["state"] = back["state"]
+            record.pop("awaiting", None)
+            if back.get("awaiting"):
+                record["awaiting"] = back["awaiting"]
+            self._touch(record)
+            self._run_write(number, cid, record)
+            return {"ok": True, "run": number, "state": record["state"], "adjust": True, "event": self._run_event(number, record, "answer")}
         steps = self._wf(record["workflow"])["steps"]
         ask = steps[self._step_index(record, steps)]
         target = steps[self._step_index(record, steps, ask.get("loop_to") or question["step"])]
@@ -207,35 +263,6 @@ class AdvanceMixin:
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
                 "event": self._run_event(number, record, "answer")}
-
-    def run_relay(self, number):
-        """Where a child run's open question goes first: its parent run (the change's build, for a ticket), with what the change already knows
-        (the plan's technical decisions, the answers recorded in the parent and in its other children), so the parent answers from it or asks the human.
-        The reply is a plain `run answer` on the child. `parent` and `session` are null when there is no parent to relay to."""
-        _cid, record = self._run_comment(number)
-        question = record.get("question")
-        if not question:
-            raise Refused({"ok": False, "reason": "no-question", "run": number})
-        parent = record.get("parent")
-        out = {"ok": True, "run": number, "question": question, "parent": None, "session": None, "known": []}
-        if not parent:
-            return out
-        try:
-            parent_record = self._run_comment(parent)[1]
-        except Refused:
-            return out
-        out["parent"], out["session"] = parent, parent_record.get("session")
-        change = parent.split("/", 1)[1] if "/" in parent else ""
-        plan = self._plan_of(change) if pilot_checks.CHG_ID.fullmatch(change) else None
-        for b in pilot_checks.spec_blocks(plan, "Technical Decisions") if plan else []:
-            out["known"].append({"source": f"plan {b['id']}", "text": f"{b['name']}: {pilot_checks.bullet_value(b, 'why') or ''}".strip()})
-        for item in self.list_runs():
-            rec = item["record"]
-            if item["run"] == number or not (item["run"] == parent or rec.get("parent") == parent):
-                continue
-            for a in rec.get("answers", []):
-                out["known"].append({"source": f"answer in {item['run']}", "question": a["question"], "text": a["answer"]})
-        return out
 
     def run_reply(self, number, step, wait_id, choice, text=None):
         """A human's decision, recorded in one call (from the cockpit's prefilled link): `step` and `wait_id` (`self.wait_id`) are those of the wait
@@ -282,7 +309,7 @@ class AdvanceMixin:
             raise Refused({"ok": False, "reason": "bad-data", "hint": "`--data` is a JSON object"})
         if "gate" in (data or {}):
             raise Refused({"ok": False, "reason": "gate-fixed-at-start", "hint": "`run start build --data '{\"gate\": ...}'` is the only way: a run does not waive its own gate"})
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         if isinstance((data or {}).get("dossier"), str) and record.get("step") == "report":
             _sections, problems = pilot_checks.parse_dossier(data["dossier"])
             tries = (record.get("dossier_refused") or 0) + 1
@@ -292,17 +319,38 @@ class AdvanceMixin:
                 raise Refused({"ok": False, "reason": "bad-dossier", "problems": problems, "attempt": tries,
                                "hint": "write the dossier under the headings of `pilot-task-write-dossier.md`: " + ", ".join(pilot_checks.DOSSIER_SECTIONS)})
             record.pop("dossier_refused", None)
+        turn = {}
+        if isinstance((data or {}).get("turn"), str) and record.get("step") in ("audit", "challenge"):
+            ask, problems = pilot_checks.parse_turn(data["turn"], record["step"] == "audit" and "turn" not in record["data"])
+            tries = (record.get("turn_refused") or 0) + 1
+            if problems and tries <= pilot_checks.TURN_RETRIES:
+                record["turn_refused"] = tries
+                self._run_write(number, cid, record)
+                raise Refused({"ok": False, "reason": "bad-turn", "problems": problems, "attempt": tries,
+                               "hint": "write the turn as `pilot-task-audit.md` says: the points, then one `ASK:` line"})
+            record.pop("turn_refused", None)
+            if problems:  # still malformed: the first question found, shown as unchecked
+                found = re.findall(r"(?m)^\s*ASK\s*:\s*(.+)$", data["turn"])
+                ask = found[0].strip() if found else data["turn"].strip()[:pilot_checks.QUESTION_OPEN_MAX]
+                turn = {"ask": None if ask.lower().rstrip(".") == "none" else ask, "unchecked": True}
+            else:
+                turn = {"ask": ask}
+        if record.get("step") in ("audit", "challenge"):  # every turn and reply is kept: the writer's input is the whole exchange
+            said = [{"auditor": data["turn"]}] if isinstance((data or {}).get("turn"), str) else []
+            said += [{"human": data["reply"]}] if isinstance((data or {}).get("reply"), str) else []
+            if said:
+                data = {**{k: v for k, v in data.items() if k != "reply"}, "discussion": (record["data"].get("discussion") or []) + said}
         for a in ([assumption] if isinstance(assumption, str) else assumption or []):
             record["assumptions"].append(a)
         record["data"].update(data or {})
         self._touch(record)
         checkpoint = self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
+        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], **turn, "checkpoint": checkpoint}
 
     def run_outcome(self, number, ident, ok, codes):
         """Record on run `number` the outcome of check or judge `ident` when it is the CURRENT step's (`ok`, the first problem `codes`):
         `run advance` then refuses `ok` after a failure (`check-failed`) and `fail` takes the codes as problems. Returns the record or None."""
-        cid, record = self._run_comment(number)
+        cid, record = self._run_to_write(number)
         step = next((x for x in self._wf(record["workflow"])["steps"] if x["id"] == record["step"]), None)
         if not step or ident not in (step.get("check"), step.get("judge")) or record["state"] == "done":
             return None
@@ -321,7 +369,7 @@ class AdvanceMixin:
             event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
             if record["question"].get("card"):
                 event["card"] = record["question"]["card"]
-        gate = self.gate_card(record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
+        gate = self.gate_of(number, record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
         if gate:
             event["card"] = gate
         cid = re.match(r"CHG-\d+", str((record.get("target") or [""])[0]))
@@ -354,8 +402,8 @@ class AdvanceMixin:
         return event
 
     def _new_change(self, record):
-        """The change a `need` run is writing: a folder of `changes/` this checkout has and origin/main does not. None for any other run, or when origin/main cannot be read."""
-        if record["workflow"] != "need":
+        """The change a `need` run (or a `tech` request) is writing: a folder of `changes/` this checkout has and origin/main does not. None for any other run, or when origin/main cannot be read."""
+        if record["workflow"] not in ("need", "tech"):
             return None
         listed = shell.git("ls-tree", "--name-only", "origin/main", "changes/")
         if listed.returncode:
@@ -381,7 +429,10 @@ class AdvanceMixin:
         """(what a coded condition returns, the Ctx it ran in): a gate that opens leaves `ctx.gate_opened` (why)."""
         fn = pilot_checks.CONDITIONS.get(condition)
         target = (record.get("target") or [""])[0]
-        ctx = pilot_checks.Ctx({"ticket": target, "change": target.split("/")[0]}, ".", record.get("data"), self, record)
+        data = record.get("data") or {}
+        args = {k: data[k] if isinstance(data[k], str) else ",".join(data[k]) if k == "entries" else json.dumps(data[k]) for k in CONDITION_DATA if data.get(k)}
+        args.update({"ticket": target, "change": target.split("/")[0] or data.get("change", "")})
+        ctx = pilot_checks.Ctx(args, ".", record.get("data"), self, record)
         return (list(fn(ctx)) if fn else []), ctx
 
     def _wait_condition(self, step, number, record):

@@ -5,7 +5,7 @@ import os
 import time
 from pilot_lib import checks as pilot_checks
 from .shell import Refused, git, git_out
-from .config import now_iso, read_state
+from .config import now_iso
 from . import shell
 
 
@@ -25,7 +25,7 @@ class ClaimsMixin:
         return f"claims/{workflow}__{target.replace('/', '__')}"
 
     def _mirror_save(self, mirror):
-        git_dir = git_out("rev-parse", "--git-dir")
+        git_dir = git_out("rev-parse", "--git-common-dir")
         if git_dir:
             with open(os.path.join(git_dir, pilot_checks.CLAIM_MIRROR), "w", encoding="utf-8") as handle:
                 json.dump(mirror, handle, ensure_ascii=False, sort_keys=True)
@@ -123,8 +123,14 @@ class ClaimsMixin:
         if workflow == "build":
             if not pilot_checks.CHG_ID.fullmatch(target) or not os.path.isdir(os.path.join("changes", target)):
                 return False, "not-found"
-            problems = [p["code"] for p in pilot_checks.change_claim_problems(".", target)]
-            return (False, problems[0]) if problems else (True, "")
+            problems = pilot_checks.change_claim_problems(".", target) + pilot_checks.plan_ready_problems(".", target)
+            codes = sorted((p["code"] for p in problems), key=lambda c: c == "depends-on-open")  # a refusal before a wait
+            return (False, codes[0]) if codes else (True, "")
+        if workflow == "tech":
+            if not pilot_checks.CHG_ID.fullmatch(target) or not os.path.isdir(os.path.join("changes", target)):
+                return False, "not-found"
+            codes = [p["code"] for p in pilot_checks.change_claim_problems(".", target) if p["code"] != "depends-on-open"]
+            return (False, codes[0]) if codes else (True, "")
         if workflow == "ticket":
             cid, _, tid = target.partition("/")
             plan = self._plan_of(cid) if pilot_checks.CHG_ID.fullmatch(cid) else None
@@ -152,7 +158,9 @@ class ClaimsMixin:
 
     def _candidates(self, workflow):
         if workflow == "build":  # an `approved` change (change.md) on main
-            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved")
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" and r["has_plan"])
+        if workflow == "tech":  # an `approved` change still to design, or whose requirements moved since
+            return sorted(r["id"] for r in pilot_checks.open_changes(".") if r["status"] == "approved" and pilot_checks.plan_ready_problems(".", r["id"]))
         if workflow == "accept":
             return sorted(c for c in pilot_checks.wiki_specs(".") if pilot_checks.unverified_requirements(".", c))
         return []
@@ -167,10 +175,9 @@ class ClaimsMixin:
             (candidates if ok else excluded).append({"target": target} if ok else {"target": target, "reason": reason})
         return {"pick": candidates[0] if candidates else None, "candidates": candidates[:limit], "candidate_count": len(candidates), "excluded": excluded}
 
-    def build_scope(self, of, gate=None):
+    def build_scope(self, of):
         """The tickets a build of change `of` launches: `launch` (every dependency merged, not claimed), `waiting` ({ticket: open dependencies}: launched when they merge), `running`, `skipped` with the reason
-        (done, blocked by a failed dependency, failed), from the plan and git. `spawn` says whether the caller asks before opening the sessions (`pilot_lib.checks.spawn_decision`: `gate` is the
-        run's mode, else the project's; `smart` asks only when a ticket to launch is sensitive)."""
+        (done, blocked by a failed dependency, failed), from the plan and git. The build session starts them all."""
         self._cfg("build")
         shell.fetch_coordination_refs()
         plan = self._plan_of(of) if pilot_checks.CHG_ID.fullmatch(of) else None
@@ -180,9 +187,7 @@ class ClaimsMixin:
         done, claimed = pilot_checks.git_ticket_states(".", of, tickets)
         sched = pilot_checks.ticket_schedule(tickets, done, (), claimed)
         skipped = [{"target": f"{of}/{t}", "reason": "done"} for t in sched["done"]] + [{"target": f"{of}/{t}", "reason": "dep-failed"} for t in sorted(sched["blocked"])]
-        state = read_state()
-        sensitive = bool(pilot_checks.critical_tickets([t for t in tickets if t["id"] in sched["launch"]], pilot_checks.critical_paths_of(state))) or any(t["gate"] == "human" for t in tickets if t["id"] in sched["launch"])
-        return {"phase": "build", "of": of, "spawn": pilot_checks.spawn_decision(gate if gate in pilot_checks.GATE_MODES else pilot_checks.gate_mode(state), sensitive),
+        return {"phase": "build", "of": of,
                 "launch": [{"target": f"{of}/{t}", "waits_on": []} for t in sched["launch"]],
                 "waiting": {f"{of}/{t}": deps for t, deps in sched["waiting"].items()}, "running": [f"{of}/{t}" for t in sched["running"]], "skipped": skipped, "complete": sched["complete"]}
 
@@ -244,7 +249,7 @@ class ClaimsMixin:
 
     def _next(self, workflow):
         """What a finished `workflow` run makes startable, from the files: `[{workflow, target, command, waits_on?}]`, free targets only (need: the approved
-        changes to build; build: the capabilities to accept)."""
+        changes to design; tech: those to build; build: the capabilities to accept)."""
         out = []
         for nxt in self.NEXT.get(workflow, ()):
             held = {c["target"] for c in self.claims(nxt)}
@@ -256,4 +261,4 @@ class ClaimsMixin:
                     out.append({"workflow": nxt, "target": target, "command": f"/pilot-{nxt} {target}", **({"waits_on": step["waits_on"]} if step.get("waits_on") else {})})
         return out
 
-    NEXT = {"need": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed
+    NEXT = {"need": ("tech",), "tech": ("build",), "build": ("accept",)}  # workflow -> the workflows its products feed

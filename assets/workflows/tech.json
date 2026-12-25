@@ -1,0 +1,571 @@
+{
+ "id": "tech",
+ "title": "Tech design",
+ "category": "run",
+ "contract": {
+  "consumes": [
+   "to_design"
+  ],
+  "optional_target": true,
+  "claims": null,
+  "produces": [
+   "ready"
+  ]
+ },
+ "pattern": "document",
+ "params": {
+  "human": "Human T",
+  "start_in": [
+   [
+    "TEXT",
+    "A change to design (`CHG-nnn`), or a technical request in their words: a change of the code, a decision to set, a type of building block, a procedure, or the change of an existing guideline, component, runbook or of the overview"
+   ],
+   [
+    "TEXT",
+    "Optionally the direction: the approach wanted, the constraints, what must not happen, what to reuse"
+   ]
+  ],
+  "start_out": [
+   [
+    "TEXT",
+    "Technical intent"
+   ]
+  ],
+  "lead": "architect",
+  "audit_in": [
+   [
+    "WIKI",
+    "The change, when there is one: `change.md` and its deltas"
+   ],
+   [
+    "TEXT",
+    "Technical intent and direction"
+   ],
+   [
+    "PLAN",
+    "The existing decisions, when the change is redesigned"
+   ],
+   [
+    "ARCHITECTURE",
+    "The overview, the guidelines and components whose `applies_to` meets the intent or the likely paths, the runbooks. Selected by script, index first"
+   ],
+   [
+    "CODE",
+    "The current code, when a change is designed"
+   ]
+  ],
+  "audit_out": [
+   [
+    "REPORT",
+    "The points still open (kept, never shown), then one `ASK:` line"
+   ]
+  ],
+  "write_task": "write-tech",
+  "write_in": [
+   [
+    "WIKI",
+    "The change, when there is one"
+   ],
+   [
+    "PLAN",
+    "The existing decisions, when the change is redesigned"
+   ],
+   [
+    "ARCHITECTURE",
+    "The guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries. Selected by script, index first"
+   ],
+   [
+    "CODE",
+    "The current code, the paths the entries cite and the files of `templates/<id>/`"
+   ],
+   [
+    "TEXT",
+    "Technical intent and direction"
+   ],
+   [
+    "REPORT",
+    "The audit's points and the human's answers"
+   ]
+  ],
+  "write_out": [
+   [
+    "PLAN",
+    "With code to change: `changes/<ID>/plan.md` holding the technical decisions only, each with its why (a new `skip_specs` change for a request with no change), and the delta lightly amended if the design requires it"
+   ],
+   [
+    "ARCHITECTURE",
+    "Only for what binds beyond this change, often nothing: guidelines, components, runbooks or the overview's change, in their formats"
+   ],
+   [
+    "TEXT",
+    "Assumptions made, declared"
+   ],
+   [
+    "QUESTION",
+    "Only if a point blocks it"
+   ]
+  ],
+  "validator": "techlead",
+  "validate_in": [
+   [
+    "WIKI",
+    "The change"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
+   [
+    "ARCHITECTURE",
+    "Proposed entries, and the applicable guidelines and components"
+   ],
+   [
+    "CODE",
+    "The paths they cite"
+   ],
+   [
+    "TEXT",
+    "Technical intent"
+   ]
+  ],
+  "check_in": [
+   [
+    "TEXT",
+    "Technical intent"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
+   [
+    "ARCHITECTURE",
+    "Proposed entries"
+   ]
+  ],
+  "check_out": [
+   [
+    "REPORT",
+    "The change valid, every decision with a why, no ticket; each entry in its format with its id as file name, ids unique, ambiguous words"
+   ]
+  ],
+  "judge_actor": "AI, five fixed questions, citation required",
+  "judge_questions": [
+   {
+    "q": "Is there, in the proposed entries (the decisions of the plan do not count), a decision, a rule, or a step or `Use when` of a component whose text asserts something (a term, a number, a condition) that the technical intent does not state (a component step's paths, wiring and commands, read in the code and cited, do not count)?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a pair of rules of these entries that cannot both hold?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision of the plan that contradicts an applicable guideline or component?",
+    "fail_on": "yes"
+   },
+   {
+    "q": "Is there a decision of the plan that restates the text of a requirement or scenario of the change instead of citing its id?",
+    "fail_on": "yes"
+   }
+  ],
+  "judge_in": [
+   [
+    "WIKI",
+    "The change and its deltas"
+   ],
+   [
+    "TEXT",
+    "Technical intent"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
+   [
+    "ARCHITECTURE",
+    "Proposed entries"
+   ],
+   [
+    "ARCHITECTURE",
+    "Guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries'. Selected by script, index first"
+   ]
+  ],
+  "judge_out": [
+   [
+    "REPORT",
+    "Yes or no, with a quote: a decision, rule or step saying more than the intent? one opposite to a listed guideline's or component's? two rules that cannot both hold? a decision of the plan contradicting a guideline or component, or restating a requirement's text?"
+   ]
+  ],
+  "gate_title": "Gate 1 · Design",
+  "gate_in": [
+   [
+    "WIKI",
+    "The change, and as a diff what the design amended"
+   ],
+   [
+    "PLAN",
+    "The decisions"
+   ],
+   [
+    "ARCHITECTURE",
+    "Proposed entries"
+   ],
+   [
+    "REPORT",
+    "Code checks and judge, all green"
+   ]
+  ],
+  "gate_out": [
+   [
+    "VALIDATION",
+    "Design validated"
+   ],
+   [
+    "TEXT",
+    "Or changes: back to the intent. A rethink of the feature: a `need` run"
+   ]
+  ],
+  "ask": "ask-write"
+ },
+ "steps": [
+  {
+   "id": "ask-write",
+   "kind": "human-optional",
+   "title": "Writer's question",
+   "actor": "Human T, only if the writer is blocked",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the problem only"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, back to the writer"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "write",
+   "after": "write"
+  },
+  {
+   "id": "stamp",
+   "kind": "check",
+   "title": "Fingerprint",
+   "actor": "Script",
+   "check": "tech.stamp",
+   "action": true,
+   "only_if": "tech.has-change",
+   "in": [
+    [
+     "WIKI",
+     "The change"
+    ],
+    [
+     "PLAN",
+     "The decisions"
+    ]
+   ],
+   "out": [
+    [
+     "PLAN",
+     "The fingerprint of the change's requirements recorded on the plan; amended delta blocks get their `base`"
+    ]
+   ],
+   "after": "gate"
+  },
+  {
+   "id": "implement",
+   "kind": "agent",
+   "title": "Implementer",
+   "actor": "AI",
+   "agents": [
+    {
+     "persona": "dev"
+    }
+   ],
+   "task": "implement-rule",
+   "ask": "ask",
+   "in": [
+    [
+     "ARCHITECTURE",
+     "Validated guideline or component, and the guidelines, components and tooling whose `applies_to` meets its own"
+    ],
+    [
+     "CODE",
+     "The project's current configuration"
+    ]
+   ],
+   "out": [
+    [
+     "RULE",
+     "Linter, test or build constraint, limited to the entry's `applies_to`"
+    ],
+    [
+     "TEST",
+     "Examples that must pass and that must fail"
+    ],
+    [
+     "CODE",
+     "Configuration in architecture/ and the project"
+    ]
+   ],
+   "after": "stamp",
+   "only_if": "tech.rules-required"
+  },
+  {
+   "id": "ask",
+   "kind": "human-optional",
+   "title": "Implementer's question",
+   "actor": "Human T, only if the implementer is blocked: answers its question",
+   "in": [
+    [
+     "QUESTION",
+     "Card: the problem only"
+    ]
+   ],
+   "out": [
+    [
+     "TEXT",
+     "Answer, recorded in the rule's documents. Implementation resumes"
+    ]
+   ],
+   "open_if": "blocked",
+   "loop_to": "implement"
+  },
+  {
+   "id": "check-2",
+   "kind": "check",
+   "title": "Code checks and case file",
+   "actor": "Script",
+   "check": "tech.check-2",
+   "in": [
+    [
+     "RULE",
+     "The rules"
+    ],
+    [
+     "TEST",
+     "Examples"
+    ],
+    [
+     "CODE",
+     "Change history and current code"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Each rule `by: rule` implemented by a rule of the project and each such rule tied to a guideline or component rule (`api-errors#R1`), examples ok, non-empty rule (injected violation detected)"
+    ],
+    [
+     "REPORT",
+     "One-page case file: replay on history (changes that would have been blocked), existing violations per folder"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   },
+   "only_if": "tech.rules-required"
+  },
+  {
+   "id": "validate-2",
+   "kind": "validator",
+   "title": "Validator",
+   "actor": "Persona distinct from the lead: it receives the deliverable alone, never the discussion",
+   "agents": [
+    {
+     "persona": "techlead"
+    }
+   ],
+   "task": "validate",
+   "in": [
+    [
+     "ARCHITECTURE",
+     "Validated guideline or component"
+    ],
+    [
+     "RULE",
+     "The rule"
+    ],
+    [
+     "TEST",
+     "Examples"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "List of defects, free critique: does the rule do what the entry says?"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   },
+   "only_if": "tech.rules-required"
+  },
+  {
+   "id": "pr-ci",
+   "kind": "check",
+   "title": "PR opening and CI",
+   "actor": "Script",
+   "check": "tech.pr-ci",
+   "action": true,
+   "in": [
+    [
+     "CODE",
+     "Entries and, if any, configuration, rules and examples"
+    ],
+    [
+     "REPORT",
+     "Code checks and judge, all green"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "One pull request opened without agent review: the diff and the reports in the description. The CI runs on it"
+    ],
+    [
+     "REPORT",
+     "CI green on the PR: the script waits for the result. The merge happens only after the gate(s)"
+    ]
+   ],
+   "on_fail": {
+    "to": "implement",
+    "max": 2,
+    "then": "gate"
+   }
+  },
+  {
+   "id": "gate-2",
+   "kind": "human-gate",
+   "title": "Gate 2 · Verification",
+   "actor": "Human T",
+   "in": [
+    [
+     "REPORT",
+     "CI green on the PR"
+    ],
+    [
+     "REPORT",
+     "One-page case file"
+    ],
+    [
+     "REPORT",
+     "Rules covered, including those left at `judgment`"
+    ]
+   ],
+   "out": [
+    [
+     "VALIDATION",
+     "Merge: the rules become active"
+    ],
+    [
+     "CODE",
+     "If violations are tolerated: frozen baseline list of existing violations"
+    ],
+    [
+     "TEXT",
+     "If remediation work: a change for `/pilot-need`"
+    ],
+    [
+     "TEXT",
+     "Or rejection: rule too broad or too narrow, back to the implementer. Wrong decision, back to the intent"
+    ]
+   ],
+   "on_reject": [
+    {
+     "label": "substance",
+     "to": "start"
+    },
+    {
+     "label": "execution",
+     "to": "implement"
+    }
+   ],
+   "only_if": "tech.gate-2-required"
+  },
+  {
+   "id": "end",
+   "kind": "end",
+   "title": "Accepted · merge",
+   "in": [
+    [
+     "VALIDATION",
+     "The gate(s) passed"
+    ]
+   ],
+   "out": [
+    [
+     "CODE",
+     "PR merged by script, after the gate(s): the entries, and the change with its plan"
+    ],
+    [
+     "WIKI",
+     "A change created here is set `approved`"
+    ],
+    [
+     "ARCHITECTURE",
+     "The entries in force on `main`"
+    ],
+    [
+     "RULE",
+     "Active in CI, if any"
+    ]
+   ]
+  }
+ ],
+ "doc": {
+  "eyebrow": "Run · tech design",
+  "lede": "How a change is built, and how the code is built in general: the technical decisions of a change, and, only for what binds beyond it, the guidelines, components, runbooks and overview.",
+  "contract": [
+   [
+    "Triggered by",
+    "An `approved` change to design, or a technical request: debt, incident, new constraint, stack evolution, a building block, a procedure, the change of an entry."
+   ],
+   [
+    "Produces",
+    "The change's plan with its decisions (a `skip_specs` change for a request with no change) and, when something is transverse, entries of `architecture/`, merged by one PR."
+   ],
+   [
+    "Human",
+    "Human T at gate 1 on the design and, only if a rule is implemented, at gate 2; both ruled by the mode `gate`."
+   ]
+  ],
+  "notes": [
+   [
+    "No ticket",
+    "`build` splits the decisions into tickets and never changes them."
+   ],
+   [
+    "Amending the change",
+    "A light adjustment of the delta is made here and shown at the gate; a rethink of the feature goes back to `need`."
+   ],
+   [
+    "Guidelines land at design time",
+    "They are merged before the code follows them."
+   ],
+   [
+    "The rule is the deliverable",
+    "A rule is `by: rule` when a tool can check it, `by: judgment` otherwise. Rule ones are implemented here and listed at gate 2."
+   ]
+  ]
+ },
+ "patch": {
+  "check": {
+   "needs_data": "entries"
+  },
+  "gate": {
+   "only_if": "tech.gate-required"
+  }
+ }
+}

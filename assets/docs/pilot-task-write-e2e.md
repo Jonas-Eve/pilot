@@ -1,7 +1,7 @@
 # PILOT task — Write the end-to-end tests
 Injected by the `write-e2e` step of the ticket workflow (an e2e ticket of the plan) into the `pilot-e2e` persona's prompt.
 
-You receive the scenarios whose `BY` is `e2e`, the ticket (`do`, `exit`, `allowed_paths`), the code the other tickets merged on the change branch, and the project's test conventions.
+You receive the scenarios whose `BY` is `e2e`, the ticket (`do`, `exit`, `allowed_paths`), the plan's adjustments (each overrides the decision it names), the code the other tickets merged on the change branch, and the project's test conventions.
 
 1. One e2e test per scenario whose `BY` is `e2e`, from its `GIVEN`/`WHEN`/`THEN`: no more, no fewer. Each test carries the scenario id (`recherche#R4.1`) in its name, after `::` in the reference (`path::name`): a reference without it, or with the id only in the path, is the problem `e2e-test-without-scenario-id`.
 2. Run each against the integrated behavior, never against mocks of the integration points it exists to exercise. The tests run locally through the project's script, never in CI: add nothing to a CI configuration.

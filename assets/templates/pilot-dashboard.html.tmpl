@@ -141,6 +141,7 @@ a.chip:hover{text-decoration:underline}
 .empty{color:var(--muted);font-size:13px;padding:14px;border:1px dashed var(--line);border-radius:10px;text-align:center}
 .note{color:var(--muted);font-size:13px;margin:0}
 .note.ok{color:var(--ok)} .note.crit{color:var(--crit)}
+.tickets>summary{cursor:pointer;margin-top:6px;overflow-wrap:anywhere}
 .decisions>summary,.runsfold>summary{cursor:pointer;font-weight:600;margin-bottom:8px} .decisions>section{margin-bottom:14px} .toprow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center} .decide .dbody{display:flex;flex-direction:column;gap:6px;margin-top:6px} .decide .dq{margin:0} .decide .dopt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap} .decide fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px} .decide legend{font-weight:600;padding:0;margin-bottom:2px} .decide .dtext{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical} .dossier dt{font-weight:600;margin-top:4px} .dossier dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .dlist ul{margin:2px 0 0;padding-left:18px} .dlist pre.doc{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;max-height:360px;overflow:auto;font:inherit;font-size:.9em}
 .refresh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .idea{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
@@ -307,7 +308,6 @@ var EN={
 "Voir le run":"View the run",
 "Annuler":"Cancel",
 "En attente : ":"Waiting: ",
-"design système manquant":"design system missing",
 "Indiquez votre identifiant GitHub (en haut de la page) pour ouvrir ou reprendre vos propres sessions : sans lui, toute session est traitée comme celle d’un autre.":"Enter your GitHub username (top of the page) to open or resume your own sessions: without it, every session is treated as someone else’s.",
 "réponse enregistrée":"answer recorded",
 "en attente d’une condition":"waiting for a condition",
@@ -383,7 +383,7 @@ var EN={
 "fait":"done",
 "à venir":"upcoming",
 "Runs de ce module":"Runs of this module",
-"Cadre technique":"Technical frame",
+"Conception technique":"Technical design",
 "Parcours utilisateur":"User flow",
 "Prototype":"Prototype",
 "Tickets":"Tickets",
@@ -427,17 +427,15 @@ function setLang(l,user){
 
 /* ---------- PILOT model (pilot-process.md §2 statuses, §3 runs; `pilot.py contract <workflow>`) ---------- */
 /* the statuses each workflow consumes (c), claims (k) and produces (p): what `pilot.py contract` prints, kept equal by test_pilot.py; it routes an entry to the skill that takes it */
-var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["approved","in_build","planned"],"k":"in_build","p":["failed","merged"]},"design-system":{"c":[],"k":null,"p":[]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"technical-frame":{"c":[],"k":null,"p":[]},"ticket":{"c":["in_build"],"k":null,"p":[]},"wiki-init":{"c":[],"k":null,"p":[]}};
+var CONTRACTS={"accept":{"c":["built"],"k":null,"p":["ready","verified"]},"build":{"c":["in_build","ready"],"k":"in_build","p":["failed","built"]},"need":{"c":[],"k":null,"p":["to_design"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["to_design"],"k":null,"p":["ready"]},"ticket":{"c":["in_build"],"k":null,"p":[]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient un changement : les exigences de la spec qu’elle ajoute, modifie ou retire, validées par l’humain à un gate, fusionnées par une PR de docs.','A request becomes a change: the spec requirements it adds, modifies or removes, validated by the human at a gate, merged by one docs PR.'],
-  ['ticket','/pilot-ticket',1,'Ticket','Ticket','Un ticket du plan : tests d’abord, puis code dans ses chemins autorisés ; contrôles, juge et validateur ; fusion dans la branche du changement. Lancé par la session de réalisation.','A ticket of the plan: tests first, then code within its allowed paths; checks, judge and validator; merged into the change’s branch. Launched by the build session.'],
-  ['build','/pilot-build',1,'Réalisation','Build','Un changement approuvé : le plan technique (un gate), une session par ticket, relecture globale, delta fusionné dans le wiki, une PR qui passe la CI, puis la validation finale.','An approved change: the technical plan (one gate), one session per ticket, global review, the delta merged into the wiki, one PR that passes the CI, then the final approval.'],
+  ['ticket','/pilot-build',1,'Ticket','Ticket','Un ticket du plan : tests d’abord, puis code dans ses chemins autorisés ; contrôles, juge et validateur ; fusion dans la branche du changement. Mené par la session de réalisation, qui le reprend.','A ticket of the plan: tests first, then code within its allowed paths; checks, judge and validator; merged into the change’s branch. Run by the build session, which also resumes it.'],
+  ['build','/pilot-build',1,'Réalisation','Build','Un changement conçu : le découpage en tickets, les tickets en parallèle dans la même session, toute la suite de tests, relecture globale, delta fusionné dans le wiki, une PR qui passe la CI, puis la validation finale.','A designed change: the split into tickets, the tickets in parallel in the same session, the whole test suite, global review, the delta merged into the wiki, one PR that passes the CI, then the final approval.'],
   ['accept','/pilot-accept',1,'Recette','Acceptance','Vérifie sur le main déployé, par un humain ou une IA, que les exigences d’une capacité (ou une exigence) se comportent comme leurs scénarios ; une PR consigne ce qui est passé dans wiki/verified.json, un cas en échec crée un changement de correction.','Verifies on the deployed main, by a human or an AI, that the requirements of a capability (or one requirement) behave as their scenarios state; one PR records what passed in wiki/verified.json, a failed case creates a fix change.'],
-  ['proto','/pilot-proto',1,'Prototype','Prototype','Une maquette cliquable pour décider avant tout besoin, acceptée ou rejetée.','A clickable mockup to decide before any need, accepted or rejected.'],
-  ['design-system','/pilot-design-system',1,'Design system','Design system','Crée ou révise la charte, les couleurs, la typographie et les composants.','Creates or revises the charter, colors, typography and components.'],
-  ['technical-frame','/pilot-technical-frame',1,'Cadre technique','Technical frame','Crée ou modifie la façon dont le code est construit : la vue d’ensemble, les guidelines et leurs règles, les composants, les procédures ; elle prend force à la fusion de la PR.','Creates or changes how the code is built: the overview, the guidelines (decisions and rules), the components, the runbooks; it takes force when the PR merges.'],
-  ['wiki-init','/pilot-wiki-init',1,'Wiki existant','Wiki init','Décrit le wiki d’une zone de produit existante : le PM lit le code, les tests et les docs, un humain valide ; rien n’est à construire.','Writes the wiki of an existing area of the product: the PM reads the code, tests and docs, a human validates; nothing to build.'],
+  ['proto','/pilot-proto',1,'Prototype et design system','Prototype and design system','Une maquette cliquable pour décider avant tout besoin, et le design system : charte, couleurs, typographie, composants.','A clickable mockup to decide before any need, and the design system: charter, colors, typography, components.'],
+  ['tech','/pilot-tech',1,'Conception technique','Tech design','Les décisions techniques d’un changement (ou d’une demande technique) et, seulement pour ce qui est transverse, les guidelines, composants et procédures ; une PR.','The technical decisions of a change (or of a technical request) and, only for what is transverse, the guidelines, components and runbooks; one PR.'],
 ];
 /* where each workflow's diagram lives: private claude.ai Artifacts (a page, its steps and typed documents), plus the overview and the generic page of the `document` pattern. An id with no URL gets no "i". Kept equal to the workflow data's ids (+ overview, + the patterns) by test_pilot.py */
 var WF_DOCS={
@@ -446,9 +444,7 @@ var WF_DOCS={
   build:'https://claude.ai/artifact/4RaK2MZCvWTNxSdTLn5j7v',
   accept:'https://claude.ai/artifact/4nVdqhUbsdDSgiWbdN2sct',
   proto:'https://claude.ai/artifact/P7hVttzq4g3w3QZomC3dcK',
-  'design-system':'https://claude.ai/artifact/XeBKFW9apsjDcxM4MhznCc',
-  'technical-frame':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
-  'wiki-init':'https://claude.ai/artifact/LVYYoxPHD56kNZ1HsCS9Wm',
+  'tech':'https://claude.ai/artifact/PvqTQ49GJrMvwjvg4yfHpm',
   overview:'https://claude.ai/artifact/LKNQk6QzYRe6JCx39DkQxY',
   document:'https://claude.ai/artifact/2EAJnruoQDuuwNrzbP7evF'
 };
@@ -468,15 +464,20 @@ function sk(id){var w=wfInfo(id);return w?w[1]:'';} /* a workflow's command */
 function wfInfo(id){for(var i=0;i<WFS.length;i++)if(WFS[i][0]===id)return WFS[i];return null;}
 /* the workflows the project document lists; without the list, all of them */
 function wfOn(id){var w=S.gh&&S.gh.workflows; return !w||w.indexOf(id)>-1;}
-/* the workflow that consumes a status of an entry kind: build takes an `approved` change, ticket a `ready` ticket, accept a built capability */
+/* the workflow that consumes a status of an entry kind: build takes a `ready` change, ticket a `ready` ticket, accept a built capability */
 function takers(status){return Object.keys(CONTRACTS).filter(function(w){return CONTRACTS[w].c.indexOf(status)>-1;});}
-var STATUS_FR={specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['recetté','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
+var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt à construire','ready to build','acc'],built:['construit','built','ok'],implemented:['implémentée','implemented',''],planned:['prévue','planned','acc'],specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['validée','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
   accepted:['accepté','accepted','ok'],superseded:['remplacé','superseded','warn'],ready:['prêt','ready',''],in_progress:['en cours','in progress','acc'],in_review:['en relecture','in review','acc'],
   merged:['fusionné','merged','ok'],blocked:['bloqué','blocked','crit'],failed:['en échec','failed','crit']};
+/* what a change waits for, from its stage on the board (pilot-process.md §2); a built change has left the board */
+function changeState(e){if(e.status==='failed')return 'failed'; var st=stageOf(e); return st==='in_progress'||st==='in_review'?'in_build':st==='ready'||(st==='blocked'&&e.hasPlan&&!e.stale)?'ready_to_build':'to_design';}
+/* a requirement: `verified` (a recette passed its current text) or `implemented` (in the wiki); an open change that touches it adds `planned` */
+function reqChips(e,id){var planned=model().changesOn(e).some(function(c){return c.touched.indexOf(e.id+'#'+id)>-1;});
+  return [statusChip(ids(e.verified).indexOf(id)>-1?'verified':'implemented'),planned?statusChip('planned'):null];}
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
+  buildOpen:{},runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, project:null, evLoaded:false, evTouched:{}, events:{}, runs:{}, inactive:{}, evRuns:{}, evChanges:{}, drafts:{},
@@ -493,7 +494,7 @@ function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 /* ---------- the project's data (db): the `project` documents (configuration) and the run events, written by the sessions, read by everyone ---------- */
 function snapId(repo){return String(repo).replace('/','__');}
 function normTicket(c,i){return {id:c+'/'+String(i.id||''),local:String(i.id||''),change:c,title:i.t||String(i.id||''),kind:i.kind||'',deps:Array.isArray(i.depends_on)?i.depends_on.map(function(d){return c+'/'+d;}):[],state:i.state||'open',type:'TICKET'};}
-function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
+function normChange(c){var id=String(c.id||''); return {id:id,type:'CHANGE',title:c.title||id,status:c.status||'',kind:c.kind||'functional',targets:(c.targets||[]).map(String),touched:(c.touched||[]).map(String),hasPlan:!!c.has_plan,stale:!!c.stale,deps:(c.depends_on?[].concat(c.depends_on):[]).map(String),tickets:(c.tickets||[]).map(function(x){return normTicket(id,x);})};}
 /* the board: the changes and runs the latest events say, the tabs and workflows the latest `project` document says. A change row of an event without `touched` keeps the last one seen */
 function buildGh(){
   if(!S.db||!S.evLoaded)return;
@@ -627,8 +628,8 @@ function mineMsg(){return L('Êtes-vous sûr qu’aucune session n’est en cour
 function otherMsg(v){return v&&v.s.who?L('Lancé par '+v.s.who+'. Êtes-vous sûr de vouloir reprendre ce workflow ?','Started by '+v.s.who+'. Are you sure you want to resume this workflow?'):L('Êtes-vous sûr de vouloir reprendre ce workflow ?','Are you sure you want to resume this workflow?');}
 /* the buttons of a run (the viewer is the one typed in "Mon identifiant GitHub"); "Reprendre" always asks a confirmation first:
    the viewer's own run: "Ouvrir la session" (a link, or disabled when the session is local) and "Reprendre"; someone else's, none recorded, or no identity: "Reprendre" alone;
-   a CI run: "Voir le run" and "Reprendre"; a coded wait the page can prove unmet (UNMET: today a design system the project lacks) is greyed, any other wait keeps
-   its "Reprendre" (the engine evaluates the condition at the resume); a finished run offers nothing */
+   a CI run: "Voir le run" and "Reprendre"; a coded wait keeps its "Reprendre"
+   (the engine evaluates the condition at the resume); a finished run offers nothing */
 function runActs(n,run){
   var acts=[], v=sess(run), info=run&&wfInfo(run.workflow);
   if(!run||run.state==='done'||!info)return acts;
@@ -638,9 +639,6 @@ function runActs(n,run){
     if(v.s.url)acts.push(h('a',{class:'btn','data-act':'view-ci',href:v.s.url,target:'_blank',rel:'noopener'},'Voir le run'));
     acts.push(resume(true));
     return acts;
-  }
-  if(run.state==='waiting'&&UNMET[run.reason]&&UNMET[run.reason]()){
-    acts.push(h('button',{class:'btn ghost','data-act':'blocked',type:'button','aria-disabled':'true'},'En attente : '+REASON_FR[run.reason][2]));return acts;
   }
   if(!mine){acts.push(resume(true));return acts;}
   acts.push(v.s.url?h('a',{class:'btn primary','data-act':'open-session',href:v.s.url,target:'_blank',rel:'noopener'},'Ouvrir la session')
@@ -668,7 +666,7 @@ function wfTimeline(wid,run,t){
     var sub=[h('span',{class:'chip'},KIND_LABEL[x.kind]||String(x.kind))].concat((Array.isArray(x.agents)?x.agents:[]).map(function(a){return h('span',{class:'chip acc'},personaName(a));}));
     if(lp)sub.push(h('span',{class:'chip warn'},lp+' boucle'+(lp>1?'s':'')));
     else if(wait&&q)sub.push(h('span',{class:'note'},'Attendu : '+q));
-    else if(wait&&run.state==='waiting'&&run.reason)sub.push(h('span',{class:'note'},L('Attendu : ','Awaiting: ')+(REASON_FR[run.reason]?L(REASON_FR[run.reason][0],REASON_FR[run.reason][1]):run.reason)));
+    else if(wait&&run.state==='waiting'&&run.reason)sub.push(h('span',{class:'note'},L('Attendu : ','Awaiting: ')+run.reason));
     else if(wait&&AWAITED[x.kind])sub.push(h('span',{class:'note'},'Attendu : '+AWAITED[x.kind]));
     else if(wait)sub.push(h('span',{class:'note'},escText(run.escalated,true)));
     if(st==='cur'&&run&&run.branch&&!done)sub.push(branchNote(run.branch));
@@ -691,11 +689,8 @@ function wfButton(key,wid,dflt){
 }
 /* the runs of a module's admin workflows, at the top of its tab */
 var RUN_STATE={'running':['acc','en cours'],'waiting-human':['warn','attend un humain'],'answered':['acc','réponse enregistrée'],'waiting':['warn','en attente d’une condition'],'open':['','ouvert']};
-var REASON_FR={'design-system-missing':['un design system dans le projet','a design system in the project','design système manquant']};
-/* the coded waits whose condition the page can tell is still unmet, by reason */
-var UNMET={'design-system-missing':function(){return !S.design;}};
 /* a command that runs a workflow carries the login typed in the header: the run is then shown as that person's, whatever account the cloud session runs under */
-function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|plan|build|accept|proto|design-system|technical-frame)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
+function claudeCodeUrl(cmd){if(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(S.me||'')&&/^\/pilot-(need|build|accept|proto|tech)\b/.test(cmd)&&cmd.indexOf(' --who ')<0)cmd+=' --who '+S.me; return 'https://claude.ai/code/new?q='+encodeURIComponent(cmd)+'&repo='+encodeURIComponent(S.repo);}
 function openLink(cmd,label,primary){return h('a',{class:'btn'+(primary?' primary':''),href:claudeCodeUrl(cmd),target:'_blank',rel:'noopener'},label);}
 function copyCmd(text,btn){
   var orig=btn.textContent;
@@ -745,7 +740,7 @@ function model(){
   m.changesOn=function(cap){return m.chs.filter(function(c){return c.touched.some(function(x){return x.split('#')[0]===cap.id;});});};
   S._m=m; return m;
 }
-/* where an item sits on the board. A change: plan (approved, no plan), design (the plan phase runs), ready (a plan nobody took), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
+/* where an item sits on the board. A change: plan (approved, no plan), design (a `tech` run is on it), ready (a plan nobody took; a plan written for other requirements is no plan: plan), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
    A capability: accept (a requirement not verified yet), done (all verified) */
 function stageOf(e){
   var m=model();
@@ -754,7 +749,8 @@ function stageOf(e){
   if(e.status==='failed')return 'blocked';
   if(e.deps.some(function(d){var x=m.by[d]; return x&&x.type==='CHANGE';}))return 'blocked';
   var rs=runsOf(e.id), live=rs.some(function(r){return r.state!=='done'&&r.state!=='waiting';});
-  if(!e.hasPlan)return live?'design':'plan';
+  if(rs.some(function(r){return r.workflow==='tech'&&r.state!=='done';}))return 'design';
+  if(!e.hasPlan||e.stale)return live?'design':'plan';
   if(e.tickets.length&&!e.tickets.some(isOpenTk))return 'in_review';
   if(e.tickets.some(function(t){return t.state!=='open';})||live)return 'in_progress';
   return 'ready';
@@ -763,7 +759,7 @@ function titleOf(id){var e=model().by[id]; return e?(e.title||id):id;}
 function waitingOn(t){var m=model(); return t.deps.filter(function(d){var x=m.by[d]; return x&&isOpenTk(x);});}
 /* the runs that work on an item: a run's `target` is the item, or a ticket of the change */
 function runsOf(id){return Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return ids(r.target).some(function(x){return x===id||x.indexOf(id+'/')===0;});});}
-var CMD_OF={build:'/pilot-build ',accept:'/pilot-accept '};
+var CMD_OF={tech:'/pilot-tech ',build:'/pilot-build ',accept:'/pilot-accept '};
 /* the build command; `gate` (chosen in the launch confirmation) rides with it as `--gate`: it applies to the runs this command starts, never to one in progress */
 function buildCmd(id,gate){return CMD_OF.build+id+(gate?' --gate '+gate:'');}
 /* the tickets `/pilot-build <change>` would launch: open, no run on them */
@@ -772,9 +768,9 @@ function buildable(x){return x.type==='CHANGE'?x.tickets.filter(function(t){retu
 function cmdFor(x,stage){
   if(x.type==='CAPABILITY')return stage==='accept'?CMD_OF.accept+x.id:'';
   if(x.type!=='CHANGE')return '';
-  return stage==='plan'||(stage==='ready'&&buildable(x).length)?buildCmd(x.id):'';
+  return stage==='plan'?CMD_OF.tech+x.id:stage==='ready'&&(!x.tickets.length||buildable(x).length)?buildCmd(x.id):'';
 }
-function cmdLabel(x,stage){return x.type==='CAPABILITY'?L('Recetter','Verify'):stage==='plan'?L('Planifier et construire','Plan and build'):L('Construire ('+buildable(x).length+')','Build ('+buildable(x).length+')');}
+function cmdLabel(x,stage){return x.type==='CAPABILITY'?L('Recetter','Verify'):stage==='plan'?L('Concevoir','Design'):buildable(x).length?L('Construire ('+buildable(x).length+')','Build ('+buildable(x).length+')'):L('Construire','Build');}
 /* a build is launched through a confirmation (the tickets it opens, the final gate of these runs); any other command is a plain link */
 function launchLink(x,stage,cmd,primary){
   if(cmd.indexOf(CMD_OF.build)!==0)return openLink(cmd,cmdLabel(x,stage),primary);
@@ -787,8 +783,8 @@ function confirmBuild(x){
   function upd(){var c=buildCmd(x.id,gate); cmdEl.textContent=c; go.setAttribute('href',claudeCodeUrl(c));}
   var opts=[['',proj?L('projet : ','project: ')+L(GATE_NAME[proj][0],GATE_NAME[proj][1]):L('projet','project')]].concat(['always','smart','never'].map(function(k){return [k,L(GATE_NAME[k][0],GATE_NAME[k][1])];}));
   var box=h('div',{class:'dlg',role:'alertdialog','aria-modal':'true','aria-labelledby':'dlgT'},
-    h('p',{id:'dlgT'},x.hasPlan?L('Construire '+tk.length+' ticket(s) de '+x.id+', une session chacun ?','Build '+tk.length+' ticket(s) of '+x.id+', one session each?'):L('Planifier '+x.id+' puis construire ses tickets ?','Plan '+x.id+', then build its tickets?')),
-    x.hasPlan?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){var w=waitingOn(t); return h('li',{},t.id+' · '+str(t.title||'',60),w.length?h('span',{class:'note'},' — '+L('attend ','waits for ')+w.join(', ')):null);})):null,
+    h('p',{id:'dlgT'},tk.length?L('Construire '+tk.length+' ticket(s) de '+x.id+' dans une seule session ?','Build '+tk.length+' ticket(s) of '+x.id+' in one session?'):L('Découper '+x.id+' en tickets puis les construire ?','Split '+x.id+' into tickets, then build them?')),
+    tk.length?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){var w=waitingOn(t); return h('li',{},t.id+' · '+str(t.title||'',60),w.length?h('span',{class:'note'},' — '+L('attend ','waits for ')+w.join(', ')):null);})):null,
     h('label',{class:'gatepick'},L('Validation humaine de ces builds : ','Human approval of these builds: '),
       h('select',{'data-gate':'1',onchange:function(ev){gate=ev.target.value; upd();}},opts.map(function(o){return h('option',{value:o[0]},o[1]);}))),
     h('p',{class:'note'},L('Le mode vaut pour les runs lancés ici ; un run en cours garde le sien.','The mode applies to the runs started here; a run in progress keeps its own.')),
@@ -842,6 +838,7 @@ function card(x,stage,child){
       x.type==='CHANGE'&&!x.touched.length?null:x.type==='CHANGE'?h('span',{class:'chip',title:x.touched.join(', ')},x.touched.length+' '+L('exigences','requirements')):null,
       stage==='blocked'&&x.deps.length?h('span',{class:'chip warn',title:L('Dépend de ','Depends on ')+x.deps.join(', ')},L('attend ','waits for ')+x.deps.join(', ')):null,
       model().appsOf(x).map(function(a){return h('span',{class:'chip app',title:L('App','App')},a);}),
+      x.type==='CHANGE'?statusChip(changeState(x)):null,
       flag?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,
       sessChip(run),
       q?h('span',{class:'note q','data-wait':q[0]},q[1]?h('strong',{},q[1]):null,str(q[2],90)):null),
@@ -850,10 +847,10 @@ function card(x,stage,child){
 }
 /* a capability goes under its flow when both are in the column */
 function urgent(a,b){return (+(runFor(b.id)&&runFor(b.id).state==='waiting-human')-+(runFor(a.id)&&runFor(a.id).state==='waiting-human'))||String(a.id).localeCompare(String(b.id));}
-var STAGES=[['plan','À planifier','To plan',[['plan','À planifier','To plan']]],
+var STAGES=[['plan','À concevoir','To design',[['plan','À concevoir','To design']]],
   ['build','En réalisation','In progress',[['design','Conception','Design'],['ready','Prêt','Ready'],['in_progress','En cours','In progress'],['in_review','En relecture','In review'],['blocked','Bloqué','Blocked']]],
   ['accept','À recetter','To verify',[['accept','À recetter','To verify']]]];
-var ROLE_STAGES={produit:['plan','accept'],tech:['build']}; /* the stages a role works on are wide; the others stay in place as narrow columns (one click widens them), "tous" widens all */
+var ROLE_STAGES={produit:['plan','accept'],tech:['plan','build']}; /* the stages a role works on are wide; the others stay in place as narrow columns (one click widens them), "tous" widens all */
 function stageOpen(k,n){
   var o=S.so[S.role]||{}; if(o[k]!==undefined)return o[k];
   if(filtering())return n>0;
@@ -917,7 +914,7 @@ function vBoard(){
 /* the counts above the board */
 function vTally(){
   var on0=S.tile, c, hum=Object.keys(S.runs).filter(function(k){return S.runs[k].state==='waiting-human';}).length; S.tile=''; c=columns(); S.tile=on0; /* the counts ignore the counter filter itself */
-  var t=[['plan',L('à planifier','to plan'),c.plan.length+c.design.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
+  var t=[['plan',L('à concevoir','to design'),c.plan.length+c.design.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
     ['blocked',L('bloqués','blocked'),c.blocked.length,c.blocked.length?'warn':''],['accept',L('à recetter','to verify'),c.accept.length,''],['human',L('attendent un humain','wait for a human'),hum,hum?'warn':'']];
   return h('div',{class:'tally',role:'group','aria-label':L('Synthèse','Summary')},t.map(function(x){
     var on=S.tile===x[0];
@@ -936,11 +933,64 @@ function runRow(r){
       h('div',{class:'meta'},h('span',{class:'chip acc'},info?L(info[3],info[4]):r.workflow),wfI(r.workflow),h('span',{class:'chip '+st[0]},st[0]==='warn'?h('span',{class:'dot'}):null,st[1]),sessChip(r),
         r.step?h('span',{class:'chip'},r.step):null,loops?h('span',{class:'chip'},loops+L(' boucle',' loop')+(loops>1?'s':'')):null,h('span',{class:'note'},ago(runAt(r)))),
       waitNote(r),
-      r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),REASON_FR[r.reason]?L(REASON_FR[r.reason][0],REASON_FR[r.reason][1]):r.reason):null,
+      r.state==='waiting'&&r.reason?h('p',{class:'note'},L('Attendu : ','Awaiting: '),r.reason):null,
       branchNote(r.branch)),
     h('div',{class:'acts'},acts),
     wfOpenOf('r'+r.run,shown)?wfTimeline(r.workflow,r):null);
 }
+/* a finished run whose outcome is not a success (`failed`: abandoned) */
+function endedBad(r){return !!r&&r.state==='done'&&!!r.result&&r.result!=='ok'&&r.result!=='merged';}
+/* one group per change that has a build run: the build and its tickets (the ticket id holds the change id); a finished build keeps its row while its events are recent */
+function buildGroups(){
+  var all=Object.keys(S.evRuns||{}).map(function(k){return S.evRuns[k];}), now=Date.now(), m=model(), out=[];
+  all.forEach(function(b){
+    if(b.workflow!=='build'||(S.mine&&!mineS(b.session)))return;
+    var cid=ids(b.target)[0]; if(!cid||now-new Date(runAt(b)).getTime()>INACTIVE_MS)return;
+    var mine=all.filter(function(r){return r.workflow==='ticket'&&String(ids(r.target)[0]).indexOf(cid+'/')===0;}), chg=m.by[cid];
+    var tks=chg&&chg.tickets.length?chg.tickets:mine.map(function(r){var id=String(ids(r.target)[0]); return {id:id,local:id.split('/')[1],title:'',deps:[],state:'open'};}).sort(function(x,y){return x.id.localeCompare(y.id);});
+    var bfail=endedBad(b);
+    var rows=tks.map(function(t){
+      var r=mine.filter(function(x){return ids(x.target)[0]===t.id;})[0], merged=t.state==='merged';
+      var failed=!merged&&(endedBad(r)||(bfail&&!(r&&r.state==='done')));
+      var done=merged||(!failed&&(b.state==='done'||!!(r&&r.state==='done')));
+      return {t:t,run:r,done:done,failed:failed,waits:!done&&!failed&&!!r&&r.state==='waiting-human'};});
+    out.push({cid:cid,build:b,rows:rows,waits:b.state==='waiting-human'||rows.some(function(x){return x.waits;})});
+  });
+  return out.sort(function(a,b){return (+b.waits-+a.waits)||a.cid.localeCompare(b.cid);});
+}
+/* whether the run has a decision card to jump to (not inactive, not hidden by "mes runs") */
+function hasCard(r){return !!S.runs[r.run]&&(!S.mine||mineS(r.session));}
+function ticketLine(x){
+  var t=x.t, r=x.run, w=x.waits?waitParts(r):null, deps=x.done||x.failed?[]:waitingOn(t);
+  var busy=r?r.state!=='waiting':t.state==='claimed';
+  var state=x.failed?['crit','✗',L('en échec','failed')]:x.done?['ok','✓',L('terminé','done')]:x.waits?['warn','⚠',L('à toi','your turn')]:busy?['acc','●',L('en cours','running')+(r&&r.step?' : '+r.step:'')]:deps.length?['','○',L('attend ','waits for ')+deps.map(function(d){return d.split('/')[1];}).join(', ')]:['','○',L('à faire','to do')];
+  return h('li',{'data-ticket':t.id,'data-state':x.failed?'failed':x.done?'done':x.waits?'waiting':busy?'running':'todo'},
+    h('span',{'aria-hidden':'true'},state[1]+' '),h('a',{class:'ent mono',href:entUrl(t.id)},t.local),' '+str(t.title,60)+' ',h('span',{class:'chip '+state[0]},state[2]),
+    w?h('span',{class:'note q'},' ',w[1]?h('strong',{},w[1]):null,str(w[2],160),' ',hasCard(r)?h('button',{class:'btn','data-act':'answer-ticket',type:'button',onclick:function(){S.decOpen=true; render(); var el=document.querySelector('[data-decide="'+r.run+'"]'); if(el)el.scrollIntoView({block:'center'});}},L('Répondre','Answer')):runActs(r.run,r)):null);
+}
+function buildRow(g){
+  var b=g.build, cid=g.cid, n=g.rows.filter(function(x){return x.done;}).length, chg=model().by[cid], key='b'+cid;
+  var st=b.state==='done'?(endedBad(b)?'failed':'built'):'in_build', open=S.buildOpen[key]!==undefined?S.buildOpen[key]:g.rows.some(function(x){return x.waits;});
+  var questions=g.rows.filter(function(x){return x.waits;}), acts=runActs(b.run,b);
+  if(b.state!=='done')acts.push(wfButton('r'+b.run,b.workflow,false));
+  return h('div',{class:'row'+(g.waits?' flag':''),'data-build':cid,'data-run':b.run},
+    h('div',{class:'main'},
+      h('div',{class:'t'},h('a',{class:'num ent',href:entUrl(cid)},cid+' '),chg?chg.title:''),
+      h('div',{class:'meta'},statusChip(st),g.rows.length?h('span',{class:'chip'},n+'/'+g.rows.length+' tickets'):null,
+        questions.length?h('span',{class:'chip warn'},h('span',{class:'dot'}),questions.length+' '+L('à toi','for you')):null,sessChip(b),b.step&&b.state!=='done'?h('span',{class:'chip'},b.step):null,h('span',{class:'note'},ago(runAt(b)))),
+      waitNote(b),
+      g.rows.length?h('details',{class:'tickets',open:open?'open':null,ontoggle:function(e){if(e.target.open!==open)S.buildOpen[key]=e.target.open;}},
+        h('summary',{},L('Tickets','Tickets'),questions.length?h('span',{class:'note'},' · '+questions.map(function(x){var w=waitParts(x.run); return x.t.local+(w?' : '+str(w[2],90):'');}).join(' · ')):null),
+        h('ul',{class:'dlist'},g.rows.map(ticketLine))):null),
+    acts.length?h('div',{class:'acts'},acts):null,
+    b.state!=='done'&&wfOpenOf('r'+b.run,false)?wfTimeline(b.workflow,b):null);
+}
+function vBuilds(){
+  var gs=buildGroups(); if(!gs.length)return null;
+  return h('section',{class:'list builds','aria-label':L('Réalisations','Builds')},h('h2',{},L('Réalisations','Builds')+' · '+gs.length),gs.map(buildRow));
+}
+/* a run shown in its build's group is not listed a second time */
+function grouped(){var out={}; buildGroups().forEach(function(g){out[g.build.run]=1; g.rows.forEach(function(x){if(x.run)out[x.run.run]=1;});}); return out;}
 /* the runs of a module's workflows, at the top of its tab */
 function moduleRuns(wids){
   var rs=runList().filter(function(r){return wids.indexOf(r.workflow)>-1;});
@@ -948,7 +998,7 @@ function moduleRuns(wids){
 }
 /* the runs waiting for a human are the decision cards above: only the others are listed here, folded */
 function vRuns(){
-  var rs=runList().filter(function(r){return r.state!=='waiting-human'&&(!S.mine||mineS(r.session));});
+  var inBuild=grouped(), rs=runList().filter(function(r){return r.state!=='waiting-human'&&!inBuild[r.run]&&(!S.mine||mineS(r.session));});
   var off=Object.keys(S.inactive).map(function(k){return S.inactive[k];}).filter(function(r){return !S.mine||mineS(r.session);}).sort(function(a,b){return String(runAt(b)).localeCompare(String(runAt(a)));});
   if(!rs.length&&!off.length)return null;
   return h('div',{class:'runs'},
@@ -961,11 +1011,13 @@ function vRuns(){
 /* the buttons of a gate belong to the cockpit, so they follow its language: the card carries the workflow's own label (`validate`, `substance`, …), shown here as [fr, en, fr help, en help]; an unknown label is shown as it is */
 var GATE_CHOICE={
   validate:['Valider','Validate','C’est bon tel quel : le run continue.','Good as it is: the run goes on.'],
+  create:['Créer les éléments','Create the elements','Les éléments listés sont créés ou modifiés dans le design system, dans ce run.','The listed elements are created or changed in the design system, in this run.'],
+  adapt:['Adapter la maquette','Adapt the mockup','Les éléments manquants ne sont pas créés : la maquette est ajustée avec votre remarque.','The missing elements are not created: the mockup is adjusted with your remark.'],
+  keep:['Rejeter en gardant des éléments','Reject, keep elements','Le prototype est rejeté ; seuls les éléments du design system que vous nommez sont gardés.','The prototype is rejected; only the design-system elements you name are kept.'],
   substance:['Revoir le fond','Rework the substance','Ce n’est pas ce qu’il fallait : le run reprend au début, avec votre remarque.','Not what was needed: the run starts again from the beginning, with your remark.'],
   wording:['Revoir la rédaction','Rework the wording','Le fond est bon, la formulation ne va pas : le run refait la rédaction avec votre remarque.','The substance is right, the wording is not: the run redoes the writing with your remark.'],
   execution:['Revoir l’exécution','Rework the execution','Le cadrage est bon, le résultat ne convient pas : le run refait l’étape de travail.','The framing is right, the result is not: the run redoes the work step.'],
   modification:['Demander une modification','Request a change','Le développeur reprend le code avec votre remarque.','The developer takes the code up again with your remark.'],
-  split:['Redécouper le plan','Split the plan','Les tickets ne sont pas bien découpés : le plan est réécrit avec votre remarque.','The tickets are not well split: the plan is rewritten with your remark.'],
   review:['Demander un autre avis','Ask another opinion','Un autre rôle donne son avis avant que vous décidiez : votre remarque est la question posée.','Another role gives an opinion before you decide: your remark is the question asked.']
 };
 /* a card's choices as [value, label, hint]; the question's or the gate's own, plus the free answer where `run reply` takes one */
@@ -973,8 +1025,8 @@ function decideChoices(r){
   var c=r.card||{}, a=awOf(r);
   if(a.kind==='gate')return (c.choices||[]).map(function(x){var g=GATE_CHOICE[x.label]; return [x.result,g?L(g[0],g[1]):x.label,[g&&L(g[2],g[3]),x.note?L('remarque requise','remark required'):''].filter(Boolean).join(' · '),!!x.note];});
   if(!c.kind||c.kind==='open')return [];
-  var rec=c.recommendation&&c.recommendation.option, out=(c.options||[]).map(function(o){return [o.label,o.label,[o.effect&&L('effet : ','effect: ')+o.effect,o.cost&&L('coût : ','cost: ')+o.cost,o.label===rec?L('recommandé','recommended'):''].filter(Boolean).join(' · '),false];});
-  if(c.kind==='choice')out.push(['other',L('Autre…','Other…'),'',true]);
+  var out=(c.options||[]).map(function(o){return [o.label,o.label==='yes'?L('Oui','Yes'):o.label==='no'?L('Non','No'):o.label,'',false];});
+  out.push(['other',L('Autre…','Other…'),'',true]);
   return out;
 }
 /* what the run waits for, whether it comes from a `sync` event's row (`awaiting` with its `wait_id`) or from a live event (`wait_id` at the top, `awaiting` only for a gate, an input or a discussion) */
@@ -1019,7 +1071,7 @@ function decideCard(r){
   else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
   else body.push(waitNote(r));
   if(esc)body.push(h('div',{class:'dlist'},h('strong',{},escText(esc,true)),listView(L('Problèmes','Problems'),esc.problems)));
-  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
+  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),listView(L('Absent ou incohérent avec le design system','Missing from, or inconsistent with, the design system'),c.gap),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Ajustements techniques','Technical adjustments'),c.adjustments),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
   var canReply=(a.kind==='question'||a.kind==='gate')&&(a.kind==='gate'?ch.length>0:true)&&a.wait_id!=null&&!!wfInfo(r.workflow);
   if(canReply){
     var sync=function(){var b=document.querySelector('[data-reply="'+r.run+'"]'); if(b){var ok=replyReady(r,d); b.disabled=!ok; b.setAttribute('aria-disabled',String(!ok));}};
@@ -1046,13 +1098,13 @@ function vDecide(){
 }
 var GATE_NAME={always:['toujours','always'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
 function vWork(){
-  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vRuns(),vBoard());
+  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vBuilds(),vRuns(),vBoard());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
 var KINDS=[
   {key:'need',wf:'need',tabs:['travail','wiki'],roles:['produit'],label:['Besoin','Need'],prefix:'/pilot-need "',suffix:'"',hint:['Une demande devient un change : les exigences et scénarios qu’elle ajoute, modifie ou retire, validés à un gate puis fusionnés par une PR.','A request becomes a change: the requirements and scenarios it adds, modifies or removes, validated at a gate then merged by one PR.']},
-  {key:'technical-frame',wf:'technical-frame',tabs:['travail','architecture'],roles:['tech'],label:['Cadre technique','Technical frame'],prefix:'/pilot-technical-frame "',suffix:'"',hint:['Comment le code est construit : vue d’ensemble, guidelines (décisions et règles), composants, procédures. Créer une entrée ou la modifier ; une PR.','How the code is built: overview, guidelines (decisions and rules), components, runbooks. Create an entry or change one; one PR.']}
+  {key:'tech',wf:'tech',tabs:['travail','architecture'],roles:['tech'],label:['Conception technique','Tech design'],prefix:'/pilot-tech "',suffix:'"',hint:['Une demande technique devient un change : ses décisions techniques, que /pilot-build découpe ensuite en tickets ; guidelines, composants ou procédures seulement pour ce qui dépasse ce change.','A technical request becomes a change: its technical decisions, which /pilot-build then splits into tickets; guidelines, components or runbooks only for what binds beyond it.']}
 ];
 function kindsNow(){return KINDS.filter(function(k){return wfOn(k.wf)&&k.tabs.indexOf(S.tab)>-1&&(S.role==='tous'||k.roles.indexOf(S.role)>-1||S.tab!=='travail');});}
 function kindNow(){var ks=kindsNow(); return ks.filter(function(k){return k.key===S.kind;})[0]||ks[0]||KINDS[0];}
@@ -1197,9 +1249,9 @@ function updateProtoNew(){
   document.getElementById('protoNSum').textContent=(imp?protoUrl():protoText())?tr('brouillon en cours'):'';
 }
 
-/* ---------- design tab: shows the project's `design` document, edited through a /pilot-design-system session ---------- */
+/* ---------- design tab: shows the project's `design` document, edited through a /pilot-proto --edit session ---------- */
 function designText(){var el=document.getElementById('designText');return el?el.value.replace(/\s*\n\s*/g,' ').trim():'';}
-function designCmd(){var t=designText();return sk('design-system')+(t?' '+t:'');}
+function designCmd(){var t=designText();return sk('proto')+' --edit'+(t?' '+t:'');}
 function buildDesign(){
   var box=document.getElementById('designEdit');
   foldCard(box,'designE','Créer ou modifier').append(
@@ -1247,7 +1299,7 @@ function dsec(title,body){return h('section',{class:'list','aria-label':title},h
 function drow(){var a=[].slice.call(arguments);return h('div',{class:'row'},h('div',{class:'main'},a));}
 function vDesign(){
   var d=S.design;
-  var mr=moduleRuns(['design-system']);
+  var mr=moduleRuns(['proto']);
   if(!d)return h('div',{class:'list'},h('h2',{},'Design'),mr,h('div',{class:'empty'},S.db?'Aucun design system pour ce projet. Utilisez « Créer ou modifier » ci-dessus pour le lancer.':'La base partagée n’est pas disponible dans cette vue.'));
   var c=d.charter||{}, logo=typeof c.logo==='string'&&/^<svg[\s>]/i.test(c.logo)&&c.logo.length<=20000?c.logo:'';
   var charter=(c.name||c.summary||logo||arr(c.colors).length||c.voice||c.rules)?h('div',{class:'list'},
@@ -1285,7 +1337,7 @@ function kindCounts(tab){var c={}; entriesOf(tab).forEach(function(e){var k=kind
 function editActs(e){
   var k=kindOf(e), id=e.id;
   if(WIKI_KINDS.indexOf(k)>-1)return [openLink('/pilot-need "'+L('Modifier ','Change ')+id+' : ',L('Modifier','Edit'),false)];
-  var wf=k==='DESIGN'?'/pilot-design-system':k==='OVERVIEW'||k==='GUIDELINE'||k==='RUNBOOK'?'/pilot-technical-frame':'';
+  var wf=k==='DESIGN'?'/pilot-proto':k==='OVERVIEW'||k==='GUIDELINE'||k==='RUNBOOK'?'/pilot-tech':'';
   if(!wf)return [];
   var out=[openLink(wf+' --edit '+id+' ',L('Modifier','Edit'),false)];
   if(k==='GUIDELINE'||k==='RUNBOOK')out.push(openLink(wf+' --remove '+id,L('Retirer','Retire'),false));
@@ -1297,7 +1349,8 @@ function entryRow(e){
   else if(cmd)acts.push(launchLink(e,st,cmd,true));
   acts=acts.concat(editActs(e));
   if(k==='CAPABILITY'){var rq=reqsOf(e); if(rq.length)links.push(h('span',{class:'chip '+(st==='done'?'ok':'warn')},verifiedOf(e).length+'/'+rq.length+' '+L('recettées','verified')));
-    model().changesOn(e).forEach(function(c){links.push(chipLink(c.id));});}
+    var pl={}; model().changesOn(e).forEach(function(c){links.push(chipLink(c.id)); c.touched.forEach(function(x){if(x.split('#')[0]===e.id)pl[x]=1;});});
+    if(Object.keys(pl).length)links.push(h('span',{class:'chip acc'},Object.keys(pl).length+' '+L('prévues','planned')));}
   if(k==='GUIDELINE'||k==='RUNBOOK')if(e.kind)links.push(h('span',{class:'chip'},e.kind));
   return h('div',{class:'row'+(run&&run.state==='waiting-human'?' flag':''),'data-entry':e.id},
     h('div',{class:'main'},
@@ -1379,7 +1432,7 @@ function sectionsOf(e){
   return Object.keys(sec).map(function(name){
     return h('section',{class:'sec','aria-label':name},h('h3',{},name),h('ul',{},arr(sec[name]).map(function(r){
       var f=r&&r.fields||{}, keys=Object.keys(f);
-      return h('li',{},r&&r.id?h('span',{class:'k'},str(r.id,40)):null,str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
+      return h('li',{},r&&r.id?h('span',{class:'k'},str(r.id,40)):null,r&&r.type==='Requirement'&&e.type==='CAPABILITY'?reqChips(e,String(r.id)):null,str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
     })));
   });
 }
@@ -1403,8 +1456,8 @@ function vDetail(){
   var files=ids(e.paths);
   return h('div',{class:'detail'},crumbs(e),
     h('div',{},h('h1',{},h('span',{class:'num'},e.id+' '),e.title||e.id),
-      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?statusChip(e.state==='open'?'ready':e.state==='claimed'?'in_progress':'merged'):statusChip(e.status),
-        st==='plan'?h('span',{class:'chip'},L('à planifier','to plan')):st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):st&&k==='CHANGE'?h('span',{class:'chip acc'},L('en réalisation','in build')):null)),
+      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?statusChip(e.state==='open'?'ready':e.state==='claimed'?'in_progress':'merged'):k==='CHANGE'?statusChip(changeState(e)):statusChip(e.status),
+        st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):null)),
     e.description?h('p',{class:'note'},str(e.description,600)):null,
     acts.length?h('div',{class:'acts'},acts):null,
     runTimelines(e),
@@ -1415,16 +1468,16 @@ function vDetail(){
 
 /* ---------- reference panel ("i"): principles, workflows, entries, agents ---------- */
 var AGENTS=[
-  ['pm','PM','Comprend le besoin : rédige les entrées de wiki, valide un prototype et la couverture des critères par un plan, relit un diff fonctionnel.','Understands the need: writes the wiki entries, validates a prototype and a plan’s coverage of the criteria, reviews a functional diff.'],
-  ['architect','Architecte','Comprend les décisions techniques : cadre technique et décisions du plan ; relit structure, performance et sécurité.','Understands the technical decisions: technical frame and the decisions of a plan; reviews structure, performance and security.'],
-  ['techlead','Tech lead','Comprend le code et son découpage : découpe en tickets, valide un cadre technique, une implémentation, un design system.','Understands the code and its split: splits into tickets, validates a technical frame, an implementation, a design system.'],
-  ['dev','Dev','Implémente un ticket test d’abord, dans ses fichiers autorisés, ainsi que les règles d’un cadre technique et les composants d’un design system.','Implements a ticket test-first within its allowed files, as well as the rules of a technical frame and the components of a design system.'],
+  ['pm','PM','Comprend le besoin : rédige les entrées de wiki, valide un prototype, relit un diff fonctionnel.','Understands the need: writes the wiki entries, validates a prototype, reviews a functional diff.'],
+  ['architect','Architecte','Comprend les décisions techniques : décisions d’un changement, guidelines et composants ; relit structure, performance et sécurité.','Understands the technical decisions: the decisions of a change, guidelines and components; reviews structure, performance and security.'],
+  ['techlead','Tech lead','Comprend le code et son découpage : découpe en tickets, valide une conception technique, une implémentation, un design system.','Understands the code and its split: splits into tickets, validates a technical design, an implementation, a design system.'],
+  ['dev','Dev','Implémente un ticket test d’abord, dans ses fichiers autorisés, ainsi que les règles des guidelines et les composants d’un design system.','Implements a ticket test-first within its allowed files, as well as the rules of the guidelines and the components of a design system.'],
   ['e2e','E2E','Écrit le test de bout en bout de chaque critère vérifié par e2e et classe un échec en défaut de code ou de test.','Writes the end-to-end test of each criterion verified by e2e and classifies a failure as a code or a test defect.'],
   ['qa','QA','Comprend ce qui est testé : prépare le plan d’une recette et le joue ou y guide un humain.','Understands what is tested: prepares a recette’s test plan and plays it or guides a human through it.'],
   ['designer','Designer','Comprend l’usage : design system, prototypes ; relit l’usage et l’accessibilité d’une interface.','Understands usage: design system, prototypes; reviews an interface’s usage and accessibility.']
 ];
 /* persona -> workflow -> role (lead writes, validator checks the deliverable alone): a copy of the workflow data, checked by test_pilot.py */
-var ROLES_IN={"architect":{"build":["lead","validator"],"design-system":["validator"],"need":["validator"],"technical-frame":["lead"],"wiki-init":["validator"]},"designer":{"build":["validator"],"design-system":["lead"],"proto":["lead"]},"dev":{"design-system":["lead"],"technical-frame":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"],"wiki-init":["lead"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"design-system":["validator"],"technical-frame":["validator"],"ticket":["validator"]}};
+var ROLES_IN={"architect":{"build":["validator"],"need":["validator"],"tech":["lead"],"proto":["validator"]},"designer":{"build":["validator"],"proto":["lead"]},"dev":{"proto":["lead"],"tech":["lead"],"ticket":["lead"]},"e2e":{"ticket":["lead"]},"pm":{"build":["lead","validator"],"need":["lead"],"proto":["validator"]},"qa":{"accept":["lead"]},"techlead":{"build":["lead"],"proto":["validator"],"tech":["validator"],"ticket":["validator"]}};
 var ROLE_WORD={lead:['rédige','leads'],validator:['valide','validates']};
 function L(fr,en){return LANG==='fr'?fr:en;}
 function agentIn(key){var d=ROLES_IN[key]||{};return Object.keys(d).filter(wfOn).map(function(wf){return wf+' ('+d[wf].map(function(r){return L(ROLE_WORD[r][0],ROLE_WORD[r][1]);}).join(', ')+')';}).join(' · ');}
@@ -1440,7 +1493,7 @@ function vHowPrinciples(){
     para('L’humain décide par des documents au format fixe, les agents exécutent, le code contrôle. Chaque étape est un appel d’agent isolé ; un humain n’est sollicité que là où aucun document ne tranche.','The human decides through documents in a fixed format, agents execute, code checks. Each step is an isolated agent call; a human is asked only where no document decides.'),
     para('Rien n’est stocké dans GitHub Issues ni dans des labels : le wiki (capacités et exigences, personas) et l’architecture (guidelines, composants, procédures) sont des fichiers du dépôt ; un change vit dans changes/ jusqu’à sa fusion ; un run vit sur une branche, une réservation dans la base du cockpit (sur une branche de claim sans cockpit).','Nothing lives in GitHub issues or labels: the wiki (capabilities and requirements, personas) and the architecture (guidelines, components, runbooks) are files of the repository; a change lives in changes/ until it merges; a run lives on a branch, a claim in the cockpit database (on a claim branch without one).'),
     sec('Lire le tableau','Reading the board'),
-    para('De gauche à droite : À planifier (change approuvé sans plan), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés.','Left to right: To plan (approved change without a plan), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets.'),
+    para('De gauche à droite : À concevoir (change approuvé sans plan, ou dont le plan est périmé), En réalisation (le change et ses tickets : conception, prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés. Au-dessus, « Réalisations » regroupe par change le build en cours et ses tickets.','Left to right: To design (approved change without a plan, or with a stale one), In progress (the change and its tickets: design, ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets. Above, “Builds” groups each change’s build with its tickets.'),
     para('Un bouton « Lancer » ouvre une session Claude Code avec la commande ; la page ne change rien elle-même. « Reprendre » rouvre un run là où il s’est arrêté.','A “Run” button opens a Claude Code session with the command; the page changes nothing itself. “Resume” reopens a run where it stopped.'),
     sec('Données','Data'),
     para('Les changes et les runs suivent les événements que les sessions écrivent à chaque commande d’un run ; un run sans activité depuis 7 jours passe dans les inactifs. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','Changes and runs follow the events the sessions write at each run command; a run with no activity for 7 days moves to the inactive ones. A file changed by hand shows at the next sync: ',null),
@@ -1448,17 +1501,17 @@ function vHowPrinciples(){
 }
 function vHowWorkflows(){
   return h('div',{class:'list'},sec('Workflows','Workflows'),
-    simpleTable([L('Commande','Command'),L('Rôle','Purpose'),L('Prend → produit','Takes → produces')],WFS.filter(function(w){return wfOn(w[0]);}).map(function(w){
+    simpleTable([L('Commande','Command'),L('Rôle','Purpose'),L('Prend → produit','Takes → produces')],WFS.filter(function(w){return wfOn(w[0])&&w[0]!=='ticket';}).map(function(w){
       var c=CONTRACTS[w[0]]||{c:[],p:[]};
       return [h('span',{},code(w[1]),wfI(w[0]),patChip(w[0])),h('span',{},h('strong',{},L(w[3],w[4])),' · ',L(w[5],w[6])),(c.c.length?c.c.join(', '):'—')+' → '+(c.p.length?c.p.join(', '):'—')];})));
 }
 function vHowEntries(){
   return h('div',{class:'list'},sec('Entrées et statuts','Entries and statuses'),
     simpleTable([L('Entrée','Entry'),L('Statuts','Statuses'),L('Qui les change','What moves them')],[
-      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),'approved → planned → in_build → merged ; failed',L('need (approuvé), build (planifié, construit, fusionné)','need (approved), build (planned, built, merged)')],
+      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),L('à concevoir → prêt à construire → en construction → construit ; en échec','to design → ready to build → in build → built ; failed'),L('need (créé), tech (conçu), build (construit), accept (correctif, prêt)','need (created), tech (designed), build (built), accept (fix change, ready)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
-      [L('Exigence d’une capacité','Capability requirement'),L('non recettée → recettée','unverified → verified'),L('accept (verified.json)','accept (verified.json)')],
-      [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), technical-frame (architecture)','need (wiki), technical-frame (architecture)')]]));
+      [L('Exigence d’une capacité','Capability requirement'),L('prévue → implémentée → validée','planned → implemented → verified'),L('need (prévue), build (implémentée), accept (validée)','need (planned), build (implemented), accept (verified)')],
+      [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), tech (architecture)','need (wiki), tech (architecture)')]]));
 }
 function vHowAgents(){
   return h('div',{class:'list'},sec('Agents','Agents'),h('div',{class:'agents'},AGENTS.map(function(a){
