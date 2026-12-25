@@ -57,6 +57,9 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   folded unless a ticket waits for the human, such a build sorted first and its question visible folded; progress `n/m`; "open the
   session" once, on the build; a finished build keeps its row.
 
+- **Next workflow.** At the end of a workflow the human chooses: here, a new session (`create_session` on the same repository, only
+  on their yes; without the tool, print the command) or later. No report back, no relay. The previous PR must be merged.
+
 ## Stages
 
 1. One session: `build` drives the tickets; `pilot-ticket` skill and cross-session mechanics removed; whole-suite step.
