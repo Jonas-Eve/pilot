@@ -68,6 +68,9 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   A `build` question states the problem only: no options, no recommendation unless asked. Small details stay recorded
   assumptions (default taken, shown at the gates), and every run ends by recalling, from the run record (code), those it took.
 
+- **Design system gap in `proto`.** An element missing from, or inconsistent with, the design system is asked in the run: create
+  or change it there, or adapt the mockup. No pause for another workflow.
+
 ## Stages
 
 1. One session: `build` drives the tickets; `pilot-ticket` skill and cross-session mechanics removed; whole-suite step.
