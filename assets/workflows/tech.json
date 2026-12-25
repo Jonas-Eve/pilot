@@ -64,7 +64,7 @@
    ],
    [
     "ARCHITECTURE",
-    "The guidelines and components whose `applies_to` meets the intent or the proposed entries. Selected by script, index first"
+    "The guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries. Selected by script, index first"
    ],
    [
     "CODE",
@@ -182,13 +182,13 @@
    ],
    [
     "ARCHITECTURE",
-    "Guidelines and components whose `applies_to` meets the proposed ones'. Selected by script, index first"
+    "Guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries'. Selected by script, index first"
    ]
   ],
   "judge_out": [
    [
     "REPORT",
-    "Yes or no, with a quote: a decision, rule or step saying more than the intent? one opposite to a listed guideline's or component's? two rules that cannot both hold?"
+    "Yes or no, with a quote: a decision, rule or step saying more than the intent? one opposite to a listed guideline's or component's? two rules that cannot both hold? a decision of the plan contradicting a guideline or component, or restating a requirement's text?"
    ]
   ],
   "gate_title": "Gate 1 · Design",

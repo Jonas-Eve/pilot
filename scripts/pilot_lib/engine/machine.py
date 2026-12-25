@@ -96,7 +96,7 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
         unknown = sorted(k for k in state if k not in STATE_KEYS and k not in CONFIG_KEYS) if isinstance(state, dict) else []
         check("state-keys", not unknown, "all known" if not unknown else "obsolete keys of .pilot/state.json, remove them: " + ", ".join(unknown))
         if not pilot_checks.has_command(".", "test"):
-            check("test-command", True, "`commands.test` is not configured (does not fail): the build then trusts the agent's `tests_ok` instead of running the tests; "
+            check("test-command", True, "`commands.test` is not configured (does not fail): the tickets then trust the agent's `tests_ok` instead of running the tests, and the build's whole-suite step stops until it is set; "
                   'set it: `python3 .pilot/pilot.py config set commands.test "<command>"`')
         undeclared = pilot_checks.undeclared_apps(".")
         if undeclared:
