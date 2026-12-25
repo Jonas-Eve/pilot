@@ -157,7 +157,7 @@ class LintTests(unittest.TestCase):
 
     def test_a_run_call_with_an_unknown_subcommand_flag_or_result(self):
         for text in ("`python3 .pilot/pilot.py run nope 1`", "`pilot.py run answer <run> --txt X`", "`pilot.py run advance <run> --result maybe`",
-                     "`pilot.py run advance <run> --questio X`"):
+                     "`pilot.py run advance <run> --questio X`", "`pilot.py run needs <run> --workflow tech`"):
             self.edit("assets/docs/pilot-link-runner.md", lambda t: t + "\n" + text + "\n")
             self.assertTrue(self.errors("run-call"), text)
             shutil.copy(REPO / "assets/docs/pilot-link-runner.md", self.root / "assets/docs/pilot-link-runner.md")

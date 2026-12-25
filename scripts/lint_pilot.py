@@ -344,6 +344,10 @@ class Linter:
                 for flag in re.findall(r"--[a-z][a-z-]*", tail):
                     if flag not in flags:
                         self.add("error", "run-call", p, f"`pilot.py run {sub}` has no {flag}")
+                if "--" in tail:  # a command to run, not a mention of its name
+                    for action in subs[sub]._actions:
+                        if action.required and action.option_strings and not set(action.option_strings) & set(re.findall(r"--[a-z][a-z-]*", tail)):
+                            self.add("error", "run-call", p, f"`pilot.py run {sub}{tail}` lacks the required {action.option_strings[0]}")
                 if sub == "advance":
                     for value in RESULT_RE.findall(tail):
                         if value not in ("ok", "skip", "loop", "fail", "blocked", "reject:<label>") and not value.startswith("reject:"):

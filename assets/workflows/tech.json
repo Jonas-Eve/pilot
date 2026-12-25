@@ -42,6 +42,10 @@
     "Technical intent and direction"
    ],
    [
+    "PLAN",
+    "The existing decisions, when the change is redesigned"
+   ],
+   [
     "ARCHITECTURE",
     "The overview, the guidelines and components whose `applies_to` meets the intent or the likely paths, the runbooks. Selected by script, index first"
    ],
@@ -61,6 +65,10 @@
    [
     "WIKI",
     "The change, when there is one"
+   ],
+   [
+    "PLAN",
+    "The existing decisions, when the change is redesigned"
    ],
    [
     "ARCHITECTURE",
