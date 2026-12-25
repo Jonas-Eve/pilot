@@ -1,5 +1,5 @@
 # PILOT task — Implement a ticket test-first
-Injected by the `implement` step of the build workflow into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the ticket workflow into the `pilot-dev` persona's prompt.
 
 You receive a ticket of the plan (`do`, `exit`, `allowed_paths`, `check`), the plan's decisions it names and its adjustments, the scenarios it covers (from the delta), the guidelines (decisions and rules) named by its `context` or whose `applies_to` meets its paths (the `kind: component` entries of its `components` among them), the project's test conventions and the current code, on the change's branch.
 

@@ -12,6 +12,8 @@ You receive a validated design entry (tokens, components with their category, st
 7. Run the rule on the existing interface code inside `applies_to`. A pre-existing hard-coded value is not fixed by you: list it as an ASSUMPTION with its paths.
 8. A choice the entry, the guidelines and `kind: component` entries do not cover whose options differ in effect or cost: a `QUESTION` (the card of the contract); otherwise ASSUMPTION.
 
+A removed element: delete its component, tests and captures; list as an ASSUMPTION each screen still using it.
+
 Never: edit the entry, the theme, a guideline or a `kind: component` entry, invent a token, widen `applies_to`, open a PR.
 
 Return the paths of the components, rule, cases and tests, then ASSUMPTION lines, then a `QUESTION` if any.
