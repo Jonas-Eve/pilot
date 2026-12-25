@@ -141,6 +141,7 @@ a.chip:hover{text-decoration:underline}
 .empty{color:var(--muted);font-size:13px;padding:14px;border:1px dashed var(--line);border-radius:10px;text-align:center}
 .note{color:var(--muted);font-size:13px;margin:0}
 .note.ok{color:var(--ok)} .note.crit{color:var(--crit)}
+.tickets>summary{cursor:pointer;margin-top:6px;overflow-wrap:anywhere}
 .decisions>summary,.runsfold>summary{cursor:pointer;font-weight:600;margin-bottom:8px} .decisions>section{margin-bottom:14px} .toprow{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center} .decide .dbody{display:flex;flex-direction:column;gap:6px;margin-top:6px} .decide .dq{margin:0} .decide .dopt{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap} .decide fieldset{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:4px} .decide legend{font-weight:600;padding:0;margin-bottom:2px} .decide .dtext{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;resize:vertical} .dossier dt{font-weight:600;margin-top:4px} .dossier dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere} .dlist ul{margin:2px 0 0;padding-left:18px} .dlist pre.doc{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0;max-height:360px;overflow:auto;font:inherit;font-size:.9em}
 .refresh{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 .idea{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}
@@ -427,7 +428,7 @@ function setLang(l,user){
 
 /* ---------- PILOT model (pilot-process.md §2 statuses, §3 runs; `pilot.py contract <workflow>`) ---------- */
 /* the statuses each workflow consumes (c), claims (k) and produces (p): what `pilot.py contract` prints, kept equal by test_pilot.py; it routes an entry to the skill that takes it */
-var CONTRACTS={"accept":{"c":["merged"],"k":null,"p":["planned","verified"]},"build":{"c":["in_build","planned"],"k":"in_build","p":["failed","merged"]},"need":{"c":[],"k":null,"p":["approved"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["approved"],"k":null,"p":["planned"]},"ticket":{"c":["in_build"],"k":null,"p":[]}};
+var CONTRACTS={"accept":{"c":["built"],"k":null,"p":["ready","verified"]},"build":{"c":["in_build","ready"],"k":"in_build","p":["failed","built"]},"need":{"c":[],"k":null,"p":["to_design"]},"proto":{"c":[],"k":null,"p":[]},"tech":{"c":["to_design"],"k":null,"p":["ready"]},"ticket":{"c":["in_build"],"k":null,"p":[]}};
 /* every workflow: id, skill, resumable by --resume, title fr/en, what it does fr/en */
 var WFS=[
   ['need','/pilot-need',1,'Besoin','Need','Une demande devient un changement : les exigences de la spec qu’elle ajoute, modifie ou retire, validées par l’humain à un gate, fusionnées par une PR de docs.','A request becomes a change: the spec requirements it adds, modifies or removes, validated by the human at a gate, merged by one docs PR.'],
@@ -466,13 +467,18 @@ function wfInfo(id){for(var i=0;i<WFS.length;i++)if(WFS[i][0]===id)return WFS[i]
 function wfOn(id){var w=S.gh&&S.gh.workflows; return !w||w.indexOf(id)>-1;}
 /* the workflow that consumes a status of an entry kind: build takes an `approved` change, ticket a `ready` ticket, accept a built capability */
 function takers(status){return Object.keys(CONTRACTS).filter(function(w){return CONTRACTS[w].c.indexOf(status)>-1;});}
-var STATUS_FR={specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['recetté','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
+var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt à construire','ready to build','acc'],built:['construit','built','ok'],implemented:['implémentée','implemented',''],planned:['prévue','planned','acc'],specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['validée','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
   accepted:['accepté','accepted','ok'],superseded:['remplacé','superseded','warn'],ready:['prêt','ready',''],in_progress:['en cours','in progress','acc'],in_review:['en relecture','in review','acc'],
   merged:['fusionné','merged','ok'],blocked:['bloqué','blocked','crit'],failed:['en échec','failed','crit']};
+/* what a change waits for, from its stage on the board (pilot-process.md §2); a built change has left the board */
+function changeState(e){if(e.status==='failed')return 'failed'; var st=stageOf(e); return st==='in_progress'||st==='in_review'?'in_build':st==='ready'||(st==='blocked'&&e.hasPlan)?'ready_to_build':'to_design';}
+/* a requirement: `verified` (a recette passed its current text) or `implemented` (in the wiki); an open change that touches it adds `planned` */
+function reqChips(e,id){var planned=model().changesOn(e).some(function(c){return c.touched.indexOf(e.id+'#'+id)>-1;});
+  return [statusChip(ids(e.verified).indexOf(id)>-1?'verified':'implemented'),planned?statusChip('planned'):null];}
 function statusChip(s){if(!s)return null; var x=STATUS_FR[s]||[s,s,'']; return h('span',{class:'chip '+x[2]},L(x[0],x[1]));}
 var S={
   mine:false, repo:'{{REPO}}', role:store('cp.role')||'tech', me:(store('cp.me')||'').trim(),
-  runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
+  buildOpen:{},runsOpen:true, decOpen:true, tab:'travail', so:{produit:{},tech:{},tous:{}}, expanded:{}, wfOpen:{}, q:'', types:{}, app:'', kind:null, tile:'', ro:{},
   design:null, wiki:null, arch:null, protos:{}, html:{}, protoOpen:{}, protoImp:0, viewHelp:0, viewProto:'',
   sub:{aide:'principes',design:'charter',prototypes:'encours',wiki:'tous',architecture:'tous'},
   db:null, project:null, evLoaded:false, evTouched:{}, events:{}, runs:{}, inactive:{}, evRuns:{}, evChanges:{}, drafts:{},
@@ -838,6 +844,7 @@ function card(x,stage,child){
       x.type==='CHANGE'&&!x.touched.length?null:x.type==='CHANGE'?h('span',{class:'chip',title:x.touched.join(', ')},x.touched.length+' '+L('exigences','requirements')):null,
       stage==='blocked'&&x.deps.length?h('span',{class:'chip warn',title:L('Dépend de ','Depends on ')+x.deps.join(', ')},L('attend ','waits for ')+x.deps.join(', ')):null,
       model().appsOf(x).map(function(a){return h('span',{class:'chip app',title:L('App','App')},a);}),
+      x.type==='CHANGE'?statusChip(changeState(x)):null,
       flag?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,
       sessChip(run),
       q?h('span',{class:'note q','data-wait':q[0]},q[1]?h('strong',{},q[1]):null,str(q[2],90)):null),
@@ -937,6 +944,52 @@ function runRow(r){
     h('div',{class:'acts'},acts),
     wfOpenOf('r'+r.run,shown)?wfTimeline(r.workflow,r):null);
 }
+/* one group per change that has a build run: the build and its tickets (the ticket id holds the change id); a finished build keeps its row while its events are recent */
+function buildGroups(){
+  var all=Object.keys(S.evRuns||{}).map(function(k){return S.evRuns[k];}), now=Date.now(), m=model(), out=[];
+  all.forEach(function(b){
+    if(b.workflow!=='build'||(S.mine&&!mineS(b.session)))return;
+    var cid=ids(b.target)[0]; if(!cid||now-new Date(runAt(b)).getTime()>INACTIVE_MS)return;
+    var mine=all.filter(function(r){return r.workflow==='ticket'&&String(ids(r.target)[0]).indexOf(cid+'/')===0;}), chg=m.by[cid];
+    var tks=chg&&chg.tickets.length?chg.tickets:mine.map(function(r){var id=String(ids(r.target)[0]); return {id:id,local:id.split('/')[1],title:'',deps:[],state:'open'};}).sort(function(x,y){return x.id.localeCompare(y.id);});
+    var rows=tks.map(function(t){
+      var r=mine.filter(function(x){return ids(x.target)[0]===t.id;})[0], done=t.state==='merged'||b.state==='done'||!!(r&&r.state==='done');
+      return {t:t,run:r,done:done,waits:!done&&!!r&&r.state==='waiting-human'};});
+    out.push({cid:cid,build:b,rows:rows,waits:b.state==='waiting-human'||rows.some(function(x){return x.waits;})});
+  });
+  return out.sort(function(a,b){return (+b.waits-+a.waits)||a.cid.localeCompare(b.cid);});
+}
+function ticketLine(x){
+  var t=x.t, r=x.run, w=x.waits?waitParts(r):null, deps=x.done?[]:waitingOn(t);
+  var busy=r?r.state!=='waiting':t.state==='claimed';
+  var state=x.done?['ok','✓',L('terminé','done')]:x.waits?['warn','⚠',L('à toi','your turn')]:busy?['acc','●',L('en cours','running')+(r&&r.step?' : '+r.step:'')]:deps.length?['','○',L('attend ','waits for ')+deps.map(function(d){return d.split('/')[1];}).join(', ')]:['','○',L('à faire','to do')];
+  return h('li',{'data-ticket':t.id,'data-state':x.done?'done':x.waits?'waiting':busy?'running':'todo'},
+    h('span',{'aria-hidden':'true'},state[1]+' '),h('a',{class:'ent mono',href:entUrl(t.id)},t.local),' '+str(t.title,60)+' ',h('span',{class:'chip '+state[0]},state[2]),
+    w?h('span',{class:'note q'},' ',w[1]?h('strong',{},w[1]):null,str(w[2],160),' ',h('button',{class:'btn','data-act':'answer-ticket',type:'button',onclick:function(){S.decOpen=true; render(); var el=document.querySelector('[data-decide="'+r.run+'"]'); if(el)el.scrollIntoView({block:'center'});}},L('Répondre','Answer'))):null);
+}
+function buildRow(g){
+  var b=g.build, cid=g.cid, n=g.rows.filter(function(x){return x.done;}).length, chg=model().by[cid], key='b'+cid;
+  var st=b.state==='done'?'built':'in_build', open=S.buildOpen[key]!==undefined?S.buildOpen[key]:g.rows.some(function(x){return x.waits;});
+  var questions=g.rows.filter(function(x){return x.waits;}), acts=runActs(b.run,b);
+  if(b.state!=='done')acts.push(wfButton('r'+b.run,b.workflow,false));
+  return h('div',{class:'row'+(g.waits?' flag':''),'data-build':cid,'data-run':b.run},
+    h('div',{class:'main'},
+      h('div',{class:'t'},h('a',{class:'num ent',href:entUrl(cid)},cid+' '),chg?chg.title:''),
+      h('div',{class:'meta'},statusChip(st),g.rows.length?h('span',{class:'chip'},n+'/'+g.rows.length+' tickets'):null,
+        questions.length?h('span',{class:'chip warn'},h('span',{class:'dot'}),questions.length+' '+L('à toi','for you')):null,sessChip(b),b.step&&b.state!=='done'?h('span',{class:'chip'},b.step):null,h('span',{class:'note'},ago(runAt(b)))),
+      waitNote(b),
+      g.rows.length?h('details',{class:'tickets',open:open?'open':null,ontoggle:function(e){if(e.target.open!==open)S.buildOpen[key]=e.target.open;}},
+        h('summary',{},L('Tickets','Tickets'),questions.length?h('span',{class:'note'},' · '+questions.map(function(x){var w=waitParts(x.run); return x.t.local+(w?' : '+str(w[2],90):'');}).join(' · ')):null),
+        h('ul',{class:'dlist'},g.rows.map(ticketLine))):null),
+    acts.length?h('div',{class:'acts'},acts):null,
+    b.state!=='done'&&wfOpenOf('r'+b.run,false)?wfTimeline(b.workflow,b):null);
+}
+function vBuilds(){
+  var gs=buildGroups(); if(!gs.length)return null;
+  return h('section',{class:'list builds','aria-label':L('Réalisations','Builds')},h('h2',{},L('Réalisations','Builds')+' · '+gs.length),gs.map(buildRow));
+}
+/* a run shown in its build's group is not listed a second time */
+function grouped(){var out={}; buildGroups().forEach(function(g){out[g.build.run]=1; g.rows.forEach(function(x){if(x.run)out[x.run.run]=1;});}); return out;}
 /* the runs of a module's workflows, at the top of its tab */
 function moduleRuns(wids){
   var rs=runList().filter(function(r){return wids.indexOf(r.workflow)>-1;});
@@ -944,7 +997,7 @@ function moduleRuns(wids){
 }
 /* the runs waiting for a human are the decision cards above: only the others are listed here, folded */
 function vRuns(){
-  var rs=runList().filter(function(r){return r.state!=='waiting-human'&&(!S.mine||mineS(r.session));});
+  var inBuild=grouped(), rs=runList().filter(function(r){return r.state!=='waiting-human'&&!inBuild[r.run]&&(!S.mine||mineS(r.session));});
   var off=Object.keys(S.inactive).map(function(k){return S.inactive[k];}).filter(function(r){return !S.mine||mineS(r.session);}).sort(function(a,b){return String(runAt(b)).localeCompare(String(runAt(a)));});
   if(!rs.length&&!off.length)return null;
   return h('div',{class:'runs'},
@@ -1044,7 +1097,7 @@ function vDecide(){
 }
 var GATE_NAME={always:['toujours','always'],smart:['intelligente : seulement s’il y a quelque chose à décider','smart: only when there is something to decide'],never:['jamais','never']};
 function vWork(){
-  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vRuns(),vBoard());
+  return h('div',{class:'list'},h('div',{class:'toprow'},vTally(),vMine()),idBanner(),vDecide(),vBuilds(),vRuns(),vBoard());
 }
 
 /* ---------- new request: the workflows that take a request from scratch, by tab ---------- */
@@ -1295,7 +1348,8 @@ function entryRow(e){
   else if(cmd)acts.push(launchLink(e,st,cmd,true));
   acts=acts.concat(editActs(e));
   if(k==='CAPABILITY'){var rq=reqsOf(e); if(rq.length)links.push(h('span',{class:'chip '+(st==='done'?'ok':'warn')},verifiedOf(e).length+'/'+rq.length+' '+L('recettées','verified')));
-    model().changesOn(e).forEach(function(c){links.push(chipLink(c.id));});}
+    var pl={}; model().changesOn(e).forEach(function(c){links.push(chipLink(c.id)); c.touched.forEach(function(x){if(x.split('#')[0]===e.id)pl[x]=1;});});
+    if(Object.keys(pl).length)links.push(h('span',{class:'chip acc'},Object.keys(pl).length+' '+L('prévues','planned')));}
   if(k==='GUIDELINE'||k==='RUNBOOK')if(e.kind)links.push(h('span',{class:'chip'},e.kind));
   return h('div',{class:'row'+(run&&run.state==='waiting-human'?' flag':''),'data-entry':e.id},
     h('div',{class:'main'},
@@ -1377,7 +1431,7 @@ function sectionsOf(e){
   return Object.keys(sec).map(function(name){
     return h('section',{class:'sec','aria-label':name},h('h3',{},name),h('ul',{},arr(sec[name]).map(function(r){
       var f=r&&r.fields||{}, keys=Object.keys(f);
-      return h('li',{},r&&r.id?h('span',{class:'k'},str(r.id,40)):null,str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
+      return h('li',{},r&&r.id?h('span',{class:'k'},str(r.id,40)):null,r&&r.type==='Requirement'&&e.type==='CAPABILITY'?reqChips(e,String(r.id)):null,str(r&&r.name||'',200)+' ',r&&r.prose?str(r.prose,400)+' ':null,keys.map(function(key){return [h('span',{class:'k'},key+':'),str(f[key],400)+' '];}));
     })));
   });
 }
@@ -1401,8 +1455,8 @@ function vDetail(){
   var files=ids(e.paths);
   return h('div',{class:'detail'},crumbs(e),
     h('div',{},h('h1',{},h('span',{class:'num'},e.id+' '),e.title||e.id),
-      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?statusChip(e.state==='open'?'ready':e.state==='claimed'?'in_progress':'merged'):statusChip(e.status),
-        st==='plan'?h('span',{class:'chip'},L('à planifier','to plan')):st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):st&&k==='CHANGE'?h('span',{class:'chip acc'},L('en réalisation','in build')):null)),
+      h('div',{class:'meta',style:'display:flex;flex-wrap:wrap;gap:6px;margin-top:6px'},h('span',{class:'chip'},L(KIND_NAME[k]?KIND_NAME[k][0]:k,KIND_NAME[k]?KIND_NAME[k][1]:k)),k==='TICKET'?statusChip(e.state==='open'?'ready':e.state==='claimed'?'in_progress':'merged'):k==='CHANGE'?statusChip(changeState(e)):statusChip(e.status),
+        st==='accept'?h('span',{class:'chip warn'},L('à recetter','to verify')):null)),
     e.description?h('p',{class:'note'},str(e.description,600)):null,
     acts.length?h('div',{class:'acts'},acts):null,
     runTimelines(e),
@@ -1453,9 +1507,9 @@ function vHowWorkflows(){
 function vHowEntries(){
   return h('div',{class:'list'},sec('Entrées et statuts','Entries and statuses'),
     simpleTable([L('Entrée','Entry'),L('Statuts','Statuses'),L('Qui les change','What moves them')],[
-      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),'approved → planned → in_build → merged ; failed',L('need (approuvé), build (planifié, construit, fusionné)','need (approved), build (planned, built, merged)')],
+      [L('Change (changes/CHG-nnn)','Change (changes/CHG-nnn)'),L('à concevoir → prêt à construire → en construction → construit ; en échec','to design → ready to build → in build → built ; failed'),L('need (créé), tech (conçu), build (construit)','need (created), tech (designed), build (built)')],
       [L('Ticket du plan','Plan ticket'),L('ouvert → réservé → fusionné','open → claimed → merged'),L('ticket (réservé, fusionné)','ticket (claimed, merged)')],
-      [L('Exigence d’une capacité','Capability requirement'),L('non recettée → recettée','unverified → verified'),L('accept (verified.json)','accept (verified.json)')],
+      [L('Exigence d’une capacité','Capability requirement'),L('prévue → implémentée → validée','planned → implemented → verified'),L('need (prévue), build (implémentée), accept (validée)','need (planned), build (implemented), accept (verified)')],
       [L('Vision, personas, vue d’ensemble, guidelines, composants, procédures','Vision, personas, overview, guidelines, components, runbooks'),L('aucun','none'),L('need (wiki), tech (architecture)','need (wiki), tech (architecture)')]]));
 }
 function vHowAgents(){

@@ -4,12 +4,12 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "merged"
+   "built"
   ],
   "claims": null,
   "produces": [
    "verified",
-   "planned"
+   "ready"
   ]
  },
  "steps": [

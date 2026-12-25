@@ -4,11 +4,11 @@
  "category": "run",
  "contract": {
   "consumes": [
-   "planned"
+   "ready"
   ],
   "claims": "in_build",
   "produces": [
-   "merged",
+   "built",
    "failed"
   ],
   "resumable": [

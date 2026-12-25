@@ -23,16 +23,17 @@ Nobody needs GitHub's UI: the cockpit only shows runs, claims and changes (§6);
 
 ## 2. Statuses
 
-A change has one id series `CHG-nnn`. Only `change.md` stores a state (`draft`, then `approved` at the need gate, or by `tech` for a technical request); every other state is computed from files and git, never written by hand. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
+A change has one id series `CHG-nnn`. Only `change.md` stores a state (`draft`, then `approved` at the need gate, or by `tech` for a technical request); what a change waits for and what a requirement is are computed from files and git, never written by hand. The contract of a workflow lists the statuses it consumes and produces (`pilot.py contract`); `pilot.py contract` with no argument checks that they compose.
 
-| Status | Means | Reached by |
+| Change status | Means | Reached by |
 |---|---|---|
-| `approved` | the change is validated; `changes/<ID>/` is on `main` | `need` (its docs PR merges), `tech` (a technical request) |
-| `planned` | `plan.md` holds the technical decisions (with their gate), written for the current requirements | `tech`, `accept` (a fix change, with its tickets) |
+| `to_design` | validated, `changes/<ID>/` is on `main`, the technical design remains | `need` (its docs PR merges), `tech` (a technical request) |
+| `ready` | ready to build: `plan.md` holds the technical decisions (with their gate), written for the current requirements | `tech`, `accept` (a fix change, with its tickets) |
 | `in_build` | `build` holds the claim; tickets are running | `build` (claim) |
-| `merged` | the code and the delta are on `main` | `build` (PR merged) |
-| `verified` | every scenario of a requirement passed a recette for its current fingerprint | `accept` |
+| `built` | the code and the delta are on `main` | `build` (PR merged) |
 | `failed` | the work was abandoned | `build` |
+
+A requirement is `planned` (in the delta of an open change), `implemented` (in the wiki) or `verified` (every scenario passed a recette, `accept`): the wiki never holds planned text.
 
 A requirement is **verified** when `wiki/verified.json` holds an entry for the fingerprint of its current block: a later MODIFIED invalidates it. A ticket is **done** when its branch is merged into `change/<ID>` on `origin`, **running** while its claim exists (the document `claims/ticket__<ID>__<TCK>` with a cockpit, else the branch `pilot-claim/ticket/<ID>/<TCK>`). A ticket waits while a `depends_on` ticket is not done (`resolve` still starts it: its run waits on the `wait-deps` step), or is refused (`claim-overlap`) while another running ticket holds overlapping `allowed_paths` without a dependency or a shared lock (`pilot.py pool`, `resolve`: the gate is the script's, never an agent's).
 
@@ -70,6 +71,8 @@ inputs and outputs, the agent and its task doc, the check or judge id and where 
 Every agent call is its own context. It receives only the typed documents its step lists (and, in a challenge, the thread since its last turn); no agent remembers an earlier step. Claims, statuses, checks and records are script calls, never agent reasoning.
 
 ## 6. Events and the cockpit
+
+The cockpit shows one row per build with its tickets folded under it.
 
 Every `run` call returns an `event`, which the skill pushes to the project's dashboard (`.pilot/pilot-link-dashboard.md`); best effort, never blocking; the `dashboard` field of a run command says what to push, and `--dashboard pushed|failed` on the next run command acknowledges how it went. A run ends with the push of `pilot-link-dashboard.md` (its event, then the entries that changed); what changes outside a skill shows at the next one.
 

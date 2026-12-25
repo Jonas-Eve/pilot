@@ -127,7 +127,15 @@ const STUB = (docs) => `
 
   // ---- the runs ----
   const runs = await page.$$eval('[data-run]', (r) => r.map((x) => x.getAttribute('data-run')));
-  check('the runs in progress are listed folded, with no finished run and none of those shown as a decision card', runs.length === 13 && runs.indexOf('proto/relais') < 0 && runs.indexOf('ticket/CHG-001/TCK-02') > -1 && runs.indexOf('build/CHG-002') < 0, JSON.stringify(runs));
+  check('the runs in progress are listed folded, with no finished run, none shown as a decision card and none of a build', runs.indexOf('proto/relais') < 0 && runs.indexOf('proto/itineraire') > -1 && (await page.$$('.runsfold [data-run^="build/"], .runsfold [data-run^="ticket/CHG-001/"]')).length === 0, JSON.stringify(runs));
+  { // one row per build, its tickets folded under it, the one that waits for the human first
+    const builds = await page.$$eval('[data-build]', (bs) => bs.map((b) => [b.getAttribute('data-build'), b.querySelector('details.tickets') ? b.querySelector('details.tickets').open : null]));
+    const one = await text(page, '[data-build="CHG-001"]');
+    check('a build holds its tickets, with progress n/m', /1\/6 tickets/.test(one) && (await page.$$('[data-build="CHG-001"] [data-ticket]')).length === 6, one);
+    check('a build with a waiting ticket is sorted first, unfolded, its question also on the folded line', builds[0][1] !== false && (await page.$$('[data-build="CHG-001"] [data-ticket="CHG-001/TCK-05"][data-state="waiting"] [data-act="answer-ticket"]')).length === 1 && /TCK-05/.test(await text(page, '[data-build="CHG-001"] summary')), JSON.stringify(builds));
+    check('a finished build keeps its row, folded', (await page.$$('[data-build="CHG-011"]')).length === 1 && (await page.$$('[data-build="CHG-011"] details.tickets[open]')).length === 0);
+    check('a ticket line has no session button', (await page.$$('[data-ticket] [data-act="open-session"]')).length === 0);
+  }
   check('the decisions come first, then the runs under way (open), then the board', await page.evaluate(() => { const v = document.querySelector('#view'); const d = v.querySelector('.decisions'), b = v.querySelector('.board'), r = v.querySelector('.runsfold'); return !!d && !!b && !!r && !!(d.compareDocumentPosition(r) & 4) && !!(r.compareDocumentPosition(b) & 4) && r.open && d.open; }));
   { // a run under way shows its workflow steps with the current one marked; a run that waits does not, and a reader's own toggle wins
     const row = (sel) => page.$(`.runsfold [data-run="${sel}"]`);
@@ -146,12 +154,12 @@ const STUB = (docs) => `
   check('no identity: the “Mes runs” filter is disabled', await page.$eval('[data-mine]', (b) => b.disabled));
   await page.close();
   page = await open({ me: 'alice' });
-  check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-run="ticket/CHG-001/TCK-02"] [data-act="resume"]')).length === 1);
+  check('the viewer’s own run: "Ouvrir la session" and "Reprendre"', (await page.$$('[data-build="CHG-001"] [data-act="open-session"]')).length === 1 && (await page.$$('[data-build="CHG-001"] [data-act="resume"]')).length === 1);
   check('a plan to validate says what each ticket touches', (await text(page, '[data-decide="build/CHG-002"]')).indexOf('TCK-01: api (src/**, tests/**)') > -1, await text(page, '[data-decide="build/CHG-002"]'));
   check('someone else’s run: "Reprendre" alone', (await page.$$('[data-decide="build/CHG-002"] [data-act="open-session"]')).length === 0 && (await page.$$('[data-decide="build/CHG-002"] [data-act="resume"]')).length === 1);
   check('“Mes runs” is off at first and not kept', (await page.$eval('[data-mine]', (b) => !b.disabled && b.getAttribute('aria-pressed'))) === 'false');
   await page.click('[data-mine]');
-  check('“Mes runs” keeps the cards and the runs of the viewer’s own sessions only', (await page.$$('[data-id="CHG-001"]')).length === 1 && (await page.$$('[data-id="CHG-002"]')).length === 0 && (await page.$$('[data-run="ticket/CHG-001/TCK-02"]')).length === 1 && (await page.$$('[data-decide="build/CHG-002"]')).length === 0);
+  check('“Mes runs” keeps the cards and the runs of the viewer’s own sessions only', (await page.$$('[data-id="CHG-001"]')).length === 1 && (await page.$$('[data-id="CHG-002"]')).length === 0 && (await page.$$('[data-build="CHG-001"]')).length === 1 && (await page.$$('[data-decide="build/CHG-002"]')).length === 0);
   await page.fill('#meInput', '');
   check('emptying the identity lifts “Mes runs” and shows the board again', (await page.$eval('[data-mine]', (b) => b.disabled)) && (await page.$$('[data-id="CHG-002"]')).length === 1);
   await page.fill('#meInput', 'alice'); await page.click('[data-mine]'); await page.click('[data-mine]');
@@ -187,9 +195,9 @@ const STUB = (docs) => `
   check('a gate shows the exact document to validate', /À valider \(texte exact\)/.test(await text(page, '[data-decide="build/CHG-002"]')) && /changes\/CHG-002\/change\.md/.test(await text(page, '[data-decide="build/CHG-002"]')) && /Limiter le nombre de lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('an escalation or a discussion offers resuming in a session, no reply', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] [data-reply]')).length === 0 && (await page.$$('[data-decide="need/a1b2c3d4"] [data-act="resume"]')).length === 1 && /tests-failing/.test(await text(page, '[data-decide="ticket/CHG-001/TCK-05"]')));
   check('a gate without a card cannot be answered here', (await page.$$('[data-decide="tech/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="tech/77aa"] [data-act="resume"]')).length === 1);
-  await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'ticket/CHG-001/TCK-02', workflow: 'build', target: ['CHG-001'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
+  await page.evaluate(() => window.__push('events', 'live1', { kind: 'run', run: 'ticket/CHG-001/TCK-02', workflow: 'ticket', target: ['CHG-001/TCK-02'], step: 'end', state: 'done', loops: {}, action: 'end', at: new Date(Date.now() + 5000).toISOString() }));
   await page.waitForTimeout(200);
-  check('a live "done" event removes the run', (await page.$$('[data-run="ticket/CHG-001/TCK-02"]')).length === 0);
+  check('a live "done" event marks the ticket done in its build', (await page.$$('[data-ticket="CHG-001/TCK-02"][data-state="done"]')).length === 1);
   await page.evaluate(() => window.__push('events', 'live-ip', { kind: 'run', run: 'ticket/CHG-005/TCK-01', workflow: 'ticket', target: ['CHG-005/TCK-01'], step: 'implement', state: 'running', loops: {}, action: 'advance:ok', at: new Date(Date.now() + 6000).toISOString() }));
   await page.waitForTimeout(200);
   check('a ready ticket with a running run is in progress, not ready, and no longer launchable', (await col(page, 'in_progress')).indexOf('CHG-005') > -1 && (await col(page, 'ready')).indexOf('CHG-005') < 0 && (await page.$$('[data-id="CHG-005"] [data-act="launch-build"]')).length === 0);

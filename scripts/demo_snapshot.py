@@ -122,6 +122,10 @@ def live_documents():
         run("vocal", "proto", "build", "waiting", 0.2, "advance:ok", reason="needs", session=session("bob")),
         run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
+        # the build of CHG-001 drives its tickets (one row on the cockpit), and a finished build keeps its row
+        run("CHG-001", "build", "join", "waiting", 0.45, "advance:ok", target=["CHG-001"], reason="tickets-pending", session=session("alice")),
+        run("CHG-011", "build", "merge", "done", 3.0, "end", target=["CHG-011"], session=session("alice")),
+        run("CHG-011/TCK-01", "ticket", "end", "done", 3.5, "end", target=["CHG-011/TCK-01"], session=session("alice")),
         # one example of each case for every workflow (running, question, gate, escalation, coded wait), beside the ones above
         run("CHG-004", "need", "write", "running", 0.2, session=session("bob")),
         run("e5f6a7b8", "need", "ask", "waiting-human", 0.7, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "8"},

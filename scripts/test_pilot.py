@@ -2612,6 +2612,13 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["reason"], "companions-missing")
 
 
+class ChangeStateTests(unittest.TestCase):
+    def test_what_a_change_waits_for_is_computed_from_its_plan_and_tickets(self):
+        state = lambda has_plan, *tickets: pilot.change_state({"has_plan": has_plan, "tickets": [{"state": t} for t in tickets]})
+        self.assertEqual((state(False), state(True), state(True, "open")), ("to_design", "ready", "ready"))
+        self.assertEqual((state(True, "claimed", "open"), state(True, "merged")), ("in_build", "in_build"))
+
+
 class DocsMatchTheEngineTests(unittest.TestCase):
     def test_the_process_doc_lists_every_status_the_engine_knows(self):
         text = (ROOT / "assets/docs/pilot-process.md").read_text()

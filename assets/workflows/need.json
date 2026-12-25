@@ -6,7 +6,7 @@
   "consumes": [],
   "claims": null,
   "produces": [
-   "approved"
+   "to_design"
   ]
  },
  "pattern": "document",

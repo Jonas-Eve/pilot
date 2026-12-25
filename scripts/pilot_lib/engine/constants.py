@@ -9,7 +9,7 @@ BOOTSTRAP_COMMAND = ('PILOT_SRC=$(mktemp -d) && git clone https://github.com/Jon
 
 
 # The model (assets/docs/pilot-process.md §2): one status vocabulary, written in the files and read by the contracts.
-STATUSES = ("approved", "planned", "in_build", "merged", "verified", "failed")  # the lifecycle of a change, derived (nothing stores it but `change.md`'s draft / approved)
+STATUSES = ("to_design", "ready", "in_build", "built", "verified", "failed")  # the lifecycle of a change, derived (nothing stores it but `change.md`'s draft / approved)
 EXTERNAL = ()  # transitions no workflow makes: none, every status change is a workflow's
 SINKS = ("verified", "failed")  # statuses nothing consumes
 PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md

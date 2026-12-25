@@ -4,12 +4,12 @@
  "category": "admin",
  "contract": {
   "consumes": [
-   "approved"
+   "to_design"
   ],
   "optional_target": true,
   "claims": null,
   "produces": [
-   "planned"
+   "ready"
   ]
  },
  "pattern": "document",
