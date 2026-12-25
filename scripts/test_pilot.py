@@ -931,6 +931,27 @@ class TechDesignTests(unittest.TestCase):
         self.m.run_advance(run, "reject:keep", note="Chip")
         self.assertEqual(self.m._load(run)["data"]["verdict"], "rejected")
 
+    def test_the_design_gap_is_noted_for_the_mockup_that_is_validated(self):
+        self.m.run_start("proto")
+        run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == "proto")
+
+        def at(step, **data):
+            cid, record = self.m._run_comment(run)
+            record.update({"step": step, "state": "running"})
+            record["data"].update(data)
+            self.m._run_write(run, cid, record)
+
+        at("build", gap=["Chip"])
+        self.m.run_advance(run, "ok")
+        self.assertNotIn("gap", self.m._load(run)["data"])  # a new mockup: the list is noted again
+        for noted in ({}, {"gap": "Chip"}):
+            at("validate", **noted)
+            with self.assertRaises(pilot.Refused) as refused:
+                self.m.run_advance(run, "ok")
+            self.assertEqual(refused.exception.payload["reason"], "data-not-noted")
+        at("validate", gap=[])
+        self.m.run_advance(run, "ok")
+
     def _fail_for_the_third_time(self, workflow, step, data):
         self.m.run_start(workflow, data={"gate": "never"} if "gate" not in data else data)
         run = next(r["run"] for r in self.m.list_runs() if r["record"]["workflow"] == workflow)

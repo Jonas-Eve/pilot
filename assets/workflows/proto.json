@@ -665,7 +665,8 @@
  },
  "patch": {
   "build": {
-   "only_if": "proto.mockup-needed"
+   "only_if": "proto.mockup-needed",
+   "resets_data": "gap"
   },
   "check": {
    "only_if": "proto.mockup-needed"
@@ -674,7 +675,8 @@
    "only_if": "proto.mockup-needed"
   },
   "validate": {
-   "only_if": "proto.mockup-needed"
+   "only_if": "proto.mockup-needed",
+   "needs_data": "gap"
   },
   "gate": {
    "only_if": "proto.gate-required"

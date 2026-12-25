@@ -54,6 +54,11 @@ class AdvanceMixin:
         if result == "skip" and cur["kind"] != "human-optional":  # the engine skips an `only_if` step itself; only an optional step is the runner's to skip
             raise Refused({"ok": False, "reason": "skip-not-allowed", "step": cur["id"], "kind": cur["kind"],
                            "hint": "only a `human-optional` step is skipped by hand; run the step, or its `only_if` skips it"})
+        if result == "ok" and cur.get("needs_data") and not isinstance(record["data"].get(cur["needs_data"]), list):
+            raise Refused({"ok": False, "reason": "data-not-noted", "step": cur["id"], "key": cur["needs_data"],
+                           "hint": f"`run note <run> --data '{{\"{cur['needs_data']}\": [...]}}'` first (`[]` when none)"})
+        if result == "ok" and cur.get("resets_data"):  # what was noted about the step's earlier output no longer holds
+            record["data"].pop(cur["resets_data"], None)
         outcome = record.pop("outcome", None)  # what `check`/`judge --run` last recorded: it concerns one step only
         if outcome and outcome.get("step") != cur["id"]:
             outcome = None

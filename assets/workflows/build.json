@@ -39,7 +39,7 @@
     "CODE",
     "The current code and the files of `templates/<id>/` of the applicable components"
    ],
-   [
+   ["PLAN", "The plan's adjustments (`## Adjustments`)"], [
     "TEXT",
     "In later rounds: the human's answer or the validator's defects"
    ]

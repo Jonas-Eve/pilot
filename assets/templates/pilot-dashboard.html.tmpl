@@ -465,7 +465,7 @@ function sk(id){var w=wfInfo(id);return w?w[1]:'';} /* a workflow's command */
 function wfInfo(id){for(var i=0;i<WFS.length;i++)if(WFS[i][0]===id)return WFS[i];return null;}
 /* the workflows the project document lists; without the list, all of them */
 function wfOn(id){var w=S.gh&&S.gh.workflows; return !w||w.indexOf(id)>-1;}
-/* the workflow that consumes a status of an entry kind: build takes an `approved` change, ticket a `ready` ticket, accept a built capability */
+/* the workflow that consumes a status of an entry kind: build takes a `ready` change, ticket a `ready` ticket, accept a built capability */
 function takers(status){return Object.keys(CONTRACTS).filter(function(w){return CONTRACTS[w].c.indexOf(status)>-1;});}
 var STATUS_FR={to_design:['à concevoir','to design',''],ready_to_build:['prêt à construire','ready to build','acc'],built:['construit','built','ok'],implemented:['implémentée','implemented',''],planned:['prévue','planned','acc'],specified:['spécifié','specified',''],in_build:['en construction','in build','acc'],verified:['validée','verified','ok'],deprecated:['retiré','deprecated','warn'],active:['actif','active','ok'],
   accepted:['accepté','accepted','ok'],superseded:['remplacé','superseded','warn'],ready:['prêt','ready',''],in_progress:['en cours','in progress','acc'],in_review:['en relecture','in review','acc'],
