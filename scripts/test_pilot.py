@@ -190,7 +190,7 @@ def read_json(path):
         return json.load(handle)
 
 
-CARD_CHOICE = "QUESTION [choice]: web or api?\n- web | effect: one page, fast | cost: no mobile\n- api | effect: any client | cost: a week more\nRECOMMENDATION: web | why: the criterion names a page"
+CARD_YES_NO = "QUESTION [yes-no]: does the page also serve mobile?"
 CARD_OPEN = "QUESTION [open]: the criterion names no limit. I understood a daily one; what is missing is the unit."
 
 
@@ -1512,39 +1512,49 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_question_waits_for_the_answer_then_the_step_reruns_with_it(self):
         self.advance()  # at `implement`, which carries `ask`
-        out = self.advance("blocked", question=CARD_CHOICE)
+        out = self.advance("blocked", question=CARD_YES_NO)
         self.assertEqual((out["state"], out["waiting"]["kind"]), ("waiting-human", "question"))
-        self.assertEqual(out["event"]["card"]["kind"], "choice")
-        self.assertEqual(self.m.run_show(self.run)["question"]["card"]["kind"], "choice")
+        self.assertEqual(out["event"]["card"]["kind"], "yes-no")
+        self.assertEqual(self.m.run_show(self.run)["question"]["card"]["kind"], "yes-no")
         with self.assertRaises(pilot.Refused) as caught:
             self.advance()
         self.assertEqual(caught.exception.payload["reason"], "question-open")
         with self.assertRaises(pilot.Refused):
             self.m.run_end(self.run)  # an open question is a human's to answer
-        back = self.m.run_answer(self.run, "web")
+        back = self.m.run_answer(self.run, "yes")
         self.assertEqual((back["state"], back["step"]["id"]), ("answered", "implement"))
-        self.assertEqual(back["step"]["answers"][0]["answer"], "web")
+        self.assertEqual(back["step"]["answers"][0]["answer"], "yes")
 
     def test_the_question_is_kept_as_a_card_and_a_malformed_one_is_refused(self):
         self.advance()
         with self.assertRaises(pilot.Refused) as caught:
             self.advance("blocked", question="web or api?")
         self.assertEqual((caught.exception.payload["reason"], caught.exception.payload["problems"][0]["code"]), ("bad-question", "question-tag-missing"))
-        out = self.advance("blocked", question=CARD_CHOICE)
-        self.assertEqual(out["question"]["card"]["options"][1]["label"], "api")
-        self.assertEqual(self.m.run_list()["runs"][0]["card"]["kind"], "choice")
+        out = self.advance("blocked", question=CARD_YES_NO)
+        self.assertEqual(out["question"]["card"]["options"][1]["label"], "no")
+        self.assertEqual(self.m.run_list()["runs"][0]["card"]["kind"], "yes-no")
 
     def test_the_card_is_cut_from_its_question_line_by_the_script(self):
         self.advance()
-        out = self.advance("blocked", question="- web/page.html\nASSUMPTION: a | question: b | default: c\n" + CARD_CHOICE)
-        self.assertEqual(out["question"]["card"]["kind"], "choice")
-        self.assertTrue(out["question"]["text"].startswith("QUESTION [choice]"))
+        out = self.advance("blocked", question="- web/page.html\nASSUMPTION: a | question: b | default: c\n" + CARD_YES_NO)
+        self.assertEqual(out["question"]["card"]["kind"], "yes-no")
+        self.assertTrue(out["question"]["text"].startswith("QUESTION [yes-no]"))
 
-    def test_markdown_around_the_tag_and_a_bar_inside_a_field(self):
+    def test_markdown_around_the_tag(self):
         self.advance()
-        out = self.advance("blocked", question="- web/page.html\n**QUESTION [choice]:** web or api?\n- web | effect: a | b | cost: c\n- api | effect: d | cost: e\nRECOMMENDATION: web | why: x | y")
-        card = out["question"]["card"]
-        self.assertEqual((card["kind"], card["point"], card["options"][0]["effect"], card["recommendation"]["why"]), ("choice", "web or api?", "a | b", "x | y"))
+        out = self.advance("blocked", question="- web/page.html\n**QUESTION [yes-no]:** web or api?")
+        self.assertEqual((out["question"]["card"]["kind"], out["question"]["card"]["point"]), ("yes-no", "web or api?"))
+
+    def test_an_audit_turn_is_noted_as_one_question_and_the_end_recalls_the_assumptions(self):
+        cid, record = self.m._run_comment(self.run)
+        record["step"] = "audit"
+        self.m._run_write(self.run, cid, record)
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.run_note(self.run, data={"turn": "ASK: a?\nASK: b?"})
+        self.assertEqual(caught.exception.payload["reason"], "bad-turn")
+        self.assertEqual(self.m.run_note(self.run, data={"turn": "gap | cites: x | consequence: y\nASK: a?"})["ask"], "a?")
+        self.m.run_note(self.run, assumption="label: Retry")
+        self.assertEqual(self.m.run_end(self.run, "ko")["assumptions"], ["label: Retry"])
 
     def test_bold_closing_before_or_after_the_colon(self):
         for text in ("**QUESTION [open]: what is missing?**\nIt is the limit.", "**QUESTION [open]**: what is missing?\nIt is the limit."):
@@ -1560,9 +1570,9 @@ class RunEngineTests(unittest.TestCase):
         self.advance()
         for attempt in (1, 2):
             with self.assertRaises(pilot.Refused) as caught:
-                self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+                self.advance("blocked", question="QUESTION [yes-no]: which?\n- a | effect: e | cost: c")
             self.assertEqual(caught.exception.payload["attempt"], attempt)
-        out = self.advance("blocked", question="QUESTION [choice]: which?\n- a | effect: e | cost: c")
+        out = self.advance("blocked", question="QUESTION [yes-no]: which?\n- a | effect: e | cost: c")
         card = out["question"]["card"]
         self.assertEqual((card["kind"], card["fallback"], card["point"]), ("open", True, "which?"))
         _cid, record = self.m._run_comment(self.run)
@@ -1570,7 +1580,7 @@ class RunEngineTests(unittest.TestCase):
 
     def test_the_refusal_count_starts_over_when_the_step_is_left_and_the_open_fallback_is_bounded(self):
         self.advance()
-        bad = "QUESTION [choice]: which?\n- a | effect: e | cost: c"
+        bad = "QUESTION [yes-no]: which?\n- a | effect: e | cost: c"
         for _ in (1, 2):
             with self.assertRaises(pilot.Refused):
                 self.advance("blocked", question=bad)
@@ -1581,7 +1591,7 @@ class RunEngineTests(unittest.TestCase):
 
     def test_a_run_waiting_on_a_question_without_a_card_still_works(self):
         self.advance()
-        self.advance("blocked", question=CARD_CHOICE)
+        self.advance("blocked", question=CARD_YES_NO)
         cid, record = self.m._run_comment(self.run)
         del record["question"]["card"]  # a run recorded before the card existed
         self.m._run_write(self.run, cid, record)
@@ -3052,23 +3062,23 @@ class ReplyTests(unittest.TestCase):
             self.reply(*args, **kw)
         return caught.exception.payload
 
-    def test_an_option_of_the_card_answers_the_question(self):
-        step = self.ask(CARD_CHOICE)
-        out = self.reply(step, "web", "keep it light")
+    def test_a_reply_of_the_card_answers_the_question(self):
+        step = self.ask(CARD_YES_NO)
+        out = self.reply(step, "yes", "keep it light")
         self.assertEqual(out["state"], "answered")
-        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "web — keep it light")
+        self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "yes — keep it light")
 
     def test_other_and_an_open_answer_need_a_text(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         self.assertEqual(self.refused(step, "other")["reason"], "text-required")
         self.assertEqual(self.reply(step, "other", "a third way")["state"], "answered")
         step = self.ask(CARD_OPEN)
         self.assertEqual(self.refused(step, "answer")["reason"], "text-required")
-        self.assertEqual(self.refused(step, "web")["expected"], ["answer"])
+        self.assertEqual(self.refused(step, "yes")["expected"], ["answer"])
         self.assertEqual(self.reply(step, "answer", "daily")["state"], "answered")
 
     def test_the_wait_id_is_on_the_event_the_row_and_resume(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         row = next(r for r in self.m.run_list()["runs"] if r["run"] == self.run)
         _cid, record = self.m._run_comment(self.run)
         wait_id = self.wait_id()
@@ -3076,16 +3086,16 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.m.run_resume(self.run)["ask_human"]["wait_id"], wait_id)
 
     def test_a_choice_that_is_not_on_the_card_is_refused(self):
-        step = self.ask(CARD_CHOICE)
+        step = self.ask(CARD_YES_NO)
         payload = self.refused(step, "mobile")
-        self.assertEqual((payload["reason"], payload["expected"]), ("bad-choice", ["web", "api", "other"]))
+        self.assertEqual((payload["reason"], payload["expected"]), ("bad-choice", ["yes", "no", "other"]))
 
     def test_a_reply_written_for_another_step_is_stale(self):
-        step = self.ask(CARD_CHOICE)
-        payload = self.refused("ticket-gate", "web")
+        step = self.ask(CARD_YES_NO)
+        payload = self.refused("ticket-gate", "yes")
         self.assertEqual((payload["reason"], payload["awaiting"]["step"]), ("stale-reply", step))
-        self.reply(step, "web")  # the run moved on: the same reply is now refused
-        self.assertEqual(self.refused(step, "web")["reason"], "not-waiting")
+        self.reply(step, "yes")  # the run moved on: the same reply is now refused
+        self.assertEqual(self.refused(step, "yes")["reason"], "not-waiting")
 
     def test_a_run_not_waiting_or_done_takes_no_reply(self):
         self.assertEqual(self.refused("implement", "ok")["reason"], "not-waiting")
@@ -3093,15 +3103,14 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(self.refused("implement", "ok")["reason"], "run-done")
 
     def test_the_wait_id_does_not_change_while_the_run_only_parks_or_resumes(self):
-        self.ask(CARD_CHOICE)
+        self.ask(CARD_YES_NO)
         before = self.wait_id()
         self.m.run_resume(self.run)
         self.m.run_park(self.run)
         self.assertEqual(self.wait_id(), before)
 
     def test_a_yes_no_card_is_answered_by_yes_or_no(self):
-        yes_no = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
-        step = self.ask(yes_no)
+        step = self.ask(CARD_YES_NO)
         self.assertEqual(self.refused(step, "maybe")["expected"], ["yes", "no", "other"])
         self.reply(step, "yes")
         self.assertEqual(self.m.run_show(self.run)["answers"][0]["answer"], "yes")
@@ -3364,41 +3373,46 @@ class QuestionCardTests(unittest.TestCase):
     def codes(self, text):
         return [p["code"] for p in self.parse(text)[1]]
 
-    def test_the_three_kinds_parse(self):
-        yn = "QUESTION [yes-no]: keep the old route?\n- yes | effect: no break | cost: two routes\n- no | effect: one route | cost: clients break\nRECOMMENDATION: yes | why: nothing asks to drop it"
-        self.assertEqual(self.parse(yn)[0]["recommendation"]["option"], "yes")
-        self.assertEqual(self.parse(CARD_CHOICE)[0]["kind"], "choice")
+    def test_the_two_kinds_parse(self):
+        card = self.parse(CARD_YES_NO)[0]
+        self.assertEqual((card["kind"], card["options"], "recommendation" in card), ("yes-no", [{"label": "yes"}, {"label": "no"}], False))
         self.assertEqual(self.parse(CARD_OPEN)[0]["kind"], "open")
+        self.assertEqual(self.codes("QUESTION [choice]: which?"), ["question-tag-missing"])
 
-    def test_a_closed_question_stays_simple(self):
-        four = "QUESTION [choice]: which?\n" + "".join(f"- o{i} | effect: e{i} | cost: c{i}\n" for i in range(4)) + "RECOMMENDATION: o0 | why: x"
-        self.assertIn("too-many-options", self.codes(four))
-        same = "QUESTION [choice]: which?\n- a | effect: e | cost: c\n- b | effect: e | cost: c\nRECOMMENDATION: a | why: x"
-        self.assertIn("options-not-distinct", self.codes(same))
-        same_yes_no = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: e | cost: c\nRECOMMENDATION: yes | why: x"
-        self.assertIn("options-not-distinct", self.codes(same_yes_no))
-        three_in_yes_no = "QUESTION [yes-no]: which?\n- yes | effect: e | cost: c\n- maybe | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
-        self.assertIn("yes-no-options", self.codes(three_in_yes_no))
-        long = "QUESTION [yes-no]: " + "x" * 200 + "\n- yes | effect: e | cost: c\n- no | effect: f | cost: d\nRECOMMENDATION: yes | why: x"
-        self.assertIn("field-too-long", self.codes(long))
+    def test_a_card_states_the_problem_only(self):
+        self.assertEqual(self.codes(CARD_YES_NO + "\n- yes | effect: e | cost: c"), ["unasked-options"])
+        self.assertEqual(self.codes(CARD_YES_NO + "\nRECOMMENDATION: yes | why: x"), ["unasked-recommendation"])
+        self.assertEqual(self.codes(CARD_OPEN + "\nRECOMMENDATION: a | why: x"), ["unasked-recommendation"])
+        self.assertEqual(self.codes(CARD_YES_NO + "\nand some context"), ["extra-text"])
+        self.assertIn("field-too-long", self.codes("QUESTION [yes-no]: " + "x" * 200))
+        self.assertNotIn("RECOMMENDATION", str(pilot_checks.open_card("which?\nRECOMMENDATION: a | why: x")))
 
-    def test_an_option_cannot_take_a_reserved_reply_as_its_label(self):
-        card = "QUESTION [choice]: which?\n- other | effect: e | cost: c\n- api | effect: f | cost: d\nRECOMMENDATION: api | why: x"
-        self.assertIn("option-label-reserved", self.codes(card))
-
-    def test_a_recommendation_is_required_and_names_an_option(self):
-        base = "QUESTION [yes-no]: keep?\n- yes | effect: e | cost: c\n- no | effect: f | cost: d"
-        self.assertIn("recommendation-missing", self.codes(base))
-        self.assertIn("recommendation-unknown", self.codes(base + "\nRECOMMENDATION: later | why: x"))
-        self.assertIn("recommendation-twice", self.codes(base + "\nRECOMMENDATION: yes | why: x\nRECOMMENDATION: no | why: y"))
-        self.assertIn("recommendation-why-missing", self.codes(base + "\nRECOMMENDATION: yes"))
-        self.assertIn("field-too-long", self.codes(base + "\nRECOMMENDATION: yes | why: " + "x" * 300))
-
-    def test_an_open_question_has_no_options_and_the_tag_is_required(self):
-        self.assertIn("open-has-recommendation", self.codes(CARD_OPEN + "\nRECOMMENDATION: a | why: x"))
+    def test_an_open_question_keeps_its_body_and_the_tag_is_required(self):
         self.assertEqual(self.parse(CARD_OPEN + "\n- the unit\n- the window")[0]["body"], ["- the unit", "- the window"])
         self.assertEqual(self.codes("web or api?"), ["question-tag-missing"])
         self.assertEqual(self.codes("QUESTION [maybe]: x"), ["question-tag-missing"])
+
+
+class TurnTests(unittest.TestCase):
+    """An auditor raises one question per turn, and nothing unasked."""
+    def codes(self, text, first=True):
+        return [p["code"] for p in pilot_checks.parse_turn(text, first)[1]]
+
+    def test_one_question_is_put_to_the_human_and_the_points_are_not(self):
+        turn = "gap | cites: recherche#R4 | consequence: no limit\ncontradicts | cites: api-errors#D1 | consequence: two formats\nASK: Which limit applies?"
+        self.assertEqual(pilot_checks.parse_turn(turn, True), ("Which limit applies?", []))
+        self.assertEqual(pilot_checks.parse_turn("ASK: none", True), (None, []))
+
+    def test_a_turn_with_no_or_several_questions_is_refused(self):
+        self.assertEqual(self.codes("gap | cites: x | consequence: y"), ["no-ask"])
+        self.assertEqual(self.codes("ASK: a?\nASK: b?"), ["several-questions"])
+        self.assertEqual(self.codes("ASK: a? and b?"), ["several-questions"])
+
+    def test_the_existing_and_proposals_come_only_when_asked(self):
+        described = "existing | cites: x | says: y\nASK: a?"
+        self.assertEqual(self.codes(described), ["unasked-existing"])
+        self.assertEqual(self.codes(described, first=False), [])
+        self.assertEqual(self.codes("RECOMMENDATION: web\nASK: a?", first=False), ["unasked-recommendation"])
 
 
 class DatabaseClaimsTests(unittest.TestCase):

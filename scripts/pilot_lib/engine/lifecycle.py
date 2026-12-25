@@ -144,6 +144,7 @@ class LifecycleMixin:
                 **({"claim_release": self.release_ops} if self.release_ops else {}),
                 **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),
                 **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
+                **({"assumptions": record["assumptions"]} if record.get("assumptions") else {}),
                 **({"adjustments": adjusted} if (adjusted := self.adjustments(number, record)) else {}),
                 "event": self._run_event(number, record, "end")}
 

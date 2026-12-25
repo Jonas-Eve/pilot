@@ -173,13 +173,13 @@ const STUB = (docs) => `
   check('the steps of a run’s workflow, the current one marked', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li')).length > 5 && (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li.cur')).length === 1);
   // ---- the decisions: cards answered here, resumed in a session ----
   check('three groups: to decide (5 questions), to validate (9 gates), to unblock (4 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:5","validate:9","unblock:5"]');
-  check('a question card shows its options with effect, cost and the recommendation', /parcours/.test(await text(page, '[data-decide="build/CHG-003"]')) && /recommandé/.test(await text(page, '[data-decide="build/CHG-003"]')) && (await page.$$('[data-decide="build/CHG-003"] input[type=radio]')).length === 3);
+  check('a question card states the problem, its replies and no recommendation', /parcours/.test(await text(page, '[data-decide="build/CHG-003"]')) && !/recommandé/.test(await text(page, '[data-decide="build/CHG-003"]')) && (await page.$$('[data-decide="build/CHG-003"] input[type=radio]')).length === 3);
   check('a decision card names the branch where its work is parked', /pilot-run\/build\/CHG-003/.test(await text(page, '[data-decide="build/CHG-003"]')));
   check('the reply button waits for a choice', await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled));
-  await page.check('[data-decide="build/CHG-003"] [data-choice="parcours"]');
+  await page.check('[data-decide="build/CHG-003"] [data-choice="yes"]');
   check('a chosen option enables it', !(await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled)));
   await page.click('[data-reply="build/CHG-003"]');
-  check('it asks a confirmation, then prefills /pilot-build --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-003 --reply '{"step":"ask","wait_id":"4","choice":"parcours","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('it asks a confirmation, then prefills /pilot-build --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-003 --reply '{"step":"ask","wait_id":"4","choice":"yes","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.check('[data-decide="build/CHG-002"] [data-choice="reject:modification"]');
   check('a gate choice that needs a remark keeps the button disabled until one is typed', await page.$eval('[data-reply="build/CHG-002"]', (b) => b.disabled));

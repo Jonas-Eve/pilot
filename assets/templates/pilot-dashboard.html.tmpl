@@ -1025,7 +1025,7 @@ function decideChoices(r){
   if(a.kind==='gate')return (c.choices||[]).map(function(x){var g=GATE_CHOICE[x.label]; return [x.result,g?L(g[0],g[1]):x.label,[g&&L(g[2],g[3]),x.note?L('remarque requise','remark required'):''].filter(Boolean).join(' · '),!!x.note];});
   if(!c.kind||c.kind==='open')return [];
   var rec=c.recommendation&&c.recommendation.option, out=(c.options||[]).map(function(o){return [o.label,o.label,[o.effect&&L('effet : ','effect: ')+o.effect,o.cost&&L('coût : ','cost: ')+o.cost,o.label===rec?L('recommandé','recommended'):''].filter(Boolean).join(' · '),false];});
-  if(c.kind==='choice')out.push(['other',L('Autre…','Other…'),'',true]);
+  out.push(['other',L('Autre…','Other…'),'',true]);
   return out;
 }
 /* what the run waits for, whether it comes from a `sync` event's row (`awaiting` with its `wait_id`) or from a live event (`wait_id` at the top, `awaiting` only for a gate, an input or a discussion) */

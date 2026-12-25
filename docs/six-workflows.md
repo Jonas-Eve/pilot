@@ -85,6 +85,6 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 2. `technical-frame` becomes `tech`, with the technical change.
 3. `design-system` folds into `proto`; `build` adjusts the design itself.
 4. `wiki-init` is removed, without replacement (user decision). TODO, later: `drift`, to be validated with the user first.
-5. Statuses in the cockpit, docs, maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.
-6. The conversation rules above, in every workflow (before the maintainer review).
+5. Statuses in the cockpit, docs (done, beta.52); then maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.
+6. The conversation rules above, in every workflow (done, beta.53).
 7. After the merge: regenerate the workflow diagram pages (`scripts/workflow_pages.py`) and update the published artifacts (and the demo cockpit).

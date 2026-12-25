@@ -28,4 +28,4 @@ For an entry:
 Never:
 - Write a ticket or an implementation.
 - Write `by: rule` when you cannot say how a program would check it.
-- Add a dependency or a tool the project does not have without an `ASSUMPTION:` giving the options, their cost and your recommendation (the gate shows it).
+- Add a dependency or a tool the project does not have without an `ASSUMPTION:` saying what it brings and costs (the gate shows it).

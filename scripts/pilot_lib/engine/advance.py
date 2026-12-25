@@ -263,12 +263,27 @@ class AdvanceMixin:
                 raise Refused({"ok": False, "reason": "bad-dossier", "problems": problems, "attempt": tries,
                                "hint": "write the dossier under the headings of `pilot-task-write-dossier.md`: " + ", ".join(pilot_checks.DOSSIER_SECTIONS)})
             record.pop("dossier_refused", None)
+        turn = {}
+        if isinstance((data or {}).get("turn"), str) and record.get("step") in ("audit", "challenge"):
+            ask, problems = pilot_checks.parse_turn(data["turn"], record["step"] == "audit")
+            tries = (record.get("turn_refused") or 0) + 1
+            if problems and tries <= pilot_checks.TURN_RETRIES:
+                record["turn_refused"] = tries
+                self._run_write(number, cid, record)
+                raise Refused({"ok": False, "reason": "bad-turn", "problems": problems, "attempt": tries,
+                               "hint": "write the turn as `pilot-task-audit.md` says: the points, then one `ASK:` line"})
+            record.pop("turn_refused", None)
+            if problems:  # still malformed: the first question found, shown as unchecked
+                found = re.findall(r"(?m)^\s*ASK\s*:\s*(.+)$", data["turn"])
+                turn = {"ask": found[0].strip() if found else data["turn"].strip()[:pilot_checks.QUESTION_OPEN_MAX], "unchecked": True}
+            else:
+                turn = {"ask": ask}
         for a in ([assumption] if isinstance(assumption, str) else assumption or []):
             record["assumptions"].append(a)
         record["data"].update(data or {})
         self._touch(record)
         checkpoint = self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], "checkpoint": checkpoint}
+        return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], **turn, "checkpoint": checkpoint}
 
     def run_outcome(self, number, ident, ok, codes):
         """Record on run `number` the outcome of check or judge `ident` when it is the CURRENT step's (`ok`, the first problem `codes`):

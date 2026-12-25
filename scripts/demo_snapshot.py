@@ -100,7 +100,7 @@ def live_documents():
         # a question: alice's session still waits for her
         run("CHG-003", "build", "plan-ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
             awaiting={"kind": "question", "step": "ask", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
-            card={"kind": "choice", "point": "Découper par parcours ou par écran ?", "options": [{"label": "parcours", "effect": "livre plus tôt", "cost": "plus de dépendances"}, {"label": "écran", "effect": "évite les doublons", "cost": "livre plus tard"}], "recommendation": {"option": "parcours", "why": "le besoin est décrit par parcours"}},
+            card={"kind": "yes-no", "point": "Faut-il découper par parcours plutôt que par écran ?", "options": [{"label": "yes"}, {"label": "no"}]},
             branch="pilot-run/build/CHG-003", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
         run("CHG-001/TCK-05", "ticket", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["CHG-001/TCK-05"], escalated={"from": "check", "failures": 3},
@@ -130,7 +130,7 @@ def live_documents():
         run("CHG-004", "need", "write", "running", 0.2, session=session("bob")),
         run("e5f6a7b8", "need", "ask", "waiting-human", 0.7, "advance:blocked", awaiting={"kind": "question", "step": "ask", "wait_id": "8"},
             question="Le profil aidant doit-il voir le trajet du voyageur en temps réel ?",
-            card={"kind": "choice", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "oui", "effect": "rassure l'aidant", "cost": "consentement à recueillir"}, {"label": "non", "effect": "plus simple", "cost": "l'aidant reste dans le doute"}]},
+            card={"kind": "yes-no", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "yes"}, {"label": "no"}]},
             session=session("carol")),
         run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
         run("CHG-007", "build", "gate", "waiting-human", 2.0, "advance:ok", target=["CHG-007"], awaiting={"kind": "gate", "step": "gate", "wait_id": "10"}, session=session("alice")),
