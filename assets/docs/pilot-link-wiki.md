@@ -1,6 +1,6 @@
 # PILOT link — the project's wiki
 
-Read by the workflows that read or write the wiki (`pilot-need`, `pilot-build`, `pilot-accept`) and by the persona calls they make, when the project's `wiki` module is enabled.
+Read by the workflows that read or write the wiki (`pilot-need`, `pilot-tech`, `pilot-build`, `pilot-accept`) and by the persona calls they make, when the project's `wiki` module is enabled.
 The wiki is the project's source of truth for what the product does and what is promised: **when the wiki and the code disagree, the wiki is right** and a human arbitrates the divergence, never silently.
 Functional only: *what* — behavior, rules — never *how*; technical decisions are in `architecture/`.
 

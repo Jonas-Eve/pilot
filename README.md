@@ -2,7 +2,7 @@
 
 PILOT is a set of **workflows** where the human decides, through documents in a formatted
 intermediate language, agents execute, and code checks. A request becomes a change (the
-requirements and scenarios it adds, modifies or removes), then a plan of tickets, then code, then a recette on the deployed main; each step
+requirements and scenarios it adds, modifies or removes), then its technical design, then tickets, then code, then a recette on the deployed main; each step
 is an isolated, low-token agent call, and a human is asked only where no document decides.
 
 It is packaged as a standalone repo any project clones and copies from — **not a Claude Code
@@ -16,7 +16,7 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
 
 ## What this repo ships
 
-- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): eight, as data — steps,
+- **Workflows** (`assets/workflows/*.json`, copied as `.pilot/workflows/`): six, as data — steps,
   personas, task docs, code checks, judges, where a failure goes, a contract of statuses.
   `scripts/pilot.py` serves one step at a time and decides the next from the data;
   `assets/formats.json` holds the document formats the checks validate.

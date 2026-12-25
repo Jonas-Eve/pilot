@@ -6,7 +6,7 @@ argument-hint: "<CHG-nnn> | \"<technical request>\" | --edit <id> \"<change>\" |
 
 # PILOT tech design — `pilot-tech`
 
-Read `.pilot/pilot-link-knowledge.md`, `.pilot/pilot-link-architecture.md`, `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md` first: the runner file says how any workflow runs.
+Read `.pilot/pilot-link-knowledge.md`, `.pilot/pilot-link-architecture.md`, `.pilot/pilot-process.md` and `.pilot/pilot-link-runner.md`, `.pilot/pilot-link-wiki.md` (for a change) first: the runner file says how any workflow runs.
 In the runner's first step the command is `python3 .pilot/pilot.py doctor --no-wiki`; the rest of the step (the claims) holds.
 
 - **Module.** `python3 .pilot/pilot.py module list`: with `architecture` off or `architecture/` missing, a request about an entry says so and proposes `python3 .pilot/pilot.py module enable architecture` (on a no, stop); a change is designed without it.

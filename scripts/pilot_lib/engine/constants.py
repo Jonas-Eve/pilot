@@ -14,7 +14,7 @@ EXTERNAL = ()  # transitions no workflow makes: none, every status change is a w
 SINKS = ("verified", "failed")  # statuses nothing consumes
 PERSONAS = ("pm", "architect", "techlead", "dev", "e2e", "qa", "designer")  # .claude/agents/pilot-<name>.md
 STEP_KINDS = ("human-start", "human-gate", "human-optional", "agent", "validator", "judge", "check", "wait", "end")
-OPEN_IF = ("delta-not-empty", "delta-not-empty-or-overcost", "blocked")  # when an optional human step opens
+OPEN_IF = ("delta-not-empty", "blocked")  # when an optional human step opens
 
 
 def split_csv(text):
