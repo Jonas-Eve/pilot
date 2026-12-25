@@ -148,7 +148,7 @@ QUESTION_RETRIES = 2      # a malformed card is refused this many times for a st
 
 def question_from(text):
     """The agent's return from its first `QUESTION` line on (the paths and `ASSUMPTION:` lines before it are not the question); the text as is when it has none."""
-    match = re.search(r"(?m)^[ \t*_#>]*(QUESTION\b)", str(text or ""))  # `**QUESTION [choice]:**` as an agent may format it
+    match = re.search(r"(?m)^[ \t*_#>]*(QUESTION\b)", str(text or ""))  # `**QUESTION [open]:**` as an agent may format it
     return str(text)[match.start(1):].strip() if match else str(text or "").strip()
 
 

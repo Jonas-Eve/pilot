@@ -1066,6 +1066,7 @@ class TechDesignTests(unittest.TestCase):
         self.assertEqual(self.m.run_start("tech")["ok"], True)
         self.assertEqual(self.m.run_start("tech", "CHG-001")["run"], "tech/CHG-001")
         self.assertEqual(self.codes("tech.check", entries=""), ["nothing-written"])
+        self.assertEqual(self.codes("tech.check", entries="architecture/guidelines/removed.md", intent="delete it"), [])  # a removal: the deleted path is what was written
 
 
 class PoolTests(unittest.TestCase):

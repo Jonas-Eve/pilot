@@ -273,7 +273,7 @@
    "in": [
     [
      "REPORT",
-     "The blocking defects, by class, scenario concerned, the failed CI checks, or the modification asked at the final gate"
+     "The blocking defects, by class, scenario concerned, the failing commands of the whole suite, the failed CI checks, or the modification asked at the final gate"
     ],
     [
      "PLAN",

@@ -18,6 +18,8 @@ You receive the technical intention and direction, the audit's points and the hu
 - the **overview** (`architecture/OVERVIEW.md`): the apps (`### App:` purpose, stack, path) and how they link (`### Link:` from, to, how); edit only what the intention changes.
 - No `#<number>` of a pull request or an issue in an entry (any `#` followed by digits outside a code span is refused): git keeps who and when. A step is one action: split a `do` of more than 100 words.
 
+Removing an entry: delete its file and write nothing in its place. Where code enforces one of its `by: rule` rules (a lint rule, a test, a script naming `<id>#R<n>`), removing that code is a change: write its plan, one decision per thing to remove.
+
 Replacing: a decision that no longer holds is edited in place (git keeps the history); do not keep the old text. A decision that depends on one change is neither a guideline nor a component: it goes in that change's plan.
 
 Do:
