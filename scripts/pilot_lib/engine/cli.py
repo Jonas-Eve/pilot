@@ -208,6 +208,12 @@ def build_parser():
     p.add_argument("action", choices=("add", "remove"))
     p.add_argument("--ticket", help="CHG-nnn/TCK-nn: the tree of that ticket, on its branch")
     p.add_argument("--name", help="the tree of a needed workflow's run, on the default branch")
+    p = sub.add_parser("plan", help="a build's plan")
+    ps = p.add_subparsers(dest="plan_cmd", required=True)
+    w = ps.add_parser("adjust", parents=[common], help="record a light technical adjustment of a build, in the plan, on change/<ID> and in the ticket trees")
+    w.add_argument("--run", required=True)
+    w.add_argument("--text", required=True)
+    w.add_argument("--minor", action="store_true", help="no impact: not asked to the human, recorded as an assumption too")
     p = sub.add_parser("run", help="a run of a workflow: its record is one file, saved on the branch pilot-run/<workflow>/<name>")
     rs = p.add_subparsers(dest="run_cmd", required=True)
     w = rs.add_parser("start", parents=[common])
@@ -600,6 +606,8 @@ def run(args, gh):
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
     machine = Machine(gh)
+    if args.cmd == "plan":
+        return machine.plan_adjust(args.run, args.text, args.minor)
     if args.cmd == "tree":
         return (machine.tree_add if args.action == "add" else machine.tree_remove)(args.ticket, args.name)
     if args.cmd == "pool" and args.of:

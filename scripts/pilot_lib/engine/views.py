@@ -155,6 +155,8 @@ class ViewsMixin:
             out += ["", f"### {doc['path']}" + (" (truncated)" if doc.get("truncated") else ""), "", "````markdown", doc["text"].rstrip("\n"), "````"]
         if card.get("assumptions"):
             out += ["", "**Assumptions**"] + [f"- {a}" for a in card["assumptions"]]
+        if card.get("adjustments"):
+            out += ["", "**Technical adjustments**"] + [f"- {a}" for a in card["adjustments"]]
         return "\n".join(out)
 
     @staticmethod
@@ -250,5 +252,8 @@ class ViewsMixin:
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
         gate = self.gate_card(record, self._wf(record["workflow"])["steps"])
-        return {"ok": True, "run": number, "overrides": overrides, **record, **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
+        adjusted = self.adjustments(number, record)
+        if gate and adjusted:
+            gate["adjustments"] = adjusted
+        return {"ok": True, "run": number, "overrides": overrides, **record, **({"adjustments": adjusted} if adjusted else {}), **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
                 "current": self.step_out(record, step) if step else None}

@@ -244,7 +244,7 @@ const STUB = (docs) => `
   check('Architecture: overview, design system, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 6);
   check('Architecture: a runbook is labelled by its kind', /runbook/.test(await text(page, '[data-entry="silent-feed"]')));
   check('Architecture: a guideline is edited or retired through the technical frame, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
-  check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-design-system --edit design-system ');
+  check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-proto --edit design-system ');
   await page.close();
   page = await open({ hash: '#prototypes' });
   check('Prototypes: in progress and finished, a prototype is its run’s name', /itineraire/.test(await text(page, '#view')) && (await hrefOf(page, '[data-run="proto/itineraire"] [data-act="resume"]').catch(() => null)) !== undefined);
@@ -259,7 +259,7 @@ const STUB = (docs) => `
   check('Help: principles, and the language switch', /Principes/.test(await text(page, '#subtabs')) && !!(await page.$('#langSeg')));
   await page.click('nav.sub >> text=Workflows'); await page.waitForTimeout(150);
   const wf = await text(page, '#view');
-  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-design-system', '/pilot-tech', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
+  check('Help: the workflows and no removed one', ['/pilot-need', '/pilot-build', '/pilot-accept', '/pilot-proto', '/pilot-tech', '/pilot-wiki-init'].every((c) => wf.includes(c)) && !/pilot-ticket|pilot-plan|express|report|functional-frame|user-flow/.test(wf));
   await page.close();
 
   // ---- no data, escaping ----

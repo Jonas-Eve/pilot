@@ -551,7 +551,7 @@ class VersionBumpTests(unittest.TestCase):
 class WorkflowDataTests(unittest.TestCase):
     def test_the_seven_workflows_check_and_their_contracts_compose(self):
         wfs = pilot.load_workflows()
-        self.assertEqual(sorted(wfs), ["accept", "build", "design-system", "need", "proto", "tech", "ticket", "wiki-init"])
+        self.assertEqual(sorted(wfs), ["accept", "build", "need", "proto", "tech", "ticket", "wiki-init"])
         self.assertEqual(pilot.workflow_problems(wfs), [])
         self.assertEqual(pilot.composition_problems(wfs), [])
 
@@ -1171,18 +1171,19 @@ class RunStartTests(unittest.TestCase):
 
     def test_a_run_that_needs_another_workflow_parks_until_its_child_ends_well(self):
         parent = self.m.run_start("tech")["run"]
-        out = self.m.run_needs(parent, "design-system", "add the FilterChip")
-        self.assertEqual(out["launch"]["command"], f'/pilot-design-system "add the FilterChip" --parent {parent}')
+        out = self.m.run_needs(parent, "proto", "add the FilterChip")
+        self.assertEqual(out["launch"]["command"], f'/pilot-proto --edit "add the FilterChip" --parent {parent}')
         self.assertEqual(self.m.run_spawn_list()["spawn"][0]["launch"], out["launch"]["command"])
         self.assertEqual(self.m._load(parent)["state"], "waiting")
         held = self.m.run_resume(parent)  # no child yet: stays parked
         self.assertEqual(held["waiting"]["reason"], "child-not-started")
-        child = self.m.run_start("design-system", parent=parent)["run"]
+        child = self.m.run_start("proto", parent=parent)["run"]
         self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-running")
         self.assertNotIn("launch", self.m.run_spawn_list()["spawn"][0])
+        self.assertEqual(self.m._load(child)["data"]["mode"], "design")  # a needed prototype run is its design-system entry
         self.m.run_end(child, result="rejected")
         self.assertEqual(self.m.run_resume(parent)["waiting"]["reason"], "child-not-accepted")
-        other = self.m.run_start("design-system", parent=parent)["run"]
+        other = self.m.run_start("proto", parent=parent)["run"]
         self.m.run_end(other, result="accepted")
         resumed = self.m.run_resume(parent)
         self.assertNotIn("waiting", resumed)
@@ -1193,24 +1194,24 @@ class RunStartTests(unittest.TestCase):
     def test_the_gate_mode_decides_whether_a_child_session_is_opened_without_asking(self):
         self.assertEqual([pilot.pilot_checks.spawn_decision(m, i) for m, i in (("always", False), ("always", True), ("smart", False), ("smart", True), ("never", True))], ["ask", "ask", "auto", "ask", "auto"])
         ask = self.m.run_start("tech")["run"]
-        self.assertEqual(self.m.run_needs(ask, "design-system", "x")["launch"]["spawn"], "ask")  # project mode always
+        self.assertEqual(self.m.run_needs(ask, "proto", "x")["launch"]["spawn"], "ask")  # project mode always
         auto = self.m.run_start("tech", data={"gate": "never"})["run"]
-        self.assertEqual(self.m.run_needs(auto, "design-system", "x")["launch"]["spawn"], "auto")
+        self.assertEqual(self.m.run_needs(auto, "proto", "x")["launch"]["spawn"], "auto")
         smart = self.m.run_start("tech", data={"gate": "smart"})["run"]
-        self.assertEqual(self.m.run_needs(smart, "design-system", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
+        self.assertEqual(self.m.run_needs(smart, "proto", "x")["launch"]["spawn"], "ask")  # a missing workflow always matters
 
     def test_the_needs_link_refuses_a_cycle_an_unknown_workflow_and_a_missing_parent(self):
         parent = self.m.run_start("tech")["run"]
-        for bad, reason in ((("tech", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("design-system", " "), "intent-required")):
+        for bad, reason in ((("tech", "x"), "needs-cycle"), (("nope", "x"), "unknown-workflow"), (("proto", " "), "intent-required")):
             with self.assertRaises(pilot.Refused) as caught:
                 self.m.run_needs(parent, *bad)
             self.assertEqual(caught.exception.payload["reason"], reason)
-        child = self.m.run_start("design-system", parent=parent)["run"]
+        child = self.m.run_start("proto", parent=parent)["run"]
         with self.assertRaises(pilot.Refused) as caught:
             self.m.run_start("tech", parent=child)  # the parent's workflow is in the chain
         self.assertEqual(caught.exception.payload["reason"], "needs-cycle")
         with self.assertRaises(pilot.Refused) as caught:
-            self.m.run_start("proto", parent="proto/nope")
+            self.m.run_start("tech", parent="proto/nope")
         self.assertEqual(caught.exception.payload["reason"], "parent-not-found")
 
     def test_a_run_with_no_target_is_named_by_a_random_id_and_claims_nothing(self):
@@ -1685,7 +1686,7 @@ class WaitConditionTests(unittest.TestCase):
         m = pilot.Machine(None)
         wfs = {"w": {"title": "t", "category": "c", "contract": {}, "steps": [
             {"id": "a", "n": "1", "kind": "agent", "title": "a"},
-            {"id": "w", "n": "2", "kind": "wait", "title": "w", "condition": "design-system-exists"},
+            {"id": "w", "n": "2", "kind": "wait", "title": "w", "condition": "proto.gap"},
             {"id": "z", "n": "3", "kind": "end", "title": "z"}]}}
         m.wfs = wfs
         m.run_start("w")
@@ -2017,6 +2018,55 @@ class WorktreeTests(unittest.TestCase):
         os.chdir(tree)
         return [p["code"] for p in pilot_checks.CHECKS["ticket.merge"](pilot_checks.Ctx({"ticket": ticket}, ".", {}, None))]
 
+    PLAN = "---\nid: CHG-001\nrequirements: sha256:old\n---\n## Technical Decisions\n### D1 Old\n- why: a\n## Tickets\n### TCK-01 Web\n"
+
+    def plan_on(self, ref):
+        sh("fetch", "-q", "origin", cwd=self.p.root)
+        return sh("show", f"{ref}:changes/CHG-001/plan.md", cwd=self.p.root).stdout
+
+    def push_plan(self):
+        os.chdir(self.p.root)
+        self.assertEqual(pilot_checks.commit_plan(".", "CHG-001", self.PLAN, True, "plan"), [])
+
+    def test_a_build_adjustment_needs_the_humans_answer_unless_minor_and_reaches_the_branch_and_the_trees(self):
+        self.push_plan()
+        tree = self.tree("CHG-001/TCK-01")
+        os.chdir(tree)
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        with self.assertRaises(pilot.Refused) as caught:
+            self.m.plan_adjust(run, "cache the list")
+        self.assertEqual(caught.exception.payload["reason"], "no-human-answer")
+        write(os.path.join(tree, "web/wip.js"), "uncommitted")
+        out = self.m.plan_adjust(run, "rename the helper", minor=True)
+        self.assertEqual((out["branch"], out["stale"], len(out["trees"])), (True, [], 1))
+        there = self.plan_on("origin/change/CHG-001")
+        self.assertIn("## Adjustments\n- rename the helper", there)
+        self.assertIn("### D1 Old", there)
+        with open(os.path.join(tree, "changes/CHG-001/plan.md"), encoding="utf-8") as handle:
+            self.assertIn("rename the helper", handle.read())
+        self.assertTrue(os.path.isfile(os.path.join(tree, "web/wip.js")))
+        self.assertEqual(self.m.adjustments(run), ["rename the helper"])
+        self.assertIn("technical adjustment: rename the helper", self.m._load(run)["assumptions"])
+
+    def test_the_decisions_tech_rewrote_replace_the_branch_ones_and_keep_its_tickets(self):
+        designed = "---\nid: CHG-001\nrequirements: sha256:new\n---\n## Technical Decisions\n### D1 New\n- why: b\n"
+        out = pilot_checks.plan_redesigned(pilot_checks.plan_adjusted(self.PLAN, "old tweak"), designed)
+        self.assertIn("### D1 New", out)
+        self.assertNotIn("D1 Old", out)
+        self.assertNotIn("old tweak", out)
+        self.assertIn("requirements: sha256:new", out)
+        self.assertIn("### TCK-01 Web", out)
+
+    def test_a_build_resumed_after_tech_gets_the_new_decisions_on_the_branch_by_code(self):
+        self.push_plan()
+        write(os.path.join(self.p.root, "changes/CHG-001/plan.md"), self.PLAN.replace("D1 Old", "D1 New"))
+        sh("add", "-f", "changes/CHG-001/plan.md", cwd=self.p.root)
+        sh("commit", "-qm", "new design", cwd=self.p.root)
+        sh("push", "-q", "origin", "HEAD:main", cwd=self.p.root)
+        synced = self.m.sync_design({"workflow": "build", "target": ["CHG-001"]})
+        self.assertTrue(synced["branch"])
+        self.assertIn("D1 New", self.plan_on("origin/change/CHG-001"))
+
     def test_two_ticket_runs_work_side_by_side_and_both_merge_into_the_change(self):
         one, two = self.tree("CHG-001/TCK-01"), self.tree("CHG-001/TCK-02")
         self.assertNotEqual(one, two)
@@ -2198,11 +2248,19 @@ applies_to: ["web/**"]
     def test_the_design_gates_follow_the_mode_and_smart_opens_gate_1_only_on_a_changed_element(self):
         entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
         write("architecture/design-system.md", entry)
-        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "always"}, {})), [])
-        self.assertEqual(pilot_checks.CONDITIONS["design-system.gate-2-required"](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", {"gate": "never"}, {}))[0]["code"], "gate-not-required")
-        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None)), [])
-        os.remove("architecture/design-system.md")
-        self.assertEqual(pilot_checks.CONDITIONS["design-system-exists"](pilot_checks.Ctx({}, ".", {}, None))[0]["code"], "design-system-missing")
+        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", data, {}))]
+        self.assertEqual(codes("proto.gate-required", {"gate": "always", "mode": "design"}), [])
+        self.assertEqual(codes("proto.gate-required", {"gate": "never", "mode": "design"}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-required", {"gate": "never"}), [])  # a prototype is always accepted by a human
+        self.assertEqual(codes("proto.gate-required", {"verdict": "rejected", "gap": ["Chip"]}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-2-required", {"gate": "never", "mode": "design"}), ["gate-not-required"])
+        self.assertEqual(codes("proto.gate-2-required", {"gate": "always"}), ["no-design-entry"])
+
+    def test_a_prototype_asks_about_a_design_gap_and_writes_an_entry_only_when_there_is_one(self):
+        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({}, ".", data, {}))]
+        self.assertEqual((codes("proto.gap", {"gap": []}), codes("proto.design-needed", {"gap": []})), (["no-design-gap"], ["no-design-entry"]))
+        self.assertEqual((codes("proto.gap", {"gap": ["Chip"]}), codes("proto.design-needed", {"gap": ["Chip"]})), ([], []))
+        self.assertEqual((codes("proto.mockup-needed", {"mode": "design"}), codes("proto.gap", {"mode": "design", "gap": ["Chip"]}), codes("proto.design-needed", {"mode": "design"})), (["design-only"], ["no-design-gap"], []))
 
     def test_wiki_init_writes_capabilities_only_and_never_a_verified_entry(self):
         self.assertEqual(self.codes("wiki-init.check", entries="wiki/filter.md"), [])

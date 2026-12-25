@@ -1,5 +1,5 @@
 # PILOT task — Implement a design system
-Injected by the `implement` step of the design-system workflow into the `pilot-dev` persona's prompt.
+Injected by the `implement` step of the proto workflow into the `pilot-dev` persona's prompt.
 
 You receive a validated design entry (tokens, components with their category, states and tokens), the generated theme, and the guidelines and tooling of the interface (component library, token format).
 

@@ -30,7 +30,7 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   carries its plan already.
 - **Guidelines are written by `tech` only.** `tech` delivers the plan's decisions and, only when something is transverse, the
   guidelines, components or runbooks in `architecture/`; often none. `build` never writes them: a constraint that binds beyond the
-  change, or a hole the plan left, parks the run on `tech` (`run needs`): a safety net that should not be used.
+  change parks the run on `tech` (`run needs`): a safety net that should not be used.
 - **Guidelines land at design time.** `tech` merges them to `main` before the code follows them; gaps with existing code are
   `drift`'s. An abandoned change's rule is retired with `tech`.
 - **Stale plan.** The plan records the fingerprint of the change's requirements; `build` refuses a plan whose fingerprint moved
@@ -73,12 +73,18 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   The design-system changes are merged (PR) when the prototype is accepted; on a rejection the human says which to keep, and only
   those are merged.
 
+- **Build adjusts the design.** A light technical adjustment is `build`'s own (`pilot.py plan adjust`, written in the plan's
+  `## Adjustments`, carried by code to `change/<ID>` and the ticket trees, recalled at the end of the run and in the dossier). A
+  really small one with no impact is not asked; one whose options differ in effect or cost is a question stating the problem only,
+  never ruled by the gate mode. `build` goes back to `tech` only when the design has to be seriously rethought, the human's call.
+  It still writes no guideline. (This replaces "a hole the plan left parks the run on `tech`".)
+
 ## Stages
 
 1. One session: `build` drives the tickets; `pilot-ticket` skill and cross-session mechanics removed; whole-suite step.
 2. `technical-frame` becomes `tech`, with the technical change.
-3. `design-system` folds into `proto`.
-4. `drift` replaces `wiki-init`.
+3. `design-system` folds into `proto`; `build` adjusts the design itself.
+4. TODO, later: `drift` replaces `wiki-init` (to be validated with the user first). Until then `wiki-init` stays as it is.
 5. Statuses in the cockpit, docs, maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.
 6. The conversation rules above, in every workflow (before the maintainer review).
 7. After the merge: regenerate the workflow diagram pages (`scripts/workflow_pages.py`) and update the published artifacts (and the demo cockpit).

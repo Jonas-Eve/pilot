@@ -42,7 +42,7 @@ class LifecycleMixin:
             if self.needs_cycle(workflow, parent):
                 raise Refused({"ok": False, "reason": "needs-cycle", "run": parent, "hint": f"{workflow} is already in the chain of runs above this one"})
         record = {"v": 2, "workflow": workflow, "target": targets, "state": "running", "step": wf["steps"][0]["id"], "history": [], "loops": {},
-                  "assumptions": [], "data": data or {}, "started": now_iso(), "session": self._new_session(session_id, session_url, who),
+                  "assumptions": [], "data": {**({"mode": "design"} if parent and workflow == "proto" else {}), **(data or {})}, "started": now_iso(), "session": self._new_session(session_id, session_url, who),
                   **({"parent": parent} if parent else {})}
         waiting = self._enter(record, wf["steps"][0])
         self._touch(record)
@@ -73,6 +73,53 @@ class LifecycleMixin:
         return {"ok": True, "run": number, "parked": True, "branch": record.get("branch"), "commit": record.get("commit"), "pushed": saved["pushed"],
                 "event": self._run_event(number, record, "park"), **({"push_error": saved["push_error"]} if "push_error" in saved else {})}
 
+    def adjustments(self, run, record=None):
+        """The technical adjustments of `run` and the runs under it (a build and its tickets)."""
+        record = record or self._load(run, quiet=True) or {}
+        out = list((record.get("data") or {}).get("adjustments") or [])
+        for item in self.list_runs():
+            if item["record"].get("parent") == run:
+                out += [a for a in (item["record"].get("data") or {}).get("adjustments") or [] if a not in out]
+        return out
+
+    def plan_adjust(self, number, text, minor=False):
+        """Record a light technical adjustment of a build or ticket run: in the plan's `## Adjustments` (the only way a build moves its design, the decisions stay
+        `tech`'s), carried to `change/<ID>` and the ticket trees, and recalled at the run's end. `minor` (no impact: not asked) records it as an assumption too;
+        otherwise it is the human's choice, refused without a recorded answer. A question is never ruled by the gate mode."""
+        cid, record = self._run_comment(number)
+        self.check_tree(number, record)
+        if record["workflow"] not in ("build", "ticket") or not record.get("target"):
+            raise Refused({"ok": False, "reason": "not-a-build-run", "run": number})
+        if not minor and (record.get("question") or not record.get("answers")):
+            raise Refused({"ok": False, "reason": "no-human-answer", "run": number, "hint": "ask the human and record the answer (`run answer`) first; `--minor` only for a change with no impact"})
+        line = " ".join(str(text or "").split())
+        if not line:
+            raise Refused({"ok": False, "reason": "text-required"})
+        change = record["target"][0].split("/")[0]
+        done = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_adjusted(plan, line), f"chore(pilot): adjust the plan of {change}")
+        if done.get("problems"):
+            raise Refused({"ok": False, "reason": done["problems"][0]["code"], "problems": done["problems"]})
+        kept = record["data"].setdefault("adjustments", [])
+        if line not in kept:
+            kept.append(line)
+            if minor:
+                record["assumptions"].append(f"technical adjustment: {line}")
+        self._touch(record)
+        self._run_write(number, cid, record)
+        return {"ok": True, "run": number, "adjustment": line, **done}
+
+    def sync_design(self, record):
+        """After a `tech` run a build waited for: the decisions it rewrote on main reach the plan of `change/<ID>` and the ticket trees."""
+        change = (record.get("target") or [""])[0].split("/")[0]
+        if record["workflow"] not in ("build", "ticket") or not change:
+            return None
+        shell.fetch_coordination_refs()
+        designed = next((shown.stdout for ref in ("origin/main", "origin/master", "main", "master")
+                         if (shown := git("show", f"{ref}:changes/{change}/plan.md")).returncode == 0), None)
+        if designed is None:
+            return None
+        return pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}")
+
     def run_end(self, number, result=None, data=None):
         """Close a run: the record stays on its branch (a Recette's record is read from it, a prototype's verdict too) and the claims are released.
         A successful end (no result, or `ok`) also returns `next`: what the finished workflow makes startable."""
@@ -97,6 +144,7 @@ class LifecycleMixin:
                 **({"claim_release": self.release_ops} if self.release_ops else {}),
                 **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),
                 **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
+                **({"adjustments": adjusted} if (adjusted := self.adjustments(number, record)) else {}),
                 "event": self._run_event(number, record, "end")}
 
     def _drop_local_run(self, number):
@@ -178,7 +226,7 @@ class LifecycleMixin:
         fresh = self._new_session(session_id, session_url, who)
         steps = self._wf(record["workflow"])["steps"]
         index = self._step_index(record, steps)
-        waiting = None
+        waiting, synced = None, None
         needs = (record.get("wait") or {}).get("condition") == "child-ended"
         if was is None and needs and (held := self._condition_problems("child-ended", number, record)):
             waiting = self._hold(record, {"id": record["step"], "condition": "child-ended"}, held)  # the child has not ended well: stays parked
@@ -186,6 +234,10 @@ class LifecycleMixin:
             record["state"] = "running"
             record.pop("awaiting", None)
             if needs:
+                if (record.get("waits_on") or {}).get("workflow") == "tech":
+                    synced = self.sync_design(record)
+                    if synced and synced.get("problems"):
+                        raise Refused({"ok": False, "reason": synced["problems"][0]["code"], "problems": synced["problems"]})
                 record["history"].append({"step": record["step"], "at": now_iso(), "result": "ok", "auto": "child-ended"})
                 record.pop("waits_on", None)
             target, problems = self._pass_waits(number, record, steps, index)  # a wait step: re-evaluated now
@@ -214,7 +266,7 @@ class LifecycleMixin:
         if record.get("branch"):
             shown["restore"] = f"python3 .pilot/pilot.py run restore {number}"
             shown["branch"] = record["branch"]
-        return {**shown, "event": self._run_event(number, record, "resume")}
+        return {**shown, **({"design_synced": synced} if synced else {}), "event": self._run_event(number, record, "resume")}
 
     def parent_chain(self, run):
         """The runs above `run`, nearest first: [(run, record)] following `parent` (a cycle or a missing record stops it)."""
@@ -260,7 +312,8 @@ class LifecycleMixin:
     def spawn_command(self, number, waits_on):
         """The command that launches the child a parked run waits for."""
         intent = (waits_on.get("intent") or "").replace('"', "'")
-        return f'/pilot-{waits_on["workflow"]} "{intent}" --parent {number}'
+        flag = " --edit" if waits_on["workflow"] == "proto" else ""  # a needed prototype run is its design-system entry
+        return f'/pilot-{waits_on["workflow"]}{flag} "{intent}" --parent {number}'
 
     def run_spawn_list(self):
         """The parked runs that wait for a child, with the command that launches it (`launch`, none once a child run exists) and the child's state."""

@@ -27,7 +27,7 @@ BLOCKS = ("INTRO", "MAINTENANCE", "ARCHITECTURE", "COMMANDS")
 OWNED_BLOCKS = ("INTRO", "MAINTENANCE")  # PILOT's alone: always replaced; the other two may hold the project's own text
 OBSOLETE_FILES = (".github/workflows/pilot-status-on-merge.yml", ".pilot/pilot_checks.py", ".github/workflows/pilot-cockpit.yml")  # the merge is the workflow's now (`pr merge`, `reconcile`); the cockpit reads the database only
 SUCCESSORS = {"pilot-discovery": "/pilot-need", "pilot-spec": "/pilot-build", "pilot-plan": "/pilot-build (its plan phase)", "pilot-dev": "/pilot-build", "pilot-review": "/pilot-build (its review steps)",
-              "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-design-system",
+              "pilot-qa": "/pilot-accept", "pilot-auto": "nothing: each workflow is driven on its own", "pilot-design": "/pilot-proto --edit",
               "pilot-flow": "/pilot-need", "pilot-functional-frame": "/pilot-need", "pilot-user-flow": "/pilot-need", "pilot-persona": "/pilot-need",
               "pilot-express": "/pilot-need then /pilot-build", "pilot-report": "/pilot-need (a request) or a fix change from /pilot-accept",
               "pilot-wiki": "the reading rules in CLAUDE.md (wiki index, search, show)", "pilot-architecture": "the reading rules in CLAUDE.md (arch index, search, show)"}

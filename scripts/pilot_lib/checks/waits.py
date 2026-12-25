@@ -31,17 +31,6 @@ def child_ended(ctx):
     return [problem("child-not-accepted", run=last["run"], result=last["record"].get("result"))]
 
 
-@condition("design-system-exists")
-def design_system_exists(ctx):
-    """The project has a design system: `architecture/design-system.md` with at least one token."""
-    try:
-        if read_doc(os.path.join(ctx.root, "architecture", "design-system.md"))["sections"].get("Tokens"):
-            return []
-    except (OSError, ValueError, KeyError):
-        pass
-    return [problem("design-system-missing")]
-
-
 @condition("ticket.implement-applies")
 def ticket_implement_applies(ctx):
     """A code ticket with no `from` branch starts at `implement`; one whose branch already carries work (a `from` branch, a replay) starts at `check`."""

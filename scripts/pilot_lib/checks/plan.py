@@ -99,7 +99,7 @@ def plan_fingerprint(text):
     for line in text.splitlines():
         m = re.match(r"^##\s+(.*?)\s*$", line)
         if m:
-            skip = m.group(1) == "Corrections"
+            skip = m.group(1) in ("Corrections", "Adjustments")
         if not skip:
             kept.append(line)
     return "sha256:" + hashlib.sha256(" ".join(" ".join(kept).split()).encode("utf-8")).hexdigest()

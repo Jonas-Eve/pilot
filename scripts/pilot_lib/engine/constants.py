@@ -33,7 +33,7 @@ MODULES = {
     "wiki": {"skills": ["pilot-need", "pilot-wiki-init"], "requires": [], "use": "/pilot-need", "dir": WIKI_DIR},
     "architecture": {"skills": ["pilot-tech"], "requires": [], "use": "/pilot-tech", "dir": ARCH_DIR},
     "dashboard": {"skills": ["pilot-dashboard"], "requires": [], "use": "/pilot-dashboard"},
-    "design": {"skills": ["pilot-design-system"], "requires": ["dashboard"], "use": "/pilot-design-system"},
+    "design": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto --edit"},
     "proto": {"skills": ["pilot-proto"], "requires": ["dashboard"], "use": "/pilot-proto"},
 }
 RUN_TEXT_MAX = 300  # a text of a run row (question, branch, reason)

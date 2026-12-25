@@ -160,7 +160,7 @@ CI_WAIT, CI_POLL = 600, 15  # seconds: how long a `*.pr-ci` check waits for the 
 _sleep = time.sleep  # replaced by the tests
 
 
-NEEDS_GH.update(("design-system.pr-ci", "tech.pr-ci"))
+NEEDS_GH.update(("proto.pr-ci", "tech.pr-ci"))
 
 
 CASES_PATH = os.path.join(".pilot", "accept", "cases.json")
@@ -232,7 +232,7 @@ def design_gate(ctx, name, always, extra):
         if extra(ctx):
             out.append("existing-element-changed" if name == "gate" else "uncovered")
         return out
-    return gate_verdict(ctx, "design-system." + name, why, always)
+    return gate_verdict(ctx, "proto." + name, why, always)
 
 
 def design_elements(doc):

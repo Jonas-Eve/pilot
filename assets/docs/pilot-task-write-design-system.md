@@ -1,6 +1,6 @@
 # PILOT task — Write a design-system entry
 
-Injected by the `build` step of the `design-system` workflow into the `pilot-designer` persona.
+Injected by the `design` step of the `proto` workflow into the `pilot-designer` persona.
 
 You receive the design intention, the audit's delta and the files the design applies to. You write one entry in format `design-entry`; each field and its checks are in `.pilot/formats.json`.
 

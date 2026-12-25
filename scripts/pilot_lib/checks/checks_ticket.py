@@ -1,6 +1,6 @@
 """The code checks of the ticket workflow (a child run)."""
 import os
-import shutil
+import re
 import subprocess
 import tempfile
 from .core import problem
@@ -72,10 +72,23 @@ def build_branch(ctx):
             return [problem("branch-exists", info=True, branch=f"change/{cid}")]
     if not os.path.isfile(plan):
         return [problem("plan-missing", change=cid)]
+    failed = commit_plan(root, cid, read_text(plan), have, f"chore(pilot): the plan of {cid}")
+    if failed:
+        return failed
+    return [problem("plan-updated", info=True, tickets=sorted(added)) if have else problem("branch-created", info=True, branch=f"change/{cid}")]
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def commit_plan(root, cid, text, have, message):
+    """Commit `text` as `changes/<ID>/plan.md` on `change/<ID>` (made from the default branch unless `have`) and push it, in a throwaway worktree. [] or the problem."""
+    remote = _remote(root)
     base = (f"origin/change/{cid}" if remote else f"change/{cid}") if have else next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
     if base is None:
         return [problem("no-default-branch")]
-    import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tree = os.path.join(tmp, "tree")
         how = ["--detach"] if have else ["-B", f"change/{cid}"]
@@ -84,10 +97,11 @@ def build_branch(ctx):
             return [problem("git-failed", detail=made.stderr.strip()[-200:])]
         try:
             os.makedirs(os.path.join(tree, "changes", cid), exist_ok=True)
-            shutil.copy(plan, os.path.join(tree, "changes", cid, "plan.md"))
+            with open(os.path.join(tree, "changes", cid, "plan.md"), "w", encoding="utf-8") as handle:
+                handle.write(text)
             env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
             subprocess.run(["git", "add", "-A", "--", f"changes/{cid}/plan.md"], cwd=tree, capture_output=True, check=True)
-            subprocess.run(["git", "commit", "-q", "-m", f"chore(pilot): the plan of {cid}"], cwd=tree, capture_output=True, env=env)
+            subprocess.run(["git", "commit", "-q", "-m", message], cwd=tree, capture_output=True, env=env)
             if remote:
                 pushed = subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=tree, capture_output=True, text=True)
                 if pushed.returncode:
@@ -96,7 +110,76 @@ def build_branch(ctx):
                 subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", "HEAD"], cwd=tree, capture_output=True)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
-    return [problem("plan-updated", info=True, tickets=sorted(added)) if have else problem("branch-created", info=True, branch=f"change/{cid}")]
+    return []
+
+
+def _section(text, name):
+    """The `## <name>` section of a markdown text, heading included ("" when absent)."""
+    found = re.search(rf"^## {re.escape(name)}[ \t]*\n(?:(?!## ).*\n?)*", text, re.M)
+    return found.group(0) if found else ""
+
+
+def plan_adjusted(text, line):
+    """`text` with `line` added to its `## Adjustments` section: a light technical adjustment of a build. The decisions stay as `tech` wrote them."""
+    entry = f"- {line}\n"
+    old = _section(text, "Adjustments")
+    if not old:
+        return text.rstrip("\n") + f"\n## Adjustments\n{entry}"
+    return text if entry in old else text.replace(old, old.rstrip("\n") + "\n" + entry, 1)
+
+
+def plan_redesigned(text, designed):
+    """`text` with the decisions and the requirements fingerprint of `designed` (the plan `tech` rewrote on main), its tickets kept; the adjustments it supersedes are dropped."""
+    new = _section(designed, "Technical Decisions")
+    if not new:
+        return text
+    old = _section(text, "Technical Decisions")
+    new = new.rstrip("\n") + "\n"
+    text = text.replace(old, new, 1) if old else text.rstrip("\n") + "\n" + new
+    if _section(text, "Adjustments"):
+        text = text.replace(_section(text, "Adjustments"), "")
+    mark = re.search(r"^requirements:.*$", designed, re.M)
+    if mark:
+        text = re.sub(r"^requirements:.*$", lambda _m: mark.group(0), text, count=1, flags=re.M) if re.search(r"^requirements:", text, re.M) else text.replace("---\n", f"---\n{mark.group(0)}\n", 1)
+    return text
+
+
+def publish_plan(root, cid, transform, message):
+    """Apply `transform` to the plan of change `cid` where a build reads it: the main tree's copy, `change/<ID>` (committed, pushed) and every ticket tree (rebased
+    onto it, local work kept). {"branch": bool, "trees": [updated], "stale": [trees that would not rebase]} or {"problems": [...]}."""
+    remote = _remote(root)
+    def git(*a, at=root):
+        return subprocess.run(["git", *a], cwd=at, capture_output=True, text=True)
+    if remote:
+        git("fetch", "-q", "origin")
+    main = os.path.dirname(os.path.realpath(os.path.join(root, git("rev-parse", "--git-common-dir").stdout.strip())))
+    local = os.path.join(main, "changes", cid, "plan.md")
+    if os.path.isfile(local):
+        changed = transform(read_text(local))
+        with open(local, "w", encoding="utf-8") as handle:
+            handle.write(changed)
+    ref = f"origin/change/{cid}" if remote else f"change/{cid}"
+    there = git("show", f"{ref}:changes/{cid}/plan.md")
+    out = {"branch": False, "trees": [], "stale": []}
+    if there.returncode:
+        return out
+    text = transform(there.stdout)
+    if text != there.stdout:
+        failed = commit_plan(root, cid, text, True, message)
+        if failed:
+            return {"problems": failed}
+        out["branch"] = True
+    path = None
+    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line.startswith(f"branch refs/heads/ticket/{cid}/"):
+            if git("rebase", "--autostash", ref, at=path).returncode:
+                git("rebase", "--abort", at=path)
+                out["stale"].append(path)
+            else:
+                out["trees"].append(path)
+    return out
 
 
 @check("build.rebase")

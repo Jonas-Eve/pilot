@@ -468,7 +468,8 @@
    "sections": [
     "Technical Decisions",
     "Tickets",
-    "Corrections"
+    "Corrections",
+    "Adjustments"
    ],
    "blocks": {
     "Decision": {

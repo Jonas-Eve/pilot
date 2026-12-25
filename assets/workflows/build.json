@@ -536,6 +536,10 @@
     [
      "CODE",
      "The PR"
+    ],
+    [
+     "REPORT",
+     "The technical adjustments made during the build (`adjustments` of `run show`)"
     ]
    ],
    "out": [
@@ -568,6 +572,10 @@
     [
      "REPORT",
      "The dossier"
+    ],
+    [
+     "REPORT",
+     "The technical adjustments, listed on the gate's card"
     ]
    ],
    "out": [
@@ -639,6 +647,10 @@
    [
     "Stacking",
     "A change may depend on another open change (`depends_on`); it waits for its merge. Once its plan is on `change/<ID>`, it also waits until every open change with a smaller id whose plan is on origin and whose `allowed_paths` overlap is merged (a smaller change not yet planned is not seen). An open change is one whose `changes/<ID>/` is on origin/main: a leftover branch never counts."
+   ],
+   [
+    "Technical adjustment",
+    "A light one is the build's (`pilot.py plan adjust`): not asked when it has no impact, else the human's answer to a question. A design to rethink goes back to `tech`, the human's call."
    ]
   ]
  },

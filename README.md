@@ -22,7 +22,7 @@ objects live, statuses and flags, the run, claim and resume, isolation, events, 
   `assets/formats.json` holds the document formats the checks validate.
 - **Skills** (`.claude/skills/`), one per command:
   - Run a workflow: `/pilot-need` (a request becomes a change), `/pilot-tech` (its technical design, or a technical request), `/pilot-build` (splits it into tickets, then runs its tickets in parallel in the same session), `/pilot-accept`.
-  - Run an admin workflow: `/pilot-design-system`, `/pilot-proto` (prototype), `/pilot-wiki-init` (the wiki of an existing area).
+  - Run an admin workflow: `/pilot-proto` (prototype and design system), `/pilot-wiki-init` (the wiki of an existing area).
   - Bootstrap and maintenance: `/pilot-init`, `/pilot-update`, `/pilot-dashboard`, `/pilot-help`.
 - **Agents** (`.claude/agents/`): seven personas — `pilot-pm`, `pilot-architect`, `pilot-techlead`,
   `pilot-dev`, `pilot-e2e`, `pilot-qa`, `pilot-designer`. Each file is an identity only; its duties are
