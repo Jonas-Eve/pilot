@@ -39,7 +39,7 @@ def ticket_claim(ctx):
 def _checkout_change(root, cid, ref):
     """Leave the tree detached on `ref` (the change's branch). A file of `changes/<ID>/` this tree wrote (untracked or modified), identical to the branch's,
     would block git: it is put back first. The error text, or None."""
-    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}"], cwd=root, capture_output=True, text=True).stdout
+    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}", "architecture"], cwd=root, capture_output=True, text=True).stdout
     for line in listed.splitlines():
         flag, path = line[:2], line[3:]
         full = os.path.join(root, path)
@@ -123,7 +123,8 @@ def commit_files(root, cid, files, have, message):
         try:
             write_files(tree, files)
             env = {**os.environ, "GIT_AUTHOR_NAME": "pilot", "GIT_AUTHOR_EMAIL": "pilot@localhost", "GIT_COMMITTER_NAME": "pilot", "GIT_COMMITTER_EMAIL": "pilot@localhost"}
-            subprocess.run(["git", "add", "-A", "-f", "--", f"changes/{cid}"], cwd=tree, capture_output=True, check=True)
+            entries = [p for p in files if not p.startswith(f"changes/{cid}/")]  # architecture entries a needed run merged
+            subprocess.run(["git", "add", "-A", "-f", "--", f"changes/{cid}", *entries], cwd=tree, capture_output=True, check=True)
             subprocess.run(["git", "commit", "-q", "-m", message], cwd=tree, capture_output=True, env=env)
             if remote:
                 pushed = subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=tree, capture_output=True, text=True)
@@ -226,22 +227,23 @@ def publish_plan(root, cid, transform, message, extra=None):
 
 
 def _rebase_keeping_plan(tree, base, cid):
-    """Rebase the tree onto `base`. The only conflicts resolved are in `changes/<ID>/` (a redesign during the build moved the default branch under commits that
-    carried it over): the branch's version wins, and only when it then holds the default branch's requirements and decisions (`sync_design`). False: aborted."""
+    """Rebase the tree onto `base`. The only conflicts resolved are those of what a needed run merged and the branch carried over (`sync_design`):
+    in `architecture/` the default branch wins; in `changes/<ID>/` the branch wins, only when it then holds the default branch's requirements and decisions. False: aborted."""
     folder, env = f"changes/{cid}", {**os.environ, "GIT_EDITOR": "true"}
     def git(*a):
         return subprocess.run(["git", *a], cwd=tree, capture_output=True, text=True, env=env)
     done, resolved = git("rebase", base), False
     while done.returncode:
         hit = git("diff", "--name-only", "--diff-filter=U").stdout.split()
-        if not hit or any(not p.startswith(folder + "/") for p in hit):
+        if not hit or any(not p.startswith((folder + "/", "architecture/")) for p in hit):
             break
         for p in hit:
-            if git("checkout", "--theirs", p).returncode:
+            side = "--ours" if p.startswith("architecture/") else "--theirs"  # in a rebase, "ours" is the base
+            if git("checkout", side, p).returncode:
                 git("rm", "-q", p)
             else:
                 git("add", "-f", p)
-        resolved = True
+        resolved = resolved or any(p.startswith(folder + "/") for p in hit)
         done = git("rebase", "--skip") if not git("diff", "--cached", "--name-only").stdout.strip() else git("rebase", "--continue")
     if done.returncode:
         git("rebase", "--abort")

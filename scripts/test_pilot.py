@@ -2350,7 +2350,7 @@ class MidBuildTests(unittest.TestCase):
         other = self.p.clone(self)
         for path, change in edit.items():
             full = os.path.join(other, path)
-            write(full, change(read(full)))
+            write(full, change(read(full) if os.path.isfile(full) else ""))
         self.main_commit(workflow, root=other)
         os.chdir(self.root)
         self.m.run_end(kid, "ok")
@@ -2408,6 +2408,60 @@ class MidBuildTests(unittest.TestCase):
         path = os.path.join(self.root, "changes/CHG-001/plan.md")
         write(path, read(path).replace("---\nid", "---\nrequirements: 000000000000\nid"))
         self.assertTrue(pilot_checks.change_summary(self.root, "CHG-001")["stale"])
+
+    def test_a_tech_run_that_needs_a_rethink_reworks_its_change_and_gets_it_back(self):
+        spec = next(p for p in sh("ls-files", "changes/CHG-001/specs", cwd=self.root).stdout.split())
+        self.m.run_start("tech", "CHG-001")
+        out = self.m.run_needs("tech/CHG-001", "need", "rethink")
+        self.assertEqual(out["launch"]["command"], '/pilot-need "rethink" --rework CHG-001 --parent tech/CHG-001')
+        write(os.path.join(self.root, spec), read(os.path.join(self.root, spec)) + "\namended by tech\n")
+        self.m.run_park("tech/CHG-001")
+        self.child("need", {spec: lambda text: text + "\nrethought by need\n"}, parent="tech/CHG-001")
+        self.m.run_resume("tech/CHG-001")
+        restored = self.m.run_restore("tech/CHG-001")
+        self.assertIn(spec, restored.get("refreshed", []))
+        self.assertIn("rethought by need", read(os.path.join(self.root, spec)))
+        self.assertNotIn("amended by tech", read(os.path.join(self.root, spec)))
+
+    def test_what_tech_or_proto_wrote_for_a_build_reaches_the_change_branch(self):
+        self.to_join()
+        self.child("tech", {"architecture/design-system.md": lambda _: "# Design system\n"})
+        self.m.run_resume("build/CHG-001")
+        self.assertIn("# Design system", self.on_change("architecture/design-system.md"))
+        os.chdir(self.root)
+        self.assertEqual(self.codes("build.rebase"), [])
+
+    def test_the_adjustments_of_the_tickets_survive_the_pruning_of_their_runs(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.m.plan_adjust("ticket/CHG-001/TCK-01", "rename the helper", minor=True)
+        self.m.run_end("ticket/CHG-001/TCK-01", "ok")
+        os.chdir(self.root)
+
+        class Merged:
+            repo = "o/r"
+            get_pull = lambda self, n: {"head": {"ref": "change/CHG-001", "repo": {"full_name": "o/r"}}, "base": {"ref": "main"}}
+            pull_files = lambda self, n: []
+            merge_pull = lambda self, n, method: {"merged": True, "sha": "abc"}
+            delete_branch = lambda self, ref: None
+        other = self.p.clone(self)  # what the merge leaves on main: the change folder is gone, so its branches are spent
+        shutil.rmtree(os.path.join(other, "changes/CHG-001"))
+        self.main_commit("merged", root=other)
+        os.chdir(self.root)
+        self.m.gh, self.m.pr_ci = Merged(), lambda n: {"ci": "green"}
+        out = self.m.pr_merge(1, run="build/CHG-001")
+        self.assertIn("pilot-run/ticket/CHG-001/TCK-01", out["pruned"])
+        self.assertEqual(self.m.adjustments("build/CHG-001"), ["rename the helper"])
+
+    def test_resume_says_an_answered_adjustment_still_to_make(self):
+        self.to_join()
+        self.m.run_ask("build/CHG-001", "QUESTION [open]: the list is slow, the design does not say what page size.")
+        self.m.run_answer("build/CHG-001", "twenty")
+        self.assertEqual(self.m.run_resume("build/CHG-001")["adjust_pending"][0]["answer"], "twenty")
+        self.m.plan_adjust("build/CHG-001", "pages of twenty")
+        self.assertNotIn("adjust_pending", self.m.run_resume("build/CHG-001"))
 
     def test_suite_corrections_question_redesign_and_rebase(self):
         os.chdir(self.root)

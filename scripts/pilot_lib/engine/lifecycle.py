@@ -82,6 +82,17 @@ class LifecycleMixin:
                 out += [a for a in (item["record"].get("data") or {}).get("adjustments") or [] if a not in out]
         return out
 
+    def keep_adjustments(self, run):
+        """Copy onto `run`'s record the adjustments of the runs under it."""
+        if not self._load(run, quiet=True):
+            return
+        cid, record = self._run_comment(run)
+        found = self.adjustments(run, record)
+        if found != (record["data"].get("adjustments") or []):
+            record["data"]["adjustments"] = found
+            self._touch(record)
+            self._run_write(run, cid, record)
+
     def plan_adjust(self, number, text, minor=False):
         """Record a light technical adjustment of a build or ticket run: in the plan's `## Adjustments` (the only way a build moves its design, the decisions stay
         `tech`'s), carried to `change/<ID>` and the ticket trees, and recalled at the run's end. `minor` (no impact: not asked) records it as an assumption too;
@@ -134,9 +145,30 @@ class LifecycleMixin:
             pilot_checks.write_files(tmp, files)
             return recorded != pilot_checks.requirements_fingerprint(os.path.join(tmp, "changes", change))
 
+    @staticmethod
+    def _moved_on_default(since, prefix):
+        """{path: text, None when deleted} of what the default branch changed under `prefix` since `since` left it."""
+        for ref in ("origin/main", "origin/master", "main", "master"):
+            base = git_out("merge-base", since, ref)
+            if base:
+                listed = git("diff", "--name-status", "--no-renames", base, ref, "--", prefix).stdout.splitlines()
+                return {path: None if flag == "D" else git("show", f"{ref}:{path}").stdout for flag, path in (line.split("\t", 1) for line in listed)}
+        return {}
+
+    def _refresh(self, number, cid, record):
+        """Apply a pending `data.refresh`: the files a needed run changed on the default branch replace this run's (never `plan.md`). The paths written."""
+        prefix = (record.get("data") or {}).pop("refresh", None)
+        if not prefix:
+            return []
+        files = {p: t for p, t in self._moved_on_default(record.get("commit") or "HEAD", prefix).items() if not p.endswith("/plan.md")}
+        pilot_checks.write_files(".", files)
+        self._touch(record)
+        self._run_write(number, cid, record)
+        return sorted(files)
+
     def sync_design(self, record):
-        """After a `need` or `tech` run a build waited for: the change as the default branch now holds it (requirements, decisions) reaches `change/<ID>` and the
-        ticket trees. When tickets already exist, `redesigned` names the decisions and requirements that moved, each to be taken up by a ticket not done yet."""
+        """After a `need`, `tech` or `proto` run a build waited for: the change and the architecture as the default branch now holds them (requirements,
+        decisions, entries) reach `change/<ID>` and the ticket trees. When tickets already exist, `redesigned` names the decisions and requirements that moved, each to be taken up by a ticket not done yet."""
         change = (record.get("target") or [""])[0].split("/")[0]
         if record["workflow"] not in ("build", "ticket") or not change:
             return None
@@ -150,6 +182,8 @@ class LifecycleMixin:
         show = lambda path: git("show", f"{ref}:{path}").stdout if ref else ""
         held = [n for n in git("ls-tree", "-r", "--name-only", ref, "--", f"changes/{change}").stdout.split() if "/specs/" in n] if ref else []
         extra = {**{n: None for n in held if n not in files}, **files}
+        if ref:
+            extra.update(self._moved_on_default(ref, "architecture"))
         redesigned = None
         tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(show(plan_path)))
         if tickets:
@@ -240,12 +274,13 @@ class LifecycleMixin:
     def run_restore(self, number):
         """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
         refused when the working tree holds changes that differ from the parked ones."""
-        _cid, record = self._run_to_write(number)
+        cid, record = self._run_to_write(number)
         branch = record.get("branch")
         if not branch:
             raise Refused({"ok": False, "reason": "no-branch", "run": number, "hint": "nothing was parked: `pilot.py run park` first"})
         if self.unpushed(record):  # origin's branch is an earlier run's: this run has nothing saved there
-            return {"ok": True, "run": number, "branch": branch, "commit": record.get("commit"), "merged": "nothing-pushed", "fetched": False}
+            refreshed = self._refresh(number, cid, record)
+            return {"ok": True, "run": number, "branch": branch, "commit": record.get("commit"), "merged": "nothing-pushed", "fetched": False, **({"refreshed": refreshed} if refreshed else {})}
         remote, local = f"refs/remotes/origin/{branch}", f"refs/heads/{branch}"
         fetched = git("remote", "get-url", "origin").returncode == 0 and git("fetch", "-q", "origin", f"+{local}:{remote}").returncode == 0
         found = [(r, git_out("rev-parse", "--verify", "-q", r)) for r in (remote, local)]
@@ -282,7 +317,8 @@ class LifecycleMixin:
             git("merge", "-q", "--ff-only", sha, check=True)
             how = "fast-forward"
         else:
-            if git("merge", "-q", "--no-edit", sha, env=git_identity()).returncode:
+            theirs = ("-X", "ours") if (record.get("data") or {}).get("refresh") else ()  # a needed run's work wins over the parked one
+            if git("merge", "-q", "--no-edit", *theirs, sha, env=git_identity()).returncode:
                 git("merge", "--abort")
                 raise Refused({"ok": False, "reason": "merge-conflict", "branch": branch,
                                "hint": f"merge {ref} by hand, then continue the run"})
@@ -290,7 +326,8 @@ class LifecycleMixin:
         if git("ls-files", "--error-unmatch", "--", self.RUN_DIR).returncode == 0:  # the saved branch carries the run's record: it never belongs to the work
             git("rm", "-r", "-q", "--cached", "--", self.RUN_DIR, check=True)
             git("commit", "-q", "-m", "chore(pilot): untrack the run records", env=git_identity(), check=True)
-        return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched}
+        refreshed = self._refresh(number, cid, record)
+        return {"ok": True, "run": number, "branch": branch, "commit": sha, "merged": how, "fetched": fetched, **({"refreshed": refreshed} if refreshed else {})}
 
     def run_resume(self, number, session_id=None, session_url=None, who=None):
         """Where a run stopped: its step, loop counters, assumptions and answers, and the parked branch to restore. The caller's
@@ -318,7 +355,13 @@ class LifecycleMixin:
             record["state"] = "running"
             record.pop("awaiting", None)
             if needs:
-                if (record.get("waits_on") or {}).get("workflow") in ("tech", "need"):
+                waited = (record.get("waits_on") or {}).get("workflow")
+                if record["workflow"] not in ("build", "ticket"):  # its own tree takes what the child merged, once the saved work is back
+                    change = (record.get("target") or [""])[0] or record["data"].get("change") or ""
+                    prefix = {"need": change and f"changes/{change}", "tech": "architecture", "proto": "architecture/design-system.md"}.get(waited)
+                    if prefix:
+                        record["data"]["refresh"] = prefix
+                if waited in ("tech", "need", "proto"):
                     synced = self.sync_design(record)
                     if synced and synced.get("problems"):
                         raise Refused({"ok": False, "reason": synced["problems"][0]["code"], "problems": synced["problems"]})
@@ -339,7 +382,13 @@ class LifecycleMixin:
         self._touch(record, fresh)
         self._run_write(number, cid, record)
         self._verify_session(number, record["session"])
+        refreshed = [] if record.get("branch") else self._refresh(number, cid, record)
         shown = self.run_show(number)
+        pending = [{"question": a["question"], "answer": a["answer"]} for a in record.get("answers") or [] if a.get("adjust") and not a.get("used")]
+        if pending:  # the adjustment these answers allow is still to make (`plan adjust`)
+            shown["adjust_pending"] = pending
+        if refreshed:
+            shown["refreshed"] = refreshed
         if waiting:
             shown["waiting"], shown["current"] = waiting, None
         elif was is not None:
@@ -400,7 +449,9 @@ class LifecycleMixin:
         intent = (waits_on.get("intent") or "").replace('"', "'")
         flag = " --edit" if waits_on["workflow"] == "proto" else ""  # a needed prototype run is its design-system entry
         parent, _, target = number.partition("/")
-        change = target.split("/")[0] if parent in ("build", "ticket") and target.startswith("CHG-") else ""  # a build's child works its change, never a new one
+        change = target.split("/")[0] if parent in ("build", "ticket", "tech") and target.startswith("CHG-") else ""  # a child works its parent's change, never a new one
+        if not change and parent == "tech":
+            change = ((self._load(number, quiet=True) or {}).get("data") or {}).get("change") or ""  # a free request names the change it wrote
         if change and waits_on["workflow"] == "tech":
             return f'/pilot-tech {change} --direction "{intent}" --parent {number}'
         if change and waits_on["workflow"] == "need":

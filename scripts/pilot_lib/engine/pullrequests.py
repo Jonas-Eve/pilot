@@ -24,6 +24,8 @@ class PullRequestsMixin:
             problems = pilot_checks.merge_scope_problems(".", run.split("/", 1)[1], self.gh.pull_files(number))
             if problems:
                 raise Refused({"ok": False, "reason": "outside-allowed-files", "pr": number, "problems": problems})
+        if run and run.startswith("build/"):
+            self.keep_adjustments(run)  # the tickets' run branches, where theirs are read, are pruned below
         done = self.gh.merge_pull(number, method)
         out = {"ok": True, "pr": number, "merged": bool(done.get("merged")), "sha": done.get("sha", "")}
         if out["merged"]:
