@@ -741,7 +741,7 @@ function model(){
   m.changesOn=function(cap){return m.chs.filter(function(c){return c.touched.some(function(x){return x.split('#')[0]===cap.id;});});};
   S._m=m; return m;
 }
-/* where an item sits on the board. A change: plan (approved, no plan), design (the plan phase runs), ready (a plan nobody took; a plan written for other requirements is no plan: plan), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
+/* where an item sits on the board. A change: plan (approved, no plan), design (a `tech` run is on it), ready (a plan nobody took; a plan written for other requirements is no plan: plan), in_progress, in_review (every ticket merged), blocked (failed, or waits for another open change).
    A capability: accept (a requirement not verified yet), done (all verified) */
 function stageOf(e){
   var m=model();

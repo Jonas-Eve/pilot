@@ -221,7 +221,7 @@
    "out": [
     [
      "CODE",
-     "Branch `change/<ID>` from main with `plan.md` committed and pushed: the tickets' sessions start from it"
+     "Branch `change/<ID>` from main with `plan.md` committed and pushed: the tickets' trees start from it"
     ]
    ]
   },
