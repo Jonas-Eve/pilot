@@ -73,25 +73,33 @@ class LifecycleMixin:
         return {"ok": True, "run": number, "parked": True, "branch": record.get("branch"), "commit": record.get("commit"), "pushed": saved["pushed"],
                 "event": self._run_event(number, record, "park"), **({"push_error": saved["push_error"]} if "push_error" in saved else {})}
 
-    def adjustments(self, run, record=None):
-        """The technical adjustments of `run` and the runs under it (a build and its tickets), without those a redesign dropped."""
-        record = record or self._load(run, quiet=True) or {}
-        records = [record] + [item["record"] for item in self.list_runs() if item["record"].get("parent") == run]
-        parent = self._load(record["parent"], quiet=True) if record.get("parent") else None
-        dropped = {a for r in records + [parent or {}] for a in (r.get("data") or {}).get("dropped_adjustments") or []}
-        out = []
-        for r in records:
-            out += [a for a in (r.get("data") or {}).get("adjustments") or [] if a not in out and a not in dropped]
-        return out
+    def runs_under(self, run):
+        """The records of the runs whose parent is `run`."""
+        return [item["record"] for item in self.list_runs() if item["record"].get("parent") == run]
 
-    def keep_adjustments(self, run):
-        """Copy onto `run`'s record the adjustments of the runs under it."""
+    def carried(self, run, record=None):
+        """What `run` recalls of itself and the runs under it: {adjustments, assumptions (of its ticket runs)}, without the adjustments a redesign dropped."""
+        record = record or self._load(run, quiet=True) or {}
+        under = self.runs_under(run)
+        parent = self._load(record["parent"], quiet=True) if record.get("parent") else None
+        dropped = {a for r in [record, parent or {}] + under for a in (r.get("data") or {}).get("dropped_adjustments") or []}
+        adjustments = [a for r in [record] + under for a in (r.get("data") or {}).get("adjustments") or [] if a not in dropped]
+        gone = {f"technical adjustment: {a}" for a in dropped}
+        assumptions = [a for r in [record] + [u for u in under if u.get("workflow") == "ticket"] for a in r.get("assumptions") or [] if a not in gone]
+        return {"adjustments": list(dict.fromkeys(adjustments)), "assumptions": list(dict.fromkeys(assumptions))}
+
+    def adjustments(self, run, record=None):
+        """The technical adjustments of `run` and the runs under it (a build and its tickets)."""
+        return self.carried(run, record)["adjustments"]
+
+    def keep_carried(self, run):
+        """Copy onto `run`'s record what it recalls of the runs under it."""
         if not self._load(run, quiet=True):
             return
         cid, record = self._run_comment(run)
-        found = self.adjustments(run, record)
-        if found != (record["data"].get("adjustments") or []):
-            record["data"]["adjustments"] = found
+        found = self.carried(run, record)
+        if found != {"adjustments": record["data"].get("adjustments") or [], "assumptions": record.get("assumptions") or []}:
+            record["data"]["adjustments"], record["assumptions"] = found["adjustments"], found["assumptions"]
             self._touch(record)
             self._run_write(run, cid, record)
 
@@ -311,12 +319,12 @@ class LifecycleMixin:
             return {"ok": True, "run": number, "result": result, "released": released, "dropped": True}
         record["claims_released"] = released
         self._run_write(number, cid, record)
+        carried = self.carried(number, record)
         return {"ok": True, "run": number, "result": result, "released": released,
                 **({"claim_release": self.release_ops} if self.release_ops else {}),
                 **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),
                 **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
-                **({"assumptions": record["assumptions"]} if record.get("assumptions") else {}),
-                **({"adjustments": adjusted} if (adjusted := self.adjustments(number, record)) else {}),
+                **{k: v for k, v in carried.items() if v},
                 "event": self._run_event(number, record, "end")}
 
     def _drop_local_run(self, number):
@@ -642,7 +650,7 @@ class LifecycleMixin:
         return f"/pilot-{(self.wfs.get(workflow) or {}).get('driven_by') or workflow} --resume {name}"
 
     def run_wake(self):
-        """The parked runs whose coded wait condition now holds on the default branch (their dependency, need or design system is merged): `wake` lists
+        """The parked runs whose coded wait condition now holds on the default branch (their dependency or need is merged): `wake` lists
         each with the `resume` command that continues it; `waiting` the others."""
         shell.fetch_coordination_refs()
         base = next((r for r in ("origin/main", "main", "origin/master", "master") if git("rev-parse", "--verify", "-q", r).returncode == 0), None)

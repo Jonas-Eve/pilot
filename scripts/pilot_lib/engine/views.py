@@ -142,12 +142,13 @@ class ViewsMixin:
         return out
 
     def gate_of(self, number, record, steps):
-        """`gate_card` with the technical adjustments of the run and its tickets: what the conversation, the event and the run row show the human."""
+        """`gate_card` with the assumptions and technical adjustments of the run and its tickets: what the conversation, the event and the run row show the human."""
         card = self.gate_card(record, steps)
         if card and card["kind"] == "gate":
-            adjusted = self.adjustments(number, record)
-            if adjusted:
-                card["adjustments"] = [a[:CARD_ITEM_MAX] for a in adjusted[-CARD_ITEMS:]]
+            found = self.carried(number, record)
+            card["assumptions"] = [a[:CARD_ITEM_MAX] for a in found["assumptions"][:CARD_ITEMS]]
+            if found["adjustments"]:
+                card["adjustments"] = [a[:CARD_ITEM_MAX] for a in found["adjustments"][-CARD_ITEMS:]]
         return card
 
     @staticmethod
@@ -264,6 +265,6 @@ class ViewsMixin:
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
         gate = self.gate_of(number, record, self._wf(record["workflow"])["steps"])
-        adjusted = self.adjustments(number, record)
-        return {"ok": True, "run": number, "overrides": overrides, **record, **({"adjustments": adjusted} if adjusted else {}), **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
+        found = self.carried(number, record)
+        return {"ok": True, "run": number, "overrides": overrides, **record, "assumptions": found["assumptions"], **({"adjustments": found["adjustments"]} if found["adjustments"] else {}), **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
                 "current": self.step_out(record, step) if step else None}

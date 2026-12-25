@@ -76,13 +76,15 @@ def gate_reason_texts(mode, reasons):
 
 
 def record_reasons(ctx):
-    """The signals of a run record that open a smart gate: an escalation, an assumption, a rework by a judge or the validator, a challenge."""
+    """The signals of a run record and of its ticket runs that open a smart gate: an escalation, an assumption, a rework by a judge or the validator, a challenge."""
     rec, why = ctx.record or {}, []
-    if (ctx.run or {}).get("escalated") or any(h.get("escalated") for h in rec.get("history") or []):
+    under = ctx.machine.runs_under(f"{rec['workflow']}/{rec['target'][0]}") if ctx.machine and rec.get("target") else []
+    records = [rec] + [r for r in under if r.get("workflow") == "ticket"]
+    if (ctx.run or {}).get("escalated") or any((r.get("data") or {}).get("escalated") or any(h.get("escalated") for h in r.get("history") or []) for r in records):
         why.append("escalated")
-    if rec.get("assumptions"):
+    if any(r.get("assumptions") for r in records):
         why.append("assumption")
-    if any((rec.get("loops") or {}).get(step) for step in ("judge", "validate")):
+    if any((r.get("loops") or {}).get(step) for r in records for step in ("judge", "validate")):
         why.append("rework")
     if any(h.get("step") == "challenge" and h.get("result") != "skip" for h in rec.get("history") or []):
         why.append("challenge")

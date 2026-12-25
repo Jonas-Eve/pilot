@@ -20,7 +20,7 @@ def frame_check(ctx):
     With `change`: the change is valid and its plan holds the decisions (`tech_plan_problems`), with no ticket this design added (`tickets-in-tech`). At least one entry or a change (`nothing-written`).
     Each entry is valid in its format (`guideline_problems`, `overview_problems`) and a guideline's or a component's id is its file name; the intent is not empty; with `intent`, a number or a quoted text of a decision, a rule or a component's `Use when` that neither the intent nor a guideline the run does not write states is `value-not-in-intent`."""
     problems, written = [], set(csv(ctx, "entries"))
-    cid = str(ctx.args.get("change") or (ctx.run or {}).get("change") or "")
+    cid = _run_change(ctx)
     if cid:
         problems += _designed_change(ctx, cid)
     elif not written:
@@ -66,7 +66,8 @@ def tech_has_change(ctx):
 
 
 def _run_change(ctx):
-    return str(ctx.args.get("change") or (ctx.run or {}).get("change") or "")
+    target = str((ctx.record.get("target") or [""])[0])
+    return str(ctx.args.get("change") or (ctx.run or {}).get("change") or (target if re.fullmatch(r"CHG-\d+", target) else ""))
 
 
 @check("tech.stamp")

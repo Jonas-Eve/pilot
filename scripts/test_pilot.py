@@ -942,6 +942,15 @@ class TechDesignTests(unittest.TestCase):
         self.assertNotIn("base-changed", self.refused())
         self.assertNotIn("base-changed", self.codes("need.check", change="CHG-001"))
 
+    def test_the_design_checks_take_the_change_from_the_runs_target(self):
+        os.makedirs("changes/CHG-001/specs", exist_ok=True)
+        write("changes/CHG-001/specs/extra.md", "## ADDED Requirements\n")
+        ctx = lambda: pilot_checks.Ctx({}, ".", {}, None, {"workflow": "tech", "target": ["CHG-001"]})
+        self.assertEqual(pilot_checks.CHECKS["tech.has-change"](ctx()), [])
+        self.assertEqual(pilot_checks.CHECKS["tech.stamp"](ctx()), [])
+        self.assertIn("requirements: sha256:", read("changes/CHG-001/plan.md"))
+        self.assertNotIn("nothing-written", [p["code"] for p in pilot_checks.CHECKS["tech.check"](ctx())])
+
     def test_the_stamp_approves_a_change_the_design_created(self):
         write("changes/CHG-001/change.md", CHANGE.format(status="draft").replace("status: draft", "status: draft\nskip_specs: true"))
         self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
@@ -2659,6 +2668,29 @@ class MidBuildTests(unittest.TestCase):
         out = self.m.pr_merge(1, run="build/CHG-001")
         self.assertIn("pilot-run/ticket/CHG-001/TCK-01", out["pruned"])
         self.assertEqual(self.m.adjustments("build/CHG-001"), ["rename the helper"])
+
+    def test_the_build_carries_the_assumptions_and_smart_signals_of_its_tickets(self):
+        self.to_join()
+        tree = self.m.tree_add("CHG-001/TCK-01")["path"]
+        os.chdir(tree)
+        child = "ticket/CHG-001/TCK-01"
+        self.m.run_start("ticket", "CHG-001/TCK-01")
+        self.m.run_note(child, assumption="page size 20")
+        self.m.run_end(child, "ok")
+        os.chdir(self.root)
+        run = "build/CHG-001"
+        record = self.m._load(run)
+        record.update(step="final-gate", state="waiting-human",
+                      awaiting={"kind": "gate"})
+        self.assertIn("page size 20", self.m.run_show(run)["assumptions"])
+        card = self.m._run_event(run, record, "advance")["card"]
+        self.assertIn("page size 20", card["assumptions"])
+        self.assertIn("page size 20", self.m.gate_display(card))
+        ctx = pilot_checks.Ctx({}, ".", record["data"], self.m, record)
+        self.assertIn("assumption", pilot_checks.record_reasons(ctx))
+        self.m.keep_carried(run)
+        self.assertIn("page size 20", self.m._load(run)["assumptions"])
+        self.assertIn("page size 20", self.m.run_end(run, "ok")["assumptions"])
 
     def test_resume_says_an_answered_adjustment_still_to_make(self):
         self.to_join()

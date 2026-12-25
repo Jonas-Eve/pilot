@@ -234,7 +234,7 @@ def build_parser():
     w.add_argument("--workflow", required=True)
     w.add_argument("--intent", required=True, help="the child's prefilled intent")
     rs.add_parser("spawn-list", parents=[common], help="the runs waiting for a child, with the command that launches it")
-    rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the session to wake")
+    rs.add_parser("wake", parents=[common], help="the parked runs whose wait condition now holds on the default branch, with the `resume` command")
     w = rs.add_parser("show", parents=[common])
     w.add_argument("run")
     w = rs.add_parser("note", parents=[common], help="record an assumption, or a value later steps need")
