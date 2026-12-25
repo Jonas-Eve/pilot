@@ -43,7 +43,7 @@ Question numbers below are those of the earlier audit. The choices are constants
 - Every judge, the quotes: `pilot.py judge --doc FILE` checks that each quote is found in the documents given (`quote-not-found`), as the task doc says; a quote invented by the judge no longer fails a run.
 - proto question 1 (screen outside the intent): `screen-without-parcours` in `proto.check`, a `data-screen` with no `data-parcours` on or inside it whose name is quoted nowhere else in the page (nothing links to it). A parcours inflated with an unrelated screen passes.
 
-The persona workflow and the design-system workflow have no judge step left (`drop` in their data).
+`proto`'s design-system entry path has no judge step (its judge is on the mockup only).
 
 ## Removed
 

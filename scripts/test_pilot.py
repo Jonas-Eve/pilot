@@ -2369,6 +2369,9 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(suite(green), [])
         self.assertIn("tests-failing", suite({**green, "test": "false"}))
         self.assertIn("command-unconfigured", suite({}))
+        write("web/one.js", "a local edit in the way of the checkout")
+        sh("add", "web/one.js", cwd=self.p.root)
+        self.assertEqual(suite(green), ["checkout-failed"])
 
 
 class MidBuildTests(unittest.TestCase):
@@ -2483,10 +2486,11 @@ class MidBuildTests(unittest.TestCase):
         self.to_join()
         self.build_ticket("TCK-01")
         self.walk_to("suite")
-        out = self.m.run_advance("build/CHG-001", "fail", problems=["command-unconfigured: test"])
+        out = self.m.run_advance("build/CHG-001", "fail", problems=["command-unconfigured: test", "checkout-failed: local changes"])
         self.assertEqual(self.step(), "suite")
         self.assertEqual(self.m._load("build/CHG-001")["state"], "waiting-human")
         self.assertIn("command-unconfigured", str(out.get("waiting")))
+        self.assertIn("checkout-failed", str(out.get("waiting")))
         self.m.run_advance("build/CHG-001", "fail", problems=["tests-failing: exit 1", "setup-failed: x"])
         self.assertEqual(self.step(), "corrections")
 
