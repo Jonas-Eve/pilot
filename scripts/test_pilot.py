@@ -906,6 +906,42 @@ class TechDesignTests(unittest.TestCase):
         self.assertEqual(self.m.pool("build", 5)["candidates"], [])
         self.assertEqual([c["target"] for c in self.m.pool("tech", 5)["candidates"]], ["CHG-001"])
 
+    MODIFIED = "## MODIFIED Requirements\n### Requirement: R1 Filter\nThe system SHALL filter {how}.\n#### Scenario: R1.1 All\n- **WHEN** I filter\n- **THEN** it is filtered\n- **BY** test\n"
+
+    def moved_under_the_change(self):
+        """A MODIFIED R1 stamped by `need` and on main, then R1 moved on main by another change."""
+        path = "changes/CHG-001/specs/filter.md"
+        write(path, self.MODIFIED.format(how="by status"))
+        self.codes("need.stamp", change="CHG-001")
+        sh("commit", "-qam", "the need")
+        write("wiki/filter.md", read("wiki/filter.md").replace("accessible journeys", "accessible journeys by owner"))
+        sh("commit", "-qam", "another change")
+        sh("push", "-q", "origin", "main")
+        return path
+
+    def refused(self):
+        return [p["code"] for p in pilot_checks.change_merge(".", "CHG-001", dry_run=True).get("problems", [])]
+
+    def test_the_design_stamp_keeps_the_base_the_need_wrote(self):
+        path = self.moved_under_the_change()
+        stamped = read(path)
+        self.assertIn("base-changed", self.refused())
+        write(path, self.MODIFIED.format(how="by state"))  # amended, its base dropped
+        self.codes("tech.stamp", change="CHG-001")
+        self.assertIn(next(l for l in stamped.splitlines() if l.startswith("- base:")), read(path))
+        self.assertIn("base-changed", self.refused())
+        self.assertIn("base-changed", self.codes("tech.check", change="CHG-001", entries=""))
+
+    def test_a_need_rework_rebases_only_the_blocks_it_rewrote(self):
+        path = self.moved_under_the_change()
+        self.codes("need.stamp", change="CHG-001")
+        self.assertIn("base-changed", self.refused())
+        self.assertIn("base-changed", self.codes("need.check", change="CHG-001"))
+        write(path, self.MODIFIED.format(how="by status and owner"))
+        self.codes("need.stamp", change="CHG-001")
+        self.assertNotIn("base-changed", self.refused())
+        self.assertNotIn("base-changed", self.codes("need.check", change="CHG-001"))
+
     def test_the_stamp_approves_a_change_the_design_created(self):
         write("changes/CHG-001/change.md", CHANGE.format(status="draft").replace("status: draft", "status: draft\nskip_specs: true"))
         self.assertEqual(self.codes("tech.stamp", change="CHG-001"), [])
@@ -2501,6 +2537,17 @@ class MidBuildTests(unittest.TestCase):
         self.assertNotIn("D1: paginate", moved)
         self.assertIn("D2: a longer cache", moved)
         self.assertIn("log the queries", moved)
+
+    def test_a_redesign_takes_a_dropped_adjustment_off_the_runs_too(self):
+        self.to_join()
+        self.m.plan_adjust("build/CHG-001", "D1: paginate", minor=True)
+        self.m.plan_adjust("build/CHG-001", "log the queries", minor=True)
+        self.child("tech", {"changes/CHG-001/plan.md": lambda text: text.replace("less data", "a cache")})
+        self.m.run_resume("build/CHG-001")
+        self.assertNotIn("D1: paginate", self.m.adjustments("build/CHG-001"))
+        self.assertIn("log the queries", self.m.adjustments("build/CHG-001"))
+        self.m.plan_adjust("build/CHG-001", "D1: paginate", minor=True)  # taken again under the new decision
+        self.assertIn("D1: paginate", self.m.adjustments("build/CHG-001"))
 
     def test_a_suite_failure_no_ticket_can_fix_waits_for_the_human(self):
         self.to_join()

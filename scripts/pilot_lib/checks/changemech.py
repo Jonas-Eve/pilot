@@ -6,7 +6,8 @@ import os
 import re
 import shutil
 import subprocess
-from .grammar import fingerprint, read_spec, spec_section
+from .core import problem
+from .grammar import BASE_RE, bullet_value, fingerprint, parse_spec, read_spec, spec_section
 from .delta import apply_delta, delta_operations, next_ids, stamp_base, wiki_requirements
 from .plan import CHG_ID, requirements_fingerprint
 from .docs import is_verified, verified_dump, verified_problems, vision_problems
@@ -124,8 +125,46 @@ def write_text(path, text):
         handle.write(text)
 
 
-def change_stamp(root, cid):
-    """Write the `- base:` lines of every spec file of the change from the current wiki: the only writer of them. Returns the files rewritten."""
+def _on_default(root, path):
+    """The text of `path` on the default branch, None when it is not there."""
+    git = lambda *args: subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    ref = next((r for r in ("origin/main", "origin/master", "main", "master") if not git("rev-parse", "--verify", "-q", r).returncode), None)
+    shown = git("show", f"{ref}:{path}") if ref else None
+    return shown.stdout if shown and not shown.returncode else None
+
+
+def _block_text(block):
+    return [l for l in block["text"].strip().splitlines() if not BASE_RE.match(l)] + [l for child in block["children"] for l in _block_text(child)]
+
+
+def _kept_bases(root, cid, path, rewritten):
+    """{id: base} of the delta blocks the default branch's copy of `path` (a spec file of the change) already stamped. `rewritten`: a block whose text is no longer
+    that copy's is not kept (`need` wrote it against the current wiki)."""
+    there = _on_default(root, f"changes/{cid}/specs/{os.path.basename(path)}")
+    if there is None:
+        return {}
+    blocks = lambda text: {b["id"]: b for op in ("MODIFIED", "REMOVED") for b in delta_operations(parse_spec(text))[op]}
+    now = blocks(read_text(path))
+    return {rid: base for rid, b in blocks(there).items() if rid in now and (base := bullet_value(b, "base")) and not (rewritten and _block_text(b) != _block_text(now[rid]))}
+
+
+def stale_bases(root, cid, rewritten=False):
+    """`base-changed` for each block whose kept base (`_kept_bases`) is no longer the default branch's wiki requirement: another change moved it under this one."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(root, "changes", cid, "specs", "*.md"))):
+        cap = os.path.basename(path)[:-3]
+        kept = _kept_bases(root, cid, path, rewritten)
+        wiki = _on_default(root, f"wiki/{cap}.md") if kept else None
+        now = wiki_requirements(parse_spec(wiki), "Persona" if cap == "personas" else "Requirement") if wiki else {}
+        out += [problem("base-changed", capability=cap, requirement=rid, hint="another change moved it under this one: rewrite the block against the current wiki" if rewritten else
+                        "another change moved it under this one: `run needs <run> --workflow need`")
+                for rid, base in kept.items() if rid not in now or fingerprint(now[rid]) != base]
+    return out
+
+
+def change_stamp(root, cid, rewritten=False):
+    """Write the `- base:` lines of every spec file of the change: the only writer of them. A block the default branch's delta already stamped keeps that base
+    (`rewritten`: only while its text is unchanged), the others take the current wiki's. Returns the files rewritten."""
     wrote = []
     for path in sorted(glob.glob(os.path.join(root, "changes", cid, "specs", "*.md"))):
         cap = os.path.basename(path)[:-3]
@@ -133,7 +172,7 @@ def change_stamp(root, cid):
         kind = "Persona" if cap == "personas" else "Requirement"
         wiki = read_spec(wiki_path) if os.path.isfile(wiki_path) else None
         old = read_text(path)
-        new = stamp_base(old, wiki, kind)
+        new = stamp_base(old, wiki, kind, _kept_bases(root, cid, path, rewritten))
         if new != old:
             write_text(path, new)
             wrote.append(os.path.relpath(path, root))

@@ -8,7 +8,7 @@ from .registry import check, condition
 from .docs import overview_problems
 from .grammar import parse_spec, read_spec
 from .plan import plan_tickets, requirements_fingerprint, tech_plan_problems
-from .changemech import change_stamp, read_text, write_text
+from .changemech import change_stamp, read_text, stale_bases, write_text
 from .cycle import designed_plan, gate_verdict, record_reasons
 from .frame import committed_text, csv, decision_text, frame_entries, frame_gate, frame_rules, guideline_paths, jsonarg, raw_texts, unstated_values
 from .checks_source import spec_capability, spec_change, spec_guideline
@@ -47,7 +47,7 @@ def _designed_change(ctx, cid):
     folder = os.path.join(ctx.root, "changes", cid)
     if not os.path.isfile(os.path.join(folder, "change.md")):
         return [problem("change-not-found", id=cid)]
-    out = spec_change(Ctx({"change": cid}, ctx.root, {}, None))
+    out = spec_change(Ctx({"change": cid}, ctx.root, {}, None)) + stale_bases(ctx.root, cid)
     path = os.path.join(folder, "plan.md")
     if not os.path.isfile(path):
         return out + [problem("plan-missing", change=cid)]

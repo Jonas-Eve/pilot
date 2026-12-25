@@ -217,6 +217,10 @@ def plan_redesigned(text, designed):
     return text
 
 
+def adjustment_lines(text):
+    return [l.strip()[2:] for l in _section(text, "Adjustments").splitlines()[1:] if l.strip().startswith("- ")]
+
+
 def publish_plan(root, cid, transform, message, extra=None, take_default=False):
     """Apply `transform` to the plan of change `cid` where a build reads it: the main tree's copy, `change/<ID>` (committed, pushed) and every ticket tree (rebased
     onto it, local work kept). `extra` {path: text or None} are the other files of the change to carry with it; `take_default` then merges the default branch into

@@ -10,7 +10,7 @@ from .delta import delta_operations, wiki_requirements
 from .plan import covers_scenarios, critical_tickets, plan_tickets, decisions_text
 from .docs import vision_problems
 from .project import changes_dir, wiki_specs
-from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, ticket_schedule
+from .changemech import change_merge, change_stamp, critical_paths_of, git_ticket_states, read_text, stale_bases, ticket_schedule
 from .cycle import change_claim_problems, change_docs, delta_summary, gate_verdict, read_state, record_reasons, smart_limit, plan_ready_problems, designed_plan
 from .frame import csv, unstated_values
 from .checks_source import spec_change, spec_plan
@@ -24,7 +24,7 @@ def need_check(ctx):
     doc = read_spec(os.path.join(folder, "change.md")) if os.path.isfile(os.path.join(folder, "change.md")) else None
     if doc is None:
         return [problem("change-not-found", id=cid)]
-    problems = spec_change(ctx)
+    problems = spec_change(ctx) + stale_bases(ctx.root, cid, rewritten=True)
     if doc["front"].get("status") != "draft":
         problems.append(problem("status-not-draft", status=doc["front"].get("status")))
     vision = os.path.join(folder, "VISION.md")
@@ -51,7 +51,7 @@ def need_check(ctx):
 @check("need.stamp")
 def need_stamp(ctx):
     """--arg change=<CHG id>: writes the `base` fingerprints of the change's MODIFIED / REMOVED blocks from the current wiki (an action: the only writer of them)."""
-    change_stamp(ctx.root, ctx.need("change"))
+    change_stamp(ctx.root, ctx.need("change"), rewritten=True)
     return []
 
 

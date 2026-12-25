@@ -74,12 +74,14 @@ class LifecycleMixin:
                 "event": self._run_event(number, record, "park"), **({"push_error": saved["push_error"]} if "push_error" in saved else {})}
 
     def adjustments(self, run, record=None):
-        """The technical adjustments of `run` and the runs under it (a build and its tickets)."""
+        """The technical adjustments of `run` and the runs under it (a build and its tickets), without those a redesign dropped."""
         record = record or self._load(run, quiet=True) or {}
-        out = list((record.get("data") or {}).get("adjustments") or [])
-        for item in self.list_runs():
-            if item["record"].get("parent") == run:
-                out += [a for a in (item["record"].get("data") or {}).get("adjustments") or [] if a not in out]
+        records = [record] + [item["record"] for item in self.list_runs() if item["record"].get("parent") == run]
+        parent = self._load(record["parent"], quiet=True) if record.get("parent") else None
+        dropped = {a for r in records + [parent or {}] for a in (r.get("data") or {}).get("dropped_adjustments") or []}
+        out = []
+        for r in records:
+            out += [a for a in (r.get("data") or {}).get("adjustments") or [] if a not in out and a not in dropped]
         return out
 
     def keep_adjustments(self, run):
@@ -123,6 +125,16 @@ class LifecycleMixin:
         done = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_adjusted(plan, line), f"chore(pilot): adjust the plan of {change}")
         if done.get("problems"):
             raise Refused({"ok": False, "reason": done["problems"][0]["code"], "problems": done["problems"]})
+
+        def readopt(other):
+            data = other["data"]
+            data["dropped_adjustments"] = [a for a in data.get("dropped_adjustments", []) if a != line]
+
+        readopt(record)
+        if record.get("parent"):
+            held = self._load(record["parent"], quiet=True)
+            if held and line in held["data"].get("dropped_adjustments", []):
+                self._on_build(record["parent"], readopt)
         if not minor:
             asked["used"] = True
         kept = record["data"].setdefault("adjustments", [])
@@ -194,6 +206,9 @@ class LifecycleMixin:
         extra = {**{n: None for n in held if n not in files}, **files}
         if ref:
             extra.update(self._moved_on_default(ref, "architecture"))
+        before = show(plan_path) or (pilot_checks.read_text(plan_path) if os.path.isfile(plan_path) else "")
+        left = pilot_checks.adjustment_lines(pilot_checks.plan_redesigned(before, designed))
+        dropped = [l for l in pilot_checks.adjustment_lines(before) if l not in left]
         redesigned = None
         tickets = pilot_checks.plan_tickets(pilot_checks.parse_spec(show(plan_path)))
         if tickets:
@@ -213,30 +228,46 @@ class LifecycleMixin:
                 done, _claimed = pilot_checks.git_ticket_states(".", change, tickets)
                 redesigned = {"decisions": decisions, "requirements": requirements, "done": sorted(done)}
         out = pilot_checks.publish_plan(".", change, lambda plan: pilot_checks.plan_redesigned(plan, designed), f"chore(pilot): the new design of {change}", extra, take_default=True)
-        if redesigned and not out.get("problems"):
-            out["redesigned"] = redesigned
+        if not out.get("problems"):
+            self._drop_adjustments(record, dropped)
+            if redesigned:
+                out["redesigned"] = {**redesigned, "dropped": dropped}
         return out
 
     def redesign_build(self, number, record, redesigned):
-        """Send the build of the change back to its `corrections` step (past `join` only: before it, `join` itself holds it) with what must be ticketed.
+        """Send the build of the change back to its `corrections` step (from `join` on: a build that has not reached it is held there later) with what must be ticketed.
         Returns True when `record` is that build's (the caller writes it); a ticket's redesign moves its build's record here."""
         change = record["target"][0].split("/")[0]
         build, mine = (number, True) if record["workflow"] == "build" else (f"build/{change}", False)
         if mine:
             self._send_back(record, redesigned)
             return True
+        self._on_build(build, lambda other: self._send_back(other, redesigned))
+        return False
+
+    def _on_build(self, build, change):
+        """Apply `change` to the record of `build` and save it, from a ticket's session."""
         here = os.getcwd()  # the build's record and work are the main tree's: written from a ticket tree they would carry its files
         os.chdir(os.path.dirname(os.path.realpath(git_out("rev-parse", "--git-common-dir", check=True))))
         try:
             cid, other = self._run_comment(build, fresh=True)
-            self._send_back(other, redesigned)
+            change(other)
             self._touch(other)
             self._run_write(build, cid, other)
         finally:
             os.chdir(here)
-        return False
+
+    @staticmethod
+    def _drop_adjustments(record, lines):
+        """A redesign took `lines` out of the plan: `adjustments` recalls them no more, whichever run of the change recorded them."""
+        if lines:
+            data = record["data"]
+            data["dropped_adjustments"] = [*data.get("dropped_adjustments", []), *(l for l in lines if l not in data.get("dropped_adjustments", []))]
+            data["adjustments"] = [a for a in data.get("adjustments", []) if a not in lines]
 
     def _send_back(self, record, redesigned):
+        redesigned = dict(redesigned)
+        self._drop_adjustments(record, redesigned.pop("dropped", []))
         ids = [s["id"] for s in self._wf("build")["steps"]]
         old = record["data"].get("redesigned")
         if old:  # what the earlier redesign moved and no ticket took up stays to be ticketed
