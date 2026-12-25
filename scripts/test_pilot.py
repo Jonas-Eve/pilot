@@ -2092,6 +2092,17 @@ class WorktreeTests(unittest.TestCase):
         self.assertEqual(self.m.adjustments(run), ["rename the helper"])
         self.assertIn("technical adjustment: rename the helper", self.m._load(run)["assumptions"])
 
+    def test_a_gates_event_and_row_carry_the_technical_adjustments(self):
+        self.push_plan()
+        os.chdir(self.tree("CHG-001/TCK-01"))
+        run = self.m.run_start("ticket", "CHG-001/TCK-01")["run"]
+        self.m.plan_adjust(run, "rename the helper", minor=True)
+        record = self.m._load(run)
+        record.update(state="waiting-human", step="ticket-gate", awaiting={"kind": "gate", "step": "ticket-gate", "wait_id": "1"})
+        steps = self.m._wf("ticket")["steps"]
+        self.assertEqual(self.m._run_event(run, record, "advance")["card"]["adjustments"], ["rename the helper"])
+        self.assertEqual(self.m._run_row(run, record, steps)["card"]["adjustments"], ["rename the helper"])
+
     def test_the_answer_to_a_steps_question_allows_one_adjustment_while_that_step_reruns(self):
         self.push_plan()
         os.chdir(self.tree("CHG-001/TCK-01"))
@@ -3920,6 +3931,19 @@ class DatabaseClaimsTests(unittest.TestCase):
         self.assertNotIn("claim", out)
         self.assertIn("pilot-claim/ticket/CHG-001/TCK-01", self.p.refs())
 
+
+
+class DemoDataTests(unittest.TestCase):
+    """The demo cockpit's data must be states the shipped workflows can be in."""
+
+    def test_every_demo_run_and_change_is_a_state_the_workflows_reach(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import demo_snapshot
+        steps = {k: {s["id"] for s in v["steps"]} for k, v in pilot.load_workflows().items()}
+        documents = demo_snapshot.live_documents()
+        runs = documents.values() if isinstance(documents, dict) else documents
+        self.assertEqual([(r["run"], r["step"]) for r in runs if r.get("step") and r["step"] not in steps.get(r["workflow"], ())], [])
+        self.assertEqual([c[0] for c in demo_snapshot.CHANGES if c[2] not in ("draft", "approved", "in_build")], [])
 
 if __name__ == "__main__":
     unittest.main()

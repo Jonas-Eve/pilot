@@ -348,7 +348,7 @@ class AdvanceMixin:
             event["question"] = record["question"]["text"]  # the open question the run waits on, shown by the dashboard
             if record["question"].get("card"):
                 event["card"] = record["question"]["card"]
-        gate = self.gate_card(record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
+        gate = self.gate_of(number, record, (self.wfs.get(record["workflow"]) or {}).get("steps"))  # a run on a workflow no longer shipped still ends and parks
         if gate:
             event["card"] = gate
         cid = re.match(r"CHG-\d+", str((record.get("target") or [""])[0]))

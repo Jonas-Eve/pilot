@@ -141,6 +141,15 @@ class ViewsMixin:
                 out.append(entry)
         return out
 
+    def gate_of(self, number, record, steps):
+        """`gate_card` with the technical adjustments of the run and its tickets: what the conversation, the event and the run row show the human."""
+        card = self.gate_card(record, steps)
+        if card and card["kind"] == "gate":
+            adjusted = self.adjustments(number, record)
+            if adjusted:
+                card["adjustments"] = [a[:CARD_ITEM_MAX] for a in adjusted[-CARD_ITEMS:]]
+        return card
+
     @staticmethod
     def gate_display(card):
         """The gate as the human reads it, in markdown, to print verbatim: the title, why a human decides, what each ticket touches, the documents to validate in full, the assumptions."""
@@ -203,8 +212,7 @@ class ViewsMixin:
             card["dossier"] = sections if sections else {"unchecked": str(data["dossier"])[:pilot_checks.DOSSIER_SECTION_MAX * 2]}
         return card
 
-    @staticmethod
-    def _run_row(number, record, steps=None):
+    def _run_row(self, number, record, steps=None):
         """A run in progress as the cockpit needs it (compact, never the private session `token`); None for a finished run."""
         if record.get("state") in (None, "done"):
             return None
@@ -225,7 +233,7 @@ class ViewsMixin:
             row["question"] = cut(asked)
             if record["question"].get("card"):
                 row["card"] = record["question"]["card"]  # the checked card (bounded by the parser): what the cockpit will render as buttons
-        gate = ViewsMixin.gate_card(record, steps)
+        gate = self.gate_of(number, record, steps)
         if gate:
             row["card"] = gate  # the gate's or escalation's dossier, assembled by code (bounded): what the cockpit shows the human
         escalated = (record.get("data") or {}).get("escalated")
@@ -251,9 +259,7 @@ class ViewsMixin:
         step = next((s for s in self._wf(record["workflow"])["steps"] if s["id"] == record["step"]), None)
         overrides = [{"step": h["step"], "reason": h["override"]["reason"], "codes": h["override"]["codes"], "at": h["at"]}
                      for h in record.get("history", []) if h.get("override")]
-        gate = self.gate_card(record, self._wf(record["workflow"])["steps"])
+        gate = self.gate_of(number, record, self._wf(record["workflow"])["steps"])
         adjusted = self.adjustments(number, record)
-        if gate and adjusted:
-            gate["adjustments"] = adjusted
         return {"ok": True, "run": number, "overrides": overrides, **record, **({"adjustments": adjusted} if adjusted else {}), **({"card": gate, "display": self.gate_display(gate)} if gate else {}),
                 "current": self.step_out(record, step) if step else None}

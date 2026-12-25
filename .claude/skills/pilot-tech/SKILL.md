@@ -1,7 +1,7 @@
 ---
 name: pilot-tech
 description: "Runs the tech design workflow. A change (CHG-nnn) from /pilot-need gets its technical decisions, which /pilot-build then splits into tickets; a free technical request creates such a change. Writes guidelines, components, runbooks or the overview in architecture/ only for what binds beyond one change (often nothing; a request about those alone creates no change). Gates by the mode `gate`, one PR."
-argument-hint: "<CHG-nnn> | \"<technical request>\" | --edit <id> \"<change>\" | --remove <id> [--direction \"<text>\"] [--gate always|smart|never] | --resume <run id> [--reply <json>] [--unattended] | any form takes [--parent <run>] and a trailing [--who <login>]"
+argument-hint: "<CHG-nnn> | \"<technical request>\" | --edit <id> \"<change>\" | --remove <id> [--direction \"<text>\"] [--gate always|smart|never] | --resume <CHG-nnn|id> [--reply <json>] [--unattended] | any form takes [--parent <run>] and a trailing [--who <login>]"
 ---
 
 # PILOT tech design — `pilot-tech`
@@ -11,7 +11,7 @@ In the runner's first step the command is `python3 .pilot/pilot.py doctor --no-w
 
 - **Module.** `python3 .pilot/pilot.py module list`: with `architecture` off or `architecture/` missing, a request about an entry says so and proposes `python3 .pilot/pilot.py module enable architecture` (on a no, stop); a change is designed without it.
 
-Runs the **`tech`** workflow; `--resume <run id>` is `run resume <id>` instead, then the runner's loop. `--gate <mode>` goes in `run start --data`.
+Runs the **`tech`** workflow; `--resume <CHG-nnn>` resumes as the runner says for a target; a run with no target is `run resume` of `tech/<name>` (add the `tech/` when the argument lacks it), then the runner's loop. `--gate <mode>` goes in `run start --data`.
 
 - **A change.** `CHG-nnn`: `resolve tech <id>`, then `run start tech --target <id>`. It designs an `approved` change, or redesigns one whose plan is stale or has a hole (a `build` waiting on it). `--parent <run>` goes to `run start` as is.
 - **A free request.** `run start tech`. When it needs code, give the writer the next id (`pilot.py change next-id`): it creates the change. A request about an entry alone (`--edit <id>`: `arch show <id>` first, edited in place; `--remove <id>`: the intention is to delete it) creates no change.

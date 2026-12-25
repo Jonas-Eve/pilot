@@ -99,7 +99,7 @@ const STUB = (docs) => `
   check('a build confirmation carries the chosen gate', (await launch(page, '[data-id="CHG-005"]', 'never')) === '/pilot-build CHG-005 --gate never');
   check('a capability to verify launches /pilot-accept', (await hrefOf(page, '[data-id="journey-planning"] a.btn')) === '/pilot-accept journey-planning');
   check('every launch opens claude.ai/code/new for the repository, in a new tab', (await page.$$eval('a.btn[href^="https://claude.ai/code/new"]', (as) => as.length > 0 && as.every((a) => a.target === '_blank'))));
-  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('tally: to plan, ready, blocked, to verify, waiting for a human', /2\s*à concevoir/.test(await text(page, '.tally')) && /2\s*prêts/.test(await text(page, '.tally')) && /1\s*bloqués/.test(await text(page, '.tally')) && /3\s*à recetter/.test(await text(page, '.tally')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
 
   // ---- links, detail view and breadcrumb ----
   check('a card’s id and title link to its detail', (await page.$eval('[data-id="CHG-001"] a.ent', (a) => a.getAttribute('href'))) === '#e/CHG-001');
@@ -149,7 +149,7 @@ const STUB = (docs) => `
   check('the identity banner sits above the decisions, outside the folded runs', await page.evaluate(() => { const b = document.querySelectorAll('[data-banner="identity"]'); const d = document.querySelector('.decisions'); return b.length === 1 && !b[0].closest('.runsfold') && !!(b[0].compareDocumentPosition(d) & 4); }));
   await page.click('.runsfold summary');
 
-  check('a run waiting for a human flags its card and the tally', await page.$eval('[data-id="CHG-002"]', (c) => c.classList.contains('g-human')) && /19\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
+  check('a run waiting for a human flags its card and the tally', await page.$eval('[data-id="CHG-002"]', (c) => c.classList.contains('g-human')) && /18\s*attendent un humain/.test(await text(page, '.tally')), await text(page, '.tally'));
   check('no identity: a banner asks for one and every session counts as someone else’s (no "Ouvrir la session")', /Indiquez votre identifiant/.test(await text(page, '#view')) && (await page.$$('[data-run] [data-act="open-session"]')).length === 0);
   check('no identity: the “Mes runs” filter is disabled', await page.$eval('[data-mine]', (b) => b.disabled));
   await page.close();
@@ -172,14 +172,14 @@ const STUB = (docs) => `
   await page.click('[data-decide="ticket/CHG-001/TCK-05"] button:has-text("Workflow")');
   check('the steps of a run’s workflow, the current one marked', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li')).length > 5 && (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] .tl li.cur')).length === 1);
   // ---- the decisions: cards answered here, resumed in a session ----
-  check('three groups: to decide (5 questions), to validate (9 gates), to unblock (4 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:5","validate:9","unblock:5"]');
-  check('a question card states the problem, its replies and no recommendation', /parcours/.test(await text(page, '[data-decide="build/CHG-003"]')) && !/recommandé/.test(await text(page, '[data-decide="build/CHG-003"]')) && (await page.$$('[data-decide="build/CHG-003"] input[type=radio]')).length === 3);
-  check('a decision card names the branch where its work is parked', /pilot-run\/build\/CHG-003/.test(await text(page, '[data-decide="build/CHG-003"]')));
-  check('the reply button waits for a choice', await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled));
-  await page.check('[data-decide="build/CHG-003"] [data-choice="yes"]');
-  check('a chosen option enables it', !(await page.$eval('[data-reply="build/CHG-003"]', (b) => b.disabled)));
-  await page.click('[data-reply="build/CHG-003"]');
-  check('it asks a confirmation, then prefills /pilot-build --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-build --resume CHG-003 --reply '{"step":"ask","wait_id":"4","choice":"yes","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
+  check('three groups: to decide (5 questions), to validate (8 gates), to unblock (4 escalations, 1 discussion)', JSON.stringify(await page.$$eval('[data-group]', (g) => g.map((x) => x.getAttribute('data-group') + ':' + x.querySelectorAll('[data-decide]').length))) === '["decide:5","validate:8","unblock:5"]');
+  check('a question card states the problem, its replies and no recommendation', /parcours/.test(await text(page, '[data-decide="tech/CHG-003"]')) && !/recommandé/.test(await text(page, '[data-decide="tech/CHG-003"]')) && (await page.$$('[data-decide="tech/CHG-003"] input[type=radio]')).length === 3);
+  check('a decision card names the branch where its work is parked', /pilot-run\/tech\/CHG-003/.test(await text(page, '[data-decide="tech/CHG-003"]')));
+  check('the reply button waits for a choice', await page.$eval('[data-reply="tech/CHG-003"]', (b) => b.disabled));
+  await page.check('[data-decide="tech/CHG-003"] [data-choice="yes"]');
+  check('a chosen option enables it', !(await page.$eval('[data-reply="tech/CHG-003"]', (b) => b.disabled)));
+  await page.click('[data-reply="tech/CHG-003"]');
+  check('it asks a confirmation, then prefills /pilot-tech --resume with --reply (step, wait_id, choice)', (await hrefOf(page, '[data-act="confirm-resume"]')) === `/pilot-tech --resume CHG-003 --reply '{"step":"ask-write","wait_id":"4","choice":"yes","text":""}' --who alice`, await hrefOf(page, '[data-act="confirm-resume"]'));
   await page.click('[data-act="cancel-resume"]');
   await page.check('[data-decide="build/CHG-002"] [data-choice="reject:modification"]');
   check('a gate choice that needs a remark keeps the button disabled until one is typed', await page.$eval('[data-reply="build/CHG-002"]', (b) => b.disabled));
@@ -192,6 +192,7 @@ const STUB = (docs) => `
   check('a gate’s buttons follow the cockpit language (French here) and explain themselves; the value sent stays the workflow’s result', await page.evaluate(() => { const d = document.querySelector('[data-decide="build/CHG-002"]'); const lab = (v) => d.querySelector('[data-choice="' + v + '"]').closest('label').textContent; return /^\s*Valider/.test(lab('ok')) && /^\s*Demander une modification/.test(lab('reject:modification')) && /^\s*Demander un autre avis/.test(lab('reject:review')) && /Le développeur reprend le code/.test(lab('reject:modification')) && [...d.querySelectorAll('.dopt strong')].every((x) => !['validate', 'modification', 'review', 'substance', 'wording', 'execution'].includes(x.textContent)); }));
   check('a gate shows its dossier', /Le CLI affiche au plus N lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('a gate says why a human decides', /Pourquoi une validation humaine/.test(await text(page, '[data-decide="build/CHG-002"]')) && /BY judgment/.test(await text(page, '[data-decide="build/CHG-002"]')));
+  check('a gate lists the technical adjustments of its build', /Ajustements techniques/.test(await text(page, '[data-decide="build/CHG-002"]')) && /pagination côté serveur/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('a gate shows the exact document to validate', /À valider \(texte exact\)/.test(await text(page, '[data-decide="build/CHG-002"]')) && /changes\/CHG-002\/change\.md/.test(await text(page, '[data-decide="build/CHG-002"]')) && /Limiter le nombre de lieux/.test(await text(page, '[data-decide="build/CHG-002"]')));
   check('an escalation or a discussion offers resuming in a session, no reply', (await page.$$('[data-decide="ticket/CHG-001/TCK-05"] [data-reply]')).length === 0 && (await page.$$('[data-decide="need/a1b2c3d4"] [data-act="resume"]')).length === 1 && /tests-failing/.test(await text(page, '[data-decide="ticket/CHG-001/TCK-05"]')));
   check('a gate without a card cannot be answered here', (await page.$$('[data-decide="tech/77aa"] [data-reply]')).length === 0 && (await page.$$('[data-decide="tech/77aa"] [data-act="resume"]')).length === 1);

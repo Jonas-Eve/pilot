@@ -1070,7 +1070,7 @@ function decideCard(r){
   else if(a.kind==='gate'){body.push(h('p',{class:'dq'},h('strong',{},c.title||L('Validation','Validation')),c.pr!=null?' · PR #'+c.pr:''));}
   else body.push(waitNote(r));
   if(esc)body.push(h('div',{class:'dlist'},h('strong',{},escText(esc,true)),listView(L('Problèmes','Problems'),esc.problems)));
-  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
+  if(a.kind==='gate'){body.push(listView(L('Pourquoi une validation humaine','Why a human decides'),c.why),documentsView(c),dossierView(c),changesView(c.changes),listView(L('Hypothèses','Assumptions'),c.assumptions),listView(L('Ajustements techniques','Technical adjustments'),c.adjustments),listView(L('Pris en compte','Inputs'),c.needs));if(c.overrides)body.push(h('p',{class:'note'},L('Passages forcés : ','Overrides: ')+c.overrides));}
   var canReply=(a.kind==='question'||a.kind==='gate')&&(a.kind==='gate'?ch.length>0:true)&&a.wait_id!=null&&!!wfInfo(r.workflow);
   if(canReply){
     var sync=function(){var b=document.querySelector('[data-reply="'+r.run+'"]'); if(b){var ok=replyReady(r,d); b.disabled=!ok; b.setAttribute('aria-disabled',String(!ok));}};

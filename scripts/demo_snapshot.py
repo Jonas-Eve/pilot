@@ -7,10 +7,10 @@ Usage:
 
 Timestamps are relative to now, so re-run it to refresh the demo. Stdlib only.
 
-The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its plan phase waits for a human), one ready (CHG-005), one in progress with
+The data covers every place of the board: a change to plan (CHG-004), one being designed (CHG-003, its `tech` run asks a question), one ready (CHG-005), one in progress with
 tickets merged, claimed and open (CHG-001), one in review (CHG-002), one blocked by another change (CHG-006); a capability built and to verify (equipment-tracking), a verified one (profile).
 The runs cover every row of the cockpit's button table. Type an identity in "Mon identifiant GitHub" to see it from that person:
-  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, build/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
+  alice  ticket/CHG-001/TCK-02 and proto/itineraire her runs running, tech/CHG-003 her question, tech/77aa her gate, proto/alerte her answered run (the viewer's own runs: Ouvrir la session + Reprendre)
   bob    build/CHG-002 his build at the final gate (the dossier), ticket/CHG-001/TCK-05 his escalation, proto/vocal a coded wait on a needed run
   carol  need/a1b2c3d4 her discussion, proto/9f8e her run
   none   every run counts as someone else's (Reprendre alone), and a banner asks for an identity
@@ -46,11 +46,11 @@ CHANGES = [
      [("TCK-01", "Flux d'état des équipements", "code", [], "merged"), ("TCK-02", "Carte des équipements", "code", ["TCK-01"], "merged")]),
     ("CHG-003", "Relais vers un conseiller", "approved", [], False, ["help-relay"], ["help-relay#R1", "help-relay#R2"], []),
     ("CHG-004", "Export du trajet en PDF", "approved", [], False, ["journey-planning", "pdf-export"], ["journey-planning#R4", "pdf-export#R1"], []),
-    ("CHG-005", "Alertes ascenseur", "planned", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
+    ("CHG-005", "Alertes ascenseur", "approved", [], True, ["equipment-tracking"], ["equipment-tracking#R3"],
      [("TCK-01", "Source des alertes ascenseur", "code", [], "open"), ("TCK-02", "Notification d'une alerte", "code", ["TCK-01"], "open")]),
     ("CHG-006", "Itinéraire : préférences enregistrées", "approved", ["CHG-001"], False, ["journey-planning", "profile"], ["journey-planning#R5"], []),
     # no delta of the wiki (`skip_specs`): a technical change, here with its plan
-    ("CHG-010", "Mise à jour du client HTTP", "planned", [], True, [], [],
+    ("CHG-010", "Mise à jour du client HTTP", "approved", [], True, [], [],
      [("TCK-01", "Remplacer le client HTTP", "code", [], "open")]),
 ]
 
@@ -98,15 +98,15 @@ def live_documents():
         run("itineraire", "proto", "build", "running", 0.3, session=session("alice")),
         run("9f8e", "proto", "design", "running", 0.6, loops={"check": 1}, session=session("carol")),
         # a question: alice's session still waits for her
-        run("CHG-003", "build", "plan-ask", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
-            awaiting={"kind": "question", "step": "ask", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
+        run("CHG-003", "tech", "ask-write", "waiting-human", 0.8, "advance:blocked", loops={"check": 1}, target=["CHG-003"],
+            awaiting={"kind": "question", "step": "ask-write", "wait_id": "4"}, question="Découper par parcours (demander, suivre) ou par écran ? Le découpage par parcours livre plus tôt, par écran évite les doublons.",
             card={"kind": "yes-no", "point": "Faut-il découper par parcours plutôt que par écran ?", "options": [{"label": "yes"}, {"label": "no"}]},
-            branch="pilot-run/build/CHG-003", session=session("alice")),
+            branch="pilot-run/tech/CHG-003", session=session("alice")),
         # an escalation held by bob's session, a final gate of bob, a gate left by alice, a discussion in carol's session
         run("CHG-001/TCK-05", "ticket", "check", "waiting-human", 0.5, "advance:fail", loops={"check": 2}, target=["CHG-001/TCK-05"], escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["tests-failing: test_limit_zero"]}, session=session("bob")),
         run("CHG-002", "build", "final-gate", "waiting-human", 1.2, "advance:ok", target=["CHG-002"], awaiting={"kind": "gate", "step": "final-gate", "wait_id": "5"},
-            card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"],
+            card={"kind": "gate", "step": "final-gate", "title": "Final gate", "pr": 12, "assumptions": ["la limite s'applique après le tri"], "adjustments": ["D1 : pagination côté serveur"],
                   "documents": [{"path": "changes/CHG-002/change.md", "text": "---\nid: CHG-002\n---\n\n## Why\nLimiter le nombre de lieux affichés.\n", "truncated": False},
                                 {"path": "changes/CHG-002/plan.md", "text": "## Tickets\n### TCK-01 Limite\n", "truncated": False, "touches": ["TCK-01: api (src/**, tests/**)"]}],
                   "why": ["the run recorded an assumption a human should confirm", "a scenario is verified `BY judgment`: only a human can check it"],
@@ -120,7 +120,7 @@ def live_documents():
         run("c0ffee01", "tech", "check", "waiting-human", 1.0, "advance:fail", escalated={"from": "check", "failures": 3}),
         run("alerte", "proto", "ask", "answered", 1.5, "answer", branch="pilot-run/proto/alerte", session=session("alice", answered_by="carol")),
         run("vocal", "proto", "build", "waiting", 0.2, "advance:ok", reason="needs", session=session("bob")),
-        run("equipment-tracking", "accept", "play", "running", 0.5, target=["equipment-tracking"],
+        run("equipment-tracking", "accept", "run-ai", "running", 0.5, target=["equipment-tracking"],
             session=session("github-actions", kind="ci", url="https://github.com/Jonas-Eve/pilot/actions/runs/123456")),
         # the build of CHG-001 drives its tickets (one row on the cockpit), and a finished build keeps its row
         run("CHG-001", "build", "join", "waiting", 0.45, "advance:ok", target=["CHG-001"], reason="tickets-pending", session=session("alice")),
@@ -133,7 +133,6 @@ def live_documents():
             card={"kind": "yes-no", "point": "Le profil aidant voit-il le trajet en temps réel ?", "options": [{"label": "yes"}, {"label": "no"}]},
             session=session("carol")),
         run("d1e2f3a4", "need", "gate", "waiting-human", 1.4, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "9"}, session=session("alice")),
-        run("CHG-007", "build", "gate", "waiting-human", 2.0, "advance:ok", target=["CHG-007"], awaiting={"kind": "gate", "step": "gate", "wait_id": "10"}, session=session("alice")),
         run("CHG-008", "build", "join", "waiting", 0.4, "advance:ok", target=["CHG-008"], reason="child-ended", session=session("alice")),
         run("CHG-009", "build", "wait-deps", "waiting", 0.9, "advance:ok", target=["CHG-009"], reason="depends-on-change", session=session("bob")),
         run("CHG-008/TCK-03", "ticket", "wait-deps", "waiting", 0.6, "advance:ok", target=["CHG-008/TCK-03"], reason="depends-on-ticket", session=session("bob")),
