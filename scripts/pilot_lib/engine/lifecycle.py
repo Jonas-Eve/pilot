@@ -635,7 +635,7 @@ class LifecycleMixin:
                 git("worktree", "remove", "--force", path, check=True)  # an existing tree is reused without setup: leave none half made
                 if "-b" in args:
                     git("branch", "-q", "-D", branch)
-                out = {"ok": False, "reason": "setup-failed", "detail": f"exit {status}: {tail}"}
+                raise Refused({"ok": False, "reason": "setup-failed", "detail": f"exit {status}: {tail}"})
         return out
 
     def tree_remove(self, ticket=None, name=None):

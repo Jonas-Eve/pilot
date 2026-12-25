@@ -2437,8 +2437,9 @@ class WorktreeTests(unittest.TestCase):
         sh("commit", "-qm", "setup", cwd=self.p.root)
         sh("push", "-q", "origin", "HEAD:refs/heads/change/CHG-001", cwd=self.p.root)
         for _ in range(2):  # no half-made tree is left to be reused without its dependencies
-            out = self.m.tree_add("CHG-001/TCK-01")
-            self.assertEqual((out["ok"], out["reason"]), (False, "setup-failed"))
+            with self.assertRaises(pilot.Refused) as refused:  # exit 1: a `cd <path> && …` must not go on
+                self.m.tree_add("CHG-001/TCK-01")
+            self.assertEqual(refused.exception.payload["reason"], "setup-failed")
 
     def test_the_whole_suite_runs_on_the_assembled_branch(self):
         one = self.tree("CHG-001/TCK-01")
