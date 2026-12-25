@@ -79,6 +79,7 @@ class RecordsMixin:
     def _run_write(self, run, cid, record, step=None, claim=(), hold=False):
         """Save the record and the working tree after a change: the file, then one commit on `pilot-run/<run>` (pushed), the file again with where it went.
         Never fails the call, except a claim lost to another run or a push another session won (`session-race`). Returns what `checkpoint` of a step answered."""
+        self.check_tree(run, record)
         self._race = False
         if record["workflow"] == "need":  # kept in the record: once the docs PR merges the folder, origin/main has it and it is no longer new
             record["change"] = self._new_change(record) or record.get("change")

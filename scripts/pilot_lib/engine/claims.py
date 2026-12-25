@@ -5,7 +5,7 @@ import os
 import time
 from pilot_lib import checks as pilot_checks
 from .shell import Refused, git, git_out
-from .config import now_iso, read_state
+from .config import now_iso
 from . import shell
 
 
@@ -25,7 +25,7 @@ class ClaimsMixin:
         return f"claims/{workflow}__{target.replace('/', '__')}"
 
     def _mirror_save(self, mirror):
-        git_dir = git_out("rev-parse", "--git-dir")
+        git_dir = git_out("rev-parse", "--git-common-dir")
         if git_dir:
             with open(os.path.join(git_dir, pilot_checks.CLAIM_MIRROR), "w", encoding="utf-8") as handle:
                 json.dump(mirror, handle, ensure_ascii=False, sort_keys=True)
@@ -167,10 +167,9 @@ class ClaimsMixin:
             (candidates if ok else excluded).append({"target": target} if ok else {"target": target, "reason": reason})
         return {"pick": candidates[0] if candidates else None, "candidates": candidates[:limit], "candidate_count": len(candidates), "excluded": excluded}
 
-    def build_scope(self, of, gate=None):
+    def build_scope(self, of):
         """The tickets a build of change `of` launches: `launch` (every dependency merged, not claimed), `waiting` ({ticket: open dependencies}: launched when they merge), `running`, `skipped` with the reason
-        (done, blocked by a failed dependency, failed), from the plan and git. `spawn` says whether the caller asks before opening the sessions (`pilot_lib.checks.spawn_decision`: `gate` is the
-        run's mode, else the project's; `smart` asks only when a ticket to launch is sensitive)."""
+        (done, blocked by a failed dependency, failed), from the plan and git. The build session starts them all."""
         self._cfg("build")
         shell.fetch_coordination_refs()
         plan = self._plan_of(of) if pilot_checks.CHG_ID.fullmatch(of) else None
@@ -180,9 +179,7 @@ class ClaimsMixin:
         done, claimed = pilot_checks.git_ticket_states(".", of, tickets)
         sched = pilot_checks.ticket_schedule(tickets, done, (), claimed)
         skipped = [{"target": f"{of}/{t}", "reason": "done"} for t in sched["done"]] + [{"target": f"{of}/{t}", "reason": "dep-failed"} for t in sorted(sched["blocked"])]
-        state = read_state()
-        sensitive = bool(pilot_checks.critical_tickets([t for t in tickets if t["id"] in sched["launch"]], pilot_checks.critical_paths_of(state))) or any(t["gate"] == "human" for t in tickets if t["id"] in sched["launch"])
-        return {"phase": "build", "of": of, "spawn": pilot_checks.spawn_decision(gate if gate in pilot_checks.GATE_MODES else pilot_checks.gate_mode(state), sensitive),
+        return {"phase": "build", "of": of,
                 "launch": [{"target": f"{of}/{t}", "waits_on": []} for t in sched["launch"]],
                 "waiting": {f"{of}/{t}": deps for t, deps in sched["waiting"].items()}, "running": [f"{of}/{t}" for t in sched["running"]], "skipped": skipped, "complete": sched["complete"]}
 

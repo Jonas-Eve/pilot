@@ -442,7 +442,7 @@
    ],
    [
     "A failed case is a bug",
-    "The script creates the `skip_specs` change, validated by the change and plan checks before it is written; it is built by `/pilot-build`, launched by hand or proposed as a child session."
+    "The script creates the `skip_specs` change, validated by the change and plan checks before it is written; it is built by `/pilot-build`, launched by hand or proposed at the end of the recette."
    ]
   ]
  }

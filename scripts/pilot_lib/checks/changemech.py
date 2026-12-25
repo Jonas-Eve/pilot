@@ -32,7 +32,7 @@ def claims_in_db(root):
 def claim_mirror(root):
     """{"<workflow>/<target>": {"run", "path"}} of the claims held in the cockpit's database, as `pilot.py claims load` and the runs of this checkout last left them;
     None when the project keeps its claims as branches."""
-    git_dir = _git(root, "rev-parse", "--git-dir").strip()
+    git_dir = _git(root, "rev-parse", "--git-common-dir").strip()  # shared by every worktree
     if not git_dir:
         return None
     try:

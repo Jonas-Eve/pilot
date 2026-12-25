@@ -103,10 +103,6 @@ class Machine(ClaimsMixin, RecordsMixin, ViewsMixin, LifecycleMixin, AdvanceMixi
             check("apps-undeclared", True, f"{len(undeclared)} folders look like apps but the overview does not list them (does not fail): `/pilot-technical-frame` writes its `Apps` "
                   "(path included); with it, the guidelines get a folder per app and `appCommands.<app>.<key>` applies")
             checks[-1]["paths"] = sorted(undeclared)[:10]
-        untold = [i["run"] for i in self.list_runs() if i["record"].get("parent_told") is False]
-        if untold:
-            check("parent-not-told", True, f"{len(untold)} ended runs never reported to their parent's session (does not fail): the parent waits; send each `tell_parent` message of "
-                  "`run end`, then `run told <run>`: " + ", ".join(untold[:10]))
         held = [i["run"] for i in self.list_runs() if self.unpushed(i["record"])]
         if held:
             check("run-not-pushed", True, f"{len(held)} runs started here whose branch no write has pushed yet (does not fail): their work exists only in this clone until the next run command: " + ", ".join(held[:10]))

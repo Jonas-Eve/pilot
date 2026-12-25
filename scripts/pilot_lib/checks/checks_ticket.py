@@ -6,11 +6,11 @@ import tempfile
 from .core import problem
 from .lexical import globs_overlap, path_allowed
 from .registry import check, condition
-from .grammar import bullet_value, scenario_lines, spec_blocks
+from .grammar import bullet_value, parse_spec, read_spec, scenario_lines, spec_blocks
 from .plan import critical_tickets, depends_closure, plan_tickets
 from .docs import rule_refs
 from .changemech import critical_paths_of, git_ticket_states
-from .cycle import gate_verdict, read_state, record_reasons
+from .cycle import change_docs, gate_verdict, read_state, record_reasons
 from .project import rendered_templates
 from .source import added_source_lines, is_test_path, without_template_lines, unexplained_entry_points, unexplained_literals
 from .frame import command_problems, command_targets, git_diff_paths, is_generated_index, jsonarg, project_command, run_project_command, tautological_lines, test_ref_problem
@@ -36,10 +36,24 @@ def ticket_claim(ctx):
     return out
 
 
+def _checkout_change(root, cid, ref):
+    """Leave the tree detached on `ref` (the change's branch). The untracked `plan.md` this tree wrote, identical to the branch's, would block git: it is
+    removed first. The error text, or None."""
+    path = f"changes/{cid}/plan.md"
+    full = os.path.join(root, path)
+    if os.path.isfile(full) and subprocess.run(["git", "ls-files", "--error-unmatch", "--", path], cwd=root, capture_output=True).returncode != 0:
+        there = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True)
+        with open(full, "rb") as handle:
+            if there.returncode == 0 and there.stdout == handle.read():
+                os.remove(full)
+    moved = subprocess.run(["git", "checkout", "-q", "--detach", ref], cwd=root, capture_output=True, text=True)
+    return None if moved.returncode == 0 else moved.stderr.strip()[-200:]
+
+
 @check("build.branch")
 def build_branch(ctx):
     """--arg change=<CHG id>: an action, after the plan gate. Creates `change/<ID>` from the default branch when it does not exist (resume: it is kept) with `changes/<ID>/plan.md` committed on it, and pushes it
-    (the tickets' children start from it)."""
+    (the tickets' trees start from it). On an existing branch, a `plan.md` of this tree that only adds tickets to the branch's (correction tickets) is committed and pushed to it (`plan-updated`)."""
     cid = ctx.need("change")
     root, remote = ctx.root, _remote(ctx.root)
     plan = os.path.join(root, "changes", cid, "plan.md")
@@ -47,16 +61,25 @@ def build_branch(ctx):
         subprocess.run(["git", "fetch", "-q", "origin"], cwd=root, capture_output=True)
     have = subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/change/{cid}" if remote else f"refs/heads/change/{cid}"], cwd=root, capture_output=True).returncode == 0
     if have:
-        return [problem("branch-exists", info=True, branch=f"change/{cid}")]
+        source = f"origin/change/{cid}" if remote else f"change/{cid}"
+        there = subprocess.run(["git", "show", f"{source}:changes/{cid}/plan.md"], cwd=root, capture_output=True, text=True)
+        added = set()
+        if os.path.isfile(plan) and there.returncode == 0:
+            mine = {t["id"] for t in plan_tickets(read_spec(plan))}
+            theirs = {t["id"] for t in plan_tickets(parse_spec(there.stdout))}
+            added = mine - theirs if theirs <= mine else set()
+        if not added:
+            return [problem("branch-exists", info=True, branch=f"change/{cid}")]
     if not os.path.isfile(plan):
         return [problem("plan-missing", change=cid)]
-    base = next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
+    base = (f"origin/change/{cid}" if remote else f"change/{cid}") if have else next((r for r in (("origin/main", "origin/master") if remote else ()) + ("main", "master") if subprocess.run(["git", "rev-parse", "--verify", "-q", r], cwd=root, capture_output=True).returncode == 0), None)
     if base is None:
         return [problem("no-default-branch")]
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         tree = os.path.join(tmp, "tree")
-        made = subprocess.run(["git", "worktree", "add", "-q", "-B", f"change/{cid}", tree, base], cwd=root, capture_output=True, text=True)
+        how = ["--detach"] if have else ["-B", f"change/{cid}"]
+        made = subprocess.run(["git", "worktree", "add", "-q", *how, tree, base], cwd=root, capture_output=True, text=True)
         if made.returncode:
             return [problem("git-failed", detail=made.stderr.strip()[-200:])]
         try:
@@ -66,12 +89,14 @@ def build_branch(ctx):
             subprocess.run(["git", "add", "-A", "--", f"changes/{cid}/plan.md"], cwd=tree, capture_output=True, check=True)
             subprocess.run(["git", "commit", "-q", "-m", f"chore(pilot): the plan of {cid}"], cwd=tree, capture_output=True, env=env)
             if remote:
-                pushed = subprocess.run(["git", "push", "-q", "origin", f"change/{cid}"], cwd=tree, capture_output=True, text=True)
+                pushed = subprocess.run(["git", "push", "-q", "origin", f"HEAD:refs/heads/change/{cid}"], cwd=tree, capture_output=True, text=True)
                 if pushed.returncode:
                     return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
+            if have:
+                subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", "HEAD"], cwd=tree, capture_output=True)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", tree], cwd=root, capture_output=True)
-    return [problem("branch-created", info=True, branch=f"change/{cid}")]
+    return [problem("plan-updated", info=True, tickets=sorted(added)) if have else problem("branch-created", info=True, branch=f"change/{cid}")]
 
 
 @check("build.rebase")
@@ -106,11 +131,39 @@ def build_rebase(ctx):
         if pushed.returncode != 0:
             return [problem("push-failed", detail=pushed.stderr.strip()[-200:])]
     if subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip() != new:
-        moved = subprocess.run(["git", "checkout", "-q", "--detach", new], cwd=root, capture_output=True, text=True)  # detached: a second pass (the retry of merge-delta) starts from the branch's own tip
-        if moved.returncode != 0:
-            return [problem("checkout-failed", branch=f"change/{cid}", detail=moved.stderr.strip()[-200:])]
+        error = _checkout_change(root, cid, new)  # detached: a second pass (the retry of merge-delta) starts from the branch's own tip
+        if error:
+            return [problem("checkout-failed", branch=f"change/{cid}", detail=error)]
     subprocess.run(["git", "update-ref", f"refs/heads/change/{cid}", new], cwd=root, check=True)
     return []
+
+
+@check("build.suite")
+def build_suite(ctx):
+    """--arg change=<CHG id>: an action, once every ticket is merged. Checks out the assembled `change/<ID>` (detached) and runs the whole `test` and `rules`
+    commands, and `e2e` when the plan has an e2e ticket (after `commands.setup` when declared). A failure becomes correction tickets."""
+    root, cid = ctx.root, ctx.need("change")
+    _cid, plan, _change, _deltas = change_docs(ctx, cid)
+    tickets = plan_tickets(plan) if plan else []
+    if _remote(root) and subprocess.run(["git", "fetch", "-q", "origin", f"+refs/heads/change/{cid}:refs/remotes/origin/change/{cid}"], cwd=root, capture_output=True).returncode != 0:
+        return [problem("fetch-failed", branch=f"change/{cid}")]
+    source = f"origin/change/{cid}" if _remote(root) else f"change/{cid}"
+    error = _checkout_change(root, cid, source)
+    if error:
+        return [problem("checkout-failed", branch=f"change/{cid}", detail=error)]
+    setup = project_command(root, "setup")
+    if setup:
+        ok, status, tail = run_project_command(root, setup)
+        if not ok:
+            return [problem("setup-failed", detail=f"exit {status}: {tail}")]
+    paths = [p for t in tickets for p in t["paths"]]
+    specs = [("test", "tests-failing"), ("rules", "rules-failing")]
+    if any(t["kind"] == "e2e" for t in tickets):
+        specs.append(("e2e", "e2e-failing"))
+    problems, ran = command_problems(ctx, specs, paths)
+    problems += [problem("command-unconfigured", command=key) for key, _code in specs
+                 if key != "rules" and key not in ran and not any(p.get("command") == key for p in problems)]
+    return problems
 
 
 @check("ticket.check")

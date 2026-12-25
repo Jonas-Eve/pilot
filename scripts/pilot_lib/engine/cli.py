@@ -168,7 +168,6 @@ def build_parser():
     p.add_argument("phase", choices=phases)
     p.add_argument("--limit", type=int, default=5)
     p.add_argument("--of", metavar="ID", help="build only: the tickets to launch for a change (CHG-nnn), instead of the next one")
-    p.add_argument("--gate", choices=pilot_checks.GATE_MODES, help="with --of: the run's gate mode, which decides whether the sessions are opened without asking (`spawn`)")
     p = sub.add_parser("claims", help="the claims held in the cockpit's database: `load` their mirror from a `db_list` file, `release` a stale one")
     cs = p.add_subparsers(dest="claims_cmd", required=True)
     w = cs.add_parser("load", help="replace the mirror by the claims a session listed from the database (one JSON document a line)")
@@ -205,6 +204,10 @@ def build_parser():
     p.add_argument("id", nargs="?")
     p.add_argument("--step", help="show: one step, in the form a runner needs (id or number)")
     p.add_argument("--raw", action="store_true", help="show: the source (pattern, params, own steps) instead of the expanded workflow")
+    p = sub.add_parser("tree", help="the git worktrees that let several runs work at once")
+    p.add_argument("action", choices=("add", "remove"))
+    p.add_argument("--ticket", help="CHG-nnn/TCK-nn: the tree of that ticket, on its branch")
+    p.add_argument("--name", help="the tree of a needed workflow's run, on the default branch")
     p = sub.add_parser("run", help="a run of a workflow: its record is one file, saved on the branch pilot-run/<workflow>/<name>")
     rs = p.add_subparsers(dest="run_cmd", required=True)
     w = rs.add_parser("start", parents=[common])
@@ -239,12 +242,6 @@ def build_parser():
     w = rs.add_parser("answer", parents=[common, dash], help="the human's answer to the run's open question; the run continues")
     w.add_argument("run")
     w.add_argument("--text", required=True)
-    w = rs.add_parser("relay", parents=[common], help="where a child run's open question goes first: its parent run, with what the change already knows (plan decisions, earlier answers)")
-    w.add_argument("run")
-    w = rs.add_parser("told", parents=[common], help="record that the parent's session received the `tell_parent` message of this ended run")
-    w.add_argument("run")
-    w = rs.add_parser("archivable", parents=[common], help="the session of an ended child run that its parent may archive (refused: why it must not)")
-    w.add_argument("run")
     w = rs.add_parser("reply", parents=[common, dash], help="a human's decision from the cockpit: answer the open question or decide the gate, if the run is still at --step")
     w.add_argument("run")
     w.add_argument("--step", required=True, help="the step the human saw the run waiting at (`stale-reply` when it moved)")
@@ -509,14 +506,8 @@ def _run_runs(args, gh):
         return machine.run_advance(args.run, args.result, args.note, args.question, args.problem, args.override)
     if cmd == "answer":
         return machine.run_answer(args.run, args.text)
-    if cmd == "relay":
-        return machine.run_relay(args.run)
-    if cmd == "told":
-        return machine.run_told(args.run)
     if cmd == "prune":
         return machine.prune(apply=args.apply, only=args.change)
-    if cmd == "archivable":
-        return machine.run_archivable(args.run)
     if cmd == "reply":
         return machine.run_reply(args.run, args.step, args.wait_id, args.choice, args.text)
     if cmd == "park":
@@ -609,12 +600,12 @@ def run(args, gh):
     if args.cmd in ("wiki", "arch"):
         return run_bundle(args, gh)
     machine = Machine(gh)
-    if args.cmd == "pool" and args.gate and not args.of:
-        raise Refused({"ok": False, "reason": "gate-is-for-of"})
+    if args.cmd == "tree":
+        return (machine.tree_add if args.action == "add" else machine.tree_remove)(args.ticket, args.name)
     if args.cmd == "pool" and args.of:
         if args.phase != "build":
             raise Refused({"ok": False, "reason": "of-is-for-build"})
-        return {**machine.build_scope(args.of, args.gate), **_stale(machine)}
+        return {**machine.build_scope(args.of), **_stale(machine)}
     if args.cmd == "pool":
         return {"phase": args.phase, **machine.pool(args.phase, args.limit), **_stale(machine)}
     if args.cmd == "resolve":

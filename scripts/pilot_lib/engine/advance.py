@@ -1,4 +1,4 @@
-"""Advancing a run: the step after a result, its waits and holds, answers, relays, replies, notes and the events it emits."""
+"""Advancing a run: the step after a result, its waits and holds, answers, replies, notes and the events it emits."""
 import os
 import re
 from pilot_lib import checks as pilot_checks
@@ -207,35 +207,6 @@ class AdvanceMixin:
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "state": "answered", "step": self.step_out(record, target),
                 "event": self._run_event(number, record, "answer")}
-
-    def run_relay(self, number):
-        """Where a child run's open question goes first: its parent run (the change's build, for a ticket), with what the change already knows
-        (the plan's technical decisions, the answers recorded in the parent and in its other children), so the parent answers from it or asks the human.
-        The reply is a plain `run answer` on the child. `parent` and `session` are null when there is no parent to relay to."""
-        _cid, record = self._run_comment(number)
-        question = record.get("question")
-        if not question:
-            raise Refused({"ok": False, "reason": "no-question", "run": number})
-        parent = record.get("parent")
-        out = {"ok": True, "run": number, "question": question, "parent": None, "session": None, "known": []}
-        if not parent:
-            return out
-        try:
-            parent_record = self._run_comment(parent)[1]
-        except Refused:
-            return out
-        out["parent"], out["session"] = parent, parent_record.get("session")
-        change = parent.split("/", 1)[1] if "/" in parent else ""
-        plan = self._plan_of(change) if pilot_checks.CHG_ID.fullmatch(change) else None
-        for b in pilot_checks.spec_blocks(plan, "Technical Decisions") if plan else []:
-            out["known"].append({"source": f"plan {b['id']}", "text": f"{b['name']}: {pilot_checks.bullet_value(b, 'why') or ''}".strip()})
-        for item in self.list_runs():
-            rec = item["record"]
-            if item["run"] == number or not (item["run"] == parent or rec.get("parent") == parent):
-                continue
-            for a in rec.get("answers", []):
-                out["known"].append({"source": f"answer in {item['run']}", "question": a["question"], "text": a["answer"]})
-        return out
 
     def run_reply(self, number, step, wait_id, choice, text=None):
         """A human's decision, recorded in one call (from the cockpit's prefilled link): `step` and `wait_id` (`self.wait_id`) are those of the wait

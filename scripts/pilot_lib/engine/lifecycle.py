@@ -87,21 +87,17 @@ class LifecycleMixin:
         self._touch(record)
         if data:
             record["record"] = data
-        notice = self._parent_notice(number, record)
-        if notice:
-            record["parent_told"] = False  # until `run told`: `doctor` lists a child that ended and never reported
         released = self.release(record, number)
         if result == "lost-race" and self.claims_in_db():  # this run never started: it leaves no record, no branch and no event, which would be the winner's
             self._drop_local_run(number)
-            return {"ok": True, "run": number, "result": result, "released": released, "dropped": True,
-                    **({"tell_parent": notice, "hint": "tell the parent as usual; there is no `run told`: the run left no record"} if notice else {})}
+            return {"ok": True, "run": number, "result": result, "released": released, "dropped": True}
         record["claims_released"] = released
         self._run_write(number, cid, record)
         return {"ok": True, "run": number, "result": result, "released": released,
                 **({"claim_release": self.release_ops} if self.release_ops else {}),
                 **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),
                 **({"release_failed": self.release_failed, "hint": "origin refused the deletion: `pilot.py run prune --apply`, or the command it prints"} if self.release_failed else {}), "next": self._next(record["workflow"]) if result in (None, "ok") else [],
-                **({"tell_parent": notice} if notice else {}), "event": self._run_event(number, record, "end")}
+                "event": self._run_event(number, record, "end")}
 
     def _drop_local_run(self, number):
         """Forget a run that was only ever local: its record file and its local branch."""
@@ -112,52 +108,11 @@ class LifecycleMixin:
         if git_out("symbolic-ref", "-q", "--short", "HEAD") != branch:
             git("branch", "-D", branch)
 
-    def _parent_notice(self, number, record):
-        """What a child run owes its parent's session when it ends, composed by code: `{parent, session_id, message}` (`session_id` None: no session known,
-        the human is told); None for a run without a parent. The message is sent, then `run told` records it."""
-        parent = record.get("parent")
-        if not parent:
-            return None
-        try:
-            session = self._run_comment(parent)[1].get("session") or {}
-        except Refused:
-            session = {}
-        url = session.get("url") or ""
-        sid = url.rsplit("/", 1)[-1] if "/session_" in url else session.get("id")
-        assumptions = [str(a.get("text") if isinstance(a, dict) else a)[:200] for a in record.get("assumptions", [])][:5]
-        message = (f"{number} ended: {record.get('result') or 'ok'}." + (" Assumptions: " + " | ".join(assumptions) + "." if assumptions else "")
-                   + f" Details: `python3 .pilot/pilot.py run show {number}`. Go on with `{parent}`: `python3 .pilot/pilot.py run wake`, then its `resume`.")
-        return {"parent": parent, "session_id": sid, "message": message}
-
-    def run_archivable(self, number):
-        """What a parent checks before archiving the session of an ended child run: the run is done with a result `ok`, its parent was told and the run has a session. Returns that
-        `session_id`; the parent then requires the session to be idle with no unpushed work (`get_session`) before `archive_session`. A refusal says why it must not be archived."""
-        _cid, record = self._run_comment(number, fresh=True)
-        if record.get("state") != "done" or record.get("result") not in (None, *pilot_checks.CHILD_OK):
-            raise Refused({"ok": False, "reason": "not-ended-ok", "run": number, "state": record.get("state"), "result": record.get("result")})
-        if not record.get("parent"):
-            raise Refused({"ok": False, "reason": "no-parent", "run": number, "hint": "only a child's session is archived, by its parent"})
-        if record.get("parent_told") is False:
-            raise Refused({"ok": False, "reason": "parent-not-told", "run": number, "hint": "send `tell_parent`, then `run told`"})
-        url = (record.get("session") or {}).get("url") or ""
-        sid = url.rsplit("/", 1)[-1] if "/session_" in url else None  # `archive_session` takes the `session_…` id of the claude.ai URL, not a local session id
-        if not sid:
-            raise Refused({"ok": False, "reason": "no-session", "run": number})
-        return {"ok": True, "run": number, "session_id": sid}
-
-    def run_told(self, number):
-        """Record that the parent's session was told of this ended run (the message `run end` returned as `tell_parent`)."""
-        cid, record = self._run_comment(number)
-        if record.get("state") != "done" or record.get("parent_told") is not False:
-            raise Refused({"ok": False, "reason": "nothing-to-tell", "run": number, "hint": "only an ended run with a parent that `run end` asked to report"})
-        record["parent_told"] = True
-        self._run_write(number, cid, record)
-        return {"ok": True, "run": number, "parent_told": True}
-
     def run_restore(self, number):
         """Bring the parked work back onto the current branch (fetch, then fast-forward or merge) without losing local changes:
         refused when the working tree holds changes that differ from the parked ones."""
         _cid, record = self._run_comment(number)
+        self.check_tree(number, record)
         branch = record.get("branch")
         if not branch:
             raise Refused({"ok": False, "reason": "no-branch", "run": number, "hint": "nothing was parked: `pilot.py run park` first"})
@@ -283,7 +238,7 @@ class LifecycleMixin:
 
     def run_needs(self, number, workflow, intent):
         """Park run `number` at its current step until a child run of `workflow` (started with `--parent <number>`) ends well: a workflow that needs another.
-        Returns the `launch` command; `spawn` is `auto` (open the child's session without asking) only when the run's gate mode is `never`. `needs-cycle` when `workflow` is in the run's chain."""
+        Returns the `launch` command; `spawn` is `auto` (invoke the child's skill without asking) only when the run's gate mode is `never`. `needs-cycle` when `workflow` is in the run's chain."""
         _cid, record = self._run_comment(number, fresh=True)
         if record["state"] == "done":
             raise Refused({"ok": False, "reason": "run-done", "run": number})
@@ -324,9 +279,88 @@ class LifecycleMixin:
             out.append(row)
         return {"ok": True, "spawn": out}
 
+    @staticmethod
+    def worktrees():
+        """{branch: path} of the branches checked out in a worktree of this repository."""
+        found, path = {}, None
+        for line in git_out("worktree", "list", "--porcelain").splitlines():
+            if line.startswith("worktree "):
+                path = line[len("worktree "):]
+            elif line.startswith("branch refs/heads/") and path:
+                found[line[len("branch refs/heads/"):]] = path
+        return found
+
+    def check_tree(self, run, record):
+        """A ticket run whose branch is checked out in a worktree is written from that worktree only (`wrong-tree`): saving from another tree would put
+        that tree's files on the run's branch."""
+        if record.get("workflow") != "ticket" or not record.get("target"):
+            return
+        path = self.worktrees().get(f"ticket/{record['target'][0]}")
+        if path and os.path.realpath(path) != os.path.realpath(git_out("rev-parse", "--show-toplevel")):
+            raise Refused({"ok": False, "reason": "wrong-tree", "run": run, "path": path, "hint": f"run this command from {path}"})
+
+    def tree_add(self, ticket=None, name=None):
+        """A worktree next to the repository (`<root>.trees/<name>`), so that several runs work at once: of `ticket` (CHG-nnn/TCK-nn) on its branch
+        `ticket/<ID>/<TCK>` (made from `change/<ID>` when new), else (`name`, a needed workflow) detached on the default branch. An existing one is returned
+        as it is. `commands.setup`, when declared, runs once in a new tree."""
+        if not ticket and not name:
+            raise Refused({"ok": False, "reason": "tree-target-required"})
+        label = (ticket or name).replace("/", "-")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
+            raise Refused({"ok": False, "reason": "bad-name", "name": ticket or name})
+        common = os.path.realpath(git_out("rev-parse", "--git-common-dir", check=True))
+        root = os.path.dirname(common)
+        path = os.path.join(root + ".trees", label)
+        git("worktree", "prune")
+        branch = f"ticket/{ticket}" if ticket else None
+        held = self.worktrees().get(branch) if branch else None
+        if held or os.path.isdir(path):
+            return {"ok": True, "path": held or path, "existing": True}
+        shell.fetch_coordination_refs()
+        have = lambda ref: git("rev-parse", "--verify", "-q", ref).returncode == 0
+        if ticket:
+            cid = ticket.split("/")[0]
+            if have(f"refs/heads/{branch}"):
+                args = [path, branch]
+            else:
+                base = next((r for r in (f"refs/remotes/origin/{branch}", f"refs/remotes/origin/change/{cid}", f"refs/heads/change/{cid}") if have(r)), None)
+                if not base:
+                    raise Refused({"ok": False, "reason": "change-branch-missing", "branch": f"change/{cid}"})
+                args = ["--no-track", "-b", branch, path, base]
+        else:
+            base = next((r for r in ("origin/main", "origin/master", "main", "master") if have(r)), None)
+            if not base:
+                raise Refused({"ok": False, "reason": "no-default-branch"})
+            args = ["--detach", path, base]
+        git("worktree", "add", "-q", *args, check=True)
+        out = {"ok": True, "path": path, "existing": False}
+        setup = pilot_checks.project_command(path, "setup")
+        if setup:
+            ok, status, tail = pilot_checks.run_project_command(path, setup)
+            if not ok:
+                out.update(ok=False, reason="setup-failed", detail=f"exit {status}: {tail}")
+        return out
+
+    def tree_remove(self, ticket=None, name=None):
+        """Remove the worktree of `tree add`; refused (`tree-dirty`) while it holds changes its run has not merged or saved."""
+        label = (ticket or name or "").replace("/", "-")
+        common = os.path.realpath(git_out("rev-parse", "--git-common-dir", check=True))
+        path = os.path.join(os.path.dirname(common) + ".trees", label)
+        if not label or not os.path.isdir(path):
+            return {"ok": True, "removed": False}
+        dirty = [l[3:] for l in git("-C", path, "status", "--porcelain").stdout.splitlines() if not l[3:].startswith(".pilot/")]
+        if dirty:
+            raise Refused({"ok": False, "reason": "tree-dirty", "path": path, "paths": dirty[:20], "hint": "commit or discard them first"})
+        git("worktree", "remove", "--force", path, check=True)
+        return {"ok": True, "removed": True, "path": path}
+
+    def resume_command(self, workflow, name):
+        """The command that continues a run: an internal workflow (no skill of its own) is resumed through the skill that drives it."""
+        return f"/pilot-{(self.wfs.get(workflow) or {}).get('driven_by') or workflow} --resume {name}"
+
     def run_wake(self):
         """The parked runs whose coded wait condition now holds on the default branch (their dependency, need or design system is merged): `wake` lists
-        each with the `session_id` that holds it (None: a local or unknown session) and the `resume` command that continues it; `waiting` the others."""
+        each with the `resume` command that continues it; `waiting` the others."""
         shell.fetch_coordination_refs()
         base = next((r for r in ("origin/main", "main", "origin/master", "master") if git("rev-parse", "--verify", "-q", r).returncode == 0), None)
         parked = [i for i in self.list_runs() if i["record"].get("state") == "waiting" and (i["record"].get("wait") or {}).get("condition")]
@@ -350,9 +384,8 @@ class LifecycleMixin:
                     if problems:
                         waiting.append({"run": item["run"], "reason": problems[0]["code"]})
                         continue
-                    url = ((record.get("session") or {}).get("url")) or ""
-                    wake.append({"run": item["run"], "workflow": record["workflow"], "session_id": url.rsplit("/", 1)[-1] if "/session_" in url else None,
-                                 "resume": f"/pilot-{record['workflow']} --resume {item['run'].split('/', 1)[1]}"})
+                    wake.append({"run": item["run"], "workflow": record["workflow"],
+                                 "resume": self.resume_command(record["workflow"], item["run"].split("/", 1)[1])})
             finally:
                 git("worktree", "remove", "--force", tree)
         return {"ok": True, "wake": wake, "waiting": waiting}

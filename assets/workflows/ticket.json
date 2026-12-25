@@ -2,6 +2,8 @@
  "id": "ticket",
  "title": "Ticket",
  "category": "run",
+ "internal": true,
+ "driven_by": "build",
  "contract": {
   "consumes": [
    "in_build"
@@ -119,11 +121,11 @@
    "out": [
     [
      "TEXT",
-     "Answer, kept in the child's run and carried by the parent's dossier"
+     "Answer, kept in the ticket's run and carried by the build's dossier"
     ],
     [
      "TEXT",
-     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the parent parks for the human"
+     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the build parks for the human"
     ]
    ]
   },
@@ -161,7 +163,7 @@
     ],
     [
      "TEXT",
-     "A red test is classed by the agent: a test defect it fixes, a code defect blocks the ticket and the parent replays the owner of the scenario"
+     "A red test is classed by the agent: a test defect it fixes, a code defect blocks the ticket and the build replays the owner of the scenario"
     ]
    ]
   },
@@ -181,11 +183,11 @@
    "out": [
     [
      "TEXT",
-     "Answer, kept in the child's run and carried by the parent's dossier"
+     "Answer, kept in the ticket's run and carried by the build's dossier"
     ],
     [
      "TEXT",
-     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the parent parks for the human"
+     "Or an impossible scenario or a contradicted decision: the ticket is blocked and the build parks for the human"
     ]
    ]
   },
@@ -349,7 +351,7 @@
    "out": [
     [
      "CODE",
-     "Rebased on `change/<ID>`, the ticket's `check` run again, fast-forwarded; the parent is woken. No PR"
+     "Rebased on `change/<ID>`, the ticket's `check` run again, fast-forwarded; the build goes on. No PR"
     ]
    ]
   },
@@ -373,11 +375,11 @@
  ],
  "doc": {
   "eyebrow": "Run · one ticket of a change",
-  "lede": "A ticket of a plan becomes code merged on its change branch: tests first, code checks, a judge and a validator, an optional human gate, then a serialized rebase and fast-forward. Launched by the parent build, one session per ticket.",
+  "lede": "A ticket of a plan becomes code merged on its change branch: tests first, code checks, a judge and a validator, an optional human gate, then a serialized rebase and fast-forward. Driven by the build session, one git worktree per ticket.",
   "contract": [
    [
     "Triggered by",
-    "A ticket of `changes/<ID>/plan.md`, launched by its build (or by hand: `/pilot-ticket CHG-012/TCK-01`)."
+    "A ticket of `changes/<ID>/plan.md`, launched by its build (internal: it has no command of its own)."
    ],
    [
     "Produces",
@@ -399,7 +401,7 @@
    ],
    [
     "A rebase conflict is a plan defect",
-    "The ticket is blocked and the parent parks for the human; there is no automatic resolution."
+    "The ticket is blocked and the build parks for the human; there is no automatic resolution."
    ],
    [
     "The e2e ticket",

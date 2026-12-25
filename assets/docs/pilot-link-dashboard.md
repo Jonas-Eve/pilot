@@ -1,6 +1,6 @@
 # PILOT link — pushing live events to the project's dashboard
 
-Read by the skills that run a workflow (`pilot-need|build|ticket|accept|technical-frame|design-system|proto|wiki-init`) and by `pilot-dashboard`.
+Read by the skills that run a workflow (`pilot-need|build|accept|technical-frame|design-system|proto|wiki-init`) and by `pilot-dashboard`.
 Best-effort only: the repository (its files and its `pilot-run/` branches) stays the source of truth; a push that fails never blocks or changes a run, but it is reported. The claims are the one exception (last section).
 
 **When.** Any `pilot.py run` command that returns an `event` also returns, as its first key, a `dashboard` field (`url`, `owed` when earlier events of the run, in this checkout, were never reported, and `writes`: the documents to create, in order). Without that field, skip everything below. The database tool is `ArtifactData`, a deferred tool: load it once with ToolSearch, and pass `dashboard.url` as its `url` on every call. If it cannot be loaded, report `failed`.

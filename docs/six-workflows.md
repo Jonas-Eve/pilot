@@ -25,8 +25,16 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
 - **Whole suite on the assembled branch.** A new `build` step after `join`, before the review, runs the project's `test`, `rules`
   and `e2e` commands on `change/<ID>`; a failure becomes correction tickets.
 - **Technical request.** `tech` writes the change itself (no delta: `skip_specs`) with `plan.md` holding the decisions only; `build`
-  writes the tickets. A request that only touches guidelines, components or runbooks creates no change. `tech` is optional: without
-  it `build` takes the decisions.
+  writes the tickets. A request that only touches guidelines, components or runbooks creates no change. `tech` is required: every change goes `need` → `tech` →
+  `build`, and `build` refuses a change with no plan. It only splits the plan into tickets and runs them. A fix change of `accept`
+  carries its plan already.
+- **Guidelines are written by `tech` only.** `tech` delivers the plan's decisions and, only when something is transverse, the
+  guidelines, components or runbooks in `architecture/`; often none. `build` never writes them: a constraint that binds beyond the
+  change, or a hole the plan left, parks the run on `tech` (`run needs`): a safety net that should not be used.
+- **Guidelines land at design time.** `tech` merges them to `main` before the code follows them; gaps with existing code are
+  `drift`'s. An abandoned change's rule is retired with `tech`.
+- **Stale plan.** The plan records the fingerprint of the change's requirements; `build` refuses a plan whose fingerprint moved
+  and sends it back to `tech` (a code check). The fingerprint is optional for now: a plan without one is accepted.
 - **Statuses of a requirement**, computed, never written: `planned` (in the delta of an open change), `implemented` (in the wiki),
   `verified` (in `wiki/verified.json` for its current fingerprint). The wiki never holds planned text.
 - **Drift.** Scope: `functional`, `technical` or both, on an area or everything. The audit lists each gap with its evidence; the
@@ -35,10 +43,24 @@ Human-only: no skill or agent reads this. Delivered as one PR; `VERSION` stays `
   human groups them. Documenting an area with no wiki is a functional drift (what `wiki-init` did).
 - **Design system.** `proto` can update it from a prototype, or alone (`--edit`, `--remove`).
 
+- **Change statuses** (never "planned", which is a requirement's): `to design` (created by `need`), `ready to build` (plan
+  validated), `in build`, `built`.
+- **`drift` and verification.** A drift code fix puts the requirements it touches back to `implemented` (the one writer of
+  `verified.json` besides `accept`, and it only removes). A `build` that breaks an untouched requirement is left to tests and `accept`.
+
+- **No gate on the ticket split.** The plan gate is in `tech`; `build`'s tickets are checked by code and read by an agent, and only
+  a sensitive ticket has a human gate.
+- **`tech` may amend the change.** A light adjustment of the delta is made in `tech`, shown as a diff at its gate, and the
+  fingerprint is taken after it. A major one, where the feature has to be rethought, goes back to `need`; the human decides which.
+
+- **Cockpit, parallel tickets.** One row per `build` with its tickets folded under it (grouped by the change id in the ticket id);
+  folded unless a ticket waits for the human, such a build sorted first and its question visible folded; progress `n/m`; "open the
+  session" once, on the build; a finished build keeps its row.
+
 ## Stages
 
 1. One session: `build` drives the tickets; `pilot-ticket` skill and cross-session mechanics removed; whole-suite step.
 2. `technical-frame` becomes `tech`, with the technical change.
 3. `design-system` folds into `proto`.
 4. `drift` replaces `wiki-init`.
-5. Statuses in the cockpit, `/pilot-update` path for a project on an earlier beta, docs, maintainer review, PR.
+5. Statuses in the cockpit, docs, maintainer review, PR. No migration: the format of a change stays; finish the runs in progress before updating.

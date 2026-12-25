@@ -398,7 +398,7 @@
    "kind": "wait",
    "condition": "build.tickets-done",
    "title": "Tickets",
-   "actor": "The parent session: opens one child session per ready ticket (`pilot.py pool build --of <ID>`), then waits for the merges",
+   "actor": "The build session: runs every ready ticket, each in its own worktree (`pilot.py pool build --of <ID>`, `pilot.py tree add`), independent ones in parallel",
    "in": [
     [
      "PLAN",
@@ -412,6 +412,32 @@
     ]
    ],
    "after": "corrections"
+  },
+  {
+   "id": "suite",
+   "kind": "check",
+   "title": "Whole suite",
+   "actor": "Code",
+   "check": "build.suite",
+   "action": true,
+   "after": "join",
+   "on_fail": {
+    "to": "corrections",
+    "max": 2,
+    "then": "wait"
+   },
+   "in": [
+    [
+     "CODE",
+     "`change/<ID>`, every ticket merged"
+    ]
+   ],
+   "out": [
+    [
+     "REPORT",
+     "Green, or the failing commands, turned into correction tickets (`source: ci`)"
+    ]
+   ]
   },
   {
    "id": "review",
@@ -454,7 +480,7 @@
      "Each opinion approves or requests changes, each defect classed `code`, `test` or `scenario`"
     ]
    ],
-   "after": "join"
+   "after": "suite"
   },
   {
    "id": "decision",
@@ -696,7 +722,7 @@
  ],
  "doc": {
   "eyebrow": "Run · build of a change",
-  "lede": "A change becomes code merged on main: the plan (technical decisions and tickets), one child session per ticket, a global review, the wiki updated from the delta, one PR.",
+  "lede": "A change becomes code merged on main: the plan (technical decisions and tickets), the tickets run in parallel in one session, the whole suite on the assembled branch, a global review, the wiki updated from the delta, one PR.",
   "contract": [
    [
     "Triggered by",
@@ -718,7 +744,7 @@
    ],
    [
     "Children",
-    "Each ready ticket runs as its own session (workflow `ticket`), all at once; a waiting ticket is launched when its dependencies merge. The parent never opens a session itself: `pilot.py pool build --of <ID>` computes the list, its skill opens them."
+    "Each ready ticket is a run of the workflow `ticket` in its own worktree, driven by this session: independent tickets in parallel, a waiting one starts when its dependencies merge. Its questions and gates are asked here."
    ],
    [
     "Corrections",
