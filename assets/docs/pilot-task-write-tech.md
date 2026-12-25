@@ -8,7 +8,7 @@ You receive the technical intention and direction, the audit's points and the hu
 - `### D1 …`: what is decided and why (`- why:`), one block each; `- rejected:` only for an option really weighed. Durable design only: approach, contracts, states. Cite a requirement by id, never restate it.
 - A redesign keeps every decision that still holds verbatim under its id; a new decision takes a new id.
 - The direction rules: each decision applies it (cite it) or is a choice it leaves open. Never decide against it; where it contradicts a guideline, a component or the code, a `QUESTION` quoting both sides.
-- Challenge the delta against the real code: a scenario the code makes impossible is amended lightly in `specs/` (never a `base` line), with an `ASSUMPTION:` naming the amendment; a change that means rethinking the feature is a `QUESTION` (amend here, or back to `need`).
+- Challenge the delta against the real code: a scenario the code makes impossible is amended lightly in `specs/` (never a `base` line), with an `ASSUMPTION:` naming the amendment; a change that means rethinking the feature is a `QUESTION` stating what the code contradicts (the answer says whether to amend here or go back to `need`).
 - A choice between options that differ in effect or cost and that nothing decided is a `QUESTION`; the others are `ASSUMPTION:` lines.
 
 **An entry**, only for what binds beyond this change (often none), one file per topic, in its format:
