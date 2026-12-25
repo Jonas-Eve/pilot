@@ -286,6 +286,10 @@
     [
      "ARCHITECTURE",
      "Validated guideline or component, and the guidelines, components and tooling whose `applies_to` meets its own"
+    ],
+    [
+     "CODE",
+     "The project's current configuration"
     ]
    ],
    "out": [

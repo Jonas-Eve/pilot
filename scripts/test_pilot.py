@@ -2590,6 +2590,19 @@ class MidBuildTests(unittest.TestCase):
         self.assertIn("rethought by need", read(os.path.join(self.root, spec)))
         self.assertNotIn("amended by tech", read(os.path.join(self.root, spec)))
 
+    def test_a_free_tech_request_gets_the_change_need_wrote_under_a_new_id(self):
+        os.chdir(self.root)
+        run = self.m.run_start("tech")["run"]
+        self.m.run_note(run, data={"change": "CHG-009"})
+        self.m.run_needs(run, "need", "rethink")
+        self.m.run_park(run)
+        new = "changes/CHG-010/change.md"
+        self.child("need", {new: lambda _: "rethought by need\n"}, parent=run)
+        self.m.run_resume(run)
+        restored = self.m.run_restore(run)
+        self.assertIn(new, restored.get("refreshed", []))
+        self.assertIn("rethought by need", read(os.path.join(self.root, new)))
+
     def test_a_second_redesign_keeps_what_the_first_left_unticketed(self):
         self.to_join()
         for n in ("D2", "D3"):  # neither has a ticket

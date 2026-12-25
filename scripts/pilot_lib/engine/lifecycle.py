@@ -190,6 +190,7 @@ class LifecycleMixin:
         prefix = (record.get("data") or {}).pop("refresh", None)
         if not prefix:
             return []
+        shell.fetch_coordination_refs()  # a run with no target claimed nothing: nothing has fetched the needed run's merge
         files = {p: t for p, t in self._moved_on_default(record.get("commit") or "HEAD", prefix).items() if not p.endswith("/plan.md")}
         pilot_checks.write_files(".", files)
         self._touch(record)
@@ -425,6 +426,8 @@ class LifecycleMixin:
                 if record["workflow"] not in ("build", "ticket"):  # its own tree takes what the child merged, once the saved work is back
                     change = (record.get("target") or [""])[0] or record["data"].get("change") or ""
                     prefix = {"need": change and f"changes/{change}", "tech": "architecture", "proto": "architecture/design-system.md"}.get(waited)
+                    if waited == "need" and record["workflow"] == "tech" and not (change and self._default_change(change)):
+                        prefix = "changes"  # a free request's change is not merged: `need` wrote another, under a new id
                     if prefix:
                         record["data"]["refresh"] = prefix
                 if waited in ("tech", "need", "proto"):

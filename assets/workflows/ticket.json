@@ -152,6 +152,10 @@
      "The scenarios verified `BY e2e`"
     ],
     [
+     "PLAN",
+     "The ticket: `do`, `exit`, `allowed_paths`"
+    ],
+    [
      "CODE",
      "The merged code of the change"
     ],

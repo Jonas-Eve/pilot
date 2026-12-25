@@ -420,10 +420,8 @@ class PlanTests(unittest.TestCase):
         self.assertIn("bad-skip-specs", run("skip_specs: yes\n"))
         self.assertIn("change-without-delta", run(""))  # no delta and no `skip_specs`: a forgotten delta
 
-    def test_corrections_and_fingerprint(self):
+    def test_corrections(self):
         corr = PLAN + "## Corrections\n### TCK-03 Fix\n- layer: api\n- source: review\n- covers: recherche#R3\n- allowed_paths: src/api/**\n- check: c\n- depends_on: TCK-01\n- do:\n  - x\n- exit:\n  - y\n"
-        self.assertEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(corr))
-        self.assertNotEqual(pc.plan_fingerprint(PLAN), pc.plan_fingerprint(PLAN.replace("add the filter", "add it")))
         self.assertIn("bad-correction-source", codes(self.check(corr.replace("source: review", "source: whim"))))
 
     def test_critical_tickets(self):

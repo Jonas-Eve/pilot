@@ -269,6 +269,10 @@
      "The existing design system"
     ],
     [
+     "CODE",
+     "The files the design applies to"
+    ],
+    [
      "REPORT",
      "The audit's points and the human's answers"
     ]

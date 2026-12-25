@@ -93,18 +93,6 @@ def depends_closure(tickets):
     return out
 
 
-def plan_fingerprint(text):
-    """`sha256:…` of a plan with its `## Corrections` section left out: recorded at the gate T, checked again at the closing."""
-    kept, skip = [], False
-    for line in text.splitlines():
-        m = re.match(r"^##\s+(.*?)\s*$", line)
-        if m:
-            skip = m.group(1) in ("Corrections", "Adjustments")
-        if not skip:
-            kept.append(line)
-    return "sha256:" + hashlib.sha256(" ".join(" ".join(kept).split()).encode("utf-8")).hexdigest()
-
-
 def requirements_fingerprint(folder):
     """`sha256:…` of the requirements a change states (its deltas, whitespace folded): what `tech.stamp` records on the plan and `build` compares. None without a delta."""
     specs = os.path.join(folder, "specs")

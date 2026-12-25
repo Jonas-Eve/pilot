@@ -36,6 +36,18 @@
     "The applicable guidelines and components"
    ],
    [
+    "WIKI",
+    "The capabilities the change touches"
+   ],
+   [
+    "ARCHITECTURE",
+    "The overview"
+   ],
+   [
+    "DESIGN",
+    "The design system, when there is one"
+   ],
+   [
     "CODE",
     "The current code and the files of `templates/<id>/` of the applicable components"
    ],
@@ -261,7 +273,7 @@
    "in": [
     [
      "REPORT",
-     "The blocking defects, by class, scenario concerned, or the modification asked at the final gate"
+     "The blocking defects, by class, scenario concerned, the failed CI checks, or the modification asked at the final gate"
     ],
     [
      "PLAN",
@@ -385,6 +397,10 @@
     [
      "PLAN",
      "The plan's adjustments: each overrides the decision it names"
+    ],
+    [
+     "REPORT",
+     "The declared assumptions"
     ]
    ],
    "out": [
@@ -534,6 +550,14 @@
     [
      "PLAN",
      "The plan's adjustments: each overrides the decision it names"
+    ],
+    [
+     "REPORT",
+     "The declared assumptions"
+    ],
+    [
+     "REPORT",
+     "The dossier"
     ]
    ],
    "out": [
@@ -571,7 +595,7 @@
     ],
     [
      "CODE",
-     "The PR"
+     "The PR and its diff"
     ],
     [
      "REPORT",
