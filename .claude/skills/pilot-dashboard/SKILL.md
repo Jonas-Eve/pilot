@@ -1,6 +1,6 @@
 ---
 name: pilot-dashboard
-description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each change (with its tickets) sits at its stage with the command that takes it, the runs in progress with their sessions, the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and writes the project's data. --refresh updates the data without republishing an unchanged page."
+description: "Publishes or updates the project's PILOT dashboard: one private Claude Artifact with its own data — a board where each change (with its tickets) sits at its stage with the command that takes it, and each run without one has its own card (a waiting run is answered on the entry's page), the Design and Prototypes tabs (untouched by --refresh) and, when those modules are on, read-only Wiki and Architecture tabs. Renders the project's name and repo into the template, publishes it and writes the project's data. --refresh updates the data without republishing an unchanged page."
 argument-hint: "[--refresh]"
 disable-model-invocation: true
 ---

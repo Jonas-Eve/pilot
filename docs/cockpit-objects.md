@@ -40,7 +40,7 @@ No `snapshot` in `push`; the model is the same on every surface.
 
 ## Page
 
-- Runs: latest event per run, dropped when `done`. A run with no event for 7 days is **inactive**: listed apart, never counted as in progress, never a decision card. Abandoned runs thus leave the main view with no end event.
+- Runs: latest event per run, dropped when `done`. A run with no event for 7 days is **inactive**: marked so, never counted as in progress, never a decision card. Abandoned runs thus leave the main view with no end event.
 - Changes: latest `change` row per id; `gone` removes it. `touched` (requirements touched) is carried by the `change` row of `start`, waits and `end`, and by `backfill`; other events omit it and the page keeps the last known.
 - Footer age: newest event.
 
