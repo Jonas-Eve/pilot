@@ -238,7 +238,7 @@ def proto_design_needed(ctx):
 @check("proto.gate-required")
 def design_gate_required(ctx):
     """[--arg entry=<path>, else the design system]: the acceptance gate. A prototype always has it, unless already rejected (`data.verdict`). A design-only run follows the mode: under `smart`,
-    on a challenge, an assumption, a rework, or a change to an existing token or component (a plain addition passes)."""
+    on a challenge, an assumption, a rework, or a change to an existing token, component or rule (a plain addition passes)."""
     if (ctx.run or {}).get("verdict") == "rejected":
         return [problem("gate-not-required", gate="gate", reason="the prototype is rejected: only the kept elements go on")]
     return design_gate(ctx, "gate", True, design_entry_changed) if _design_only(ctx) else []

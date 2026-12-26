@@ -78,6 +78,10 @@
      "The scenarios it covers, from the delta or the wiki"
     ],
     [
+     "DESIGN",
+     "The design system, when there is one: for a ticket that touches the interface"
+    ],
+    [
      "GUIDELINE",
      "The guidelines and components whose `applies_to` meets its `allowed_paths`, and its `context` files. Selected by script"
     ],
@@ -292,6 +296,10 @@
     "then": "wait"
    },
    "in": [
+    [
+     "DESIGN",
+     "The design system, when there is one: for a ticket that touches the interface"
+    ],
     [
      "GUIDELINE",
      "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"

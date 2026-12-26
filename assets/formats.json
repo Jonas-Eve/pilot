@@ -47,6 +47,13 @@
       "states": "list:text",
       "tokens": "list:text"
      }
+    },
+    "Rules": {
+     "required": false,
+     "id": "[a-z][a-z0-9]*(-[a-z0-9]+)*",
+     "fields": {
+      "text": "text"
+     }
     }
    },
    "required_states": {

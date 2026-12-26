@@ -237,16 +237,16 @@ def design_gate(ctx, name, always, extra):
 
 
 def design_elements(doc):
-    """{id: (category, tokens, states, light, dark)} of the tokens and components of a design-system document (None: {})."""
+    """{id: (category, tokens, states, light, dark)} of the tokens, components and rules of a design-system document (None: {})."""
     out = {}
-    for sec in ("Tokens", "Components"):
+    for sec in ("Tokens", "Components", "Rules"):
         for x in (doc or {"sections": {}})["sections"].get(sec, []):
             out[x["id"]] = tuple(sorted(x["fields"].items()))
     return out
 
 
 def design_entry_changed(ctx):
-    """Whether the entry modifies or removes a token or a component that `main` already has."""
+    """Whether the entry modifies or removes a token, a component or a rule that `main` already has."""
     ctx.args.setdefault("entry", DESIGN_FILE)  # the engine passes none unless the run noted one
     if not os.path.isfile(ctx.path("entry")):
         return True

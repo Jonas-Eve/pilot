@@ -3631,6 +3631,16 @@ V13 = {
 }
 
 
+class DesignRulesTests(unittest.TestCase):
+    def test_a_design_system_holds_usage_rules_and_a_changed_one_counts_as_a_change(self):
+        entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n\n## Rules\n- one-primary-action | text: A screen has one primary button.\n"
+        doc = pilot_checks.parse_document(entry)
+        self.assertEqual(pilot_checks.validate_markdown("design-entry", doc, pilot_checks.Ctx()), [])
+        self.assertIn("one-primary-action", pilot_checks.design_elements(doc))
+        missing = pilot_checks.parse_document(entry.replace("| text: A screen has one primary button.", ""))
+        self.assertEqual([p["code"] for p in pilot_checks.validate_markdown("design-entry", missing, pilot_checks.Ctx())], ["missing-field"])
+
+
 class BootstrapTests(unittest.TestCase):
     def project(self, version="13.18.0"):
         tmp = tempfile.TemporaryDirectory()
