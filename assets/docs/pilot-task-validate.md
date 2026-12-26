@@ -11,7 +11,7 @@ Look for, by kind of deliverable:
 - a technical design (decisions, no ticket yet): a decision with no real `why`, one that contradicts another, a guideline or the code, a scenario the decisions cannot satisfy, a choice the split would have to guess.
 - a split into tickets: a ticket that cannot be built without another it does not depend on; a scenario or decision no ticket covers, or covered twice; a building block a component covers but the ticket's `components` omits; tickets whose `allowed_paths` overlap without a dependency or a lock; an `allowed_paths` missing a source file the ticket needs (a test, mock or fixture file no plan can foresee is always allowed).
 - an implementation: a deviation from a plan decision or a guideline, a component's steps not followed, an `exit` condition of the ticket unmet, a scenario left uncovered, duplication, a readability problem a maintainer would trip on, a declared assumption that hides a real choice.
-- a design system: a token pair that fails contrast, a component state missing for its use, a component using a value that is not a token, a name that two components could share.
+- a design system: a token pair that fails contrast, a component state missing for its use, a component using a value that is not a token, a name that two components could share, two rules that contradict each other or a rule no one can check on a screen.
 - a prototype: a path through the need that the mockup cannot take, a state a person will reach and cannot see, an element the need does not ask for.
 
 Rules:

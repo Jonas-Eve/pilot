@@ -383,6 +383,10 @@
      "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"
     ],
     [
+     "DESIGN",
+     "The design system, when there is one: for the designer"
+    ],
+    [
      "CODE",
      "The whole diff"
     ],
@@ -530,6 +534,10 @@
     [
      "GUIDELINE",
      "The guidelines and components whose `applies_to` meets the files of the diff. Selected by script"
+    ],
+    [
+     "DESIGN",
+     "The design system, when there is one: for the designer"
     ],
     [
      "WIKI",
