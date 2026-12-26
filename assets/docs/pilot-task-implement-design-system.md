@@ -1,7 +1,7 @@
 # PILOT task — Implement a design system
 Injected by the `implement` step of the proto workflow into the `pilot-dev` persona's prompt.
 
-You receive a validated design entry (tokens, components with their category, states and tokens), the generated theme, and the guidelines and tooling of the interface (component library, token format).
+You receive a validated design entry (tokens, components with their category, states and tokens, and usage `Rules` the components you write respect), the generated theme, and the guidelines and tooling of the interface (component library, token format).
 
 1. The generated theme is the only source of values. Never edit it by hand; if it lacks a token the entry declares, an open `QUESTION`: the theme is regenerated, not patched.
 2. Build each component of the entry with the library the guidelines name. It implements every state its category requires in `.pilot/formats.json` (`required_states`) plus those the entry lists, and uses only the tokens the entry lists for it.
