@@ -168,7 +168,7 @@ def live_documents():
         run("4d5e6f70", "need", "gate", "waiting-human", 2.2, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "18"}, session=session("alice")),
         run("81920a3b", "need", "check", "waiting-human", 1.0, "advance:fail", loops={"check": 2}, escalated={"from": "check", "failures": 3},
             card={"kind": "escalation", "from": "check", "failures": 3, "problems": ["ambiguous-word: « rapidement »"]}, session=session("bob")),
-        run("c3d4e5f6", "need", "judge", "waiting-human", 1.7, "advance:fail", escalated={"from": "judge", "failures": 3}, card={"kind": "escalation", "from": "judge", "failures": 3, "problems": ["judge: un scénario n'a aucun THEN observable"]}, session=session("alice")),
+        run("c3d4e5f6", "need", "gate", "waiting-human", 1.7, "advance:ok", awaiting={"kind": "gate", "step": "gate", "wait_id": "19"}, card={"kind": "gate", "step": "gate", "judge": ["judge: q1 (un THEN ne montre rien) : « le trajet est pris en compte »"]}, session=session("alice")),
         # finished runs: no button
         run("relais", "proto", "end", "done", 29, "end", result="accepted", session=session("alice")),
         run("senior", "proto", "end", "done", 40, "end", result="accepted"),

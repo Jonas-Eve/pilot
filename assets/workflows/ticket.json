@@ -275,8 +275,8 @@
    ],
    "on_fail": {
     "to": "implement",
-    "max": 2,
-    "then": "wait"
+    "max": 1,
+    "then": "next"
    }
   },
   {

@@ -8,6 +8,8 @@ Audit of the workflows as they now stand: 15 questions, all closed with `fail_on
 
 **Not moved to code, on purpose.** A contradiction (need 2, tech 1 to 3), a ticket with one goal, an `exit` anyone can decide, a parcours of a free-text intent: code can only pre-select by shared words, and skipping the judge on a lexical miss would lose real contradictions. The judge stays, now with its quotes checked.
 
+**Never blocking.** A judge's step corrects once, with the passages quoted; a second refusal goes on (`then: next`) and is shown at the gate. A clash (`pair`) quotes both passages. `need` is given the scenarios the change rewrites (`change changed`) and `tech` the guidelines by code (`arch applicable`).
+
 **Limit.** A `yes` proves the existence of a case by its quote, never an absence: a defect the judge does not think to look for passes. An observability question (need 1) quotes the criterion or step itself, so it catches only the plainly non-observable; the human gate keeps the rest. For a `waives`, the judge checks that the statement is respected, not that the waiver's reason is true: the human reads the reason at the gate. A capture's content (design system, Recette) is read only by the human at the gate.
 
 | Workflow | Step | # | Question | fail_on | Class | What the quote shows |

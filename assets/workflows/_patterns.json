@@ -161,8 +161,8 @@
     "out": "${judge_out}",
     "on_fail": {
      "to": "${write}",
-     "max": 2,
-     "then": "${fail_then}"
+     "max": 1,
+     "then": "next"
     }
    },
    {

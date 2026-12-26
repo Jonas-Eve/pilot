@@ -88,6 +88,11 @@ class LifecycleMixin:
         assumptions = [a for r in [record] + [u for u in under if u.get("workflow") == "ticket"] for a in r.get("assumptions") or [] if a not in gone]
         return {"adjustments": list(dict.fromkeys(adjustments)), "assumptions": list(dict.fromkeys(assumptions))}
 
+    def judge_notes(self, run, record):
+        """What a judge still refused when `run`, or a run under it, went on past it (`judge_under`: kept from the runs under it before they were pruned)."""
+        notes = [f"{step}: {line}" for r in [record] + self.runs_under(run) for step, lines in ((r.get("data") or {}).get("judge_notes") or {}).items() for line in lines]
+        return list(dict.fromkeys(notes + ((record.get("data") or {}).get("judge_under") or [])))
+
     def adjustments(self, run, record=None):
         """The technical adjustments of `run` and the runs under it (a build and its tickets)."""
         return self.carried(run, record)["adjustments"]
@@ -98,7 +103,12 @@ class LifecycleMixin:
             return
         cid, record = self._run_comment(run)
         found = self.carried(run, record)
-        if found != {"adjustments": record["data"].get("adjustments") or [], "assumptions": record.get("assumptions") or []}:
+        own = record["data"].get("judge_notes") or {}
+        under = [n for n in self.judge_notes(run, record) if not any(n == f"{step}: {line}" for step, lines in own.items() for line in lines)]
+        kept = found != {"adjustments": record["data"].get("adjustments") or [], "assumptions": record.get("assumptions") or []}
+        if kept or under != (record["data"].get("judge_under") or []):
+            if under:
+                record["data"]["judge_under"] = under
             record["data"]["adjustments"], record["assumptions"] = found["adjustments"], found["assumptions"]
             self._touch(record)
             self._run_write(run, cid, record)
@@ -324,7 +334,7 @@ class LifecycleMixin:
             return {"ok": True, "run": number, "result": result, "released": released, "dropped": True}
         record["claims_released"] = released
         self._run_write(number, cid, record)
-        carried = self.carried(number, record)
+        carried = {**self.carried(number, record), "judge": self.judge_notes(number, record)}
         return {"ok": True, "run": number, "result": result, "released": released,
                 **({"claim_release": self.release_ops} if self.release_ops else {}),
                 **({"claim_unchecked": self.release_unchecked, "hint_claims": "the claim is not the one this run took (or the claims were not loaded): `pilot.py claims load`, then `pilot.py claims release <workflow>/<target>` if it is stale"} if self.release_unchecked else {}),

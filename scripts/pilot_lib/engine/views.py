@@ -149,6 +149,9 @@ class ViewsMixin:
             card["assumptions"] = [a[:CARD_ITEM_MAX] for a in found["assumptions"][:CARD_ITEMS]]
             if found["adjustments"]:
                 card["adjustments"] = [a[:CARD_ITEM_MAX] for a in found["adjustments"][-CARD_ITEMS:]]
+            left = self.judge_notes(number, record)
+            if left:
+                card["judge"] = [a[:CARD_ITEM_MAX] for a in left[:CARD_ITEMS]]
         return card
 
     @staticmethod
@@ -165,6 +168,8 @@ class ViewsMixin:
             if doc.get("touches"):
                 out += ["", "**What each ticket touches**"] + [f"- `{t}`" for t in doc["touches"]]
             out += ["", f"### {doc['path']}" + (" (truncated)" if doc.get("truncated") else ""), "", "````markdown", doc["text"].rstrip("\n"), "````"]
+        if card.get("judge"):
+            out += ["", "**Left open by the judge**"] + [f"- {j}" for j in card["judge"]]
         if card.get("assumptions"):
             out += ["", "**Assumptions**"] + [f"- {a}" for a in card["assumptions"]]
         if card.get("adjustments"):

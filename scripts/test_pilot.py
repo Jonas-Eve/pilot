@@ -635,7 +635,7 @@ class BuildSourceScanTests(unittest.TestCase):
 
 class JudgeTests(unittest.TestCase):
     def passes(self, answers):
-        return [[{"q": i, "answer": a, "quote": "x"} for i, a in enumerate(row)] for row in answers]
+        return [[{"q": i, "answer": a, "quote": "x", "against": "y"} for i, a in enumerate(row)] for row in answers]
 
     def test_two_agreeing_passes_with_quotes_pass(self):
         n = len(next(s for s in pilot.load_workflows()["need"]["steps"] if s.get("judge") == "need.judge")["questions"])
@@ -665,6 +665,22 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(pilot.judge_check(wfs, "need.judge", [[dict(a, quote="x") for a in r] for r in rows], "a x b")["passed"])
         rows[0][0]["quote"] = "x"
         self.assertTrue(pilot.judge_check(wfs, "need.judge", rows, "a x b")["passed"])
+
+    def test_a_clash_quotes_both_passages_and_the_findings_keep_them(self):
+        wfs = pilot.load_workflows()
+        rows = self.passes([["no", "no", "yes", "no"]] * 2)
+        out = pilot.judge_check(wfs, "need.judge", rows)
+        self.assertEqual(out["failing"][0]["passages"], [{"quote": "x", "against": "y"}])
+        self.assertIn("« x » against « y »", pilot.judge_findings(out)[0])
+        for row in rows:
+            row[2].pop("against")
+        self.assertEqual({p["code"] for p in pilot.judge_check(wfs, "need.judge", rows)["problems"]}, {"no-against"})
+
+    def test_a_disagreement_keeps_what_the_refusing_pass_quoted(self):
+        rows = self.passes([["yes", "no", "no", "no"], ["no", "no", "no", "no"]])
+        out = pilot.judge_check(pilot.load_workflows(), "need.judge", rows)
+        self.assertEqual([p["passages"] for p in out["problems"]], [[{"quote": "x"}]])
+        self.assertIn("the two passes disagree", pilot.judge_findings(out)[0])
 
     def test_one_pass_or_an_unknown_judge_is_refused(self):
         with self.assertRaises(pilot.Refused):
@@ -3374,6 +3390,61 @@ applies_to: ["web/**"]
         code, out = cli("check", "ticket.claim", "--arg", "ticket=CHG-001/TCK-01", "--run", "ticket/CHG-001/TCK-01")
         self.assertEqual((code, out["ok"]), (0, True))
         self.assertTrue(m._load("ticket/CHG-001/TCK-01")["outcome"]["ok"])
+
+
+class JudgeNeverBlocksTests(unittest.TestCase):
+    def test_the_writer_gets_what_was_refused_once_then_the_run_goes_on_to_the_gate(self):
+        Project(self, plan=False)
+        m = pilot.Machine(None)
+        run = m.run_start("need", None)["run"]
+        cid, record = m._run_to_write(run)
+        record.update({"step": "judge", "state": "running"})
+        m._write_file(run, record)
+        m.run_outcome(run, "need.judge", False, ["judge-q0"], ["q0 (more?): « a thing nobody asked »"])
+        out = m.run_advance(run, "fail")
+        self.assertEqual(out["step"]["id"], "write")
+        self.assertIn("« a thing nobody asked »", out["step"]["answers"][0]["text"])
+        cid, record = m._run_to_write(run)
+        record.update({"step": "judge", "state": "running"})
+        m._write_file(run, record)
+        m.run_outcome(run, "need.judge", False, ["judge-q0"], ["q0 (more?): « still there »"])
+        out = m.run_advance(run, "fail")
+        record = m._load(run)
+        self.assertEqual((record["step"], "escalated" in record["data"]), ("validate", False))
+        self.assertEqual(record["data"]["judge_notes"], {"judge": ["q0 (more?): « still there »"]})
+        self.assertEqual(m.judge_notes(run, record), ["judge: q0 (more?): « still there »"])
+        self.assertIn("**Left open by the judge**", m.gate_display({"kind": "gate", "judge": m.judge_notes(run, record)}))
+
+    def test_a_refusal_left_open_opens_a_smart_gate_and_a_skipped_judge_forgets_it(self):
+        record = {"workflow": "accept", "target": None, "loops": {}, "history": [], "data": {"judge_notes": {"judge-2": ["q0"]}}, "answers": [{"from": "judge-2"}, {"from": None}]}
+        self.assertEqual(pilot_checks.record_reasons(pilot_checks.Ctx(record=record)), ["rework"])
+        pilot.Machine._drop_judge(record, "judge-2")
+        self.assertEqual((record["data"]["judge_notes"], record["answers"]), ({}, [{"from": None}]))
+
+    def test_a_human_executant_receives_the_refusal_of_the_recette_judge(self):
+        Project(self, plan=False)
+        m = pilot.Machine(None)
+        run = m.run_start("accept", "filter", {"executant": "human"})["run"]
+        cid, record = m._run_to_write(run)
+        record.update({"step": "judge-2", "state": "running"})
+        m._write_file(run, record)
+        m.run_outcome(run, "accept.judge-2", False, ["judge-q0"], ["q0 (result?): « K1 has none »"])
+        out = m.run_advance(run, "fail")
+        self.assertEqual(out["step"]["id"], "run-human")
+        self.assertIn("« K1 has none »", out["step"]["answers"][0]["text"])
+
+    def test_only_the_scenarios_a_change_rewrites_are_listed_as_changed(self):
+        Project(self)
+        write("changes/CHG-001/specs/filter.md", "## MODIFIED Requirements\n" + CAP.split("## Requirements\n", 1)[1] + "\n#### Scenario: R1.2 None\n- **WHEN** I untick\n- **THEN** every journey is listed\n- **BY** test\n")
+        found = pilot_checks.change_changed(".", "CHG-001")
+        self.assertEqual(([s["id"] for s in found["changed"]], found["unchanged"], found["statements"]), (["filter#R1.2"], ["filter#R1.1"], []))
+
+    def test_the_applicable_guidelines_are_listed_by_code_without_the_entries_given(self):
+        Project(self)
+        for name, paths in (("api", "api/**"), ("web", "web/**"), ("new", "api/**")):
+            write(f"architecture/guidelines/{name}.md", f"---\nid: {name}\ntitle: T\ndescription: d\nkind: guideline\napplies_to: [{paths}]\n---\n")
+        code, out = cli("arch", "applicable", "--entries", "architecture/guidelines/new.md")
+        self.assertEqual((code, out["files"]), (0, ["architecture/guidelines/api.md"]))
 
 
 class ProtoPackTests(unittest.TestCase):

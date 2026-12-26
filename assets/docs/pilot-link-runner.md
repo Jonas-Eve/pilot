@@ -17,14 +17,14 @@ JSON: `pilot.py` serves one step at a time.
 ## The loop
 
 For the step returned: `pilot.py workflow show <workflow> --step <id>` if you need it again. Run it by its `kind`, then `pilot.py run advance <run> --result …` (`--result fail` takes one `--problem "code: message"` per problem of the failing check, judge or validator, omitted after a `check`/`judge --run` that failed: the recorded codes are used; the escalation shows them), which returns the next
-step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check, judge or validator out of loops, no question) is a wait. A later `pilot.py run resume <run>` shows the wait. Landing on a human step is a wait (`waiting.kind` `gate|input|discussion`): the human's result is the next advance. The engine saves the work (`checkpoint`) at every advance and note; `pilot.py run park <run>` only to save by hand when no advance follows. Push every `event` a `pilot.py` run command returns with a `dashboard` field to the cockpit (`.pilot/pilot-link-dashboard.md`).
+step (or `waiting-human` with its `waiting` reason, or `done`). An escalation (`waiting.kind` `escalation`: a check or validator out of loops, no question) is a wait. A later `pilot.py run resume <run>` shows the wait. Landing on a human step is a wait (`waiting.kind` `gate|input|discussion`): the human's result is the next advance. The engine saves the work (`checkpoint`) at every advance and note; `pilot.py run park <run>` only to save by hand when no advance follows. Push every `event` a `pilot.py` run command returns with a `dashboard` field to the cockpit (`.pilot/pilot-link-dashboard.md`).
 
 | kind | what you do | result to advance with |
 |---|---|---|
 | `human-start` | ask the human for the step's `in` (or take it from the call), write what `out` says | `ok` |
 | `agent` | one `Agent` call per persona of `agents`, in order: persona `pilot-<persona>`, the task doc `.pilot/pilot-task-<task>.md`, `.pilot/pilot-link-agent-contract.md`, the documents of `in`, the step's `answers` when it has some, and the step's `may_ask: true` when it has it (the step carries `ask`) — nothing else | `ok`, or `blocked` with `--question TEXT` (only a step that carries `ask`) |
 | `validator` | as an agent, given the deliverable alone (never the discussion or the producer's reasoning) | `ok` if it lists no defect, else `fail` |
-| `judge` | two `Agent` calls without a persona: `.pilot/pilot-task-judge.md`, the contract, the step's `questions` and the documents; then `pilot.py judge <judge> --input FILE --doc <each document file given> --run <run>`: `problems` (a quote found in no document, passes disagreeing) send the two calls again once | `ok` if `passed`, else `fail` |
+| `judge` | two `Agent` calls without a persona: `.pilot/pilot-task-judge.md`, the contract, the step's `questions` and the documents; then `pilot.py judge <judge> --input FILE --doc <each document file given> --run <run>`: `problems` (a quote found in no document, passes disagreeing) send the two calls again once on the questions they name only, with their `passages`, replace those answers in each pass and run `judge` again | `ok` if `passed`, else `fail` |
 | `check` | `pilot.py check <check> --arg key=value … --run <run>` (`--run` records the outcome: `ok` after a failure is refused, `check-failed`; the arguments are in the check's docstring, in `pilot_lib/checks/`); a step flagged `action` is a script: run what its `out` says with `pilot.py` (`pr open --run <run>`, `pr merge --run <run>`, `change stamp|merge`, `change verified`; for a `*.pr-ci` check see **CI wait** below) | `ok` if `ok`, else `fail` |
 | any step with `only_if` or `jump_only` | the engine decides whether it is served (skipped when `only_if` does not hold; a `jump_only` step is reached only through a `reject`); once served, run it by its kind; `skip` is refused (`skip-not-allowed`) on any kind but `human-optional` | as its kind |
 | `human-optional` | `delta-not-empty` (the audit asked a question): open it (*Conversation*), else `skip`. `blocked`: never yours to open or skip, `run advance` skips it and `blocked` opens it: show the human the QUESTION card (`run show`), then `pilot.py run answer <run> --text …` | `ok` (continue), `loop` (the human revised: back to `loop_to`) or `skip` |
@@ -56,7 +56,7 @@ The human brings the choice and the ideas: describe what exists or propose only 
 
 ## Finish
 
-`pilot.py run end` (it releases the claims), then the end-of-run push to the cockpit (`pilot-link-dashboard.md`). Report the outcome, recall every entry of `assumptions` and `adjustments` `run end` returned (the decisions taken without asking), then what is unverified and what only a human can do.
+`pilot.py run end` (it releases the claims), then the end-of-run push to the cockpit (`pilot-link-dashboard.md`). Report the outcome, recall every entry of `assumptions`, `adjustments` and `judge` `run end` returned (the decisions taken without asking, what a judge still refused), then what is unverified and what only a human can do.
 
 ## Project commands
 

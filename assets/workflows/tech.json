@@ -156,19 +156,23 @@
    },
    {
     "q": "Does a decision, a rule or a step assert the opposite of a decision, a rule or a step of a guideline or a component listed in the inputs?",
-    "fail_on": "yes"
+    "fail_on": "yes",
+    "pair": true
    },
    {
     "q": "Is there a pair of rules of these entries that cannot both hold?",
-    "fail_on": "yes"
+    "fail_on": "yes",
+    "pair": true
    },
    {
     "q": "Is there a decision of the plan that contradicts an applicable guideline or component?",
-    "fail_on": "yes"
+    "fail_on": "yes",
+    "pair": true
    },
    {
     "q": "Is there a decision of the plan that restates the text of a requirement or scenario of the change instead of citing its id?",
-    "fail_on": "yes"
+    "fail_on": "yes",
+    "pair": true
    }
   ],
   "judge_in": [
@@ -190,7 +194,7 @@
    ],
    [
     "ARCHITECTURE",
-    "Guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries'. Selected by script, index first"
+    "Guidelines and components whose `applies_to` meets the intent, the paths the decisions touch or the proposed entries': those `pilot.py arch applicable --entries <proposed entry files> --paths <paths of the intent and decisions>` lists"
    ]
   ],
   "judge_out": [
