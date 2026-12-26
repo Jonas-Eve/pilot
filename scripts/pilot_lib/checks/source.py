@@ -237,9 +237,9 @@ def design_gate(ctx, name, always, extra):
 
 
 def design_elements(doc):
-    """{id: (category, tokens, states, light, dark)} of the tokens and components of a design-system document (None: {})."""
+    """{id: (category, tokens, states, light, dark)} of the tokens, components and rules of a design-system document (None: {})."""
     out = {}
-    for sec in ("Tokens", "Components"):
+    for sec in ("Tokens", "Components", "Rules"):
         for x in (doc or {"sections": {}})["sections"].get(sec, []):
             out[x["id"]] = tuple(sorted(x["fields"].items()))
     return out
