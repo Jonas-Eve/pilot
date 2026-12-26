@@ -269,7 +269,6 @@ var EN={
 "Liste":"List",
 "depuis ":"since ",
 "Design · mis à jour ":"Design · updated ",
-"Décisions":"Decisions",
 "Décrivez ce que vous voulez créer ou changer (facultatif).":"Describe what you want to create or change (optional).",
 "Principes":"Principles",
 "En cours":"In progress",
@@ -351,7 +350,6 @@ var EN={
 "correction":"correction",
 "à construire":"to build",
 "à recetter":"to accept",
-"Runs en cours":"Runs under way",
 "ouvert":"open",
 " boucle":" loop",
 "Lancer le besoin":"Start the need",
@@ -511,12 +509,12 @@ function buildGh(){
     gate:p&&p.gate&&['always','smart','never'].indexOf(p.gate.mode)>-1?p.gate.mode:null,criticalPaths:p&&p.gate&&Array.isArray(p.gate.critical_paths)?p.gate.critical_paths.map(String):[]};
   var sv=store('cp.lang'); if(sv!=='fr'&&sv!=='en'&&p&&p.language&&pickLang(p.language)!==LANG)setLang(p.language,false); /* a reader's own choice wins over the project's language */
 }
-/* a run with no event for this long is abandoned or forgotten: listed apart, never counted as in progress nor offered as a decision */
+/* a run with no event for this long is abandoned or forgotten: marked inactive, never counted as in progress nor offered as a decision */
 var INACTIVE_MS=7*24*3600e3, EVENT_WINDOW=1000;
 function runAt(r){return r.lastAt||r.at;} /* a `sync` event sorts with the newest ones (`at`) but keeps the run's own last activity in `lastAt` */
 
 /* ---------- live layer: the run events written by the project's PILOT sessions ---------- */
-/* the runs in progress: the latest event of each run, a `done` one removing it; one older than INACTIVE_MS is listed apart */
+/* the runs in progress: the latest event of each run, a `done` one removing it; one older than INACTIVE_MS is kept as inactive */
 function rebuildRuns(){
   var out={}, off={}, ev=S.evRuns||{}, now=Date.now();
   Object.keys(ev).forEach(function(k){var e=ev[k]; if(e.state==='done')return; (now-new Date(runAt(e)).getTime()>INACTIVE_MS?off:out)[e.run]=Object.assign({loops:{}},e);});
@@ -827,10 +825,13 @@ function entUrl(id){return '#e/'+encodeURIComponent(id);}
 function chipLink(id,pre,cls){return h('a',{class:'chip'+(cls?' '+cls:''),href:entUrl(id),title:titleOf(id)},(pre||'')+id);}
 function entLink(e){return h('a',{class:'ent',href:entUrl(e.id)},e.title||e.id);}
 /* a card: id and title, what it touches, a progress bar of the merged tickets, its tickets, its run (resume it) or the command it takes now */
+/* the inactive run that still holds an entry (its claim): the entry offers to resume it, not to start again */
+function idleRun(id){return Object.keys(S.inactive).map(function(k){return S.inactive[k];}).filter(function(r){return r.workflow!=='ticket'&&r.state!=='done'&&!!wfInfo(r.workflow)&&onEntry(r,id);})[0]||null;}
 function card(x,stage,child){
   var run=runFor(x.id), tk=x.type==='CHANGE'?x.tickets:null, d=tk?tk.filter(function(t){return !isOpenTk(t);}).length:0, act=null, cmd=cmdFor(x,stage), q=run&&run.state==='waiting-human'?waitParts(run):null;
   var rq=x.type==='CAPABILITY'?reqsOf(x):[], rv=x.type==='CAPABILITY'?verifiedOf(x):[];
   if(run&&wfInfo(run.workflow)){var a=runActs(run.run,run); act=a.length?a:null;}
+  else if(idleRun(x.id))act=runActs(idleRun(x.id).run,idleRun(x.id));
   else if(cmd)act=[launchLink(x,stage,cmd,false),h('button',{class:'btn ghost',type:'button',onclick:function(e){copyCmd(cmd,e.target);}},L('Copier','Copy'))];
   else if(x.type==='CHANGE'&&(stage==='in_progress'||stage==='in_review'))act=[openLink('/pilot-build --resume '+x.id,L('Reprendre','Resume'),false)];
   var flag=!!(run&&run.state==='waiting-human');
@@ -849,6 +850,7 @@ function card(x,stage,child){
       x.type==='CHANGE'?statusChip(changeState(x)):null,
       flag?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,
       sessChip(run),
+      Object.keys(S.inactive).some(function(k){return onEntry(S.inactive[k],x.id);})?h('span',{class:'chip',title:L('Aucune activité depuis 7 jours','No activity for 7 days')},L('run inactif','inactive run')):null,
       q?h('span',{class:'note q','data-wait':q[0]},q[1]?h('strong',{},q[1]):null,str(q[2],90)):null),
     tk&&tk.length&&(stage==='in_progress'||stage==='in_review')?h('ul',{class:'dlist','data-tickets':'1'},tk.map(function(t){return h('li',{},h('a',{class:'ent',href:entUrl(t.id)},t.local),' · '+str(t.title,50)+' ',ticketChip(t));})):null,
     act?h('div',{class:'acts'},act):null);
@@ -880,7 +882,7 @@ function vMine(){
     title:S.me?L('Ne montrer que les entrées où vous avez un run','Only show the entries you have a run on'):L('Renseignez votre identifiant GitHub (en haut de la page) pour filtrer','Enter your GitHub username (top of the page) to filter'),
     onclick:function(){S.mine=!S.mine;render();}},L('Mes runs','My runs'));
 }
-/* a run no card of the board stands for (a need before its change, a prototype, an inactive one) has its own card, in the column of its workflow */
+/* a run no open card of the board stands for (a need before its change, a prototype, one on a capability folded away as verified) has its own card, in the column of its workflow */
 var RUN_COL={need:'plan',proto:'plan',tech:'design',build:'in_progress',ticket:'in_progress',accept:'accept'};
 function replyLink(id){return h('a',{class:'btn primary','data-act':'reply-here',href:entUrl(id)},L('Répondre','Answer'));}
 function quiet(acts){acts.forEach(function(a){a.classList.remove('primary');}); return acts;}
@@ -896,12 +898,21 @@ function runCard(r){
     acts.length?h('div',{class:'acts'},acts):null);
 }
 function looseRuns(){
-  var m=model(), on=m.chs.concat(m.caps).filter(stageOf).map(function(e){return e.id;});
+  var m=model(), on=m.chs.concat(m.caps).filter(function(e){var s=stageOf(e); return s&&(s!=='done'||S.expanded.done);}).map(function(e){return e.id;});
   return Object.keys(S.runs).map(function(k){return S.runs[k];}).concat(Object.keys(S.inactive).map(function(k){return S.inactive[k];})).filter(function(r){
     return r.state!=='done'&&!on.some(function(id){return onEntry(r,id);});});
 }
+/* the type and app filters, on a run: those of the entries it stands on (a run with none is no change nor capability, and concerns every app) */
+function runPasses(r){
+  var es=ids(r.target).map(function(t){return rawEntry(t.split(/[\/#]/)[0]);}).concat(r.change?rawEntry(r.change.id):null).filter(Boolean);
+  var tk=Object.keys(S.types).filter(function(k){return S.types[k];});
+  var onChange=!!r.change||ids(r.target).some(function(t){return /^CHG-\d+/.test(t);});
+  if(tk.length&&!(onChange&&tk.indexOf('change')>-1)&&!es.some(function(e){return tk.indexOf(typeKey(e))>-1;}))return false;
+  return !S.app||!es.length||es.some(function(e){var ap=model().appsOf(e); return !ap.length||ap.indexOf(S.app)>-1;});
+}
 function looseOk(r,col){
   var q=S.q.trim().toLowerCase();
+  if(!runPasses(r))return false;
   return (!q||(r.run+' '+ids(r.target).map(titleOf).join(' ')).toLowerCase().indexOf(q)>-1)&&(!S.mine||mineS(r.session))&&
     (!S.tile||(S.tile==='human'&&r.state==='waiting-human'&&!!S.runs[r.run])); /* the other counters count entries */
 }
@@ -909,8 +920,9 @@ function looseOk(r,col){
 function columns(){
   var m=model(), c={plan:[],design:[],ready:[],in_progress:[],in_review:[],blocked:[],accept:[],done:[]};
   m.chs.concat(m.caps).forEach(function(e){var s=stageOf(e); if(c[s])c[s].push(e);});
-  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).filter(mineOk).filter(function(x){return tileOk(x,k);}).sort(urgent);});
+  Object.keys(c).forEach(function(k){c[k]=c[k].filter(matches).filter(mineOk).filter(function(x){return tileOk(x,k);});});
   looseRuns().forEach(function(r){var k=RUN_COL[r.workflow]||'plan'; if(looseOk(r,k))c[k].push(r);});
+  Object.keys(c).forEach(function(k){c[k].sort(urgent);});
   return c;
 }
 function colCards(list,stage){return list.map(function(x){return x.run?runCard(x):card(x,stage,false);});}
@@ -948,7 +960,8 @@ function vBoard(){
 }
 /* the counts above the board */
 function vTally(){
-  var on0=S.tile, c, hum=Object.keys(S.runs).filter(function(k){return S.runs[k].state==='waiting-human';}).length; S.tile=''; c=columns(); Object.keys(c).forEach(function(k){c[k]=c[k].filter(function(x){return !x.run;});}); S.tile=on0; /* the counts ignore the counter filter itself */
+  var on0=S.tile, c, hum; S.tile=''; c=columns(); var cards=[].concat.apply([],Object.keys(c).map(function(k){return c[k];}));
+  hum=Object.keys(S.runs).map(function(k){return S.runs[k];}).filter(function(r){return r.state==='waiting-human'&&cards.some(function(x){return x.run?x.run===r.run:onEntry(r,x.id);});}).length; Object.keys(c).forEach(function(k){c[k]=c[k].filter(function(x){return !x.run;});}); S.tile=on0; /* the counts ignore the counter filter itself */
   var t=[['plan',L('à concevoir','to design'),c.plan.length+c.design.length,''],['ready',L('prêts','ready'),c.ready.length,''],['doing',L('en cours','in progress'),c.in_progress.length+c.in_review.length,''],
     ['blocked',L('bloqués','blocked'),c.blocked.length,c.blocked.length?'warn':''],['accept',L('à recetter','to verify'),c.accept.length,''],['human',L('attendent un humain','wait for a human'),hum,hum?'warn':'']];
   return h('div',{class:'tally',role:'group','aria-label':L('Synthèse','Summary')},t.map(function(x){
@@ -959,9 +972,9 @@ function vTally(){
 /* ---------- runs: every run in progress, its session, what it waits for, its steps ---------- */
 function runList(){return Object.keys(S.runs).map(function(k){return S.runs[k];}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(runAt(b)).localeCompare(String(runAt(a)));});}
 function runRow(r){
-  var info=wfInfo(r.workflow), st=RUN_STATE[r.state]||['',r.state], loops=0, waiting=r.state==='waiting-human', tg=ids(r.target);
+  var idle=!S.runs[r.run], info=wfInfo(r.workflow), st=idle?['',L('inactif','inactive')]:RUN_STATE[r.state]||['',r.state], loops=0, waiting=!idle&&r.state==='waiting-human', tg=ids(r.target);
   Object.keys(r.loops||{}).forEach(function(k){loops+=Number(r.loops[k])||0;});
-  var acts=runActs(r.run,r), shown=r.state==='running'; acts.push(wfButton('r'+r.run,r.workflow,shown)); /* a run under way shows its steps: the current one is marked */
+  var acts=runActs(r.run,r), shown=!idle&&r.state==='running'; acts.push(wfButton('r'+r.run,r.workflow,shown)); /* a run under way shows its steps: the current one is marked */
   return h('div',{class:'row'+(waiting?' flag':''),'data-run':r.run},
     h('div',{class:'main'},
       h('div',{class:'t'},h('span',{class:'num'},r.run+' '),tg.length?tg.map(titleOf).join(' · '):''),
@@ -979,7 +992,7 @@ function endedBad(r){return !!r&&r.state==='done'&&!!r.result&&r.result!=='ok'&&
 function buildGroups(){
   var all=Object.keys(S.evRuns||{}).map(function(k){return S.evRuns[k];}), now=Date.now(), m=model(), out=[];
   all.forEach(function(b){
-    if(b.workflow!=='build'||(S.mine&&!mineS(b.session)))return;
+    if(b.workflow!=='build')return;
     var cid=ids(b.target)[0]; if(!cid||now-new Date(runAt(b)).getTime()>INACTIVE_MS)return;
     var mine=all.filter(function(r){return r.workflow==='ticket'&&String(ids(r.target)[0]).indexOf(cid+'/')===0;}), chg=m.by[cid];
     var tks=chg&&chg.tickets.length?chg.tickets:mine.map(function(r){var id=String(ids(r.target)[0]); return {id:id,local:id.split('/')[1],title:'',deps:[],state:'open'};}).sort(function(x,y){return x.id.localeCompare(y.id);});
@@ -993,21 +1006,21 @@ function buildGroups(){
   });
   return out.sort(function(a,b){return (+b.waits-+a.waits)||a.cid.localeCompare(b.cid);});
 }
-/* whether the run has a decision card to jump to (not inactive, not hidden by "mes runs") */
+/* whether the run has a decision card to jump to (not inactive) */
 function hasCard(r){return !!S.runs[r.run];}
 function ticketLine(x){
   var t=x.t, r=x.run, w=x.waits?waitParts(r):null, deps=x.done||x.failed?[]:waitingOn(t);
   var busy=r?r.state!=='waiting':t.state==='claimed';
   var state=x.failed?['crit','✗',L('en échec','failed')]:x.done?['ok','✓',L('terminé','done')]:x.waits?['warn','⚠',L('à toi','your turn')]:busy?['acc','●',L('en cours','running')+(r&&r.step?' : '+r.step:'')]:deps.length?['','○',L('attend ','waits for ')+deps.map(function(d){return d.split('/')[1];}).join(', ')]:['','○',L('à faire','to do')];
   return h('li',{'data-ticket':t.id,'data-state':x.failed?'failed':x.done?'done':x.waits?'waiting':busy?'running':'todo'},
-    h('span',{'aria-hidden':'true'},state[1]+' '),h('a',{class:'ent mono',href:entUrl(t.id)},t.local),' '+str(t.title,60)+' ',h('span',{class:'chip '+state[0]},state[2]),
+    h('span',{'aria-hidden':'true'},state[1]+' '),model().by[t.id]?h('a',{class:'ent mono',href:entUrl(t.id)},t.local):h('span',{class:'mono'},t.local),' '+str(t.title,60)+' ',h('span',{class:'chip '+state[0]},state[2]),
     w?h('span',{class:'note q'},' ',w[1]?h('strong',{},w[1]):null,str(w[2],160),' ',hasCard(r)?h('button',{class:'btn','data-act':'answer-ticket',type:'button',onclick:function(){var el=document.querySelector('[data-decide="'+r.run+'"]'); if(el)el.scrollIntoView({block:'center'});}},L('Répondre','Answer')):runActs(r.run,r)):null);
 }
 function buildRow(g){
   var b=g.build, cid=g.cid, n=g.rows.filter(function(x){return x.done;}).length, chg=model().by[cid], key='b'+cid;
   var st=b.state==='done'?(endedBad(b)?'failed':'built'):'in_build', open=S.buildOpen[key]!==undefined?S.buildOpen[key]:g.rows.some(function(x){return x.waits;});
-  var questions=g.rows.filter(function(x){return x.waits;}), acts=runActs(b.run,b);
-  if(b.state!=='done')acts.push(wfButton('r'+b.run,b.workflow,false));
+  var questions=g.rows.filter(function(x){return x.waits;}), asked=b.state==='waiting-human'&&!!S.runs[b.run], acts=asked?[]:runActs(b.run,b);
+  if(b.state!=='done'&&!asked)acts.push(wfButton('r'+b.run,b.workflow,false));
   return h('div',{class:'row'+(g.waits?' flag':''),'data-build':cid,'data-run':b.run},
     h('div',{class:'main'},
       h('div',{class:'t'},h('a',{class:'num ent',href:entUrl(cid)},cid+' '),chg?chg.title:''),
@@ -1355,12 +1368,16 @@ function editActs(e){
 }
 function entryRow(e){
   var k=kindOf(e), st=stageOf(e), cmd=cmdFor(e,st), run=runFor(e.id), acts=[], links=[];
-  if(!(run&&wfInfo(run.workflow))&&cmd)acts.push(launchLink(e,st,cmd,true));
+  if(run&&wfInfo(run.workflow))acts=run.state==='waiting-human'?[replyLink(e.id)].concat(quiet(runActs(run.run,run))):runActs(run.run,run);
+  else if(idleRun(e.id))acts=runActs(idleRun(e.id).run,idleRun(e.id));
+  else if(cmd)acts.push(launchLink(e,st,cmd,true));
   acts=acts.concat(editActs(e));
   if(k==='CAPABILITY'){var rq=reqsOf(e); if(rq.length)links.push(h('span',{class:'chip '+(st==='done'?'ok':'warn')},verifiedOf(e).length+'/'+rq.length+' '+L('recettées','verified')));
     var pl={}; model().changesOn(e).forEach(function(c){links.push(chipLink(c.id)); c.touched.forEach(function(x){if(x.split('#')[0]===e.id)pl[x]=1;});});
     if(Object.keys(pl).length)links.push(h('span',{class:'chip acc'},Object.keys(pl).length+' '+L('exigences à changer','requirements to change')));}
   if(k==='GUIDELINE'||k==='RUNBOOK')if(e.kind)links.push(h('span',{class:'chip'},e.kind));
+  if(!run&&idleRun(e.id))links.push(h('span',{class:'chip',title:L('Aucune activité depuis 7 jours','No activity for 7 days')},L('run inactif','inactive run')));
+  if(run)links.push(run.state==='waiting-human'?h('span',{class:'chip warn'},h('span',{class:'dot'}),L('attend un humain','waits for a human')):null,sessChip(run));
   return h('div',{class:'row'+(run&&run.state==='waiting-human'?' flag':''),'data-entry':e.id},
     h('div',{class:'main'},
       h('div',{class:'t'},h('a',{class:'num ent',href:entUrl(e.id)},e.id+' '),entLink(e)),
@@ -1377,11 +1394,11 @@ function vEntries(tab,kinds,none){
   return out.length?out:h('div',{class:'empty'},filtering()?L('Aucune entrée ne correspond.','No entry matches.'):none);
 }
 function vWiki(){
-  return h('div',{class:'list'},h('p',{class:'note'},L('Lecture seule : « Modifier » ouvre la session qui écrit le change correspondant.','Read-only: “Edit” opens the session that writes the matching change.')),
+  return h('div',{class:'list'},idBanner(),h('p',{class:'note'},L('Lecture seule : « Modifier » ouvre la session qui écrit le change correspondant.','Read-only: “Edit” opens the session that writes the matching change.')),
     vEntries('wiki',WIKI_KINDS,S.db?L('Aucune entrée de wiki pour ce projet. Utilisez « Nouvelle demande » ci-dessus pour en créer.','No wiki entry for this project. Use “New request” above to create some.'):L('La base partagée n’est pas disponible dans cette vue.','The shared database is not available in this view.')));
 }
 function vArch(){
-  return h('div',{class:'list'},h('p',{class:'note'},L('Lecture seule : « Modifier » et « Retirer » ouvrent la session du workflow qui change l’entrée.','Read-only: “Edit” and “Retire” open the session of the workflow that changes the entry.')),
+  return h('div',{class:'list'},idBanner(),h('p',{class:'note'},L('Lecture seule : « Modifier » et « Retirer » ouvrent la session du workflow qui change l’entrée.','Read-only: “Edit” and “Retire” open the session of the workflow that changes the entry.')),
     vEntries('architecture',ARCH_KINDS,S.db?L('Aucune entrée d’architecture pour ce projet.','No architecture entry for this project.'):L('La base partagée n’est pas disponible dans cette vue.','The shared database is not available in this view.')));
 }
 function entrySubs(tab,kinds){
@@ -1463,7 +1480,6 @@ function changeContent(e){
     d.omitted||d.shortened?h('p',{class:'note'},L('Contenu abrégé','Shortened')+(d.omitted?L(' ('+Number(d.omitted)+' ligne(s) non affichée(s))',' ('+Number(d.omitted)+' row(s) not shown)'):'')+L(' : le texte complet est dans changes/.',': the full text is in changes/.')):null,
     !e.detail?h('p',{class:'note'},L('Contenu pas encore reçu : il arrive avec la suite du workflow en cours sur ce change, ou avec /pilot-dashboard --refresh s’il n’y en a aucun.','Content not received yet: it comes as the workflow running on this change goes on, or with /pilot-dashboard --refresh when there is none.')):null];
 }
-/* the workflow in progress on an entry: the timeline of each run on it (a change: its build and its tickets' runs), the one that waits for a human first */
 /* what waits for a human on this entry, answered here */
 function decisionsOf(rs){
   var l=rs.filter(function(r){return r.state==='waiting-human';});
@@ -1472,6 +1488,7 @@ function decisionsOf(rs){
 function buildOf(e){var g=buildGroups().filter(function(x){return x.cid===e.id;})[0]; return g?h('section',{class:'list builds','aria-label':L('Réalisation','Build')},h('h2',{},L('Réalisation','Build')),buildRow(g)):null;}
 function vRunPage(r){
   return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),idBanner(),
+    S.runs[r.run]?null:h('p',{class:'note'},L('Aucune activité depuis 7 jours.','No activity for 7 days.')),
     r.state==='waiting-human'&&S.runs[r.run]?h('section',{class:'list decisions'},decideCard(r)):h('section',{class:'list'},runRow(r)));
 }
 /* every run on the entry, with its buttons (a waiting one has them on its decision above) */
@@ -1479,8 +1496,9 @@ function runTimelines(e){
   var off=Object.keys(S.inactive).map(function(k){return S.inactive[k];}).filter(function(r){return onEntry(r,e.id);});
   var rs=runsOf(e.id).filter(function(r){return r.state!=='done';}).sort(function(a,b){return (+(b.state==='waiting-human')-+(a.state==='waiting-human'))||String(a.run).localeCompare(String(b.run));}).concat(off);
   if(!rs.length)return null;
+  var g=e.type==='CHANGE'?buildGroups().filter(function(x){return x.cid===e.id;})[0]:null, built=g?g.build.run:'';
   return h('section',{class:'sec','aria-label':L('Workflow en cours','Workflow in progress')},h('h2',{},L('Workflow en cours','Workflow in progress')),rs.map(function(r){
-    var idle=!S.runs[r.run], st=idle?['',L('inactif','inactive')]:RUN_STATE[r.state]||['',r.state], acts=!idle&&r.state==='waiting-human'?[]:runActs(r.run,r);
+    var idle=!S.runs[r.run], st=idle?['',L('inactif','inactive')]:RUN_STATE[r.state]||['',r.state], acts=(!idle&&r.state==='waiting-human')||built===r.run?[]:runActs(r.run,r);
     return h('div',{class:'run-tl','data-run':r.run},h('p',{class:'note'},h('span',{class:'mono'},r.run+' '),h('span',{class:'chip '+st[0]},st[1]),' ',sessChip(r)),
       acts.length?h('div',{class:'acts'},acts):null,wfStepsOf(r.workflow)?wfTimeline(r.workflow,r):null);
   }));
@@ -1489,12 +1507,12 @@ function vDetail(){
   var e=rawEntry(S.detail), one=S.runs[S.detail]||S.inactive[S.detail];
   if(!e&&one)return vRunPage(one);
   if(!e&&/^CHG-\d+$/.test(S.detail))return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},S.detail+' · '+L('ce change n’est plus ouvert (fusionné) ou pas encore reçu','this change is no longer open (merged) or not received yet')),
-    h('p',{class:'note'},L('S’il est encore ouvert : ','If it is still open: '),code(REFRESH_CMD)));
+    h('p',{class:'note'},L('S’il est encore ouvert : ','If it is still open: '),code(REFRESH_CMD)),idBanner(),decisionsOf(runsOf(S.detail)),buildOf({id:S.detail}));
+  if(!e&&/^(need|tech|build|ticket|accept|proto)\//.test(S.detail))return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},S.detail+' · '+(S.gh.state==='error'||S.gh.state==='none'?L('la base n’est pas lisible','the database cannot be read'):S.evLoaded?L('ce run est terminé, n’est plus en cours ou n’est pas encore reçu','this run is finished, no longer in progress or not received yet'):L('chargement…','loading…'))));
   if(!e)return h('div',{class:'detail'},h('nav',{class:'crumbs'},h('a',{href:'#travail'},L('Travail','Work'))),h('div',{class:'empty'},L('Entrée introuvable : ','Entry not found: ')+S.detail),
     h('p',{class:'note'},L('Elle n’est pas dans le dernier instantané du wiki et de l’architecture (ou pas encore fusionnée) : relancez ','It is not in the latest wiki and architecture snapshot (or not merged yet): run '),code(REFRESH_CMD)));
   var k=e.type, st=stageOf(e), cmd=cmdFor(e,st), run=runFor(e.id), acts=[];
-  if(run&&wfInfo(run.workflow))acts=runActs(run.run,run);
-  else if(cmd)acts.push(launchLink(e,st,cmd,true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
+  if(!(run&&wfInfo(run.workflow))&&!idleRun(e.id)&&cmd)acts.push(launchLink(e,st,cmd,true),h('button',{class:'btn ghost',type:'button',onclick:function(ev){copyCmd(cmd,ev.target);}},L('Copier','Copy')));
   acts=acts.concat(editActs(e));
   var files=ids(e.paths);
   return h('div',{class:'detail'},crumbs(e),
@@ -1538,10 +1556,10 @@ function vHowPrinciples(){
     para('L’humain décide par des documents au format fixe, les agents exécutent, le code contrôle. Chaque étape est un appel d’agent isolé ; un humain n’est sollicité que là où aucun document ne tranche.','The human decides through documents in a fixed format, agents execute, code checks. Each step is an isolated agent call; a human is asked only where no document decides.'),
     para('Rien n’est stocké dans GitHub Issues ni dans des labels : le wiki (capacités et exigences, personas) et l’architecture (guidelines, composants, procédures) sont des fichiers du dépôt ; un change vit dans changes/ jusqu’à sa fusion ; un run vit sur une branche, une réservation dans la base du cockpit (sur une branche de claim sans cockpit).','Nothing lives in GitHub issues or labels: the wiki (capabilities and requirements, personas) and the architecture (guidelines, components, runbooks) are files of the repository; a change lives in changes/ until it merges; a run lives on a branch, a claim in the cockpit database (on a claim branch without one).'),
     sec('Lire le tableau','Reading the board'),
-    para('De gauche à droite : Conception (À concevoir : change approuvé sans plan, ou dont le plan est périmé ; En conception : un run travaille sa conception), En réalisation (le change et ses tickets : prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés. Au-dessus, « Réalisations » regroupe par change le build en cours et ses tickets.','Left to right: Design (To design: approved change without a plan, or with a stale one; Designing: a run is designing it), In progress (the change and its tickets: ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets. Above, “Builds” groups each change’s build with its tickets.'),
+    para('De gauche à droite : Conception (À concevoir : change approuvé sans plan, ou dont le plan est périmé ; En conception : un run travaille sa conception), En réalisation (le change et ses tickets : prêt, en cours, en relecture, bloqué), À recetter (capacités dont des exigences ne sont pas recettées), puis Recettés. Un change porte la barre de ses tickets fusionnés. Un run qu’aucune carte ouverte ne représente (un besoin en discussion, un prototype) a sa propre carte. La fiche d’un change porte sa réalisation et ses tickets ; on répond à un run qui attend sur la fiche qu’ouvre sa carte.','Left to right: Design (To design: approved change without a plan, or with a stale one; Designing: a run is designing it), In progress (the change and its tickets: ready, in progress, in review, blocked), To verify (capabilities with requirements not yet verified), then Verified. A change carries the bar of its merged tickets. A run no open card stands for (a need under discussion, a prototype) has its own card. A change’s page holds its build and tickets; a waiting run is answered on the page its card opens.'),
     para('Un bouton « Lancer » ouvre une session Claude Code avec la commande ; la page ne change rien elle-même. « Reprendre » rouvre un run là où il s’est arrêté.','A “Run” button opens a Claude Code session with the command; the page changes nothing itself. “Resume” reopens a run where it stopped.'),
     sec('Données','Data'),
-    para('Les changes et les runs suivent les événements que les sessions écrivent à chaque commande d’un run ; un run sans activité depuis 7 jours passe dans les inactifs. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','Changes and runs follow the events the sessions write at each run command; a run with no activity for 7 days moves to the inactive ones. A file changed by hand shows at the next sync: ',null),
+    para('Les changes et les runs suivent les événements que les sessions écrivent à chaque commande d’un run ; un run sans activité depuis 7 jours est marqué inactif. Un fichier modifié à la main apparaît à la prochaine synchronisation : ','Changes and runs follow the events the sessions write at each run command; a run with no activity for 7 days is marked inactive. A file changed by hand shows at the next sync: ',null),
     h('p',{class:'note'},code(REFRESH_CMD)));
 }
 function vHowWorkflows(){

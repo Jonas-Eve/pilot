@@ -129,6 +129,8 @@ const STUB = (docs) => `
   check('the detail replaces the board and the tabs have no current one', (await page.$$('.board')).length === 0);
   await page.goto(FILE + '#e/NOPE-1'); await page.waitForTimeout(150);
   check('an unknown id says so, with a way back', /introuvable/.test(await text(page, '.detail')));
+  await page.goto(FILE + '#wiki'); await page.waitForTimeout(150);
+  check('a wiki row whose run is under way keeps the run’s buttons', (await page.$$('[data-entry="equipment-tracking"] [data-act="resume"]')).length === 1);
   await page.goto(FILE + '#architecture/tous'); await page.waitForTimeout(150);
   check('the architecture rows link to their entries and show guidelines and runbooks', (await page.$$('[data-entry="offline-maps"] a.ent')).length === 2 && (await page.$$('[data-entry="silent-feed"]')).length === 1);
   await page.goto(FILE + '#e/offline-maps'); await page.waitForTimeout(150);
@@ -142,9 +144,19 @@ const STUB = (docs) => `
   const loose = await page.$$eval('.board .card.run', (r) => r.map((x) => x.getAttribute('data-run')));
   check('a run no entry stands for has its own card, none finished and none of a build’s tickets', loose.indexOf('proto/itineraire') > -1 && loose.indexOf('proto/relais') < 0 && !loose.some((r) => /^(build|ticket)\/CHG-001/.test(r)), JSON.stringify(loose));
   check('a waiting run’s card leads to where it is answered', (await page.$eval('[data-id="CHG-002"] [data-act="reply-here"]', (a) => a.getAttribute('href'))) === '#e/CHG-002' && (await page.$eval('[data-run="need/a1b2c3d4"] [data-act="reply-here"]', (a) => a.getAttribute('href'))) === '#e/need%2Fa1b2c3d4');
+  check('in a column, what waits for a human comes first, run cards included', await page.$$eval('.board .col[data-col]', (cols) => cols.every((c) => { const f = [...c.querySelectorAll('.card')].map((x) => x.classList.contains('flag')); return f.indexOf(false) < 0 || f.lastIndexOf(true) < f.indexOf(false); })));
+  await page.click('button.tog:has-text("Changes")');
+  check('a type filter hides the run cards', (await page.$$('.board .card.run')).length === 0 && (await page.$$('.board .card')).length > 0);
+  await page.click('button.tog:has-text("Changes")');
+  await page.click('button.tog:has-text("Changes")');
+  check('the “wait for a human” count follows the type filter', (await page.$eval('[data-tile="human"] strong', (e) => +e.textContent)) < 18);
+  await page.click('button.tog:has-text("Changes")');
+  await go(page, 'proto/gone');
+  check('the page of a run that is over says so', /n’est plus en cours/.test(await text(page, '.detail')));
   await go(page, 'CHG-001');
   const one = await text(page, '[data-build="CHG-001"]');
   check('a change’s page holds its build: its tickets with progress n/m, the waiting one answerable', /1\/6 tickets/.test(one) && (await page.$$('[data-build="CHG-001"] [data-ticket]')).length === 6 && (await page.$$('[data-build="CHG-001"] [data-ticket="CHG-001/TCK-05"][data-state="waiting"] [data-act="answer-ticket"]')).length === 1 && (await page.$$('[data-decide="ticket/CHG-001/TCK-05"]')).length === 1, one);
+  check('the build’s own buttons are not repeated under the workflow list', (await page.$$('.run-tl[data-run="build/CHG-001"] .acts')).length === 0);
   check('a ticket line has no session button', (await page.$$('[data-ticket] [data-act="open-session"]')).length === 0);
   await go(page, 'proto/itineraire');
   check('the page of a run under way shows its steps, the current one marked', (await page.$$('.detail [data-run="proto/itineraire"] .tl li[aria-current="step"]')).length === 1);
@@ -426,6 +438,23 @@ const STUB = (docs) => `
     const t = await pg.textContent('#sync'), off = await pg.$$eval('.board .card.run', (c) => c.map((x) => /inactif/.test(x.textContent))), flagged = (await pg.$$('.board .card.flag')).length;
     await pg.close();
     check('old events show their age, no warning about a branch, and their runs are inactive', /mis à jour/.test(t) && !/branche|branch/i.test(t) && pg.errors.length === 0 && off.length > 0 && off.every(Boolean) && flagged === 0, JSON.stringify([t, off, flagged, pg.errors]));
+  }
+  { // a waiting run keeps its question once inactive; a run on a verified capability has a card while that card is folded away
+    const docs = load(), old = new Date(Date.now() - 10 * 86400000).toISOString();
+    docs.events.forEach((e) => { if (e.run === 'need/a1b2c3d4') { e.lastAt = old; } });
+    docs.events.push({ kind: 'run', run: 'accept/profile', workflow: 'accept', target: ['profile'], step: 'gate', state: 'waiting-human', loops: {}, action: 'advance:ok', wait_id: '1', question: 'Rejouer ?', at: new Date().toISOString() });
+    const pg = await open({}, docs);
+    check('a run on a verified capability has its own card', (await pg.$$('.board .card.run[data-run="accept/profile"]')).length === 1);
+    await go(pg, 'need/a1b2c3d4');
+    check('an inactive run’s page keeps what it asked, with no answer controls', (await pg.$$('.detail [data-wait]')).length === 1 && (await pg.$$('.detail [data-decide]')).length === 0 && /inactif/.test(await text(pg, '.detail')));
+    check('an inactive run holds its entry: resumed from its card, not started again', (await (async () => {
+      await board(pg); docs.events.push({ kind: 'run', run: 'tech/CHG-004', workflow: 'tech', target: ['CHG-004'], step: 'write', state: 'running', loops: {}, action: 'advance:ok', at: old });
+      const p2 = await open({}, docs); const n = [(await p2.$$('[data-id="CHG-004"] [data-act="resume"]')).length, (await p2.$$('[data-id="CHG-004"] a[href*="pilot-tech%20CHG"]')).length]; await p2.close(); return JSON.stringify(n); })()) === '[1,0]');
+    docs.events.push({ kind: 'run', run: 'accept/journey-planning', workflow: 'accept', target: ['journey-planning'], step: 'play', state: 'running', loops: {}, action: 'advance:ok', at: old });
+    const p3 = await open({ hash: '#wiki' }, docs);
+    check('a wiki row held by an inactive run says so', /run inactif/.test(await text(p3, '[data-entry="journey-planning"]')));
+    await p3.close();
+    await pg.close();
   }
   { // a `sync` event sorts with the newest ones but the run keeps its own last activity: a week-old run stays inactive; a full window of events says so
     const docs = load(), old = new Date(Date.now() - 10 * 86400000).toISOString();
