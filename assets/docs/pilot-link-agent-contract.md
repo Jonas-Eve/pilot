@@ -15,7 +15,7 @@ Return, in this order, and nothing else:
    <open only: what you understood, what is missing>
    ```
    One question at a time: keep your other doubts for after the answer.
-   **`ANSWERS`** in your inputs are the human's replies to your earlier questions: they are decisions, apply them, unless your task doc says an entry is a question to answer.
+   **`ANSWERS`** in your inputs are the human's replies to your earlier questions: they are decisions, apply them, unless your task doc says an entry is a question to answer. An entry `from` a judge lists what it refused, with the passages it quoted: correct each, or keep it and say why in an `ASSUMPTION:`.
 4. A validator returns `DEFECT:` lines (`- the defect | source: what you cite`), or `NO DEFECT`. A defect without a source is dropped. No score, no global "looks fine".
    A reviewer returns (first an `ANSWER:` line when its task doc asks for one) `VERDICT: approve|changes`, then `DEFECT:` lines classified `class=code|test|scenario` and `blocking=yes|no`.
 

@@ -13,7 +13,7 @@
   pilot.py check   <id> [--arg K=V] [--run R]           # one code check of a workflow step
   pilot.py judge   <id> --input FILE [--run R]         # validates a judge's answers; --run records the outcome on the run
   pilot.py pr      open [--run R]|ci|merge [--run R]    # a PR, its CI verdict, the merge once green (answers `wake`: the parked runs it unblocks)
-  pilot.py change  next-id|list|next-req|stamp|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
+  pilot.py change  next-id|list|next-req|stamp|changed|merge|schedule|verified   # a v14 change (changes/<ID>/): ids, base fingerprints, the merge into the wiki, the tickets to launch, the verified record
   pilot.py config  get|set KEY [VALUE]                  # one key of .pilot/state.json (commands.<key>, appCommands.<app>.<key>, language, ...)
   pilot.py backfill --out-dir DIR                       # the project document, a `sync` event per run in progress and per open change, each change's `change-detail` (not for a live run's), as ready-made database writes (the dashboard's deploy)
   pilot.py sync    --out-dir DIR [--have FILE] [--seed]  # the wiki and architecture entries that changed since the last sync, as ready-made database writes (the dashboard's incremental refresh)
@@ -22,6 +22,7 @@
   pilot.py proto-pack                                   # the prototype bundle
   pilot.py wiki    index|show|search|lint|debt|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
   pilot.py arch    index|show|search|lint|debt|snapshot  # architecture/ (OVERVIEW, guidelines, components, runbooks) and design/design-system.md
+  pilot.py arch    applicable [--paths P] [--entries F]  # the guidelines and components that apply
   pilot.py arch    scaffold COMPONENT --name NAME       # a component's files, from templates/COMPONENT/
   pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a version 13 project to this one (an older one goes through the last 13.x first) (`/pilot-update` step 1)
 

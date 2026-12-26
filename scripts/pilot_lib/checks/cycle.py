@@ -52,9 +52,9 @@ def gate_verdict(ctx, name, smart_reasons, always=True):
 
 
 GATE_REASONS = {
-    "escalated": "a check, a judge or the validator ran out of loops",
+    "escalated": "a check or the validator ran out of loops",
     "assumption": "the run recorded an assumption a human should confirm",
-    "rework": "a judge or the validator sent the work back at least once",
+    "rework": "a judge or the validator sent the work back, or a judge left something open",
     "challenge": "the audit asked a question about the request",
     "skip-specs": "the change was judged technical (no delta of the wiki): nothing else shows the human that call",
     "modified-or-removed": "the change modifies or removes an existing requirement",
@@ -84,7 +84,7 @@ def record_reasons(ctx):
         why.append("escalated")
     if any(r.get("assumptions") for r in records):
         why.append("assumption")
-    if any((r.get("loops") or {}).get(step) for r in records for step in ("judge", "validate")):
+    if any((r.get("loops") or {}).get(step) for r in records for step in ("judge", "judge-2", "validate")) or any((r.get("data") or {}).get("judge_notes") for r in records):
         why.append("rework")
     if any(h.get("step") == "challenge" and h.get("result") != "skip" for h in rec.get("history") or []):
         why.append("challenge")

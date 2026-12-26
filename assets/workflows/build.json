@@ -113,7 +113,8 @@
    },
    {
     "q": "Is there a design element or an `exit` condition that restates the text of a requirement or scenario of the change instead of citing its id?",
-    "fail_on": "yes"
+    "fail_on": "yes",
+    "pair": true
    }
   ],
   "judge_in": [

@@ -201,7 +201,7 @@ def workflow_problems(wfs):
             for agent in step.get("agents", []):
                 if agent.get("persona") not in PERSONAS:
                     bad("unknown-persona", step, persona=agent.get("persona"))
-            if step.get("on_fail") and step["on_fail"].get("then") not in ("gate", "wait"):
+            if step.get("on_fail") and step["on_fail"].get("then") not in ("gate", "wait", "next"):
                 bad("bad-on-fail-then", step, then=step["on_fail"].get("then"))
             if step.get("open_if") and step["open_if"] not in OPEN_IF:
                 bad("unknown-open-if", step, open_if=step["open_if"])

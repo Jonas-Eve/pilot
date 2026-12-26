@@ -90,6 +90,14 @@ class AdvanceMixin:
                 return i + 1  # a jump back to the AI alternative lands on the human one when the human is the executant
             return i
 
+        if cur["kind"] == "judge" and result in ("ok", "fail"):  # the step that corrects receives what the last failing run of this judge quoted, never an earlier one
+            self._drop_judge(record, cur["id"])
+            findings = (outcome or {}).get("findings") if result == "fail" else None
+            if findings and cur.get("on_fail"):
+                to = steps[jump(cur["on_fail"]["to"])]["id"]  # the step the correction really lands on
+                record["answers"].append({"step": to, "to": to, "from": cur["id"], "at": now_iso(),
+                                          "text": "The judge refused:\n" + "\n".join(f"- {f}" for f in findings)})
+
         held = None
         if result == "ok" and cur["kind"] == "wait" and cur.get("condition"):  # a coded wait: the engine evaluates it, never the runner
             problems = self._wait_condition(cur, number, record)
@@ -128,6 +136,9 @@ class AdvanceMixin:
             elif count < rule.get("max", 2):
                 record["loops"][cur["id"]] = count + 1
                 target = jump(rule["to"])
+            elif rule.get("then") == "next":  # a judge never blocks: what it still refuses goes with the run to the human's gate
+                target = step_following(record, steps, index)
+                record["data"].setdefault("judge_notes", {})[cur["id"]] = (outcome or {}).get("findings") or kept or []
             elif rule.get("then") == "gate":
                 target = next((i for i in range(index + 1, len(steps)) if steps[i]["kind"] == "human-gate"), None)
                 record["data"]["escalated"] = {"from": cur["id"], "failures": count + 1, **({"problems": kept} if kept else {})}
@@ -347,14 +358,15 @@ class AdvanceMixin:
         checkpoint = self._run_write(number, cid, record)
         return {"ok": True, "run": number, "assumptions": len(record["assumptions"]), "data": record["data"], **turn, "checkpoint": checkpoint}
 
-    def run_outcome(self, number, ident, ok, codes):
+    def run_outcome(self, number, ident, ok, codes, findings=None):
         """Record on run `number` the outcome of check or judge `ident` when it is the CURRENT step's (`ok`, the first problem `codes`):
         `run advance` then refuses `ok` after a failure (`check-failed`) and `fail` takes the codes as problems. Returns the record or None."""
         cid, record = self._run_to_write(number)
         step = next((x for x in self._wf(record["workflow"])["steps"] if x["id"] == record["step"]), None)
         if not step or ident not in (step.get("check"), step.get("judge")) or record["state"] == "done":
             return None
-        record["outcome"] = {"step": step["id"], "id": ident, "ok": bool(ok), "codes": [str(c)[:60] for c in codes][:self.OUTCOME_CODES]}
+        record["outcome"] = {"step": step["id"], "id": ident, "ok": bool(ok), "codes": [str(c)[:60] for c in codes][:self.OUTCOME_CODES],
+                             **({"findings": findings[:self.OUTCOME_CODES]} if findings and not ok else {})}
         self._write_file(number, record)
         return record["outcome"]
 
@@ -441,6 +453,12 @@ class AdvanceMixin:
         shell.fetch_coordination_refs()
         return self._condition_problems(step.get("condition"), number, record)
 
+    @staticmethod
+    def _drop_judge(record, step):
+        """Forget what an earlier run of the judge `step` said."""
+        record["answers"] = [a for a in record.get("answers", []) if a.get("from") != step]
+        (record["data"].get("judge_notes") or {}).pop(step, None)
+
     def _pass_waits(self, number, record, steps, target):
         """From `target`, pass every wait step whose coded condition is met (recorded in the history) and skip every step whose `only_if`
         condition does not hold; stop at a wait step that is not met. Returns (target, problems): problems is [] when the run goes on."""
@@ -455,6 +473,8 @@ class AdvanceMixin:
                 raw, ctx = self._condition_raw(step["only_if"], record)
                 if any(not p.get("info") for p in raw):
                     entry = {"result": "skip", "auto": step["only_if"]}
+                    if step["kind"] == "judge":  # nothing left to judge: what it refused earlier no longer stands
+                        self._drop_judge(record, step["id"])
                 else:
                     opened = getattr(ctx, "gate_opened", None)
                     if opened:  # the gate opens: remember why, for its card

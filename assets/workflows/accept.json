@@ -304,8 +304,8 @@
    ],
    "on_fail": {
     "to": "run-ai",
-    "max": 2,
-    "then": "wait"
+    "max": 1,
+    "then": "next"
    }
   },
   {

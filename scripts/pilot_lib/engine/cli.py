@@ -1,5 +1,6 @@
 """The commands: the parser and what each runs."""
 import argparse
+import glob
 import json
 import os
 import subprocess
@@ -74,6 +75,19 @@ def run_workflow(args):
             "steps": [Machine.step_view(s) for s in wf["steps"]]}
 
 
+def _flat(text):
+    return " ".join(str(text or "").split())
+
+
+def judge_findings(out):
+    """What a failing judge says, one line each, for the step that corrects and the human: the question, then the passages quoted."""
+    lines = []
+    for f in out["failing"] + [dict(p, text="the two passes disagree") for p in out["problems"] if p["code"] == "passes-disagree"]:
+        quoted = " ; ".join("« %s »%s" % (p["quote"][:300], " against « %s »" % p["against"][:300] if p.get("against") else "") for p in f["passages"][:2])
+        lines.append(f"q{f['q']} ({f['text']}): {quoted}")
+    return lines
+
+
 def judge_check(wfs, jid, passes, docs=None):
     """A judge's answers are valid when both passes answer every question with yes or no and a quote, and agree. The failing
     questions are those answered the way their `fail_on` says. With `docs` (the texts the judge was given), a quote found in none of them is `quote-not-found`:
@@ -81,7 +95,7 @@ def judge_check(wfs, jid, passes, docs=None):
     step = next((s for wf in wfs.values() for s in wf["steps"] if s.get("judge") == jid), None)
     if step is None:
         raise Refused({"ok": False, "reason": "unknown-judge", "expected": sorted(s["judge"] for wf in wfs.values() for s in wf["steps"] if s.get("judge"))})
-    questions, problems = step["questions"], []
+    questions, problems, passages = step["questions"], [], {}
     if not isinstance(passes, list) or len(passes) != 2:
         raise Refused({"ok": False, "reason": "two-passes-required"})
     answers = []
@@ -96,17 +110,26 @@ def judge_check(wfs, jid, passes, docs=None):
                 continue
             if a.get("answer") not in ("yes", "no"):
                 problems.append({"code": "answer-not-yes-or-no", "pass": n, "q": i})
-            elif not str(a.get("quote") or "").strip():
+            elif not _flat(a.get("quote")):
                 problems.append({"code": "no-quote", "pass": n, "q": i})
-            elif docs is not None and " ".join(str(a["quote"]).split()) not in docs:
-                problems.append({"code": "quote-not-found", "pass": n, "q": i, "quote": " ".join(str(a["quote"]).split())[:120]})
+            elif q.get("pair") and a["answer"] == "yes" and _flat(a.get("against")) in ("", _flat(a.get("quote"))):
+                problems.append({"code": "no-against", "pass": n, "q": i})
             else:
-                row[i] = a["answer"]
+                quoted = ("quote", "against") if q.get("pair") and a["answer"] == "yes" else ("quote",)
+                lost = [_flat(a[k]) for k in quoted if docs is not None and _flat(a[k]) not in docs]
+                if lost:
+                    problems.append({"code": "quote-not-found", "pass": n, "q": i, "quote": lost[0][:120]})
+                else:
+                    row[i] = a["answer"]
+                    if a["answer"] == q["fail_on"]:
+                        passage = {k: _flat(a[k]) for k in quoted}
+                        if passage not in passages.setdefault(i, []):
+                            passages[i].append(passage)
         answers.append(row)
     for i in sorted(set(answers[0]) & set(answers[1])):
         if answers[0][i] != answers[1][i]:
-            problems.append({"code": "passes-disagree", "q": i})
-    failing = [{"q": i, "text": questions[i]["q"]} for i in sorted(set(answers[0]) & set(answers[1]))
+            problems.append({"code": "passes-disagree", "q": i, "passages": passages.get(i, [])})
+    failing = [{"q": i, "text": questions[i]["q"], "passages": passages.get(i, [])} for i in sorted(set(answers[0]) & set(answers[1]))
                if answers[0][i] == answers[1][i] == questions[i]["fail_on"]]
     return {"ok": not problems, "judge": jid, "problems": problems, "failing": failing, "passed": not problems and not failing}
 
@@ -298,6 +321,8 @@ def build_parser():
     w.add_argument("capability")
     w = cs.add_parser("stamp", parents=[common], help="write the `base` fingerprints of a change's MODIFIED / REMOVED blocks (the only writer of them)")
     w.add_argument("id")
+    w = cs.add_parser("changed", parents=[common], help="the scenarios a change adds or modifies, apart from those its MODIFIED blocks only restate")
+    w.add_argument("id")
     w = cs.add_parser("merge", parents=[common], help="apply a change's deltas to the wiki and delete changes/<ID>/ (refused when a base moved)")
     w.add_argument("id")
     w.add_argument("--dry-run", action="store_true")
@@ -359,15 +384,27 @@ def build_parser():
     w = ws.add_parser("scaffold", help="create a component's files from templates/<component>/")
     w.add_argument("component")
     w.add_argument("--name", required=True, help="snake_case")
+    w = ws.add_parser("applicable", help="the guidelines and components whose `applies_to` meets some paths or the `applies_to` of some entries (those entries left out)")
+    w.add_argument("--paths", default="")
+    w.add_argument("--entries", default="")
     w = ws.add_parser("snapshot", help="every entry as the dashboard's architecture document")
     w.add_argument("--out", help="write the document to this file and print only a summary")
     w.add_argument("--data-dir", help="write the parts as DIR/data/architecture-N.json, the files the cockpit page loads from beside itself")
     return parser
 
 
+def applicable_entries(root, paths, entries):
+    given = [pilot_checks.read_spec(os.path.join(root, e))["front"] for e in entries]
+    paths = paths + [p for front in given for p in pilot_checks.as_list(front.get("applies_to"))]
+    skip = {front.get("id") for front in given}
+    found = [i for i in pilot_checks.applicable_guidelines(root, paths) if i not in skip]
+    files = sorted(glob.glob(os.path.join(root, "architecture", "guidelines", "*.md")) + glob.glob(os.path.join(root, "architecture", "apps", "*", "guidelines", "*.md")))
+    return {"ok": True, "paths": paths, "files": [os.path.relpath(f, root) for f in files if pilot_checks.read_spec(f)["front"].get("id", os.path.basename(f)[:-3]) in found]}
+
+
 def judge_run_outcome(args, gh, out):
     codes = [p["code"] for p in out["problems"]] + [f"judge-q{f['q']}" for f in out["failing"]]
-    Machine(gh).run_outcome(args.run, args.id, out["passed"], codes)
+    Machine(gh).run_outcome(args.run, args.id, out["passed"], codes, judge_findings(out))
 
 
 def run_bundle(args, gh):
@@ -381,6 +418,9 @@ def run_bundle(args, gh):
         return bundle.search(args.query, args.limit)
     if cmd == "lint":
         return bundle.lint(gh)
+    if cmd == "applicable":
+        root = os.path.dirname(os.path.abspath(args.dir))
+        return applicable_entries(root, split_csv(args.paths), split_csv(args.entries))
     if cmd == "scaffold":
         root = os.path.dirname(os.path.abspath(args.dir))
         return scaffold(args.component, args.name, pilot_checks.component_entries(root), root)
@@ -570,6 +610,8 @@ def run_change(args):
         return {"ok": True, "capability": args.capability, "next": pilot_checks.next_requirement_id(root, args.capability)}
     if args.change_cmd == "stamp":
         return {"ok": True, "id": args.id, "written": pilot_checks.change_stamp(root, args.id)}
+    if args.change_cmd == "changed":
+        return {"ok": True, "id": args.id, **pilot_checks.change_changed(root, args.id)}
     if args.change_cmd == "merge":
         return pilot_checks.change_merge(root, args.id, args.dry_run)
     if args.change_cmd == "schedule":

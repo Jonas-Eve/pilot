@@ -234,6 +234,33 @@ def change_stamp(root, cid, rewritten=False):
     return wrote
 
 
+def change_changed(root, cid):
+    """The scenarios of the change's ADDED and MODIFIED requirements: `changed` [{id, text}] those the wiki does not hold as written, `unchanged` the ids restated as they are
+    (a MODIFIED block repeats the whole requirement). A requirement whose statement changed is listed in `statements`."""
+    changed, unchanged, statements = [], [], []
+    flat = lambda block: " ".join(block["text"].split())
+    for path in sorted(glob.glob(os.path.join(root, "changes", cid, "specs", "*.md"))):
+        cap = os.path.basename(path)[:-3]
+        if cap == "personas":
+            continue
+        wiki_path = os.path.join(root, "wiki", cap + ".md")
+        held = wiki_requirements(read_spec(wiki_path)) if os.path.isfile(wiki_path) else {}
+        ops = delta_operations(read_spec(path))
+        for block in ops["ADDED"] + ops["MODIFIED"]:
+            old = held.get(block["id"])
+            before = {c["id"]: flat(c) for c in (old or {}).get("children", [])}
+            if not old or " ".join(old["prose"].split()) != " ".join(block["prose"].split()):
+                statements.append({"id": f"{cap}#{block['id']}", "text": block["prose"].strip()})
+            for child in block["children"]:
+                if child["type"] != "Scenario":
+                    continue
+                if before.get(child["id"]) == flat(child):
+                    unchanged.append(f"{cap}#{child['id']}")
+                else:
+                    changed.append({"id": f"{cap}#{child['id']}", "text": child["text"].strip()})
+    return {"changed": changed, "unchanged": unchanged, "statements": statements}
+
+
 def change_merge(root, cid, dry_run=False):
     """Apply the change's deltas to the wiki: each capability file merged (or created), `personas.md`, `VISION.md` replaced, then `changes/<ID>/` removed. Nothing is written when any
     delta is refused (a `base` that moved, an id that does not resolve): `{"ok": False, "problems": …}`. Returns the paths written and removed."""
