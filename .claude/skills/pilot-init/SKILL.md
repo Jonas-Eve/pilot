@@ -80,7 +80,7 @@ session's scratch directory) — call it `$PILOT_SRC` — and use that clone for
 
 10. **Architecture** (module on). Create nothing: `/pilot-tech` writes the overview, the guidelines, the components and the runbooks (project-owned afterwards). Suggest it, first when `doctor` notes `apps-undeclared` (several folders look like apps: the overview's `Apps` declares them, then each may have its own commands).
 
-11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`)
+11. **Tell the human, editing nothing of their CI:** exclude the docs-only paths (`wiki/`, `architecture/`, `design/design-system.md`)
     (and `changes/`) from the project's CI (`paths-ignore`), and never run the e2e tests in CI (a script runs them locally).
 
 12. **Report.** Run `python3 .pilot/pilot.py doctor` and include its result; what was created or skipped; offer

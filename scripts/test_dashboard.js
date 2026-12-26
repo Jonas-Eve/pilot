@@ -293,10 +293,15 @@ const STUB = (docs) => `
   check('Wiki: a sub-tab keeps one kind', (await page.$$('[data-entry]')).length === 1);
   await page.close();
   page = await open({ hash: '#architecture' });
-  check('Architecture: overview, design system, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 6);
+  check('Architecture: overview, guidelines, component and runbook', (await page.$$('[data-entry]')).length === 5);
+  check('Architecture: the tab counts what it lists', (await page.$eval('#tabs a[href="#architecture"]', (a) => a.textContent)) === 'Architecture (5)');
   check('Architecture: a runbook is labelled by its kind', /runbook/.test(await text(page, '[data-entry="silent-feed"]')));
   check('Architecture: a guideline is edited or retired through the technical design, the overview only edited', (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Modifier")')) === '/pilot-tech --edit offline-maps ' && (await hrefOf(page, '[data-entry="offline-maps"] a.btn:has-text("Retirer")')) === '/pilot-tech --remove offline-maps' && (await page.$$('[data-entry="OVERVIEW"] a.btn:has-text("Retirer")')).length === 0);
-  check('Architecture: the design system is edited through its workflow', (await hrefOf(page, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-proto --edit design-system ');
+  check('Architecture: the design system is not listed, it has its own tab', !(await page.$('[data-entry="design-system"]')));
+  { const docs = load(); docs.design = []; const d = await open({ hash: '#design' }, docs);
+    check('Design: with no charter document, the entry itself is there to open and edit', (await hrefOf(d, '[data-entry="design-system"] a.btn:has-text("Modifier")')) === '/pilot-proto --edit design-system '); await d.close(); }
+  { const docs = load(); docs.design = []; docs.project[0].modules.design = false; const d = await open({}, docs); await d.click('#tabs a[href="#design"]'); await d.waitForTimeout(400);
+    check('Design: the module off, the file there is still shown', !!(await d.$('[data-entry="design-system"]'))); await d.close(); }
   await page.close();
   page = await open({ hash: '#prototypes' });
   check('Prototypes: in progress and finished, a prototype is its run’s name', /itineraire/.test(await text(page, '#view')) && (await hrefOf(page, '[data-run="proto/itineraire"] [data-act="resume"]').catch(() => null)) !== undefined);
@@ -475,7 +480,7 @@ const STUB = (docs) => `
     await pg.addInitScript(`(() => { const FILES = ${JSON.stringify(files)}, real = window.fetch; window.fetch = (u, o) => { const f = FILES[String(u).split('/').pop()]; return String(u).startsWith('data/') ? Promise.resolve(f ? new Response(JSON.stringify(f)) : new Response('', { status: 404 })) : real(u, o); }; })();`);
     await pg.addInitScript(STUB(docs)); await pg.goto(FILE); await pg.waitForTimeout(500);
     const t = await pg.$$eval('#tabs a', (b) => b.map((x) => x.textContent).filter((x) => /^Architecture/.test(x))[0] || ''); await pg.close(); return t; };
-  const noArch = Object.assign({}, base, { architecture: [] }), na = arch.entries.length, ka = Math.floor(na / 2), LATE = '2999-01-01T00:00:00Z';
+  const noArch = Object.assign({}, base, { architecture: [] }), na = arch.entries.filter((e) => e.type !== 'DESIGN').length, ka = Math.floor(arch.entries.length / 2), LATE = '2999-01-01T00:00:00Z';
   check('an architecture published as files beside the page shows all its entries', (await archTab({ 'architecture-1.json': am(arch.entries.slice(0, ka), 1, 2, LATE), 'architecture-2.json': am(arch.entries.slice(ka), 2, 2, LATE) }, noArch)) === `Architecture (${na})`);
   check('parts of different snapshots are not mixed', !/\(/.test(await archTab({ 'architecture-1.json': am(arch.entries.slice(0, ka), 1, 2, LATE), 'architecture-2.json': am(arch.entries.slice(ka), 2, 2, '2998-01-01T00:00:00Z') }, noArch)));
   check('a file of another repository is ignored', !/\(/.test(await archTab({ 'architecture-1.json': am(arch.entries, 1, 1, LATE, { repo: 'someone/else' }) }, noArch)));

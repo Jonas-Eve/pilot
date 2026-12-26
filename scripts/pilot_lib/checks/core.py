@@ -10,6 +10,7 @@ ticket) and returns a list of problems, each `{"code": …}`; none means it pass
 """
 
 
+DESIGN_FILE = "design/design-system.md"  # written by `proto` alone
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 XREF_RE = re.compile(r"^[a-z0-9-]+#[A-Z]\d+$")
 HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")

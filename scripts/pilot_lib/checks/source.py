@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 import time
-from .core import problem
+from .core import DESIGN_FILE, problem
 from .context import BadArg
 from .registry import NEEDS_GH
 from .grammar import read_spec
@@ -247,7 +247,7 @@ def design_elements(doc):
 
 def design_entry_changed(ctx):
     """Whether the entry modifies or removes a token or a component that `main` already has."""
-    ctx.args.setdefault("entry", "architecture/design-system.md")  # the engine passes none unless the run noted one
+    ctx.args.setdefault("entry", DESIGN_FILE)  # the engine passes none unless the run noted one
     if not os.path.isfile(ctx.path("entry")):
         return True
     before = design_elements(ctx.previous("entry"))

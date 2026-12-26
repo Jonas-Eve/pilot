@@ -171,6 +171,22 @@ def apply_files(project, wanted, plan):
         handle.write(text)
 
 
+def move_design(project, apply):
+    """The design system of an earlier version 14 (or 13) project leaves `architecture/` for `design/`: (moved, todo)."""
+    old, new = "architecture/design-system.md", "design/design-system.md"
+    source, target = os.path.join(project, old), os.path.join(project, new)
+    if not os.path.isfile(source):
+        return [], []
+    if os.path.isfile(target):
+        return [], [f"{old} and {new} both exist: keep {new}, merge into it what it lacks, delete {old}"]
+    if apply:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.replace(source, target)
+    # the project's own files that still name the old path (PILOT's copies are replaced by the update)
+    found = subprocess.run(["git", "-C", project, "grep", "-l", "-F", old, "--", ".", ":!.pilot", ":!.claude"], capture_output=True, text=True).stdout.splitlines()
+    return [f"{old} -> {new}"], [f"these files name {old}, now {new}: {', '.join(found)}"] if found else []
+
+
 def plan_state(src, project, state_keys):
     path = os.path.join(project, ".pilot", "state.json")
     try:
@@ -305,7 +321,8 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     content = pilot_migrate.plan(project)
     if apply:
         pilot_migrate.apply(project, content)
-    steps = {"content": {"written": sorted(content["write"]), "deleted": sorted(content["delete"]), "changes": content["changes"]}}
+    moved, design_todo = move_design(project, apply)
+    steps = {"content": {"written": sorted(content["write"]), "deleted": sorted(content["delete"]), "changes": content["changes"], "moved": moved}}
     if apply:
         problems = {}
         for item in content["changes"]:
@@ -325,7 +342,7 @@ def bootstrap(project, dry_run=False, force=False, repo=None, state_keys=()):
     running = runs_in_progress(project)
     removed_skills = sorted({p.split("/")[2] for p in [d["path"] for d in files["delete"]] + [k["path"] for k in files["keep"]] if p.startswith(".claude/skills/")})
     replaced = {s: SUCCESSORS[s] for s in removed_skills if s in SUCCESSORS}
-    todo = []
+    todo = list(design_todo)
     if running:
         todo.append("runs in progress may not resume on the new workflows: finish or abandon them before updating (" + ", ".join(running) + ")")
     for item in files["keep"]:

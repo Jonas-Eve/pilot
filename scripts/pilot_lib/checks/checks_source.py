@@ -3,7 +3,7 @@ import glob
 import json
 import os
 import re
-from .core import HEX_RE, problem
+from .core import DESIGN_FILE, HEX_RE, problem
 from .validators import formats, front_value, validate_json, validate_markdown
 from .context import BadArg, contrast
 from .lexical import screens_without_parcours
@@ -157,7 +157,7 @@ def accept_record(ctx):
         out.append(problem("verified", info=True, requirements=ok_keys))
     if failed:
         last = _git(ctx.root, "log", "-1", "--format=%H", "--", f"wiki/{cap}.md").strip()
-        files = [f for f in _git(ctx.root, "show", "--name-only", "--format=", last).split() if not f.startswith(("wiki/", "changes/", "architecture/"))] if last else []
+        files = [f for f in _git(ctx.root, "show", "--name-only", "--format=", last).split() if not f.startswith(("wiki/", "changes/", "architecture/")) and f != DESIGN_FILE] if last else []
         if not files:
             return out + [problem("no-allowed-paths", capability=cap, hint="no file of the delivering commit is code: the human names the paths")]
         paths = sorted({os.path.dirname(f) + "/**" if os.path.dirname(f) else f for f in files})

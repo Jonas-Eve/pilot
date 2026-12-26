@@ -1,7 +1,7 @@
 # PILOT link — reading the project's knowledge
 
 Read by every agent a workflow step gives a knowledge bundle to, when the `wiki` or the `architecture` module is enabled, and by whoever answers a question about the product or its construction. The bundles are `wiki/` (what the product does) and
-`architecture/` (how it is built and why); the commands are the same for both, `python3 .pilot/pilot.py wiki …` or
+`architecture/` (how it is built and why, with the design system `design/design-system.md`); the commands are the same for both, `python3 .pilot/pilot.py wiki …` or
 `python3 .pilot/pilot.py arch …` (`<b>` below). Their format and rules are `.pilot/pilot-link-wiki.md` and
 `.pilot/pilot-link-architecture.md`.
 

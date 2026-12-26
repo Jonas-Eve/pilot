@@ -22,7 +22,7 @@ wiki/                            durable truth of the behaviour
 architecture/                    durable technical truth
   OVERVIEW.md                    apps, stack, links
   guidelines/<topic>.md          replaces adr + runbook + technical frame; rules with `by: rule|judgment`
-  design-system.md               unchanged
+design/design-system.md          unchanged
 
 changes/<ID>/                    passing through; deleted at the merge (the PR and git keep the record)
   change.md                      frontmatter, `## Intent` (the proposal)

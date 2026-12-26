@@ -487,9 +487,10 @@ var S={
 };
 /* a tab of an optional module shows only when the project has that module on; a project document without the field shows them all */
 var TAB_MODULE={prototypes:'proto',design:'design',wiki:'wiki',architecture:'architecture'};
-function moduleOn(tab){var m=S.gh&&S.gh.modules; return !TAB_MODULE[tab]||!m||m[TAB_MODULE[tab]]===true;}
+function moduleOn(tab){var m=S.gh&&S.gh.modules; if(tab==='design'&&archEntries().some(function(e){return e.type==='DESIGN';}))return true; /* a file the project has is shown, module or not */
+  return !TAB_MODULE[tab]||!m||m[TAB_MODULE[tab]]===true;}
 /* a role (the human who decides the need, the human who decides the design) sees the tabs that matter to it; "tous" keeps everything */
-var ROLE_TABS={produit:['travail','prototypes','wiki','design'],tech:['travail','architecture']};
+var ROLE_TABS={produit:['travail','prototypes','wiki','design'],tech:['travail','architecture','design']};
 function roleShows(tab){var r=ROLE_TABS[S.role]; return !r||r.indexOf(tab)>-1;}
 function tabOn(tab){return moduleOn(tab)&&roleShows(tab);}
 
@@ -1289,7 +1290,7 @@ function buildDesign(){
 }
 function updateDesign(){
   var hint=document.getElementById('designHint'); if(!hint)return;
-  hint.textContent=tr((S.design?'Modifier':'Créer')+' le design system avec le designer, en discussion avec vous. La commande est écrite, pas envoyée.');
+  hint.textContent=tr((S.design||archEntries().some(function(e){return kindOf(e)==='DESIGN';})?'Modifier':'Créer')+' le design system avec le designer, en discussion avec vous. La commande est écrite, pas envoyée.');
   var c=designCmd(); document.getElementById('designCmd').textContent=c;
   document.getElementById('designOpen').setAttribute('href',claudeCodeUrl(c));
   document.getElementById('designESum').textContent=designText()?tr('brouillon en cours'):'';
@@ -1323,7 +1324,9 @@ function drow(){var a=[].slice.call(arguments);return h('div',{class:'row'},h('d
 function vDesign(){
   var d=S.design;
   var mr=moduleRuns(['proto']);
-  if(!d)return h('div',{class:'list'},h('h2',{},'Design'),mr,h('div',{class:'empty'},S.db?'Aucun design system pour ce projet. Utilisez « Créer ou modifier » ci-dessus pour le lancer.':'La base partagée n’est pas disponible dans cette vue.'));
+  var own=archEntries().filter(function(e){return kindOf(e)==='DESIGN';});
+  var rows=own.map(function(e){return entryRow(e);});
+  if(!d)return h('div',{class:'list'},h('h2',{},'Design'),rows,mr,rows.length?null:h('div',{class:'empty'},S.db?'Aucun design system pour ce projet. Utilisez « Créer ou modifier » ci-dessus pour le lancer.':'La base partagée n’est pas disponible dans cette vue.'));
   var c=d.charter||{}, logo=typeof c.logo==='string'&&/^<svg[\s>]/i.test(c.logo)&&c.logo.length<=20000?c.logo:'';
   var charter=(c.name||c.summary||logo||arr(c.colors).length||c.voice||c.rules)?h('div',{class:'list'},
     logo?h('img',{class:'logo',alt:'Logo '+str(c.name,80),src:'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(logo)}):null,
@@ -1346,15 +1349,15 @@ function vDesign(){
   var a11y=arr(d.a11y).length?h('div',{class:'list'},arr(d.a11y).map(function(x){return drow(h('span',{},str(x)));})):null;
   var secs={charter:dsec('Charte graphique',charter),colors:dsec('Couleurs',colors),type:dsec('Typographie',type),space:dsec('Espacements et rayons',space),components:dsec('Composants',comps),a11y:dsec('Accessibilité',a11y)};
   return h('div',{class:'list'},h('h2',{},'Design · mis à jour '+ago(d.at)),
-    secs[S.sub.design]||secs.charter,mr); /* the runs come after: the design system is what the tab is for */
+    secs[S.sub.design]||secs.charter,rows,mr); /* the runs come after: the design system is what the tab is for */
 }
 /* ---------- wiki tab: the snapshot with the entries synced since laid over it, read-only ---------- */
 /* ---------- wiki and architecture tabs: every entry of the bundle, read-only, with the command that changes it ---------- */
 var KIND_NAME={VISION:['Vision','Vision'],PERSONAS:['Personas','Personas'],CAPABILITY:['Capacités','Capabilities'],
   OVERVIEW:['Vue d’ensemble','Overview'],GUIDELINE:['Guidelines','Guidelines'],RUNBOOK:['Procédures','Runbooks'],DESIGN:['Design system','Design system'],CHANGE:['Change','Change'],TICKET:['Ticket','Ticket']};
-var WIKI_KINDS=['VISION','PERSONAS','CAPABILITY'], ARCH_KINDS=['OVERVIEW','GUIDELINE','RUNBOOK','DESIGN'];
+var WIKI_KINDS=['VISION','PERSONAS','CAPABILITY'], ARCH_KINDS=['OVERVIEW','GUIDELINE','RUNBOOK'];
 function kindOf(e){return e.type;}
-function entriesOf(tab){return tab==='wiki'?wikiEntries():archEntries();}
+function entriesOf(tab){return tab==='wiki'?wikiEntries():archEntries().filter(function(e){return kindOf(e)!=='DESIGN';});} /* the design system has its own tab */
 function kindCounts(tab){var c={}; entriesOf(tab).forEach(function(e){var k=kindOf(e); c[k]=(c[k]||0)+1;}); return c;}
 /* the commands that change an entry: a wiki entry through a new change, an architecture entry through its admin workflow */
 function editActs(e){
@@ -1417,9 +1420,9 @@ function rawEntry(id){
 }
 /* the chain down to the entry: a ticket sits under its change */
 function chainOf(e){var up=e.type==='TICKET'?rawEntry(e.change):null; return up?[up,e]:[e];}
-var ROOT_OF={CHANGE:'travail',TICKET:'travail',VISION:'wiki',PERSONAS:'wiki',CAPABILITY:'wiki',OVERVIEW:'architecture',GUIDELINE:'architecture',RUNBOOK:'architecture',DESIGN:'architecture'};
+var ROOT_OF={CHANGE:'travail',TICKET:'travail',VISION:'wiki',PERSONAS:'wiki',CAPABILITY:'wiki',OVERVIEW:'architecture',GUIDELINE:'architecture',RUNBOOK:'architecture',DESIGN:'design'};
 function crumbs(e){
-  var root=ROOT_OF[e.type]||'travail', names={travail:L('Travail','Work'),wiki:'Wiki',architecture:L('Architecture','Architecture')}, out=[h('a',{href:'#'+root},names[root])];
+  var root=ROOT_OF[e.type]||'travail', names={travail:L('Travail','Work'),wiki:'Wiki',architecture:L('Architecture','Architecture'),design:'Design'}, out=[h('a',{href:'#'+root},names[root])];
   chainOf(e).forEach(function(x,i,a){
     out.push(h('span',{class:'sep','aria-hidden':'true'},'›'));
     out.push(i===a.length-1?h('span',{'aria-current':'page'},x.id):h('a',{href:entUrl(x.id),title:x.title||x.id},x.id));
@@ -1618,7 +1621,7 @@ function renderChrome(){
   var seg=document.getElementById('roleSeg');
   seg.replaceChildren.apply(seg,[['produit','Produit','Product'],['tech','Tech','Tech'],['tous','Tous','All']].map(function(r){
     return h('button',{type:'button','aria-pressed':String(S.role===r[0]),onclick:function(){S.role=r[0];store('cp.role',r[0]);render();}},L(r[1],r[2]));}));
-  var tabs=document.getElementById('tabs'), pc=protoCounts().encours, nw=wikiEntries().length, na=archEntries().length;
+  var tabs=document.getElementById('tabs'), pc=protoCounts().encours, nw=wikiEntries().length, na=entriesOf('architecture').length;
   tabs.replaceChildren.apply(tabs,[['travail',L('Travail','Work')],['prototypes',L('Prototypes','Prototypes')+(pc?' ('+pc+')':'')],['design','Design'],['wiki','Wiki'+(nw?' ('+nw+')':'')],['architecture',L('Architecture','Architecture')+(na?' ('+na+')':'')]].filter(function(t){return tabOn(t[0]);}).map(function(t){
     return h('a',{href:'#'+t[0],'aria-current':S.tab===t[0]&&!S.viewHelp&&!S.detail?'page':null,onclick:function(){S.tab=t[0];setTimeout(render,0);}},t[1]);}));
 }

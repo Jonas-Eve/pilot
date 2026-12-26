@@ -4,6 +4,7 @@ import os
 import subprocess
 from .validators import read_doc, split_front
 from .context import BadArg
+from .core import DESIGN_FILE
 from .grammar import as_list, bullet_value, front_dict, parse_spec, read_spec, spec_blocks
 from .delta import wiki_requirements
 from .lexical import fill_name
@@ -37,8 +38,8 @@ def overview_app_paths(root):
 
 
 def design_ids(root):
-    """The token and component ids of `architecture/design-system.md`, or None when there is none."""
-    path = os.path.join(root, "architecture", "design-system.md")
+    """The token and component ids of `design/design-system.md`, or None when there is none."""
+    path = os.path.join(root, DESIGN_FILE)
     if not os.path.isfile(path):
         return None
     doc = read_doc(path)
