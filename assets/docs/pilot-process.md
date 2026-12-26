@@ -11,7 +11,8 @@ Everything is a file of the repository or a git branch: no GitHub issue, no labe
 | Object | Lives in | Its state lives in | It moves by |
 |---|---|---|---|
 | Wiki: what the product does (vision, personas, one file per capability: requirements and their scenarios) | `wiki/` | the files themselves; `wiki/verified.json` says which requirement was verified | the PR of a change (`pilot.py change merge` applies its delta); `accept` alone writes `verified.json` |
-| Architecture: how it is built (overview, guidelines, components and runbooks, design system) | `architecture/` | the files themselves | `tech`, `proto` (the design system) |
+| Architecture: how it is built (overview, guidelines, components and runbooks) | `architecture/` | the files themselves | `tech` |
+| Design system | `design/design-system.md` | the file itself | `proto` |
 | Change: one unit of work (the delta of the wiki, the plan, its tickets) | `changes/<CHG-nnn>/` (`change.md`, `specs/<capability>.md`, `plan.md`, `VISION.md`), deleted by the PR that merges the delta | `change.md` `status`: `draft`, then `approved`; the rest is derived from git (below) | `need`, `tech` (a technical request) or `accept` (a fix) writes it; `tech` writes `plan.md` (`accept` for a fix change, with its tickets); `build` adds the tickets and merges the delta |
 | Ticket | a section of `plan.md`, referenced `CHG-nnn/TCK-nn` | git: the branch `ticket/<CHG-nnn>/<TCK-nn>` merged into `change/<CHG-nnn>` | the `ticket` workflow, driven by `build` |
 | Run | the branch `pilot-run/<workflow>/<name>` | its record, one file `.pilot/runs/<workflow>__<name>.json` (never on `main`: ignored, committed with `git add -f` on the run branch only; `pr open` commits its removal on the PR branch) | `pilot.py run` only |

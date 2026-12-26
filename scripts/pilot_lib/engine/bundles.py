@@ -25,7 +25,7 @@ class Bundle:
 
     def parse(self):
         """Every entry: {id, type, kind, path (under the root), abs, title, description, text, doc}."""
-        if not os.path.isdir(self.root):
+        if not self._present():
             raise Refused({"ok": False, "reason": self.ABSENT, "dir": self.root, "hint": "run /pilot-init"})
         entries = []
         for typ, path in self._files():
@@ -33,10 +33,16 @@ class Bundle:
                 text = handle.read()
             doc = pilot_checks.parse_spec(text)
             front = doc["front"]
-            rel = os.path.relpath(path, self.root).replace(os.sep, "/")
+            rel = self._rel(path)
             entries.append({"id": front.get("id") or os.path.basename(path)[:-3], "type": typ, "kind": front.get("kind") or "", "path": rel, "abs": path,
                             "title": front.get("title") or "", "description": front.get("description") or "", "text": text, "doc": doc})
         return entries
+
+    def _rel(self, path):
+        return os.path.relpath(path, self.root).replace(os.sep, "/")
+
+    def _present(self):
+        return os.path.isdir(self.root)
 
     def _find(self, ident):
         found = [e for e in self.parse() if e["id"] == ident]
@@ -178,14 +184,24 @@ class Wiki(Bundle):
 
 
 class Architecture(Bundle):
-    """The architecture: `OVERVIEW.md`, `design-system.md` and the guidelines, components and runbooks (`guidelines/`, and `apps/<app>/guidelines/` for one app)."""
+    """The architecture: `OVERVIEW.md` and the guidelines, components and runbooks (`guidelines/`, and `apps/<app>/guidelines/` for one app), plus the design system
+    (`design/design-system.md`, beside this folder), read with them: its `path` is from the repository's root."""
     ABSENT = "architecture-absent"
 
     def __init__(self, root=None):
         super().__init__(root or ARCH_DIR)
 
+    def _design(self):
+        return os.path.join(os.path.dirname(os.path.normpath(self.root)), pilot_checks.DESIGN_FILE)
+
+    def _present(self):
+        return os.path.isdir(self.root) or os.path.isfile(self._design())
+
+    def _rel(self, path):
+        return pilot_checks.DESIGN_FILE if path == self._design() else super()._rel(path)
+
     def _files(self):
-        out = [("OVERVIEW", os.path.join(self.root, "OVERVIEW.md")), ("DESIGN", os.path.join(self.root, "design-system.md"))]
+        out = [("OVERVIEW", os.path.join(self.root, "OVERVIEW.md")), ("DESIGN", self._design())]
         out = [(t, p) for t, p in out if os.path.isfile(p)]
         paths = sorted(glob.glob(os.path.join(self.root, "guidelines", "*.md")) + glob.glob(os.path.join(self.root, "apps", "*", "guidelines", "*.md")))
         for path in paths:

@@ -21,7 +21,7 @@
   pilot.py module  list|enable|disable [NAME] [--with-requires]
   pilot.py proto-pack                                   # the prototype bundle
   pilot.py wiki    index|show|search|lint|debt|snapshot  # the wiki (wiki/: VISION, personas, one file per capability)
-  pilot.py arch    index|show|search|lint|debt|snapshot  # architecture/ (OVERVIEW, guidelines, components, runbooks, design system)
+  pilot.py arch    index|show|search|lint|debt|snapshot  # architecture/ (OVERVIEW, guidelines, components, runbooks) and design/design-system.md
   pilot.py arch    scaffold COMPONENT --name NAME       # a component's files, from templates/COMPONENT/
   pilot.py bootstrap --project DIR [--dry-run]          # from a clone of PILOT: bring a version 13 project to this one (an older one goes through the last 13.x first) (`/pilot-update` step 1)
 

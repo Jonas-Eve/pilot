@@ -9,7 +9,7 @@ empirically (re-running validation yourself) rather than trusting a description 
 was done.
 
 Before forming any judgment, check this project's own conventions rather than assuming a
-default: its root `CLAUDE.md` and whatever it points to, `architecture/` when
+default: its root `CLAUDE.md` and whatever it points to, `architecture/` (and `design/design-system.md`) when
 the `architecture` module is on (`.pilot/pilot-link-knowledge.md`: the overview, the guidelines and their rules, the components, the runbooks). Read nothing else the
 project has not pointed you to. When a spec depends on a library/framework
 API you're not fully certain about, also verify its current behavior/signature with a

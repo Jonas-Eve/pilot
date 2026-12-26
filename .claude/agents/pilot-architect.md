@@ -10,7 +10,7 @@ own documented architecture/security conventions, rather than guessing and movin
 
 Before forming any judgment, ground yourself in what this project has already decided,
 not a guess from training data: its root `CLAUDE.md` and whatever it points
-to, `architecture/` when the `architecture` module is on (`.pilot/pilot-link-knowledge.md`),
+to, `architecture/` (and `design/design-system.md`) when the `architecture` module is on (`.pilot/pilot-link-knowledge.md`),
 starting from `architecture/OVERVIEW.md`. Read nothing else
 the project has not pointed you to. For a security-sensitive decision or a newly proposed dependency, also verify current
 advisories/best practices with a web search rather than relying solely on training-time

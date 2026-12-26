@@ -214,7 +214,8 @@ class LifecycleMixin:
         held = [n for n in git("ls-tree", "-r", "--name-only", ref, "--", f"changes/{change}").stdout.split() if "/specs/" in n] if ref else []
         extra = {**{n: None for n in held if n not in files}, **files}
         if ref:
-            extra.update(self._moved_on_default(ref, "architecture"))
+            for prefix in ("architecture", pilot_checks.DESIGN_FILE):
+                extra.update(self._moved_on_default(ref, prefix))
         before = show(plan_path) or (pilot_checks.read_text(plan_path) if os.path.isfile(plan_path) else "")
         left = pilot_checks.adjustment_lines(pilot_checks.plan_redesigned(before, designed))
         dropped = [l for l in pilot_checks.adjustment_lines(before) if l not in left]
@@ -428,7 +429,7 @@ class LifecycleMixin:
                 waited = (record.get("waits_on") or {}).get("workflow")
                 if record["workflow"] not in ("build", "ticket"):  # its own tree takes what the child merged, once the saved work is back
                     change = (record.get("target") or [""])[0] or record["data"].get("change") or ""
-                    prefix = {"need": change and f"changes/{change}", "tech": "architecture", "proto": "architecture/design-system.md"}.get(waited)
+                    prefix = {"need": change and f"changes/{change}", "tech": "architecture", "proto": pilot_checks.DESIGN_FILE}.get(waited)
                     if waited == "need" and record["workflow"] == "tech" and not (change and self._default_change(change)):
                         prefix = "changes"  # a free request's change is not merged: `need` wrote another, under a new id
                     if prefix:

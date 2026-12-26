@@ -64,7 +64,7 @@ class ViewsMixin:
         files = []
         for status, path in rows[:CARD_FILES]:
             entry = {"path": path, "status": status[:1]}
-            if status[:1] != "D" and path.endswith(".md") and path.split("/")[0] in ("wiki", "architecture"):
+            if status[:1] != "D" and path.endswith(".md") and (path.split("/")[0] in ("wiki", "architecture") or path == pilot_checks.DESIGN_FILE):
                 front, _body = pilot_checks.split_front(git_out("show", f"{commit}:{path}"))
                 title = pilot_checks.front_value(front, "title")
                 if title:

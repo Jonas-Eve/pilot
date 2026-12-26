@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import unicodedata
-from .core import problem
+from .core import DESIGN_FILE, problem
 from .lexical import glob_prefix
 from .grammar import bullet_value, read_spec, spec_blocks, spec_formats, spec_section
 from .plan import plan_tickets
@@ -442,7 +442,7 @@ def merge_scope_problems(root, change_id, files):
     if not folder or not os.path.isfile(plan_path):
         return [problem("change-not-found", id=change_id)]
     allowed = [g for t in plan_tickets(read_spec(plan_path)) for g in t["paths"]]
-    ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or is_generated_index(p) or is_test_path(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
+    ok = lambda p: p.startswith((f"changes/{change_id}/", "wiki/", "architecture/")) or p == DESIGN_FILE or is_generated_index(p) or is_test_path(p) or any(fnmatch(p, g) for g in allowed)  # noqa: E731
     return [problem("outside-allowed-files", path=p) for p in files if not ok(p)]
 
 

@@ -2116,7 +2116,7 @@ class PullRequestTests(unittest.TestCase):
         self.assertIsNone(pilot_checks.change_folder(p.root, "CHG-005"))
 
     def test_the_merge_scope_helper_alone(self):
-        self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-001", ["web/x/y.js"]), [])
+        self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-001", ["web/x/y.js", "design/design-system.md"]), [])
         self.assertEqual(pilot_checks.merge_scope_problems(".", "CHG-404", ["x"])[0]["code"], "change-not-found")
 
 
@@ -2715,9 +2715,9 @@ class MidBuildTests(unittest.TestCase):
 
     def test_what_tech_or_proto_wrote_for_a_build_reaches_the_change_branch(self):
         self.to_join()
-        self.child("tech", {"architecture/design-system.md": lambda _: "# Design system\n"})
+        self.child("tech", {"design/design-system.md": lambda _: "# Design system\n"})
         self.m.run_resume("build/CHG-001")
-        self.assertIn("# Design system", self.on_change("architecture/design-system.md"))
+        self.assertIn("# Design system", self.on_change("design/design-system.md"))
         os.chdir(self.root)
         self.assertEqual(self.codes("build.rebase"), [])
 
@@ -2744,6 +2744,14 @@ class MidBuildTests(unittest.TestCase):
             self.m.run_resume("build/CHG-001")
         self.assertEqual(refused.exception.payload["reason"], "merge-conflict")
         self.assertEqual(self.on_change("web/a.js"), "ours")
+
+    def test_a_childs_design_system_wins_over_the_changes_copy(self):
+        self.to_join()
+        self.m.tree_add("CHG-001/TCK-01")
+        self.commit_change("design/design-system.md", "ours")
+        self.child("proto", {"design/design-system.md": lambda _: "theirs"})
+        self.m.run_resume("build/CHG-001")
+        self.assertEqual(self.on_change("design/design-system.md"), "theirs")
 
     def commit_change(self, path, text):
         other = self.p.clone(self)
@@ -3227,8 +3235,8 @@ applies_to: ["web/**"]
 
     def test_the_design_gates_follow_the_mode_and_smart_opens_gate_1_only_on_a_changed_element(self):
         entry = "---\nid: design-system\ntitle: DS\ndescription: d\napplies_to: [\"web/**\"]\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
-        write("architecture/design-system.md", entry)
-        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({"entry": "architecture/design-system.md"}, ".", data, {}))]
+        write("design/design-system.md", entry)
+        codes = lambda name, data: [p["code"] for p in pilot_checks.CONDITIONS[name](pilot_checks.Ctx({"entry": "design/design-system.md"}, ".", data, {}))]
         self.assertEqual(codes("proto.gate-required", {"gate": "always", "mode": "design"}), [])
         self.assertEqual(codes("proto.gate-required", {"gate": "never", "mode": "design"}), ["gate-not-required"])
         self.assertEqual(codes("proto.gate-required", {"gate": "never"}), [])  # a prototype is always accepted by a human
@@ -3647,6 +3655,27 @@ class BootstrapTests(unittest.TestCase):
     def test_the_bootstrap_command_is_the_same_in_the_entry_point_and_the_engine(self):
         from pilot_lib.engine import constants
         self.assertEqual(pilot.BOOTSTRAP_COMMAND, constants.BOOTSTRAP_COMMAND)
+
+    def test_the_design_system_leaves_architecture_and_is_still_read_with_it(self):
+        root = self.project()
+        entry = "---\nid: design-system\ntitle: DS\ndescription: d\n---\n\n## Tokens\n- color.accent | light: #0a5 | dark: #3c8\n"
+        write(os.path.join(root, "architecture/design-system.md"), entry)
+        write(os.path.join(root, "web/theme.mjs"), "read('architecture/design-system.md')\n")
+        sh("init", "-q", cwd=root)
+        sh("add", "-A", cwd=root)
+        out = self.boot(root)
+        self.assertTrue([t for t in out["todo"] if "web/theme.mjs" in t])
+        self.assertEqual(out["steps"]["content"]["moved"], ["architecture/design-system.md -> design/design-system.md"])
+        self.assertFalse(os.path.exists(os.path.join(root, "architecture/design-system.md")))
+        self.assertEqual(pilot_checks.design_ids(root), {"color.accent"})
+        from pilot_lib.engine.bundles import Architecture
+        for folder in ("architecture", "absent"):  # a project with a design system and no architecture still reads it
+            rows = [e for e in Architecture(os.path.join(root, folder)).parse() if e["type"] == "DESIGN"]
+            self.assertEqual([e["path"] for e in rows], ["design/design-system.md"])
+        write(os.path.join(root, "architecture/design-system.md"), entry)
+        again = self.boot(root)  # both exist: nothing is moved, the human merges them
+        self.assertEqual(again["steps"]["content"]["moved"], [])
+        self.assertTrue([t for t in again["todo"] if "both exist" in t])
 
     def test_an_rfc_with_no_pending_feature_becomes_a_skip_specs_change_with_its_plan(self):
         root = self.project()

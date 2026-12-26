@@ -224,7 +224,7 @@ def architecture_document():
         return {"id": i, "type": type_, "title": title, "description": desc, "path": path, **extra}
     entries = [
         e("OVERVIEW", "OVERVIEW", "Vue d'ensemble", "Une API et une application mobile ; les équipements viennent des flux des exploitants.", "architecture/OVERVIEW.md"),
-        e("design-system", "DESIGN", "Design system", "Couleurs, typographie et composants de l'application.", "architecture/design-system.md"),
+        e("design-system", "DESIGN", "Design system", "Couleurs, typographie et composants de l'application.", "design/design-system.md"),
         e("offline-maps", "GUIDELINE", "Cartographie hors-ligne", "Les cartes sont embarquées dans l'application pour fonctionner sans réseau.", "architecture/guidelines/offline-maps.md", kind="guideline",
           sections={"Decision": [{"type": "Decision", "id": "D1", "name": "Cartes embarquées", "fields": {"why": "Le réseau est instable dans les gares."}, "children": []}],
                     "Rules": [{"type": "Rule", "id": "R1", "name": "Aucune requête réseau au démarrage", "fields": {"by": "rule"}, "children": []}]}),

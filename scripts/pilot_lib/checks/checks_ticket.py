@@ -3,7 +3,7 @@ import os
 import re
 import subprocess
 import tempfile
-from .core import problem
+from .core import DESIGN_FILE, problem
 from .lexical import globs_overlap, path_allowed
 from .registry import check, condition
 from .grammar import bullet_value, parse_spec, read_spec, scenario_lines, spec_blocks
@@ -39,7 +39,7 @@ def ticket_claim(ctx):
 def _checkout_change(root, cid, ref):
     """Leave the tree detached on `ref` (the change's branch). A file of `changes/<ID>/` this tree wrote (untracked or modified), identical to the branch's,
     would block git: it is put back first. The error text, or None."""
-    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}", "architecture", "wiki"], cwd=root, capture_output=True, text=True).stdout
+    listed = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--no-renames", "--", f"changes/{cid}", "architecture", DESIGN_FILE, "wiki"], cwd=root, capture_output=True, text=True).stdout
     for line in listed.splitlines():
         flag, path = line[:2], line[3:]
         full = os.path.join(root, path)
@@ -271,7 +271,7 @@ def publish_plan(root, cid, transform, message, extra=None, take_default=False):
 
 
 def _merge_default(root, cid):
-    """Merge the default branch into `change/<ID>`, in a throwaway worktree, and push it. A conflict in `architecture/` takes the default branch, in `changes/<ID>/` the
+    """Merge the default branch into `change/<ID>`, in a throwaway worktree, and push it. A conflict in `architecture/` or the design system takes the default branch, in `changes/<ID>/` the
     branch (it already holds the new design); any other is `merge-conflict`, the human's."""
     remote = _remote(root)
     def git(*a, at=root):
@@ -289,10 +289,10 @@ def _merge_default(root, cid):
         try:
             if git("merge", "-q", "--no-ff", "-m", f"chore(pilot): {cid} takes the default branch", base, at=tree).returncode:
                 hit = git("diff", "--name-only", "--diff-filter=U", at=tree).stdout.split()
-                if not hit or any(not p.startswith((f"changes/{cid}/", "architecture/")) for p in hit):
+                if not hit or any(not (p.startswith((f"changes/{cid}/", "architecture/")) or p == DESIGN_FILE) for p in hit):
                     return [problem("merge-conflict", branch=f"change/{cid}", files=hit)]
                 for p in hit:
-                    side = "--theirs" if p.startswith("architecture/") else "--ours"
+                    side = "--theirs" if p.startswith("architecture/") or p == DESIGN_FILE else "--ours"
                     git("add", "-f", p, at=tree) if not git("checkout", side, p, at=tree).returncode else git("rm", "-q", p, at=tree)
                 if git("commit", "-q", "--no-edit", at=tree).returncode:
                     return [problem("merge-conflict", branch=f"change/{cid}", files=hit)]
@@ -308,17 +308,17 @@ def _merge_default(root, cid):
 
 def _rebase_keeping_plan(tree, base, cid):
     """Rebase the tree onto `base`. The only conflicts resolved are those of what a needed run merged and the branch carried over (`sync_design`):
-    in `architecture/` the default branch wins; in `changes/<ID>/` the branch wins, only when it then holds the default branch's requirements and decisions. False: aborted."""
+    in `architecture/` and the design system the default branch wins; in `changes/<ID>/` the branch wins, only when it then holds the default branch's requirements and decisions. False: aborted."""
     folder, env = f"changes/{cid}", {**os.environ, "GIT_EDITOR": "true"}
     def git(*a):
         return subprocess.run(["git", *a], cwd=tree, capture_output=True, text=True, env=env)
     done, resolved = git("rebase", base), False
     while done.returncode:
         hit = git("diff", "--name-only", "--diff-filter=U").stdout.split()
-        if not hit or any(not p.startswith((folder + "/", "architecture/")) for p in hit):
+        if not hit or any(not (p.startswith((folder + "/", "architecture/")) or p == DESIGN_FILE) for p in hit):
             break
         for p in hit:
-            side = "--ours" if p.startswith("architecture/") else "--theirs"  # in a rebase, "ours" is the base
+            side = "--ours" if p.startswith("architecture/") or p == DESIGN_FILE else "--theirs"  # in a rebase, "ours" is the base
             if git("checkout", side, p).returncode:
                 git("rm", "-q", p)
             else:
